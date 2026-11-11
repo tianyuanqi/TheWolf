@@ -38,6 +38,11 @@ class RuntimeTests(unittest.TestCase):
         self.now = datetime.fromisoformat(AT)
         with self.store.writer():
             self.config, self.inputs, self.evidence, self.dates = stored_sample(self.store, getattr(self, 'sample_name', 'single'))
+            if getattr(self, 'holder_reports', False):
+                from etf_holder_fixture import holder_bundle
+                from pmi.market_data.etf_flow.evidence import Evidence
+                self.evidence = Evidence.parse(holder_bundle(self.config, self.evidence, self.store,
+                    unconfirmed_excluded=getattr(self, 'holder_unconfirmed_excluded', False)), {m.id for m in self.config.pools[-1].members})
             Cache(self.store, None, self.config).save_inputs(self.inputs)
         self.paths = [self.root / name for name in ("config.json", "evidence.json", "grant.json")]
         member = self.config.pools[-1].members[0]

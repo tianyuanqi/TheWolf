@@ -15,7 +15,7 @@ def main():
     from pmi.http_contract import verify_resources
     from pmi.service_config import ServiceConfig
     spec = load_spec(ROOT / 'contracts/openapi.yaml')
-    if spec['info']['version'] != '3.0.0': raise ValueError('仅适用SQLite 3.0.0读取契约')
+    if spec['info']['version'] != '4.0.0': raise ValueError('仅适用SQLite 4.0.0读取契约')
     digest = hashlib.sha256((ROOT / 'contracts/openapi.yaml').read_bytes()).hexdigest()
     projection = json.loads((ROOT / 'contracts/generated/operations.json').read_text())
     check_coverage(spec, digest, projection); verify_resources()

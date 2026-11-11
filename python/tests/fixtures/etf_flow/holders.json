@@ -1,0 +1,18 @@
+{
+  "subjects": [
+    {"id":"lab-holder-01","name":"虚构持有人甲"},
+    {"id":"lab-holder-02","name":"虚构持有人乙"},
+    {"id":"lab-holder-03","name":"虚构持有人丙"},
+    {"id":"lab-holder-04","name":"虚构持有人丁"},
+    {"id":"lab-holder-05","name":"虚构持有人戊"},
+    {"id":"lab-holder-06","name":"虚构持有人己"},
+    {"id":"lab-holder-07","name":"虚构持有人庚"},
+    {"id":"lab-holder-08","name":"虚构持有人辛"},
+    {"id":"lab-holder-09","name":"虚构持有人壬"},
+    {"id":"lab-holder-10","name":"虚构持有人癸"},
+    {"id":"lab-holder-11","name":"虚构新入表主体"}
+  ],
+  "old_shares":["100","80","60","40","30","20","10","8","6","4"],
+  "new_shares":["200","80","30","40","30","20","10","8","6","5"],
+  "total_shares":"1000"
+}

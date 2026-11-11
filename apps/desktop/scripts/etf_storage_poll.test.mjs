@@ -8,7 +8,7 @@ import ts from 'typescript';
 function harness(){
   const slots=[],effects=[],pending=[],timers=new Map(),calls=[];
   let hook=0,queued=false,mounted=true,serial=0,result,version='p1',currentVersion='p1',versionFailure=false,viewFailure=false,hold;
-  let legacy={expected:{config_id:'base'},instance:'instance-1'},refresh=0,query={mode:'original',period:20,end:'',group:''};
+  let legacy={expected:{config_id:'base'},instance:'instance-1'},refresh=0,query={period:20,end:'',group:''};
   const drain=async()=>{for(let i=0;i<150;i++)await Promise.resolve()};
   const schedule=()=>{if(!queued&&mounted){queued=true;queueMicrotask(()=>{queued=false;if(mounted)render()})}};
   const react={useState:initial=>{const n=hook++;if(!(n in slots))slots[n]=initial;return[slots[n],value=>{const next=typeof value==='function'?value(slots[n]):value;if(!Object.is(next,slots[n])){slots[n]=next;schedule()}}]},
@@ -19,10 +19,10 @@ function harness(){
     async current(){calls.push('current');return{snapshot_id:currentVersion}}
     async view(snapshot,mode,period){calls.push('view:'+snapshot+':'+period);const gate=hold;hold=undefined;if(gate)await gate.promise;if(viewFailure)throw Error('view unavailable');return{snapshot_id:snapshot,summary:{evaluation:null}}}
   }
-  class Versions{async versions(){calls.push('versions');if(versionFailure)throw Error('version unavailable');return{store_id:'store',etf:version?{publication_id:version,source_coverage:{start:'2026-01-05',end:'2026-11-04'}}:null}}}
+  class Versions{async versions(){calls.push('versions');if(versionFailure)throw Error('version unavailable');return{store_id:'store',etf:version?{publication_id:version,source_coverage:{start:'2026-01-05',end:version==='p1'?'2026-11-03':'2026-11-04'}}:null}}}
   const imports={react,'./browserHost':{etfConnectionDescriptor:async()=>({}),indexConnectionDescriptor:async()=>({})},
     './indexSeriesClient':{IndexSeriesClient:Index},'./storedViews':{StoredViews:Versions},'./etfFlowClient':{EtfFlowClient:Etf},
-    'react/jsx-runtime':{},'./EtfFlowChart':{},'./EtfFlowDetails':{},'./etfFlowDisplay':{},'./overview.css':{},'./etfFlow.css':{}};
+    'react/jsx-runtime':{},'./EtfFlowChart':{},'./EtfFlowDetails':{},'./EtfHolderDetails':{},'./etfFlowDisplay':{},'./overview.css':{},'./etfFlow.css':{}};
   const module={exports:{}};
   const source=readFileSync(new URL('../src/EtfFlowPage.tsx',import.meta.url),'utf8');
   vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
@@ -39,19 +39,19 @@ function harness(){
 
 test('ETF正常轮询只查版本；变化才读计划状态和固定窗口',async()=>{
   const h=harness();try{await h.start();assert.equal(h.result.view.snapshot_id,'p1');const count=h.calls.length;await h.poll();assert.deepEqual(h.calls.slice(count),['versions']);
-    h.publish('p2');await h.poll();assert.equal(h.result.view.snapshot_id,'p2');assert.equal(h.calls.filter(x=>x==='current').length,2);
-    const plans=h.calls.filter(x=>x==='current').length;await h.select(60);assert.equal(h.calls.at(-1),'view:p2:60');assert.equal(h.calls.filter(x=>x==='current').length,plans);
+    h.publish('p2');await h.poll();assert.equal(h.result.view.snapshot_id,'p2');assert.equal(h.result.lastDate,'2026-11-04');assert.equal(h.calls.filter(x=>x==='current').length,2);
+    const plans=h.calls.filter(x=>x==='current').length;await h.select(60);assert.equal(h.calls.at(-1),'view:p2:60');assert.equal(h.calls.filter(x=>x==='current').length,plans);assert.equal(h.result.lastDate,'2026-11-04');
   }finally{await h.close()}
 });
 test('ETF冷启动及刷新版本失败清内容，同版本恢复不复用失败；计划竞态不拼接',async()=>{
   const h=harness();try{h.failVersions(true);await h.start();assert.equal(h.result.current,undefined);assert.equal(h.calls.filter(x=>x==='current').length,0);
     h.failVersions(false);await h.poll();assert.equal(h.result.view.snapshot_id,'p1');h.failVersions(true);await h.refresh();assert.equal(h.result.view,undefined);
-    h.failVersions(false);await h.poll();assert.equal(h.result.view.snapshot_id,'p1');h.mismatch();await h.refresh();assert.equal(h.result.view.snapshot_id,'p1');assert.equal(h.result.current.snapshot_id,'raced');assert.ok(!h.calls.some(x=>x.startsWith('view:raced')));
-    h.publish('p2');await h.poll();assert.equal(h.result.view.snapshot_id,'p2');
+    h.failVersions(false);await h.poll();assert.equal(h.result.view.snapshot_id,'p1');h.mismatch();await h.refresh();assert.equal(h.result.view.snapshot_id,'p1');assert.equal(h.result.current.snapshot_id,'raced');assert.equal(h.result.lastDate,'2026-11-03');assert.ok(!h.calls.some(x=>x.startsWith('view:raced')));
+    h.publish('p2');await h.poll();assert.equal(h.result.view.snapshot_id,'p2');assert.equal(h.result.lastDate,'2026-11-04');
   }finally{await h.close()}
 });
 test('ETF窗口失败下次轮询重试；旧连接迟到结果不覆盖新固定版本',async()=>{
   const h=harness();let release;try{h.failView(true);await h.start();assert.equal(h.result.view,undefined);h.failView(false);await h.poll();assert.equal(h.result.view.snapshot_id,'p1');
-    release=h.hold();await h.select(60);h.publish('p2');await h.reconnect();release();await h.drain();assert.equal(h.result.view.snapshot_id,'p2');
+    release=h.hold();await h.select(60);h.publish('p2');await h.reconnect();release();await h.drain();assert.equal(h.result.view.snapshot_id,'p2');assert.equal(h.result.lastDate,'2026-11-04');
   }finally{release?.();await h.close()}
 });

@@ -2,8 +2,8 @@
   "openapi": "3.1.1",
   "info": {
     "title": "TheWolf market overview",
-    "version": "3.0.0",
-    "description": "Single SQLite storage and explicit fixed-version range reads. Old data is preserved offline; no legacy read fallback."
+    "version": "4.0.0",
+    "description": "Fixed current-pool ETF recalculation and time-aware holder reports on the existing single SQLite store. Historical references are retained."
   },
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "paths": {
@@ -6693,7 +6693,6 @@
             "schema": {
               "type": "string",
               "enum": [
-                "original",
                 "current"
               ]
             }
@@ -9342,6 +9341,353 @@
         },
         "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
       }
+    },
+    "/api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}": {
+      "parameters": [
+        {
+          "name": "snapshot_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PublicDigest"
+          }
+        },
+        {
+          "name": "member_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          }
+        },
+        {
+          "name": "report_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          }
+        }
+      ],
+      "options": {
+        "operationId": "preflightetfFlowHolderReport",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      },
+      "get": {
+        "operationId": "etfFlowHolderReport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ETF固定身份响应；缺数据与未记录不会伪装为零或正常。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EtfHolderReport"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "400": {
+            "description": "ETF固定身份响应；缺数据与未记录不会伪装为零或正常。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EtfError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError400"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "ETF固定身份响应；缺数据与未记录不会伪装为零或正常。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EtfError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "ETF固定身份响应；缺数据与未记录不会伪装为零或正常。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EtfError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "ETF固定身份响应；缺数据与未记录不会伪装为零或正常。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EtfError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "ETF固定身份响应；缺数据与未记录不会伪装为零或正常。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EtfError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "wolf-etf-flow-config-v1：独立可信配置、当前连接身份及原持久请求身份分别核对。"
+      }
     }
   },
   "components": {
@@ -9964,7 +10310,7 @@
             "minLength": 1
           },
           "contract_version": {
-            "const": "3.0.0",
+            "const": "4.0.0",
             "type": "string"
           },
           "contract_sha256": {
@@ -10492,7 +10838,7 @@
             "minLength": 1
           },
           "contract_version": {
-            "const": "3.0.0",
+            "const": "4.0.0",
             "type": "string"
           },
           "contract_sha256": {
@@ -13408,7 +13754,7 @@
             "minLength": 1
           },
           "contract_version": {
-            "const": "3.0.0",
+            "const": "4.0.0",
             "type": "string"
           },
           "contract_sha256": {
@@ -14682,7 +15028,7 @@
             "minLength": 1
           },
           "contract_version": {
-            "const": "3.0.0",
+            "const": "4.0.0",
             "type": "string"
           },
           "contract_sha256": {
@@ -14823,7 +15169,7 @@
             "minLength": 1
           },
           "contract_version": {
-            "const": "3.0.0",
+            "const": "4.0.0",
             "type": "string"
           },
           "contract_sha256": {
@@ -15541,7 +15887,6 @@
           "mode": {
             "type": "string",
             "enum": [
-              "original",
               "current"
             ]
           }
@@ -15773,7 +16118,6 @@
           "input_basis": {
             "type": "string",
             "enum": [
-              "recorded_inputs",
               "posthoc_inputs"
             ]
           },
@@ -15783,6 +16127,9 @@
           "input_selected_at": {
             "type": "string",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "holder_reports": {
+            "$ref": "#/components/schemas/EtfHolderCatalog"
           }
         },
         "required": [
@@ -15807,7 +16154,8 @@
           "series",
           "input_basis",
           "input_version",
-          "input_selected_at"
+          "input_selected_at",
+          "holder_reports"
         ],
         "additionalProperties": false
       },
@@ -15954,7 +16302,6 @@
           "state": {
             "type": "string",
             "enum": [
-              "unrecorded",
               "insufficient",
               "parameters_pending",
               "abnormal_subscription",
@@ -16599,7 +16946,6 @@
           "state": {
             "type": "string",
             "enum": [
-              "unrecorded",
               "insufficient",
               "parameters_pending",
               "abnormal_subscription",
@@ -16610,7 +16956,6 @@
           "input_basis": {
             "type": "string",
             "enum": [
-              "recorded_inputs",
               "posthoc_inputs"
             ]
           },
@@ -16625,9 +16970,6 @@
           "history_last": {
             "type": "string",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-          },
-          "original_recorded": {
-            "type": "boolean"
           },
           "parameters_confirmed": {
             "type": "boolean"
@@ -16654,7 +16996,6 @@
           "evidence_version",
           "history_first",
           "history_last",
-          "original_recorded",
           "parameters_confirmed",
           "required_days",
           "complete_amount_through"
@@ -16666,7 +17007,7 @@
         "properties": {
           "schema_version": {
             "type": "string",
-            "const": "etf-flow-view-v2"
+            "const": "etf-flow-view-v3"
           },
           "snapshot_id": {
             "$ref": "#/components/schemas/PublicDigest"
@@ -16678,7 +17019,6 @@
           "mode": {
             "type": "string",
             "enum": [
-              "original",
               "current"
             ]
           },
@@ -16728,15 +17068,8 @@
             "$ref": "#/components/schemas/PublicDigest"
           },
           "calculated_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$"
           },
           "server_day": {
             "type": "string",
@@ -16761,12 +17094,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/EtfPoint"
-            }
-          },
-          "history": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EtfEvaluation"
             }
           },
           "disclosures": {
@@ -16819,7 +17146,6 @@
           "members",
           "summary",
           "series",
-          "history",
           "disclosures",
           "events",
           "sources",
@@ -17305,7 +17631,7 @@
           },
           "contract_version": {
             "type": "string",
-            "const": "3.0.0"
+            "const": "4.0.0"
           },
           "contract_sha256": {
             "$ref": "#/components/schemas/PublicDigest"
@@ -17393,7 +17719,7 @@
           },
           "contract_version": {
             "type": "string",
-            "const": "3.0.0"
+            "const": "4.0.0"
           },
           "contract_sha256": {
             "$ref": "#/components/schemas/PublicDigest"
@@ -19616,6 +19942,529 @@
             "$ref": "#/components/schemas/StoredMarketOverview"
           }
         ]
+      },
+      "EtfHolderChange": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "increase",
+              "decrease",
+              "unchanged",
+              "new",
+              "unavailable"
+            ]
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "value",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "EtfHolderSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "report_date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "published_date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "national_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "national_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completeness": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial",
+              "unverified"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "report_date",
+          "published_date",
+          "version",
+          "national_ratio",
+          "national_reason",
+          "completeness"
+        ],
+        "additionalProperties": false
+      },
+      "EtfHolderCatalog": {
+        "type": "object",
+        "properties": {
+          "reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EtfHolderSummary"
+            }
+          },
+          "default_report_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_public_report"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reports",
+          "default_report_id",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "EtfReportHolder": {
+        "type": "object",
+        "properties": {
+          "subject_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "shares": {
+            "type": "string",
+            "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+            "maxLength": 400
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identity_confirmed": {
+            "type": "boolean"
+          },
+          "identity_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "identity_source_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "included",
+              "excluded",
+              "unknown"
+            ]
+          },
+          "classification_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "classification_source_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/EtfHolderChange"
+          }
+        },
+        "required": [
+          "subject_id",
+          "name",
+          "shares",
+          "ratio",
+          "identity_confirmed",
+          "identity_basis",
+          "identity_source_id",
+          "classification",
+          "classification_basis",
+          "classification_source_id",
+          "change"
+        ],
+        "additionalProperties": false
+      },
+      "EtfHolderReportDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "report_date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "published_date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "source_id": {
+            "$ref": "#/components/schemas/PublicDigest"
+          },
+          "locator": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "retrieved_at": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "total_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "completeness": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial",
+              "unverified"
+            ]
+          },
+          "national_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "national_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EtfReportHolder"
+            },
+            "maxItems": 10
+          },
+          "top_ten_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "top_ten_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/EtfHolderChange"
+          },
+          "comparison_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_report_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_report_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comparability_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comparison_note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "classification_note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EtfSource"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "member_id",
+          "label",
+          "report_date",
+          "published_date",
+          "version",
+          "source_id",
+          "locator",
+          "retrieved_at",
+          "total_shares",
+          "denominator_basis",
+          "completeness",
+          "national_ratio",
+          "national_reason",
+          "rows",
+          "top_ten_shares",
+          "top_ten_ratio",
+          "change",
+          "comparison_reason",
+          "previous_report_id",
+          "previous_report_date",
+          "comparability_basis",
+          "comparison_note",
+          "classification_note",
+          "sources"
+        ],
+        "additionalProperties": false
+      },
+      "EtfHolderReport": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "etf-holder-report-v1"
+          },
+          "snapshot_id": {
+            "$ref": "#/components/schemas/PublicDigest"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "observation_date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "evidence_version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "confirmed_at": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+          },
+          "confirmation": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "report": {
+            "$ref": "#/components/schemas/EtfHolderReportDetail"
+          }
+        },
+        "required": [
+          "schema_version",
+          "snapshot_id",
+          "member_id",
+          "observation_date",
+          "evidence_version",
+          "confirmed_at",
+          "confirmation",
+          "report"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {
@@ -19841,16 +20690,16 @@
     "client": "Persist public unknown identity before dispatch; cancellation is not server cancellation; poll lookup read only, never repeat POST. After refresh/reconnect/new instance keep uncertainty and separate latest business status."
   },
   "x-wolf-stage": {
-    "identity": "SQLITE-MIGRATION-20261108",
+    "identity": "ETF-DESIGN-20261111",
     "state": "market-overview-baseline",
     "contract_digest_rule": "SHA256 of exact UTF-8 active contract file bytes; not embedded inside this file. Expected descriptor and server packaged resource use identical bytes. Artifact filename extension is irrelevant; any reserialization changes digest and requires re-fixing.",
-    "stage_profile": "统一SQLite、固定版本按需读取；保留旧数据，采集与周期更新须显式授权。"
+    "stage_profile": "当前观察池按需回算与持有人报告；保留旧引用，真实操作逐次授权。"
   },
   "x-wolf-etf-operation-semantics": {
     "scope": "ETF logical domain in the shared SQLite store; preserved historical operation identities",
     "replay": "After current transport/config/write guards, look up the original request before new plan/CAS/budget checks. Same terminal200, same live202, changed parameters409.",
     "recovery": "Explicit identical POST only; one shared writer task across ETF and coordinator. Only the unique scoped zero-request ETF lease may finish; preserve counters and other batches.",
-    "time": "Fixed selection_at, effective configuration, admission proofs and immutable original records. First backfill never creates historical published signals.",
+    "time": "Fixed published selection_at and admission proofs; current-pool recalculation is on demand. No new daily signals or archives. Existing immutable references remain readable; holder report revisions are filtered by publication time.",
     "client": "Store original config/instance/request/plan/expected snapshot before POST. Distinguish current serving config/instance; never retry POST automatically."
   }
 }

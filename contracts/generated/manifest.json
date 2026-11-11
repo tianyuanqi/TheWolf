@@ -2,21 +2,21 @@
   "editable": false,
   "format": "wolf-generation/C-target/1",
   "inputs": {
-    "contract_source.py": "64fadcf114bc66459dc2f95b17094cf539efdd3c2b33003c3cb7b1b316e1ff6e",
+    "contract_source.py": "9f8404af19005bb138c64074451d27d1cab10364e9f3605098028f0feef353fb",
     "generate.mjs": "b89ab905da3e2342e0c536657682c0977502ba5090b4a4e4bdd3c118efa63ccc",
-    "generate.py": "ff94a0da0230fe3fa86e0a1f69c74f4d32afd52707024c7dad8c712c8f26aaa1",
+    "generate.py": "efc639efd55ed2ee31ccab29bc5dfc30491ffb9e7f2df2a63a6b95e5f760fe5b",
     "package-lock.json": "1561367844dae692839c5e172e3f09ca2717bc4dc8107bbbe711476f839de5c3",
-    "projection.py": "62bcf0264adfbb969a571f6f15fdb8d16c427e9b1af2bfc7b29ce4f6d83f3a8b",
+    "projection.py": "86b8e0dba5ed1eb4aeca64eae64988b050829bdfc26f51d74757e3b7cce6fd41",
     "requirements.lock": "a49693eaa30a0f925f2c3f258b8847bb13bad39e6afb9d63b7c6f862b60d1e10"
   },
   "outputs": {
-    "http.d.ts": "c9d5e035e7a4855b59cc33de3a796c1acb17ecb117cc5bcb421185e305bc223b",
-    "http_dto.py": "ec0839120152256757316468249290d131f58c47c88e54dee3c87f2c6074ea33",
-    "openapi.resource": "f7a795734308d4a960b645c6d8d6746e899a148d1abcba60dd1711fc96c86592",
-    "operations.json": "849324ca82a54b669818ed29249d10e41a3eacf83cbd722bae3cbf829323c7a9",
-    "schemas.json": "d1a2b916e0391c98040dc4be7d43eab3e63aca96199c814de21e5c79b3bc43c8",
-    "validators.d.mts": "ae615cf270f216879b5353eefb7bf3092c87707c7db40814444b56c780d46152",
-    "validators.mjs": "4d479d8100bba3aa6768d2a9d435a0dc67b015e5add32cd99c4b7196cd2a7990"
+    "http.d.ts": "3f03d3d33272e57ee8d421c2fcf440fcfd798c0fc449fc75efa8faf83ad02a8f",
+    "http_dto.py": "9948dd0404c0c829e068afa079c4e86c6e30e60b8066b37c6254ba67a8d357e4",
+    "openapi.resource": "ccb3bb5a18c0d1744545b3f137241dc31484176bd5423b3fa2506b9e52233ca1",
+    "operations.json": "e2c4640fcab2430786ce4cf83c3c14e2702d3a337205acc4643be930594e7425",
+    "schemas.json": "a51b9746cfdcaa7a89379a7365534dbb9800aca9bf6e34fd65c7d65e14b939b4",
+    "validators.d.mts": "5489b9c2a6a3b80760f11cad8a46ed53b1f9f27cc007594107c95971d5647878",
+    "validators.mjs": "9232f8e03fa75379521509447d7ea6da0e5ca897f40d0ba0fcf0f36ed041ebd6"
   },
   "product_runtime_integrated_operations": [
     "GET /api/health",
@@ -77,7 +77,9 @@
     "GET /api/storage/versions",
     "OPTIONS /api/storage/versions",
     "GET /api/storage/status",
-    "OPTIONS /api/storage/status"
+    "OPTIONS /api/storage/status",
+    "OPTIONS /api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}",
+    "GET /api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}"
   ],
   "product_runtime_profile": "RB-RO-1: read; POST disabled; no native host",
   "python": {
@@ -87,6 +89,6 @@
     "openapi-spec-validator": "0.8.5",
     "pydantic": "2.13.5"
   },
-  "source_sha256": "f7a795734308d4a960b645c6d8d6746e899a148d1abcba60dd1711fc96c86592",
-  "source_version": "3.0.0"
+  "source_sha256": "ccb3bb5a18c0d1744545b3f137241dc31484176bd5423b3fa2506b9e52233ca1",
+  "source_version": "4.0.0"
 }

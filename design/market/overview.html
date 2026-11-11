@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark"><title>行情总览 · TheWolf</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script>
+  <script defer src="../shared/moving-averages.js"></script><script defer src="../shared/nav.js"></script><script defer src="../shared/vendor/echarts.min.js"></script>
+  <script defer src="overview.js"></script>
+</head>
+<body data-page="overview">
+  <a class="skip-link" href="#main">跳到页面内容</a>
+  <aside class="sidebar" id="site-nav" aria-label="全站导航"></aside>
+  <button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <main class="main" id="main" tabindex="-1">
+    <div class="topbar">
+      <div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>市场研究</span><span aria-hidden="true">/</span><strong>行情总览</strong></div>
+      <div class="top-actions"><span class="sample-label">示例数据，不代表真实行情</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">显示数据说明</label></div>
+    </div>
+    <header class="page-heading">
+      <div><h1>行情总览</h1><p class="subtitle">数据截至 <time id="as-of"></time> 收盘 <span aria-hidden="true">·</span> A 股市场</p></div>
+      <div class="update"><p class="update-time">数据更新时间（北京时间）<br><time id="updated-at"></time></p><button class="outline-button" id="update-button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7A6 6 0 1 0 16 13M16 3v4h-4"/></svg>更新数据</button></div>
+    </header>
+
+    <section data-module="market-overview.01" data-status="定稿" aria-labelledby="summary-title">
+      <div class="section-line"><div class="section-label"><span class="module-number">01</span><span id="summary-title">市场概况</span></div>
+        <div class="window-control"><span id="observation-label">观察窗口</span><div class="segmented" id="observation-window" role="group" aria-labelledby="observation-label"><button data-window="5" aria-pressed="false">5 日</button><button data-window="20" aria-pressed="false">20 日</button><button data-window="60" aria-pressed="true">60 日</button><button data-window="1y" aria-pressed="false">1 年</button></div></div>
+      </div>
+      <table class="metric-table"><caption class="sr-only">选择指标查看详情；观察窗口只改变区间比较与迷你走势。</caption>
+        <thead><tr><th scope="col">指标 / 代码</th><th scope="col">收盘 / 成交额</th><th scope="col">较前一日</th><th scope="col" id="window-column">60 日涨跌</th><th scope="col" id="spark-column">60 日走势</th></tr></thead><tbody id="metric-rows"></tbody>
+      </table>
+      <p class="table-foot">点击指标查看下方详情 <span aria-hidden="true">·</span> 成交额行的区间比较为「较观察窗口均额变化」</p>
+      <aside class="data-notes" hidden>
+        <h3>market-overview.01 · 指标列表</h3><dl>
+          <dt>数据</dt><dd>四个指数日线收盘价、沪深北三市 A 股股票成交额日合计。来自 shared/mock-data.js 的固定种子示例数据；金额原值单位为元，页面换算为亿元或万亿元。模拟日期只跳过周末，未扣除法定休市日。</dd>
+          <dt>公式</dt><dd>N 日涨跌幅 = 当前收盘 ÷ N 个模拟交易日前收盘 − 1，需要 N＋1 个点，迷你走势覆盖相同端点。观察窗口「1 年」按自然年回退，取不晚于基准日的最近模拟日期。成交额较前日变化 = 当前 ÷ 前日 − 1；较窗口均额变化 = 当前 ÷ 基准日至前日的成交额均值 − 1，不含当前日。缺失与不足显示「—」，不补零。百分数展示两位小数。</dd>
+          <dt>更新方式</dt><dd>正式开发采用启动服务时自动检查并补齐缺失交易日，保留手动更新按钮，不做常驻定时任务。本设计稿只提示，不请求网络、不改日期或数据。各指标保存 source 与 asOf；模拟更新时间固定，不使用打开页面的时间冒充更新。</dd>
+        </dl>
+      </aside>
+    </section>
+
+    <section class="chart-section" id="detail-section" data-module="market-overview.02" data-status="草稿" aria-labelledby="detail-title">
+      <header class="chart-heading"><div class="chart-title"><span class="module-number" id="detail-number">02</span><span class="r-draft">草稿</span><h2 id="detail-title">指数详情</h2><code id="detail-code"></code></div>
+        <div class="segmented" id="period-control" role="group" aria-label="K 线周期"><button data-period="day" aria-pressed="true">日 K</button><button data-period="week" aria-pressed="false">周 K</button><button data-period="month" aria-pressed="false">月 K</button></div>
+      </header>
+      <div class="chart-controls"><div class="range-group" id="range-control" role="group" aria-label="图表显示范围"><span class="control-caption">显示范围</span><button data-range="1" aria-pressed="false">1 月</button><button data-range="3" aria-pressed="false">3 月</button><button data-range="6" aria-pressed="false">6 月</button><button data-range="12" aria-pressed="true">1 年</button><button data-range="36" aria-pressed="false">3 年</button><button data-range="all" aria-pressed="false">全部</button></div><div class="ma-toolbar-actions"><label class="ma-subchart" id="index-activity-label">副图<select id="index-activity" aria-label="指数K线副图"><option value="amount">成交额</option><option value="volume">成交量 VOL</option></select></label><div id="overview-ma-settings"></div></div></div>
+      <div class="chart-meta" id="chart-readout" aria-live="off"></div>
+      <div class="amount-toolbar"><span id="amount-caption">指数成交额 · 亿元</span></div>
+      <div class="ma-chart-frame"><div class="ma-on-chart" id="overview-ma-readout" aria-live="off"></div><div class="chart-host" id="detail-chart" tabindex="0" role="region" aria-label="行情图表。左右方向键逐条查看，Home 和 End 跳到区间首尾。可使用下方日期输入调整显示范围。" aria-describedby="chart-readout chart-help"></div></div>
+      <div class="chart-bottom"><p id="chart-help">滚轮缩放 · 拖动底部选区 <span aria-hidden="true">/</span> 聚焦图表后 ← → 查看数据</p><div class="keyboard-range"><label for="range-start">区间</label><input type="date" id="range-start" aria-label="显示区间开始日期"><span>—</span><input type="date" id="range-end" aria-label="显示区间结束日期"><button class="outline-button" id="apply-range">应用</button></div></div>
+      <p class="chart-notice" id="chart-notice" role="status"></p>
+      <aside class="data-notes" id="index-notes" data-module="market-overview.02" data-status="草稿" hidden>
+        <h3>market-overview.02 · 指数 K 线</h3><dl>
+          <dt>数据</dt><dd>所选指数日线开、高、低、收、amount成交额（元）、volume成交量（股）。成交量按对应指数成分股成交股数合计，不是指数本身交易；与金额均为独立合成字段。指数范围可能重叠，不能将各指数的量额相加当成全市场。正式来源与各指数成交额覆盖范围在接入前验证；此处均为合成数据。</dd>
+          <dt>公式</dt><dd>周 K 按周一至周五、月 K 按自然月聚合：首日开盘、末日收盘、最高价的最大值、最低价的最小值、成交量与成交额分别合计；量额任一字段缺失不相互推算。未结束周期标注「未完整」。指数日K默认配成交额，可在工具栏切换成交量VOL；柱图、均线、单位和读数联动，周/月K沿用当前选择并按周期合计。VOL显示万股（volume÷10000），成交额显示亿元（amount÷1亿）。价格与当前副图各自提供MA5/10/20/30/60/120/180/250，默认勾选5/10/20/30/250，同图叠加、独立开关、跨页同色。均线选项收在工具栏“均线设置”中，默认折叠；展开勾选即时生效，收起、点击外部或按Esc关闭均保留选择。价格 MA 为当前 K 线周期收盘价简单移动平均，副图 MA 为当前周期所选成交量或成交额的简单移动平均，均含当前周期；日K按日、周K按周、月K按月明确标注，不把周/月均线称为日均线。图内小字随光标或键盘显示对应日期的各条已选均线值；样本不足为缺失并禁用无法形成的均线。先对完整历史计算，再截取显示区间。日/周/月涨跌幅比较前一周期收盘；红色实心 K 为收&gt;开，绿色实心 K 为收&lt;开，量额柱跟随 K 线，不表示量额本身的增减；平开收用中性色。最高/最低标记取当前可见 K 线的 high/low。</dd>
+          <dt>更新方式</dt><dd>正式开发采用启动服务时自动检查并补齐缺失交易日，保留手动更新按钮，不做常驻定时任务；本稿只读固定模拟日线。周期切换在本地确定性聚合，切换指数保留周期、范围、副图类型和均线偏好；成交量、成交额分别保留本页选择，刷新恢复成交额默认。显示范围使用日历月份，不改变上方列表的观察窗口与数据截至日。</dd>
+        </dl>
+      </aside>
+      <aside class="data-notes" id="market-notes" data-module="market-overview.03" data-status="草稿" hidden>
+        <h3>market-overview.03 · 全市场成交额走势</h3><dl>
+          <dt>数据</dt><dd>沪深北三市 A 股股票每日成交额合计，单位为元；使用独立市场汇总，不由四个指数相加。总成交额没有 OHLC，使用中性色柱状图，不表达行情涨跌方向。</dd>
+          <dt>公式</dt><dd>成交额均线提供MA5/10/20/30/60/120/180/250，默认5/10/20/30/250，同图不同颜色、独立开关，与其他页面同色。均线选项收在工具栏“均线设置”中，默认折叠；展开勾选即时生效，收起、点击外部或按Esc关闭均保留选择。各档均为含当前日的N日简单移动平均；图内小字显示光标或键盘所选日期对应值；不足返回缺失。较前日变化 = 本日 ÷ 前日 − 1。先计算完整历史均线，再截取显示范围；本图保持日频，日期、均额及金额均来自同一模拟序列。</dd>
+          <dt>更新方式</dt><dd>正式开发采用启动服务时自动检查并补齐缺失交易日，保留手动更新按钮，不做常驻定时任务；本稿无真实采集，更新按钮只显示提示。详情范围与列表观察窗口独立；缩放、日期输入和快捷范围控制同一图表窗口。</dd>
+        </dl>
+      </aside>
+    </section>
+    <footer class="page-footer"><span>数据来源：示例数据 <span aria-hidden="true">·</span> 仅用于页面与交互设计</span><span>THE WOLF / MARKET RESEARCH</span></footer>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

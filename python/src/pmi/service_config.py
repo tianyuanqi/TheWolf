@@ -65,7 +65,7 @@ class ServiceConfig:
             {key: True for key in self.index_write_ids},
             index_max_attempts=self.index_max_attempts, index_max_bytes=self.index_max_bytes, activity_options=self.activity_options, periodic_options=self.periodic_options,
             etf_options=self.etf_options, etf_connection_id=digest({"authority": self.authority,
-                "allowed_origins": list(self.allowed_origins), "data_root": str(self.data_root), "contract_major": 3})))
+                "allowed_origins": list(self.allowed_origins), "data_root": str(self.data_root), "contract_major": 4})))
 
     def check_location(self) -> None:
         """委托数据层复核冻结定位，不在HTTP配置层拼接业务路径。"""
@@ -88,13 +88,13 @@ class ServiceConfig:
     def config_id(self) -> str:
         return digest({"identity_format": IDENTITY_FORMAT, "data_scope_id": self.data_scope_id,
                        "storage": self.market_data.storage_identity, "backend_authority": self.authority,
-                       "allowed_origins": list(self.allowed_origins), "contract_major": 3})
+                       "allowed_origins": list(self.allowed_origins), "contract_major": 4})
 
     def public_descriptor(self) -> dict:
         """从同一计算器给浏览器受控预期，不输出根路径或接纳ready自证。"""
         raw = files("pmi.http_contract").joinpath("openapi.resource").read_bytes()
         return {"endpoint": "http://" + self.authority, "service_id": SERVICE_ID,
-                "service_version": SERVICE_VERSION, "contract_version": "3.0.0",
+                "service_version": SERVICE_VERSION, "contract_version": "4.0.0",
                 "contract_sha256": hashlib.sha256(raw).hexdigest(),
                 "identity_format": IDENTITY_FORMAT, "data_scope_id": self.data_scope_id,
                 "config_id": self.config_id}
@@ -105,7 +105,7 @@ class ServiceConfig:
         return digest({"identity_format": "wolf-index-config-v2", "data_scope_id": self.data_scope_id,
                        "write_indices": list(self.index_write_ids), "startup_indices": list(self.startup_index_ids),
                        "policy": self.market_data.index_policy, "storage": self.market_data.storage_identity, "backend_authority": self.authority,
-                       "allowed_origins": list(self.allowed_origins), "contract_major": 3})
+                       "allowed_origins": list(self.allowed_origins), "contract_major": 4})
 
     def public_index_descriptor(self) -> dict:
         """生成新特性可信本地连接描述；不以服务ready替代调用者的预期。"""
@@ -129,7 +129,7 @@ class ServiceConfig:
                        "blocked_series": [{"series_id": s, "evidence_id": e, "reason": "source_withdrawn"}
                                           for s, e in sorted(self.activity_options.blocked_series)],
                        "policy": self.activity_options.policy(), "storage": self.market_data.storage_identity, "backend_authority": self.authority,
-                       "allowed_origins": list(self.allowed_origins), "contract_major": 3})
+                       "allowed_origins": list(self.allowed_origins), "contract_major": 4})
 
     def public_activity_descriptor(self) -> dict:
         """受控启动配置生成独立预期；不能从ready学习根、权限或预算。"""

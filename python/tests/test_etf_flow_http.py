@@ -52,6 +52,8 @@ class EtfHttpTests(unittest.TestCase):
     def setUp(self):
         self.fixture = runtime_fixture.RuntimeTests(methodName='test_read_does_not_repair_queued_and_explicit_replay_recovers_before_begin')
         self.fixture.sample_name = getattr(self, 'sample_name', 'single')
+        self.fixture.holder_reports = getattr(self, 'holder_reports', False)
+        self.fixture.holder_unconfirmed_excluded = getattr(self, 'holder_unconfirmed_excluded', False)
         self.fixture.setUp()
         self.addCleanup(self.fixture.tearDown)
         host = self.fixture.data
@@ -112,12 +114,11 @@ class EtfHttpTests(unittest.TestCase):
         route = '/api/etf-flow/snapshots/' + snapshot
         original = self.client.get(route+'?mode=original&period=60', headers=self.headers)
         current = self.client.get(route+'?mode=current&period=60', headers=self.headers)
-        self.assertEqual(original.status_code, 200, original.text)
+        self.assertEqual(original.status_code, 422, original.text)
         self.assertEqual(current.status_code, 200, current.text)
-        ov, cv = original.json(), current.json()
-        self.assertIsNone(ov['summary']['evaluation'])
-        self.assertTrue(all(x['state']=='unrecorded' and x['evaluation'] is None for x in ov['series']))
-        self.assertEqual(ov['data_status']['input_basis'], 'posthoc_inputs')
+        cv = current.json()
+        self.assertNotIn('history', cv)
+        self.assertEqual(cv['schema_version'], 'etf-flow-view-v3')
         self.assertEqual(cv['summary']['evaluation']['amount'], '40')
         self.assertEqual(cv['summary']['evaluation']['c2']['state'], 'insufficient')
         self.assertIsNone(cv['summary']['evaluation']['c2']['positive_ratio'])
@@ -217,3 +218,52 @@ class EtfMultiHttpTests(unittest.TestCase):
         self.assertEqual(len(filtered['members']),1)
         self.assertEqual(filtered['summary']['evaluation']['c2']['state'],'insufficient')
         self.assertEqual(view(snapshot),first,'旧配置与旧输入版本必须保持可读且结果不变')
+
+
+class HolderHttpTests(unittest.TestCase):
+    def test_confirmed_exclusion_with_unconfirmed_identity_has_ratio_but_no_comparison(self):
+        fixture = EtfHttpTests(methodName='test_ready_descriptor_current_update_both_views_evidence_and_replay')
+        fixture.holder_reports = fixture.holder_unconfirmed_excluded = True
+        fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        snapshot, _ = fixture.publish()
+        base = '/api/etf-flow/snapshots/' + snapshot
+        view = fixture.client.get(base+'?mode=current&period=60', headers=fixture.headers).json()
+        member = view['members'][0]
+        summary = member['holder_reports']['reports'][0]
+        response = fixture.client.get(base+'/members/'+member['id']+'/reports/'+summary['id']+'?end='+view['end'], headers=fixture.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()['report']
+        self.assertEqual(summary['national_ratio'], '0.3')
+        self.assertEqual(report['national_ratio'], summary['national_ratio'])
+        row = report['rows'][-1]
+        self.assertFalse(row['identity_confirmed'])
+        self.assertEqual(row['classification'], 'excluded')
+        self.assertIsNotNone(row['classification_basis'])
+        self.assertIn(row['classification_source_id'], [source['object_id'] for source in report['sources']])
+        self.assertEqual(row['change'], {'state': 'unavailable', 'value': None, 'reason': 'identity_unconfirmed'})
+
+    def test_fixed_report_http_boundaries_no_input_or_original_reads(self):
+        from pmi.market_data.storage.originals import Originals
+        fixture = EtfHttpTests(methodName='test_ready_descriptor_current_update_both_views_evidence_and_replay')
+        fixture.holder_reports = True
+        fixture.setUp(); self.addCleanup(fixture.doCleanups)
+        snapshot, _ = fixture.publish()
+        base = '/api/etf-flow/snapshots/' + snapshot
+        value = fixture.client.get(base+'?mode=current&period=60', headers=fixture.headers).json()
+        member = value['members'][0]
+        summary = member['holder_reports']['reports'][0]
+        route = base+'/members/'+member['id']+'/reports/'+summary['id']+'?end='+value['end']
+        before = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in fixture.fixture.data.rglob('*') if p.is_file()}
+        with patch.object(Originals, 'get', side_effect=AssertionError('报告GET不读原件')), patch.object(fixture.runtime.store, 'input_window', side_effect=AssertionError('报告GET不读日线')):
+            response = fixture.client.get(route, headers=fixture.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()['report']
+        self.assertEqual(report['top_ten_shares'], '449')
+        self.assertEqual(report['national_ratio'], '0.3')
+        self.assertEqual(report['rows'][0]['change']['value'], '1.2')
+        for suffix, headers, status in [('&extra=1',fixture.headers,422),('',fixture.headers|{'Origin':'http://127.0.0.1:19000'},403),('',fixture.headers|{'X-Wolf-Expected-Config':'a'*64},409)]:
+            self.assertEqual(fixture.client.get(route+suffix,headers=headers).status_code,status)
+        before_public = route.split('?')[0]+'?end=2026-09-01'
+        self.assertEqual(fixture.client.get(before_public,headers=fixture.headers).status_code,404)
+        self.assertEqual(fixture.client.get(route.replace(member['id']+'/reports/', 'unknown-member/reports/'),headers=fixture.headers).status_code,404)
+        self.assertEqual(before,{str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in fixture.fixture.data.rglob('*') if p.is_file()})

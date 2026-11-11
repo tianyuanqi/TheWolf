@@ -19,7 +19,7 @@ class IntegrationTests(unittest.TestCase):
             before = disk(root)
             main = client.request('/api/session/ready')
             self.assertEqual(main.status, 200)
-            self.assertEqual(main.json()['contract_version'], '3.0.0')
+            self.assertEqual(main.json()['contract_version'], '4.0.0')
             self.assertEqual(main.json()['identity_format'], 'wolf-config-v2')
             ready = client.request('/api/etf-flow/session')
             self.assertEqual(ready.status, 404)

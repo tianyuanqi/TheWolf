@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>持仓总览 · TheWolf</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script><script defer src="../shared/nav.js"></script>
+  <script defer src="../shared/research-ui.js"></script><script defer src="portfolio.js"></script>
+</head>
+<body data-page="portfolio">
+  <a class="skip-link" href="#main">跳到页面内容</a><aside class="sidebar" id="site-nav" aria-label="全站导航"></aside><button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <main class="main r-main" id="main" tabindex="-1">
+    <div class="topbar"><div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>持仓与决策</span><span>/</span><strong>持仓总览</strong></div><div class="top-actions"><span class="sample-label">全部为虚构示例</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">显示数据说明</label></div></div>
+    <header class="page-heading"><div><h1>持仓总览</h1><p class="subtitle">把持仓、原理由和需要重新检查的事放在一起。</p></div><p class="r-heading-note">示例截至 <time data-as-of></time><br>个人研究 · 1—3年视角</p></header>
+    <section class="r-section" data-module="portfolio.01" data-status="草稿" aria-labelledby="portfolio-summary-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">01</span><h2 id="portfolio-summary-title">持仓快照</h2></div><span class="r-draft">草稿</span></header>
+      <div id="portfolio-summary"></div>
+      <aside class="data-notes" hidden><h3>portfolio.01 · 持仓快照 · 草稿</h3><dl><dt>数据</dt><dd>portfolio.asOf/currency/cash/positions（stockId、quantity、unitCost、firstBoughtAt、thesisId）；价格来自stocks同一截至日的收盘。</dd><dt>公式与边界</dt><dd>单一人民币手工快照：市值=数量×同日收盘；成本=数量×手填单位成本；浮动盈亏=市值−成本；比例=浮动盈亏/成本，成本非正为未知。总资产=现金+持仓市值。仓位以总资产为分母，现金单列。未计分红、税费和已实现盈亏；任何输入缺失不补零。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="portfolio.02" data-status="草稿" aria-labelledby="portfolio-positions-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">02</span><h2 id="portfolio-positions-title">持仓与原理由</h2></div><span class="r-draft">草稿</span></header>
+      <div id="portfolio-positions"></div>
+      <aside class="data-notes" hidden><h3>portfolio.02 · 持仓与原理由 · 草稿</h3><dl><dt>数据</dt><dd>同一持仓快照、stocks收盘和theses理由；持有时间参考firstBoughtAt，最新记录来自thesis.versions。</dd><dt>公式与边界</dt><dd>每项占比=该项市值/总资产；持有天数为截至日减首次买入日的自然日。价格距成本不代表何时回本；用户决定与浮动盈亏分别展示。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="portfolio.03" data-status="草稿" aria-labelledby="portfolio-attention-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">03</span><h2 id="portfolio-attention-title">待关注事项</h2></div><span class="r-draft">草稿</span></header>
+      <div id="portfolio-attention"></div>
+      <aside class="data-notes" hidden><h3>portfolio.03 · 待关注事项 · 草稿</h3><dl><dt>数据</dt><dd>仅关联持仓stockId的reviews、events及假设中的counter/watch。</dd><dt>公式与边界</dt><dd>到期以固定示例截至日判断：due早于asOf为已到期，等于为当日；无自动通知或后台任务。仅做记录导航，不算风险评级。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <footer class="page-footer"><span>仅供设计确认 · 表单切页或刷新恢复示例</span><span>THE WOLF / RESEARCH WORKSPACE</span></footer>
+  </main>
+  <dialog class="r-dialog" id="evidence-dialog" aria-labelledby="evidence-title"><header><h2 id="evidence-title">示例原始材料</h2><button class="outline-button" id="evidence-close" autofocus>关闭 ×</button></header><div id="evidence-content"></div></dialog>
+</body>
+</html>

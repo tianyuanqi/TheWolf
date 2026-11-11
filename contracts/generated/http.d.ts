@@ -514,6 +514,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                snapshot_id: components["schemas"]["PublicDigest"];
+                member_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        get: operations["etfFlowHolderReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options: operations["preflightetfFlowHolderReport"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -677,7 +697,7 @@ export interface components {
             service_id: "thewolf-local-service";
             service_version: string;
             /** @constant */
-            contract_version: "3.0.0";
+            contract_version: "4.0.0";
             contract_sha256: components["schemas"]["PublicDigest"];
             instance_id: components["schemas"]["PublicInstanceId"];
             data_scope_id: components["schemas"]["PublicDigest"];
@@ -812,7 +832,7 @@ export interface components {
             service_id: "thewolf-local-service";
             service_version: string;
             /** @constant */
-            contract_version: "3.0.0";
+            contract_version: "4.0.0";
             contract_sha256: components["schemas"]["PublicDigest"];
             instance_id: components["schemas"]["PublicInstanceId"];
             data_scope_id: components["schemas"]["PublicDigest"];
@@ -1401,7 +1421,7 @@ export interface components {
             service_id: "thewolf-local-service";
             service_version: string;
             /** @constant */
-            contract_version: "3.0.0";
+            contract_version: "4.0.0";
             contract_sha256: components["schemas"]["PublicDigest"];
             data_scope_id: components["schemas"]["PublicDigest"];
             /** @constant */
@@ -1667,7 +1687,7 @@ export interface components {
             service_id: "thewolf-local-service";
             service_version: string;
             /** @constant */
-            contract_version: "3.0.0";
+            contract_version: "4.0.0";
             contract_sha256: components["schemas"]["PublicDigest"];
             data_scope_id: components["schemas"]["PublicDigest"];
             /** @constant */
@@ -1695,7 +1715,7 @@ export interface components {
             service_id: "thewolf-local-service";
             service_version: string;
             /** @constant */
-            contract_version: "3.0.0";
+            contract_version: "4.0.0";
             contract_sha256: components["schemas"]["PublicDigest"];
             data_scope_id: components["schemas"]["PublicDigest"];
             config_id: components["schemas"]["PublicDigest"];
@@ -1796,7 +1816,7 @@ export interface components {
             selection_at: string;
             group_id: components["schemas"]["PublicDigest"] | null;
             /** @enum {string} */
-            mode: "original" | "current";
+            mode: "current";
         };
         EtfAdmission: {
             id: components["schemas"]["PublicDigest"];
@@ -1834,9 +1854,10 @@ export interface components {
             amount_20: string | null;
             series: components["schemas"]["EtfMemberPoint"][];
             /** @enum {string} */
-            input_basis: "recorded_inputs" | "posthoc_inputs";
+            input_basis: "posthoc_inputs";
             input_version: components["schemas"]["PublicDigest"];
             input_selected_at: string;
+            holder_reports: components["schemas"]["EtfHolderCatalog"];
         };
         EtfGroup: {
             id: components["schemas"]["PublicDigest"];
@@ -1859,7 +1880,7 @@ export interface components {
         EtfPoint: {
             date: string;
             /** @enum {string} */
-            state: "unrecorded" | "insufficient" | "parameters_pending" | "abnormal_subscription" | "abnormal_redemption" | "not_triggered";
+            state: "insufficient" | "parameters_pending" | "abnormal_subscription" | "abnormal_redemption" | "not_triggered";
             evaluation: components["schemas"]["EtfEvaluation"] | null;
             cumulative: string | null;
         };
@@ -1957,25 +1978,24 @@ export interface components {
         };
         EtfDataStatus: {
             /** @enum {string} */
-            state: "unrecorded" | "insufficient" | "parameters_pending" | "abnormal_subscription" | "abnormal_redemption" | "not_triggered";
+            state: "insufficient" | "parameters_pending" | "abnormal_subscription" | "abnormal_redemption" | "not_triggered";
             /** @enum {string} */
-            input_basis: "recorded_inputs" | "posthoc_inputs";
+            input_basis: "posthoc_inputs";
             evidence_version: string;
             history_first: string;
             history_last: string;
-            original_recorded: boolean;
             parameters_confirmed: boolean;
             required_days: number;
             complete_amount_through: string | null;
         };
         EtfView: {
             /** @constant */
-            schema_version: "etf-flow-view-v2";
+            schema_version: "etf-flow-view-v3";
             snapshot_id: components["schemas"]["PublicDigest"];
             /** @constant */
             formula_version: "etf-flow-v1";
             /** @enum {string} */
-            mode: "original" | "current";
+            mode: "current";
             end: string;
             /** @enum {integer} */
             period: 20 | 60 | 120 | 260;
@@ -1985,13 +2005,12 @@ export interface components {
             pool_version: string;
             rule_version: string;
             input_version: components["schemas"]["PublicDigest"];
-            calculated_at: string | null;
+            calculated_at: string;
             server_day: string;
             groups: components["schemas"]["EtfGroup"][];
             members: components["schemas"]["EtfMemberView"][];
             summary: components["schemas"]["EtfSummary"];
             series: components["schemas"]["EtfPoint"][];
-            history: components["schemas"]["EtfEvaluation"][];
             disclosures: components["schemas"]["EtfDisclosure"][];
             events: components["schemas"]["EtfEvent"][];
             sources: components["schemas"]["EtfSource"][];
@@ -2084,7 +2103,7 @@ export interface components {
             service_id: "thewolf-local-service";
             service_version: string;
             /** @constant */
-            contract_version: "3.0.0";
+            contract_version: "4.0.0";
             contract_sha256: components["schemas"]["PublicDigest"];
             data_scope_id: components["schemas"]["PublicDigest"];
             /** @constant */
@@ -2104,7 +2123,7 @@ export interface components {
             service_id: "thewolf-local-service";
             service_version: string;
             /** @constant */
-            contract_version: "3.0.0";
+            contract_version: "4.0.0";
             contract_sha256: components["schemas"]["PublicDigest"];
             data_scope_id: components["schemas"]["PublicDigest"];
             /** @constant */
@@ -2544,6 +2563,81 @@ export interface components {
             navigation_periods: components["schemas"]["StoredDateRange"][];
         };
         StoredActivityView: components["schemas"]["StoredActivityRange"] | components["schemas"]["StoredMarketOverview"];
+        EtfHolderChange: {
+            /** @enum {string} */
+            state: "increase" | "decrease" | "unchanged" | "new" | "unavailable";
+            value: string | null;
+            reason: string | null;
+        };
+        EtfHolderSummary: {
+            id: string;
+            label: string;
+            report_date: string;
+            published_date: string;
+            version: string;
+            national_ratio: string | null;
+            national_reason: string | null;
+            /** @enum {string} */
+            completeness: "complete" | "partial" | "unverified";
+        };
+        EtfHolderCatalog: {
+            reports: components["schemas"]["EtfHolderSummary"][];
+            default_report_id: string | null;
+            reason: "no_public_report" | null;
+        };
+        EtfReportHolder: {
+            subject_id: string;
+            name: string;
+            shares: string;
+            ratio: string | null;
+            identity_confirmed: boolean;
+            identity_basis: string | null;
+            identity_source_id: components["schemas"]["PublicDigest"] | null;
+            /** @enum {string} */
+            classification: "included" | "excluded" | "unknown";
+            classification_basis: string | null;
+            classification_source_id: components["schemas"]["PublicDigest"] | null;
+            change: components["schemas"]["EtfHolderChange"];
+        };
+        EtfHolderReportDetail: {
+            id: string;
+            member_id: string;
+            label: string;
+            report_date: string;
+            published_date: string;
+            version: string;
+            source_id: components["schemas"]["PublicDigest"];
+            locator: string;
+            retrieved_at: string;
+            total_shares: string | null;
+            denominator_basis: string | null;
+            /** @enum {string} */
+            completeness: "complete" | "partial" | "unverified";
+            national_ratio: string | null;
+            national_reason: string | null;
+            rows: components["schemas"]["EtfReportHolder"][];
+            top_ten_shares: string | null;
+            top_ten_ratio: string | null;
+            change: components["schemas"]["EtfHolderChange"];
+            comparison_reason: string | null;
+            previous_report_id: string | null;
+            previous_report_date: string | null;
+            comparability_basis: string | null;
+            comparison_note: string;
+            classification_note: string;
+            sources: components["schemas"]["EtfSource"][];
+        };
+        EtfHolderReport: {
+            /** @constant */
+            schema_version: "etf-holder-report-v1";
+            snapshot_id: components["schemas"]["PublicDigest"];
+            member_id: string;
+            observation_date: string;
+            evidence_version: string;
+            confirmed_at: string;
+            confirmation: string;
+            report: components["schemas"]["EtfHolderReportDetail"];
+        };
     };
     responses: never;
     parameters: {
@@ -6055,7 +6149,7 @@ export interface operations {
     etfFlowView: {
         parameters: {
             query: {
-                mode: "original" | "current";
+                mode: "current";
                 period: "20" | "60" | "120" | "260";
                 end?: string;
                 group?: components["schemas"]["PublicDigest"];
@@ -7371,6 +7465,178 @@ export interface operations {
                 "Access-Control-Request-Headers": string;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Valid metadata-only preflight. No body or business I/O. */
+            204: {
+                headers: {
+                    "Access-Control-Allow-Origin"?: string;
+                    "Access-Control-Allow-Methods"?: string;
+                    "Access-Control-Allow-Headers"?: string;
+                    "Access-Control-Max-Age"?: "0";
+                    Vary?: "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed preflight. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError400"];
+                };
+            };
+            /** @description Host, Origin or metadata denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError403"];
+                };
+            };
+            /** @description Preflight route/method fallback; no business I/O. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError404"];
+                };
+            };
+            /** @description Preflight route/method fallback; no business I/O. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError405"];
+                };
+            };
+        };
+    };
+    etfFlowHolderReport: {
+        parameters: {
+            query: {
+                end: string;
+            };
+            header: {
+                "X-Wolf-Client": components["parameters"]["ClientMarker"];
+                "X-Wolf-Expected-Instance": components["parameters"]["ExpectedInstance"];
+                "X-Wolf-Expected-Config": components["parameters"]["ExpectedConfig"];
+            };
+            path: {
+                snapshot_id: components["schemas"]["PublicDigest"];
+                member_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description ETF固定身份响应；缺数据与未记录不会伪装为零或正常。 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtfHolderReport"];
+                };
+            };
+            /** @description ETF固定身份响应；缺数据与未记录不会伪装为零或正常。 */
+            400: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtfError"] | components["schemas"]["BoundaryError400"];
+                };
+            };
+            /** @description ETF固定身份响应；缺数据与未记录不会伪装为零或正常。 */
+            403: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtfError"] | components["schemas"]["BoundaryError403"];
+                };
+            };
+            /** @description ETF固定身份响应；缺数据与未记录不会伪装为零或正常。 */
+            404: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtfError"] | components["schemas"]["BoundaryError404"];
+                };
+            };
+            /** @description ETF固定身份响应；缺数据与未记录不会伪装为零或正常。 */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtfError"] | components["schemas"]["BoundaryError409"];
+                };
+            };
+            /** @description ETF固定身份响应；缺数据与未记录不会伪装为零或正常。 */
+            422: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EtfError"] | components["schemas"]["BoundaryError422"];
+                };
+            };
+            /** @description 未处理异常不泄露内部资料；写入结果不能据此推定回滚。 */
+            500: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    preflightetfFlowHolderReport: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: string;
+                "Access-Control-Request-Method": "GET";
+                "Access-Control-Request-Headers": string;
+            };
+            path: {
+                snapshot_id: components["schemas"]["PublicDigest"];
+                member_id: string;
+                report_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

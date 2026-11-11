@@ -32,7 +32,7 @@ def verify_resources() -> None:
         actual = hashlib.sha256(root.joinpath(name).read_bytes()).hexdigest()
         if actual != manifest["outputs"][source]:
             raise ContractResponseError("安装包契约资源不一致")
-    if manifest["source_version"] != "3.0.0" or manifest["source_sha256"] != manifest["outputs"]["openapi.resource"]:
+    if manifest["source_version"] != "4.0.0" or manifest["source_sha256"] != manifest["outputs"]["openapi.resource"]:
         raise ContractResponseError("安装包契约版本不匹配")
 
 

@@ -6,6 +6,7 @@ import sys
 
 from etf_flow_fixture import AT, END, stored_sample
 from etf_flow_smoke import main
+from etf_holder_fixture import holder_bundle
 from pmi.market_data.etf_flow.budget import Budget, Grant
 from pmi.market_data.storage.etf_cache import Cache
 from pmi.market_data.etf_flow.evidence import Evidence
@@ -30,7 +31,7 @@ def page_seed(root: Path) -> dict:
             originals = varied_originals(index)
             with writer_lock(root/'etf'):
                 index_series_store.prepare_directories(root/'etf', index)
-                index_series_store.publish(root/'etf', index, WINDOW, build_manifest(index, WINDOW, originals), originals, state(index))
+                index_series_store.publish(root/'etf', index, WINDOW, build_manifest(index, WINDOW, originals), originals, state(index, "etf-page-" + index.index_id.replace(":", "-")))
     store = Store(root/'etf'); store.initialize(); repo = Repository(store)
     with store.writer():
         fixture = 'single' if case == 'single' else 'page-four' if case == 'four' else 'multiple'
@@ -58,7 +59,16 @@ def page_seed(root: Path) -> dict:
         ev['events'] = [{'id': 'test-event', 'member_ids': [members[0].id], 'occurred_start': None, 'occurred_end': None,
             'published_date': '2026-11-05', 'source_id': proof, 'locator': '测试公告第1段',
             'description': '虚构待核事件，不代表真实买卖', 'subjects': ['虚构测试主体']}]
-        evidence = Evidence.parse(ev, {m.id for m in members})
+        holder_raw = holder_bundle(config, Evidence.parse(ev, {m.id for m in members}), store, unconfirmed_excluded=True)
+        if case == 'states':
+            for report in holder_raw['holder_reports']:
+                if report['member_id'] == members[2].id:
+                    report['rows'][0].update(classification='unknown', classification_basis=None, classification_source_id=None)
+                if report['member_id'] == members[3].id:
+                    report.update(total_shares=None, denominator_basis=None)
+                if report['member_id'] == members[-1].id:
+                    report.update(completeness='partial', rows=[])
+        evidence = Evidence.parse(holder_raw, {m.id for m in members})
         Cache(store, None, config).bind_configuration()
         if case in ('expanded', 'states'):
             prior_raw = deepcopy(config.raw); prior_raw['pool_versions'] = prior_raw['pool_versions'][:1]
@@ -86,7 +96,8 @@ def page_seed(root: Path) -> dict:
                 for row in inputs:
                     if row.member_id == members[-1].id and row.date in dates[:2]: continue
                     item = deepcopy(row.raw)
-                    if row.date == END and row.member_id == members[0].id: item['fields'].pop('nav')
+                    if row.date == END and row.member_id == members[0].id:
+                        item['fields'].pop('nav'); item['fields'].pop('close')
                     if row.date == END and row.member_id == members[2].id:
                         prior = next(p for p in inputs if p.member_id == row.member_id and p.date == dates[-2])
                         item['fields']['shares']['value'] = str(prior.value('shares'))

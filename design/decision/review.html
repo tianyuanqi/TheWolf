@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>复核清单 · TheWolf</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script><script defer src="../shared/nav.js"></script>
+  <script defer src="../shared/research-ui.js"></script><script defer src="review.js"></script>
+</head>
+<body data-page="review">
+  <a class="skip-link" href="#main">跳到页面内容</a><aside class="sidebar" id="site-nav" aria-label="全站导航"></aside><button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <main class="main r-main" id="main" tabindex="-1">
+    <div class="topbar"><div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>持仓与决策</span><span>/</span><strong>复核清单</strong></div><div class="top-actions"><span class="sample-label">全部为虚构示例</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">显示数据说明</label></div></div>
+    <header class="page-heading"><div><h1>复核清单</h1><p class="subtitle">检查判断如何变化，也看清还有哪些不知道。</p></div><p class="r-heading-note">示例截至 <time data-as-of></time><br>个人研究 · 1—3年视角</p></header>
+    <section class="r-section" data-module="review.01" data-status="草稿" aria-labelledby="review-list-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">01</span><h2 id="review-list-title">待复核列表</h2></div><span class="r-draft">草稿</span></header>
+      <div id="review-list"></div>
+      <aside class="data-notes" hidden><h3>review.01 · 待复核列表 · 草稿</h3><dl><dt>数据</dt><dd>reviews[].id/thesisId/due/trigger/status；固定asOf用于到期判断。</dd><dt>公式与边界</dt><dd>按全部/已到期/未到期/本页已复核筛选；仅按日期与用户选择排序，不自动触发交易或通知。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="review.02" data-status="草稿" aria-labelledby="review-compare-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">02</span><h2 id="review-compare-title">当时与现在对照</h2></div><span class="r-draft">草稿</span></header>
+      <div id="review-compare"></div>
+      <aside class="data-notes" hidden><h3>review.02 · 当时与现在对照 · 草稿</h3><dl><dt>数据</dt><dd>原thesis的original/createdAt/hypotheses与当时资料；review.prior/current/outcome/evidenceIds/question；stocks历史价格。资料保留所属期间、发布时间、获取时间、版本和原文定位；缺失显示“—”并说明原因。所有公司、记录与资料均为虚构。</dd><dt>公式与边界</dt><dd>记录日价格取不晚于记录日的最近已存模拟收盘；价格变化=当前/当时−1，不能解释为实际账户收益。经营支持、反证与未知独立展示，不据盈利或亏损判定论点成立，也不精确归因能力或运气。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="review.03" data-status="草稿" aria-labelledby="review-conclusion-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">03</span><h2 id="review-conclusion-title">本次结论与下次检查</h2></div><span class="r-draft">草稿</span></header>
+      <div id="review-conclusion"></div>
+      <aside class="data-notes" hidden><h3>review.03 · 本次结论与下次检查 · 草稿</h3><dl><dt>数据</dt><dd>review.conclusion、关联假设、用户填写的维持/修改/放弃判断、理由、未知事项和下次复核日。</dd><dt>公式与边界</dt><dd>初始不预选复核结论；用户明确选择并提交后仅在本页标记已复核，保留当时原文和当前对照；下次日期须晚于固定示例截至日。刷新或离开恢复原始待复核状态。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <footer class="page-footer"><span>仅供设计确认 · 表单切页或刷新恢复示例</span><span>THE WOLF / RESEARCH WORKSPACE</span></footer>
+  </main>
+  <dialog class="r-dialog" id="evidence-dialog" aria-labelledby="evidence-title"><header><h2 id="evidence-title">示例原始材料</h2><button class="outline-button" id="evidence-close" autofocus>关闭 ×</button></header><div id="evidence-content"></div></dialog>
+</body>
+</html>

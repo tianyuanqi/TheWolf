@@ -81,26 +81,26 @@ class RepositoryTests(unittest.TestCase):
         evidence["adjustments"][0]["end"] = raw["date"]
         return Input.parse(raw), Evidence.parse(evidence, {m.id for m in self.config.pools[-1].members})
 
-    def test_daily_record_preserved_after_late_correction_and_old_evidence_readable(self):
+    def test_fixed_version_preserved_after_late_correction_without_new_daily_records(self):
         first = self.publish("first")
         with self.store.writer():
             new, evidence = self.next_day()
         second = self.publish("daily", self.inputs + (new,), evidence, at="2026-11-06T12:00:00+08:00", end=new.date, daily=True)
         old_record = self.repo.evaluations(self.repo.load(second), "original", None)
-        self.assertEqual(list(old_record), [new.date])
-        self.assertEqual(old_record[new.date]["amount"], "50")
+        self.assertEqual(old_record, {})
+        self.assertEqual(self.repo.evaluations(self.repo.load(second), "current", None)[new.date]["amount"], "50")
         with self.store.writer():
             correction, _ = self.next_day(nav="2", at="2026-11-06T13:00:00+08:00")
         third = self.publish("correction", self.inputs + (correction,), evidence, at="2026-11-06T13:00:00+08:00", end=new.date, daily=True)
         self.assertEqual(self.repo.evaluations(self.repo.load(third), "original", None), old_record)
         self.assertEqual(self.repo.evaluations(self.repo.load(third), "current", None)[new.date]["amount"], "100")
-        original_view = build(self.repo, third, mode="original", period=60, end=new.date, group=None, server_day="2026-11-06")
+        original_view = build(self.repo, second, mode="current", period=60, end=new.date, group=None, server_day="2026-11-06")
         current_view = build(self.repo, third, mode="current", period=60, end=new.date, group=None, server_day="2026-11-06")
         self.assertEqual(original_view["members"][0]["metrics"]["amount"], "50")
         self.assertEqual(current_view["members"][0]["metrics"]["amount"], "100")
-        self.assertEqual(original_view["members"][0]["input_basis"], "recorded_inputs")
+        self.assertEqual(original_view["members"][0]["input_basis"], "posthoc_inputs")
         source = new.fields["nav"].source.object_id
-        self.assertEqual(self.repo.evidence(third, source)["object_id"], source)
+        self.assertEqual(self.repo.evidence(second, source)["object_id"], source)
         self.assertEqual(self.repo.evaluations(self.repo.load(first), "original", None), {})
         self.assertEqual(self.store.published_operation(digest("daily"))[0], second)
 

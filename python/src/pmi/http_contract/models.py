@@ -1751,7 +1751,7 @@ class MarketActivityDescriptor(BaseModel):
     endpoint: StrictStr = Field(..., min_length=1)
     service_id: Literal['thewolf-local-service']
     service_version: StrictStr = Field(..., min_length=1)
-    contract_version: Literal['3.0.0']
+    contract_version: Literal['4.0.0']
     contract_sha256: PublicDigest
     data_scope_id: PublicDigest
     identity_format: Literal['wolf-activity-config-v1']
@@ -2074,7 +2074,7 @@ class EtfEvaluation(BaseModel):
         pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',
     )
     group_id: PublicDigest | None
-    mode: Literal['original', 'current']
+    mode: Literal['current']
 
 
 class EtfAdmission(BaseModel):
@@ -2158,7 +2158,6 @@ class EtfPoint(BaseModel):
     )
     date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
     state: Literal[
-        'unrecorded',
         'insufficient',
         'parameters_pending',
         'abnormal_subscription',
@@ -2402,20 +2401,18 @@ class EtfDataStatus(BaseModel):
         extra='forbid',
     )
     state: Literal[
-        'unrecorded',
         'insufficient',
         'parameters_pending',
         'abnormal_subscription',
         'abnormal_redemption',
         'not_triggered',
     ]
-    input_basis: Literal['recorded_inputs', 'posthoc_inputs']
+    input_basis: Literal['posthoc_inputs']
     evidence_version: StrictStr = Field(
         ..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$'
     )
     history_first: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
     history_last: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-    original_recorded: StrictBool
     parameters_confirmed: StrictBool
     required_days: StrictInt = Field(..., ge=321)
     complete_amount_through: CompleteAmountThrough | None
@@ -2423,13 +2420,6 @@ class EtfDataStatus(BaseModel):
 
 class SelectedMemberId(RootModel[StrictStr]):
     root: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
-
-
-class CalculatedAt(RootModel[StrictStr]):
-    root: StrictStr = Field(
-        ...,
-        pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',
-    )
 
 
 class BatchId(RootModel[StrictStr]):
@@ -2597,7 +2587,7 @@ class EtfDescriptor(BaseModel):
     endpoint: StrictStr = Field(..., pattern='^http://127\\.0\\.0\\.1:[1-9][0-9]{0,4}$')
     service_id: Literal['thewolf-local-service']
     service_version: StrictStr = Field(..., max_length=200, min_length=1)
-    contract_version: Literal['3.0.0']
+    contract_version: Literal['4.0.0']
     contract_sha256: PublicDigest
     data_scope_id: PublicDigest
     feature_version: Literal['etf-flow-v1']
@@ -2619,7 +2609,7 @@ class EtfReady(BaseModel):
     )
     service_id: Literal['thewolf-local-service']
     service_version: StrictStr = Field(..., max_length=200, min_length=1)
-    contract_version: Literal['3.0.0']
+    contract_version: Literal['4.0.0']
     contract_sha256: PublicDigest
     data_scope_id: PublicDigest
     feature_version: Literal['etf-flow-v1']
@@ -3354,6 +3344,178 @@ class StoredActivityView(RootModel[StoredActivityRange | StoredMarketOverview]):
     root: StoredActivityRange | StoredMarketOverview
 
 
+class Value2(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
+class EtfHolderChange(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: Literal['increase', 'decrease', 'unchanged', 'new', 'unavailable']
+    value: Value2 | None
+    reason: Reason | None
+
+
+class NationalRatio(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
+class NationalReason(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[a-z_]{1,100}$')
+
+
+class EtfHolderSummary(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    label: StrictStr = Field(..., max_length=200, min_length=1)
+    report_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    published_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    version: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    national_ratio: NationalRatio | None
+    national_reason: NationalReason | None
+    completeness: Literal['complete', 'partial', 'unverified']
+
+
+class DefaultReportId(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+
+
+class EtfHolderCatalog(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reports: list[EtfHolderSummary]
+    default_report_id: DefaultReportId | None
+    reason: Literal['no_public_report'] | None
+
+
+class Ratio(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
+class IdentityBasis(RootModel[StrictStr]):
+    root: StrictStr = Field(..., max_length=1000, min_length=1)
+
+
+class EtfReportHolder(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    subject_id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    name: StrictStr = Field(..., max_length=200, min_length=1)
+    shares: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+    ratio: Ratio | None
+    identity_confirmed: StrictBool
+    identity_basis: IdentityBasis | None
+    identity_source_id: PublicDigest | None
+    classification: Literal['included', 'excluded', 'unknown']
+    classification_basis: ClassificationBasis | None
+    classification_source_id: PublicDigest | None
+    change: EtfHolderChange
+
+
+class TotalShares(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
+class DenominatorBasis(RootModel[StrictStr]):
+    root: StrictStr = Field(..., max_length=1000, min_length=1)
+
+
+class TopTenShares(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
+class TopTenRatio(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
+class ComparisonReason(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[a-z_]{1,100}$')
+
+
+class PreviousReportId(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+
+
+class PreviousReportDate(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+
+
+class ComparabilityBasis(RootModel[StrictStr]):
+    root: StrictStr = Field(..., max_length=1000, min_length=1)
+
+
+class EtfHolderReportDetail(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    member_id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    label: StrictStr = Field(..., max_length=200, min_length=1)
+    report_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    published_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    version: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    source_id: PublicDigest
+    locator: StrictStr = Field(..., max_length=1000, min_length=1)
+    retrieved_at: StrictStr = Field(
+        ...,
+        pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',
+    )
+    total_shares: TotalShares | None
+    denominator_basis: DenominatorBasis | None
+    completeness: Literal['complete', 'partial', 'unverified']
+    national_ratio: NationalRatio | None
+    national_reason: NationalReason | None
+    rows: list[EtfReportHolder] = Field(..., max_length=10)
+    top_ten_shares: TopTenShares | None
+    top_ten_ratio: TopTenRatio | None
+    change: EtfHolderChange
+    comparison_reason: ComparisonReason | None
+    previous_report_id: PreviousReportId | None
+    previous_report_date: PreviousReportDate | None
+    comparability_basis: ComparabilityBasis | None
+    comparison_note: StrictStr = Field(..., max_length=1000, min_length=1)
+    classification_note: StrictStr = Field(..., max_length=1000, min_length=1)
+    sources: list[EtfSource]
+
+
+class EtfHolderReport(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    schema_version: Literal['etf-holder-report-v1']
+    snapshot_id: PublicDigest
+    member_id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    observation_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    evidence_version: StrictStr = Field(
+        ..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$'
+    )
+    confirmed_at: StrictStr = Field(
+        ...,
+        pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',
+    )
+    confirmation: StrictStr = Field(..., max_length=1000, min_length=1)
+    report: EtfHolderReportDetail
+
+
 class Ready(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3361,7 +3523,7 @@ class Ready(BaseModel):
     status: Literal['ready']
     service_id: Literal['thewolf-local-service']
     service_version: StrictStr = Field(..., min_length=1)
-    contract_version: Literal['3.0.0']
+    contract_version: Literal['4.0.0']
     contract_sha256: PublicDigest
     instance_id: PublicInstanceId
     data_scope_id: PublicDigest
@@ -3391,7 +3553,7 @@ class IndexSeriesReady(BaseModel):
     status: Literal['ready']
     service_id: Literal['thewolf-local-service']
     service_version: StrictStr = Field(..., min_length=1)
-    contract_version: Literal['3.0.0']
+    contract_version: Literal['4.0.0']
     contract_sha256: PublicDigest
     instance_id: PublicInstanceId
     data_scope_id: PublicDigest
@@ -3432,7 +3594,7 @@ class MarketActivityReady(BaseModel):
     )
     service_id: Literal['thewolf-local-service']
     service_version: StrictStr = Field(..., min_length=1)
-    contract_version: Literal['3.0.0']
+    contract_version: Literal['4.0.0']
     contract_sha256: PublicDigest
     data_scope_id: PublicDigest
     identity_format: Literal['wolf-activity-config-v1']
@@ -3578,7 +3740,7 @@ class IndexSeriesDescriptor(BaseModel):
     endpoint: StrictStr = Field(..., min_length=1)
     service_id: Literal['thewolf-local-service']
     service_version: StrictStr = Field(..., min_length=1)
-    contract_version: Literal['3.0.0']
+    contract_version: Literal['4.0.0']
     contract_sha256: PublicDigest
     data_scope_id: PublicDigest
     config_id: PublicDigest
@@ -3621,22 +3783,23 @@ class EtfMemberView(BaseModel):
     amount_5: Amount5 | None
     amount_20: Amount20 | None
     series: list[EtfMemberPoint]
-    input_basis: Literal['recorded_inputs', 'posthoc_inputs']
+    input_basis: Literal['posthoc_inputs']
     input_version: PublicDigest
     input_selected_at: StrictStr = Field(
         ...,
         pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',
     )
+    holder_reports: EtfHolderCatalog
 
 
 class EtfView(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    schema_version: Literal['etf-flow-view-v2']
+    schema_version: Literal['etf-flow-view-v3']
     snapshot_id: PublicDigest
     formula_version: Literal['etf-flow-v1']
-    mode: Literal['original', 'current']
+    mode: Literal['current']
     end: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
     period: Literal[20, 60, 120, 260]
     group_id: PublicDigest | None
@@ -3648,13 +3811,15 @@ class EtfView(BaseModel):
     pool_version: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
     rule_version: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
     input_version: PublicDigest
-    calculated_at: CalculatedAt | None
+    calculated_at: StrictStr = Field(
+        ...,
+        pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',
+    )
     server_day: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
     groups: list[EtfGroup]
     members: list[EtfMemberView]
     summary: EtfSummary
     series: list[EtfPoint]
-    history: list[EtfEvaluation]
     disclosures: list[EtfDisclosure]
     events: list[EtfEvent]
     sources: list[EtfSource]

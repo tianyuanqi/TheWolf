@@ -10,6 +10,8 @@ from test_etf_flow_http import EtfHttpTests
 def main():
     fixture = EtfHttpTests(methodName='test_ready_descriptor_current_update_both_views_evidence_and_replay')
     try:
+        fixture.holder_reports = True
+        fixture.holder_unconfirmed_excluded = True
         fixture.setUp()
         snapshot, parameters = fixture.publish()
         def get(path):
@@ -19,8 +21,11 @@ def main():
         path = '/api/etf-flow/snapshots/'+snapshot
         result = {'descriptor': fixture.config.public_etf_descriptor(), 'legacy': fixture.config.public_descriptor(),
             'ready': fixture.ready, 'current': get('/api/etf-flow/current'),
-            'original': get(path+'?mode=original&period=60'), 'view': get(path+'?mode=current&period=60'),
+            'view': get(path+'?mode=current&period=60'),
             'operation': get('/api/etf-flow/operations/http-test-operation'), 'parameters': parameters}
+        member = result['view']['members'][0]
+        report = member['holder_reports']['reports'][0]
+        result['report'] = get(path+'/members/'+member['id']+'/reports/'+report['id']+'?end='+result['view']['end'])
         # 同一真实服务保存queued后模拟进程没开始执行；GET不修复，原POST明确恢复。
         params = {'expected_snapshot_id': result['current']['snapshot_id'], 'plan_id': result['current']['plan']['id']}
         with patch('pmi.market_data.etf_flow.runtime.threading.Thread.start'):

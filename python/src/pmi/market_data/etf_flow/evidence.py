@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal
 from typing import Any
 
+from .holders import HolderReport, validate_reports
 from .model import (Adjustment, FlowError, SHANGHAI, Source, canonical, day, decimal, decode, digest,
                     exact, identifier, instant, number, object_id, text)
 
@@ -94,21 +95,28 @@ class Evidence:
     adjustments: tuple[Adjustment, ...]
     disclosures: tuple[Disclosure, ...]
     events: tuple[Event, ...]
+    holder_reports: tuple[HolderReport, ...]
     hash: str
     raw: dict[str, Any]
 
     @classmethod
     def parse(cls, raw: Any, member_ids: set[str]) -> Evidence:
         """所有归属和原件引用须明确；无事件覆盖可合法为空但无法计算差分。"""
-        v = exact(raw, {"format", "version", "confirmed_at", "confirmation", "sources", "adjustments", "disclosures", "events"})
-        if v["format"] != "etf-flow-evidence-v1" or any(not isinstance(v[k], list) for k in ("sources", "adjustments", "disclosures", "events")):
+        fields = {"format", "version", "confirmed_at", "confirmation", "sources", "adjustments", "disclosures", "events"}
+        if isinstance(raw, dict) and raw.get('format') == 'etf-flow-evidence-v2':
+            fields.add('holder_reports')
+        v = exact(raw, fields)
+        if v["format"] not in {"etf-flow-evidence-v1", "etf-flow-evidence-v2"} or any(not isinstance(v[k], list) for k in ("sources", "adjustments", "disclosures", "events")):
             raise FlowError("etf_invalid_evidence", 422)
+        if not isinstance(v.get('holder_reports', []), list):
+            raise FlowError('etf_invalid_holder_report', 422)
         confirmed = instant(v["confirmed_at"])
         sources = tuple(Source.parse(x) for x in v["sources"])
         source_map = {s.object_id: s for s in sources}
         adjustments = tuple(Adjustment.parse(x) for x in v["adjustments"])
         disclosures = tuple(Disclosure.parse(x) for x in v["disclosures"])
         events = tuple(Event.parse(x) for x in v["events"])
+        reports = tuple(HolderReport.parse(x) for x in v.get('holder_reports', []))
         if len(source_map) != len(sources) or any(instant(s.retrieved_at) > confirmed for s in sources):
             raise FlowError("etf_invalid_evidence", 422)
         if any(a.member_id not in member_ids or not set(a.source_ids) <= source_map.keys() or instant(a.confirmed_at) > confirmed for a in adjustments):
@@ -123,8 +131,9 @@ class Evidence:
                 source = source_map[item.source_id]
                 if item.published_date is not None and item.published_date > instant(source.retrieved_at).astimezone(SHANGHAI).date().isoformat():
                     raise FlowError("etf_invalid_evidence_time", 422)
+        validate_reports(reports, member_ids, source_map)
         return cls(identifier(v["version"]), v["confirmed_at"], text(v["confirmation"], 1000), sources,
-                   adjustments, disclosures, events, digest(v), decode(canonical(v)))
+                   adjustments, disclosures, events, reports, digest(v), decode(canonical(v)))
 
     def public(self, on: str, *, member_id: str | None = None, include_later: bool = False) -> dict[str, Any]:
         """公开日与报告期分列；后来披露只在事后对照区显示，不称当时已知。"""

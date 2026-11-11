@@ -500,7 +500,7 @@ class MarketData:
         runtime = self._etf_runtime
         if runtime is None:
             raise FlowError("etf_disabled", 404)
-        operations = {"current": runtime.current, "view": runtime.view, "evidence": runtime.evidence,
+        operations = {"current": runtime.current, "view": runtime.view, "evidence": runtime.evidence, "holder_report": runtime.holder_report,
                       "start": runtime.start, "operation": runtime.operation}
         self.check_location()
         if action == "descriptor":
@@ -513,4 +513,11 @@ class MarketData:
         if action == "start":
             return operations[action](*args, **kwargs)
         with self._database.read():
+            if action in {'view', 'holder_report'}:
+                # 固定发布包含名单、规则、输入及公式；同日命中保留原计算时刻。
+                runtime.check()
+                from pmi.market_data.etf_flow.model import SHANGHAI, instant
+                today = instant(runtime.now()).astimezone(SHANGHAI).date().isoformat()
+                key = ('etf-view-v3', action, runtime.settings.id, runtime.connection_id, args, tuple(sorted(kwargs.items())), today)
+                return self._range_cache.get(key, lambda: operations[action](*args, **kwargs))
             return operations[action](*args, **kwargs)

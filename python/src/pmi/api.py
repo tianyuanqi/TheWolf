@@ -171,6 +171,9 @@ def _dispatch_etf(boundary: Boundary, operation: str, paths: dict, query: dict) 
                 period=int(query["period"]), end=query.get("end"), group=query.get("group"))
         elif operation == "etfFlowEvidence":
             component, value = "EtfEvidence", data.etf_flow("evidence", paths["snapshot_id"], paths["object_id"])
+        elif operation == "etfFlowHolderReport":
+            component, value = "EtfHolderReport", data.etf_flow("holder_report", paths["snapshot_id"],
+                paths["member_id"], paths["report_id"], query['end'])
         elif operation == "etfFlowOperation":
             component, value = "EtfOperation", data.etf_flow("operation", paths["request_id"], boundary.instance)
         elif operation == "startEtfFlow":

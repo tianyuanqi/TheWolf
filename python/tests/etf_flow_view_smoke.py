@@ -29,7 +29,7 @@ def seed(root: Path):
     (root/'test-clock.json').write_text(json.dumps({'at': '2026-11-05T13:00:00+08:00'}))
     (root/'page-expectations.json').write_text(json.dumps({'members': f['config'].raw['pool_versions'][-1]['members'],
         'end': END, 'previous': f['dates'][-2], 'first_input': f['dates'][0], 'initial_end': f['dates'][-3], 'partial': f['partial'],
-        'old_proof': f['original_proof'], 'new_proof': f['corrected_proof']}, ensure_ascii=False))
+        'old_proof': f['partial_proof'], 'new_proof': f['corrected_proof']}, ensure_ascii=False))
     return {'root': str(root/'etf'), 'configuration': str(root/'pool.json'), 'evidence': str(root/'evidence.json'),
         'grant': str(root/'grant.json'), 'write_enabled': True, 'refresh_revision': None}
 

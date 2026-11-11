@@ -73,6 +73,11 @@ def main(seed_fixture=seed, browser_script='etf_flow_browser.mjs') -> None:
     children = []
     config = None
     try:
+        (output/'processes-before.txt').write_text(subprocess.check_output(['ps','-axo','pid=,pgid=,comm='], text=True))
+        record['processes_before'] = 'processes-before.txt'
+        record['application_before'] = 'Only a new headless browser context will be created; existing daily runtime and browser untouched.'
+        record['config_before'] = None
+        (output/'preflight.json').write_text(json.dumps(record, ensure_ascii=False, indent=2))
         etf = seed_fixture(root)
         wrapper = root/'test-python'
         wrapper.write_text(f'''#!{REPO/'python/.venv/bin/python'}
@@ -98,14 +103,17 @@ else:raise RuntimeError('invalid test invocation')
         (root/'config.json').write_text(json.dumps(config)); (root/'config.json').chmod(0o600)
         record['ports'] = [config['service_port'], config['browser_port']]
         env = {k: v for k,v in os.environ.items() if not k.startswith('WOLF_') and k not in ('PYTHONHOME','PYTHONPYCACHEPREFIX','NODE_OPTIONS','NODE_COMPILE_CACHE')}
-        env.update(PYTHONDONTWRITEBYTECODE='1', TMPDIR=str(root), XDG_CACHE_HOME=str(root/'cache'))
+        env.update(PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=str(REPO/'python/src'), TMPDIR=str(root), XDG_CACHE_HOME=str(root/'cache'))
+        record['config_before'] = config
+        (output/'preflight.json').write_text(json.dumps(record, ensure_ascii=False, indent=2))
         with (root/'entry.log').open('wb') as stream:
-            child = subprocess.Popen(['node', str(REPO/'apps/desktop/scripts/start_daily.mjs'), '--config', str(root/'config.json'), '--no-open'],
-                cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+            child = subprocess.Popen([str(wrapper), '-B', '-m', 'pmi.managed_runtime', shutil.which('node'), str(REPO)],
+                cwd=REPO, env=env, stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
+            child.stdin.write((json.dumps({'config': json.dumps(config), 'config_path': str(root/'config.json')})+'\n').encode()); child.stdin.flush()
         children.append(child)
         deadline = time.monotonic()+60
         while time.monotonic()<deadline:
-            urls = [line.split('：',1)[1] for line in (root/'entry.log').read_text().splitlines() if line.startswith('行情总览：')]
+            urls = [json.loads(line)['url'] for line in (root/'entry.log').read_text().splitlines() if line.startswith('{') and json.loads(line).get('event') == 'ready']
             if urls: break
             if child.poll() is not None: raise RuntimeError('isolated managed entry failed')
             time.sleep(.1)

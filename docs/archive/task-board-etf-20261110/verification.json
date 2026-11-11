@@ -1,0 +1,24 @@
+{
+  "readback_rev": 357,
+  "rows_before": 56,
+  "rows_after": 66,
+  "columns_before": 16,
+  "columns_after": 17,
+  "visible_columns": 8,
+  "etf_children": 10,
+  "etf_parent_child_dependencies": 0,
+  "etf_cycles": 0,
+  "etf_transitive_dependencies": 0,
+  "old_records_removed": 0,
+  "historical_acceptance_preserved": true,
+  "protected_files_unchanged": 305,
+  "historical_branch_unverified": [
+    "ODES01",
+    "C22-RUN-01",
+    "C22-RUN-02",
+    "BASE-OLD",
+    "C22-DIAG"
+  ],
+  "tree_lines_before": 11,
+  "tree_lines_after": 27
+}

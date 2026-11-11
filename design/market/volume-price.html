@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark"><title>量价分析 · TheWolf</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script>
+  <script defer src="../shared/volume-price-math.js"></script><script defer src="../shared/moving-averages.js"></script><script defer src="../shared/nav.js"></script>
+  <script defer src="../shared/vendor/echarts.min.js"></script><script defer src="volume-price.js"></script>
+</head>
+<body data-page="volume-price">
+  <a class="skip-link" href="#main">跳到页面内容</a><aside class="sidebar" id="site-nav" aria-label="全站导航"></aside>
+  <button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <main class="main" id="main" tabindex="-1">
+    <div class="topbar">
+      <div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>市场研究</span><span aria-hidden="true">/</span><strong>量价分析</strong></div>
+      <div class="top-actions"><span class="sample-label">示例数据，不代表真实行情</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">显示数据说明</label></div>
+    </div>
+    <header class="page-heading vp-page-heading">
+      <div><h1>量价分析</h1><p class="subtitle">看价格方向，也看成交与上涨的参与面。</p></div>
+      <div class="update"><p class="update-time">数据截至 <time id="as-of"></time> 收盘<br>更新于 <time id="updated-at"></time> · 北京时间</p><button class="outline-button" id="guide-open" aria-haspopup="dialog">怎么看量价 <span aria-hidden="true">↗</span></button></div>
+    </header>
+
+    <section class="vp-overview" data-module="volume-price.01" data-status="草稿" aria-label="观察对象与当日概况">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">01</span><h2>观察对象与当日概况</h2></div><span class="r-draft">草稿</span></header><div class="vp-index-tabs" id="vp-indices" role="group" aria-label="选择观察指数"></div>
+      <div class="vp-scope-line"><span><span class="vp-scope-dot" aria-hidden="true"></span>成交额与涨跌分布：<strong id="vp-scope-name"></strong>成分范围（模拟）</span><span>日频观察 · 金额单位：亿元</span></div>
+      <div class="vp-observation-bar"><div><span class="control-caption">观察日</span><time class="numeric" id="vp-observed-date"></time><span class="vp-current-label" id="vp-current-label">最新</span></div><button class="vp-text-button" id="vp-reset" disabled>回到最新 <span aria-hidden="true">↗</span></button></div>
+      <div class="vp-metrics" id="vp-metrics" aria-live="polite"></div>
+      <aside class="data-notes" hidden><h3>volume-price.01 · 观察对象与当日概况 · 草稿</h3><dl>
+        <dt>数据</dt><dd>复用 shared/mock-data.js 的四指数 code、name、source、asOf、日线 date/open/high/low/close/amount（点、元），新增 volumePrice.scopes 按 code 关联日度成分分布。所有原始值为固定合成数据；模拟日期仅跳过周末。成交额设计为所选指数成分范围，正式来源覆盖和价格指数类型须接入前核验；不将指数金额相加，也不以全A或ETF成交额替代。成分数量仅为演示，不代表真实或历史成员。</dd>
+        <dt>公式</dt><dd>日涨跌 = 当日收盘 / 前一观测日收盘 − 1；成交相对强度 = 当日金额 / 前20个观测日金额算术均值（不含当日）。上涨占比 = 上涨 /（上涨＋下跌＋平盘）。金额由元÷1亿，价格、百分数和倍数显示两位小数，计算使用未舍入值。缺失、非有限值、非正价格或零分母显示「—」；不把缺数补零或跳过缺失日凑窗口。</dd>
+        <dt>更新方式</dt><dd>默认上证指数、最近250个观测日、最新观察日。切换指数保留显示范围和可用观察日期；点图表/逐日表或用键盘选日期，概况、摘要与分布同步更新。范围切换不改变20日基准；观察日离开新窗口则回到最新。页面只读固定数据，不请求网络。正式更新方式与来源待本页定稿及实施授权后确定。</dd>
+      </dl></aside>
+    </section>
+
+    <div class="vp-analysis-grid">
+      <section class="vp-trend-panel" data-module="volume-price.02" data-status="草稿" aria-labelledby="vp-chart-title">
+        <header class="vp-panel-header"><div class="chart-title"><span class="module-number">02</span><h2 id="vp-chart-title">价格与成交</h2></div><div class="ma-toolbar-actions"><div class="segmented" id="vp-range" role="group" aria-label="图表与逐日表显示范围"><button data-days="20" aria-pressed="false">20 日</button><button data-days="60" aria-pressed="false">60 日</button><button data-days="250" aria-pressed="true">250 日</button></div><div id="vp-ma-settings"></div></div></header>
+        <div class="vp-chart-legend"><div><span><i class="vp-line-key"></i>收盘点位</span></div><span id="vp-visible-range" class="numeric"></span></div>
+        <div class="ma-chart-frame"><div class="ma-on-chart" id="vp-ma-readout"></div><div class="vp-chart" id="vp-chart" tabindex="0" role="region" aria-label="指数收盘与成交额图。点击选择观察日，左右方向键逐日查看，Home、End跳至区间首尾。" aria-describedby="vp-chart-help vp-chart-readout"></div></div>
+        <div class="vp-chart-readout" id="vp-chart-readout" aria-live="off"></div>
+        <p class="vp-chart-help" id="vp-chart-help">点击图表选观察日 · ← → 逐日查看 <span>成交额柱按当日指数涨跌着色</span></p>
+        <p class="chart-notice" id="vp-chart-notice" role="status"></p>
+        <aside class="data-notes" hidden><h3>volume-price.02 · 价格与成交趋势 · 草稿</h3><dl>
+          <dt>数据</dt><dd>同 .01 的日线。上图为收盘点位与可选价格均线，下图为对应成交额、可选成交额均线及固定「前20日均额」基准。沿用本地 ECharts，不访问CDN。20/60/250日表示显示观测条数，不是累计收益区间，也不是自然日。</dd>
+          <dt>公式</dt><dd>价格与成交额均线统一提供5/10/20/30/60/120/180/250日八档，默认5/10/20/30/250，同图不同颜色并可独立开关。均线选项收在工具栏“均线设置”中，默认折叠；展开勾选即时生效，收起、点击外部或按Esc关闭均保留选择。普通MA均为含当日的N日简单平均；成交相对强度的基准固定为不含当日的前20日均额，单独用虚线标注，不受均线开关影响。图内小字随光标、键盘或所选日期展示对应均线值。全部历史先计算后截取，因此窗口首日仍可引用此前数据。成交柱红/绿对应指数相对前日收盘上涨/下跌，平盘或涨跌未知用中性；不表示成交额本身的增减。缺值图形断开、读数「—」，不插值。价格轴独立缩放，金额轴从零开始，两图共用日期。</dd>
+          <dt>更新方式</dt><dd>范围按钮联动趋势图和逐日表。悬停只显示提示，不改观察日；点击、键盘与表格选择修改观察日，并显示定位线。价格与成交额MA开关各自控制叠加线，不改变相对强度计算基准；切换主题重绘，不改变数据、观察日或基准。</dd>
+        </dl></aside>
+      </section>
+
+      <aside class="vp-insight-panel" data-module="volume-price.03" data-status="草稿" aria-labelledby="vp-insight-title">
+        <header class="vp-panel-header"><div class="chart-title"><span class="module-number">03</span><h2 id="vp-insight-title">当日观察</h2></div><span class="vp-tag">按数据描述</span></header>
+        <div class="vp-insight-lead"><p class="vp-eyebrow">价格 × 成交活跃度</p><h3 id="vp-relation"></h3><p id="vp-relation-copy"></p></div>
+        <div class="vp-observations" id="vp-observations"></div>
+        <p class="vp-insight-boundary">成交活跃不等于资金净流入。单日量价关系不能说明明日涨跌。</p>
+        <aside class="data-notes" hidden><h3>volume-price.03 · 当日观察与阅读帮助 · 草稿</h3><dl>
+          <dt>数据</dt><dd>只使用 .01 同一观察日的已计算日涨跌、成交相对强度和成分分布，不调用AI、不额外生成行情或信号。</dd>
+          <dt>公式</dt><dd>价格按日涨跌正/负/零描述为价升/价跌/价平；成交相对强度大于/小于/等于1分别为高于/低于/等于前20日均额。严格按未舍入值比较；1倍只是算术基准，不新增放量交易阈值。两项缺任一项则显示「数据不足」。分布只陈述上涨家数及占比，有缺失时标注「已知样本」。不输出胜率、主力行为、买卖评分或趋势延续结论。</dd>
+          <dt>更新方式</dt><dd>随观察对象和观察日期本地重算；切换显示窗口不改变同日描述。帮助弹窗解释四种组合，均为观察方向，不作为策略。正式金融解释需随定稿口径一起确认。</dd>
+        </dl></aside>
+      </aside>
+    </div>
+
+    <div class="vp-detail-grid">
+      <section class="vp-breadth-panel" data-module="volume-price.04" data-status="草稿" aria-labelledby="vp-breadth-title">
+        <header class="vp-panel-header"><div class="chart-title"><span class="module-number">04</span><h2 id="vp-breadth-title">上涨的参与面</h2></div><span class="vp-tag">同一成分范围</span></header>
+        <div id="vp-breadth-content"></div>
+        <p class="vp-small-note">指数按权重计算，涨跌家数每只计一票；两者回答不同的问题。</p>
+        <aside class="data-notes" hidden><h3>volume-price.04 · 成分股涨跌分布 · 草稿</h3><dl>
+          <dt>数据</dt><dd>volumePrice.scopes[].breadth：date、total、advancing、declining、unchanged、suspended、missing（整数，家）。missing包括无可比昨收及未知缺数；与停牌互斥。六类字段在假数据文件统一生成。正式数据需按当日有效成分版本统计，不能用最新成员回填旧日。</dd>
+          <dt>公式</dt><dd>有效样本 = 上涨＋下跌＋平盘；总数须等于有效样本＋停牌＋缺失，否则整个分布未知。上涨占比 = 上涨/有效样本；有效为0显示「—」。分布条以有效样本为100%，停牌和缺失另列。有缺失仍显示已知样本占比并明确覆盖不足，不冒称完整成分结论。红、绿、灰分别为上涨、下跌、平盘。</dd>
+          <dt>更新方式</dt><dd>与所选指数、观察日严格同日关联；缺少整条统计时显示空态。设计稿沿用固定模拟日期与版本，不读取真实证券成员或交易数据。</dd>
+        </dl></aside>
+      </section>
+      <section class="vp-history-panel" data-module="volume-price.05" data-status="草稿" aria-labelledby="vp-history-title">
+        <header class="vp-panel-header"><div class="chart-title"><span class="module-number">05</span><h2 id="vp-history-title">逐日对照</h2></div><span class="vp-small-note">点击日期，同步查看</span></header>
+        <div class="vp-table-wrap"><table class="vp-history-table"><caption class="sr-only">所选显示范围内逐日行情，日期从新到旧。成交基准始终为前20日。</caption><thead><tr><th scope="col">日期</th><th scope="col">指数涨跌</th><th scope="col">成交额 <small>亿元</small></th><th scope="col">相对均额</th><th scope="col">上涨占比</th></tr></thead><tbody id="vp-history-body"></tbody></table></div>
+        <div class="vp-pagination"><span id="vp-page-info"></span><div><button class="outline-button" id="vp-prev" aria-label="上一页较新数据">←</button><button class="outline-button" id="vp-next" aria-label="下一页较早数据">→</button></div></div>
+        <aside class="data-notes" hidden><h3>volume-price.05 · 逐日对照 · 草稿</h3><dl>
+          <dt>数据</dt><dd>复用 .01 派生序列；日期倒序，每页5个观测日，仅列当前20/60/250日范围。未知分布不填0%；部分缺数以星号和「已知样本」提示。</dd>
+          <dt>公式</dt><dd>日涨跌、亿元、相对均额、上涨占比与 .01 完全同口径，不按分页重新计算。缺失为「—」；日涨跌红涨绿跌，金额与倍数中性。</dd>
+          <dt>更新方式</dt><dd>翻页只换表格；点击日期同步概况、趋势定位、当日观察及成分分布。图表或键盘选日期时表格跳到对应页。范围或指数切换保留有效观察日期，否则回到最新。</dd>
+        </dl></aside>
+      </section>
+    </div>
+    <footer class="page-footer"><span>数据来源：固定示例 · 仅用于页面与交互设计 · 模块均为草稿</span><span>THE WOLF / MARKET RESEARCH</span></footer>
+  </main>
+
+  <dialog class="vp-guide" id="vp-guide" aria-labelledby="vp-guide-title">
+    <header><div><p class="vp-eyebrow">READING THE MARKET</p><h2 id="vp-guide-title">先看发生了什么，再考虑意味着什么。</h2></div><button class="outline-button" id="guide-close" aria-label="关闭量价帮助" autofocus>关闭 ×</button></header>
+    <p>本页用<strong>成交额</strong>观察交易活跃度。相对均额 1.20 倍，表示该日成交额比此前20日平均高20%；不代表资金净流入20%。</p>
+    <div class="vp-guide-grid">
+      <div><h3>价升 · 成交高于均额</h3><p>指数上涨，同时交易更活跃。继续看上涨是否覆盖多数成分股。</p></div>
+      <div><h3>价升 · 成交低于均额</h3><p>指数上涨，交易较基准清淡。不能仅据此判断上涨即将结束。</p></div>
+      <div><h3>价跌 · 成交高于均额</h3><p>指数下跌，同时交易更活跃。留意下跌是否集中在少数权重股。</p></div>
+      <div><h3>价跌 · 成交低于均额</h3><p>指数下跌，交易较基准清淡。不能仅据此判断已经见底。</p></div>
+    </div>
+    <p class="vp-small-note">指数成交额、全市场成交额与ETF成交额有不同统计范围；本页设计按所选指数的成分范围匹配。所有例子均为假数据，正式来源与范围待核验。</p>
+  </dialog>
+</body>
+</html>

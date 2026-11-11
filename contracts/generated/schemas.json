@@ -276,6 +276,10 @@
     "Boundary_014d4e42502d79c7": {
       "type": "string"
     },
+    "Boundary_01f309f83113f199": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_01f4375cc8701d2c": {
       "type": "string"
     },
@@ -479,6 +483,10 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_3199f40596c93fc0": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_323eb31a797599a0": {
       "type": "string"
     },
@@ -487,6 +495,10 @@
       "type": "string"
     },
     "Boundary_3325a7c1a7fe9141": {
+      "type": "string"
+    },
+    "Boundary_34529de897c6c8e4": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_34de94c80b1eaaa5": {
@@ -676,6 +688,10 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_5f3aa701b2f3ca01": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_5f5efff4e8c1fcc2": {
       "$ref": "#/$defs/Day"
     },
@@ -721,6 +737,10 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_6c69084ba3ae2e36": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "type": "string"
+    },
     "Boundary_6c938519256b23bf": {
       "type": "string"
     },
@@ -758,13 +778,15 @@
       ],
       "type": "string"
     },
+    "Boundary_73fd87bec84e533f": {
+      "type": "string"
+    },
     "Boundary_73feff39e2bfceb2": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
     "Boundary_74e197348f08a914": {
       "enum": [
-        "original",
         "current"
       ],
       "type": "string"
@@ -1184,6 +1206,12 @@
     "Boundary_c00a645a33284e9f": {
       "$ref": "#/$defs/ObjectId"
     },
+    "Boundary_c0b4e0e4cb3bdc3c": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
     "Boundary_c1a1a0ef63cf141b": {
       "type": "string"
     },
@@ -1248,7 +1276,17 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_ccfd05abb6aefc65": {
+      "type": "string"
+    },
+    "Boundary_d0cf6954d50fd868": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+      "type": "string"
+    },
     "Boundary_d12e57c7a7337021": {
+      "type": "string"
+    },
+    "Boundary_d3a166ea114e7acb": {
       "type": "string"
     },
     "Boundary_d4cf579ef78d9404": {
@@ -1337,6 +1375,10 @@
         "cn-a-turnover",
         "cn-a-turnover-sse-szse"
       ],
+      "type": "string"
+    },
+    "Boundary_e9194f9ef74e4a79": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
       "type": "string"
     },
     "Boundary_e93da67643154af5": {
@@ -1456,6 +1498,9 @@
     "Boundary_f811f75db20f44dd": {
       "minLength": 1,
       "type": "string"
+    },
+    "Boundary_f8e11c432d6de1b5": {
+      "$ref": "#/$defs/PublicDigest"
     },
     "Boundary_fa0df70946712bae": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -2943,13 +2988,9 @@
         },
         "input_basis": {
           "enum": [
-            "recorded_inputs",
             "posthoc_inputs"
           ],
           "type": "string"
-        },
-        "original_recorded": {
-          "type": "boolean"
         },
         "parameters_confirmed": {
           "type": "boolean"
@@ -2960,7 +3001,6 @@
         },
         "state": {
           "enum": [
-            "unrecorded",
             "insufficient",
             "parameters_pending",
             "abnormal_subscription",
@@ -2976,7 +3016,6 @@
         "evidence_version",
         "history_first",
         "history_last",
-        "original_recorded",
         "parameters_confirmed",
         "required_days",
         "complete_amount_through"
@@ -2996,7 +3035,7 @@
           "$ref": "#/$defs/PublicDigest"
         },
         "contract_version": {
-          "const": "3.0.0",
+          "const": "4.0.0",
           "type": "string"
         },
         "data_scope_id": {
@@ -3252,7 +3291,6 @@
         },
         "mode": {
           "enum": [
-            "original",
             "current"
           ],
           "type": "string"
@@ -3586,6 +3624,426 @@
       ],
       "type": "object"
     },
+    "EtfHolderCatalog": {
+      "additionalProperties": false,
+      "properties": {
+        "default_report_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "no_public_report"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reports": {
+          "items": {
+            "$ref": "#/$defs/EtfHolderSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "reports",
+        "default_report_id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "EtfHolderChange": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z_]{1,100}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "increase",
+            "decrease",
+            "unchanged",
+            "new",
+            "unavailable"
+          ],
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "maxLength": 400,
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "value",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "EtfHolderReport": {
+      "additionalProperties": false,
+      "properties": {
+        "confirmation": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "confirmed_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
+          "type": "string"
+        },
+        "evidence_version": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        },
+        "member_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        },
+        "observation_date": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "report": {
+          "$ref": "#/$defs/EtfHolderReportDetail"
+        },
+        "schema_version": {
+          "const": "etf-holder-report-v1",
+          "type": "string"
+        },
+        "snapshot_id": {
+          "$ref": "#/$defs/PublicDigest"
+        }
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "member_id",
+        "observation_date",
+        "evidence_version",
+        "confirmed_at",
+        "confirmation",
+        "report"
+      ],
+      "type": "object"
+    },
+    "EtfHolderReportDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/EtfHolderChange"
+        },
+        "classification_note": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "comparability_basis": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "comparison_note": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "comparison_reason": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z_]{1,100}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completeness": {
+          "enum": [
+            "complete",
+            "partial",
+            "unverified"
+          ],
+          "type": "string"
+        },
+        "denominator_basis": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "locator": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "type": "string"
+        },
+        "member_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        },
+        "national_ratio": {
+          "anyOf": [
+            {
+              "maxLength": 400,
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "national_reason": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z_]{1,100}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_report_date": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_report_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_date": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "report_date": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "retrieved_at": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/EtfReportHolder"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "source_id": {
+          "$ref": "#/$defs/PublicDigest"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/EtfSource"
+          },
+          "type": "array"
+        },
+        "top_ten_ratio": {
+          "anyOf": [
+            {
+              "maxLength": 400,
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "top_ten_shares": {
+          "anyOf": [
+            {
+              "maxLength": 400,
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total_shares": {
+          "anyOf": [
+            {
+              "maxLength": 400,
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "member_id",
+        "label",
+        "report_date",
+        "published_date",
+        "version",
+        "source_id",
+        "locator",
+        "retrieved_at",
+        "total_shares",
+        "denominator_basis",
+        "completeness",
+        "national_ratio",
+        "national_reason",
+        "rows",
+        "top_ten_shares",
+        "top_ten_ratio",
+        "change",
+        "comparison_reason",
+        "previous_report_id",
+        "previous_report_date",
+        "comparability_basis",
+        "comparison_note",
+        "classification_note",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "EtfHolderSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "completeness": {
+          "enum": [
+            "complete",
+            "partial",
+            "unverified"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "national_ratio": {
+          "anyOf": [
+            {
+              "maxLength": 400,
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "national_reason": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z_]{1,100}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_date": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "report_date": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "report_date",
+        "published_date",
+        "version",
+        "national_ratio",
+        "national_reason",
+        "completeness"
+      ],
+      "type": "object"
+    },
     "EtfIndexContext": {
       "additionalProperties": false,
       "properties": {
@@ -3904,6 +4362,9 @@
         "group_id": {
           "$ref": "#/$defs/PublicDigest"
         },
+        "holder_reports": {
+          "$ref": "#/$defs/EtfHolderCatalog"
+        },
         "id": {
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
           "type": "string"
@@ -3921,7 +4382,6 @@
         },
         "input_basis": {
           "enum": [
-            "recorded_inputs",
             "posthoc_inputs"
           ],
           "type": "string"
@@ -3991,7 +4451,8 @@
         "series",
         "input_basis",
         "input_version",
-        "input_selected_at"
+        "input_selected_at",
+        "holder_reports"
       ],
       "type": "object"
     },
@@ -4386,7 +4847,6 @@
         },
         "state": {
           "enum": [
-            "unrecorded",
             "insufficient",
             "parameters_pending",
             "abnormal_subscription",
@@ -4450,7 +4910,7 @@
           "$ref": "#/$defs/PublicDigest"
         },
         "contract_version": {
-          "const": "3.0.0",
+          "const": "4.0.0",
           "type": "string"
         },
         "data_scope_id": {
@@ -4530,6 +4990,109 @@
         "refresh_revision",
         "status",
         "instance_id"
+      ],
+      "type": "object"
+    },
+    "EtfReportHolder": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "$ref": "#/$defs/EtfHolderChange"
+        },
+        "classification": {
+          "enum": [
+            "included",
+            "excluded",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "classification_basis": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "classification_source_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublicDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity_basis": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity_confirmed": {
+          "type": "boolean"
+        },
+        "identity_source_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublicDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ratio": {
+          "anyOf": [
+            {
+              "maxLength": 400,
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shares": {
+          "maxLength": 400,
+          "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+          "type": "string"
+        },
+        "subject_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject_id",
+        "name",
+        "shares",
+        "ratio",
+        "identity_confirmed",
+        "identity_basis",
+        "identity_source_id",
+        "classification",
+        "classification_basis",
+        "classification_source_id",
+        "change"
       ],
       "type": "object"
     },
@@ -4914,15 +5477,8 @@
       "additionalProperties": false,
       "properties": {
         "calculated_at": {
-          "anyOf": [
-            {
-              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
+          "type": "string"
         },
         "context": {
           "$ref": "#/$defs/EtfContext"
@@ -4966,12 +5522,6 @@
           },
           "type": "array"
         },
-        "history": {
-          "items": {
-            "$ref": "#/$defs/EtfEvaluation"
-          },
-          "type": "array"
-        },
         "input_version": {
           "$ref": "#/$defs/PublicDigest"
         },
@@ -4983,7 +5533,6 @@
         },
         "mode": {
           "enum": [
-            "original",
             "current"
           ],
           "type": "string"
@@ -5012,7 +5561,7 @@
           "type": "string"
         },
         "schema_version": {
-          "const": "etf-flow-view-v2",
+          "const": "etf-flow-view-v3",
           "type": "string"
         },
         "selected_member_ids": {
@@ -5068,7 +5617,6 @@
         "members",
         "summary",
         "series",
-        "history",
         "disclosures",
         "events",
         "sources",
@@ -6025,7 +6573,7 @@
           "$ref": "#/$defs/PublicDigest"
         },
         "contract_version": {
-          "const": "3.0.0",
+          "const": "4.0.0",
           "type": "string"
         },
         "data_scope_id": {
@@ -6779,7 +7327,7 @@
           "$ref": "#/$defs/PublicDigest"
         },
         "contract_version": {
-          "const": "3.0.0",
+          "const": "4.0.0",
           "type": "string"
         },
         "data_scope_id": {
@@ -8059,7 +8607,7 @@
           "$ref": "#/$defs/PublicDigest"
         },
         "contract_version": {
-          "const": "3.0.0",
+          "const": "4.0.0",
           "type": "string"
         },
         "data_scope_id": {
@@ -9244,7 +9792,7 @@
           "$ref": "#/$defs/PublicDigest"
         },
         "contract_version": {
-          "const": "3.0.0",
+          "const": "4.0.0",
           "type": "string"
         },
         "data_scope_id": {
@@ -10031,7 +10579,7 @@
           "$ref": "#/$defs/PublicDigest"
         },
         "contract_version": {
-          "const": "3.0.0",
+          "const": "4.0.0",
           "type": "string"
         },
         "data_scope_id": {

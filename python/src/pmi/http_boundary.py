@@ -21,7 +21,7 @@ ACTIVITY_OPERATIONS = frozenset({"marketActivityReady", "currentMarketActivity",
     "marketActivityView", "marketActivityCalculations", "marketActivityEvidence", "startMarketActivity", "marketActivityOperation"})
 
 
-ETF_OPERATIONS = frozenset({"etfFlowReady", "currentEtfFlow", "etfFlowView", "etfFlowEvidence", "startEtfFlow", "etfFlowOperation"})
+ETF_OPERATIONS = frozenset({"etfFlowReady", "currentEtfFlow", "etfFlowView", "etfFlowEvidence", "etfFlowHolderReport", "startEtfFlow", "etfFlowOperation"})
 
 @dataclass
 class Rejected(Exception):

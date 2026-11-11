@@ -1,0 +1,219 @@
+{
+  "manifest_version": "v1",
+  "format": "ndjson",
+  "base_token": "F7xmbPnCcaU7iVsgX1EcW7Uenge",
+  "table_id": "tblVTEbLr6eYtLy0",
+  "rev": 357,
+  "timezone": "Asia/Shanghai",
+  "query_context": {
+    "field_scope": "selected_fields",
+    "record_scope": "all_records"
+  },
+  "requested_limit": 2000,
+  "records_count": 66,
+  "page_count": 1,
+  "has_more": false,
+  "record_file": "/private/tmp/thewolf-etf-board-organize-20261110-l0rb36c1/after-records.ndjson",
+  "record_file_size_bytes": 89710,
+  "manifest_file": "/private/tmp/thewolf-etf-board-organize-20261110-l0rb36c1/after-records.manifest.json",
+  "columns": {
+    "record_id": {
+      "physical_type": "string",
+      "stats": {
+        "max_length": 16
+      },
+      "example": "reczz28Q5YRaDrZL"
+    },
+    "代码分支": {
+      "field_id": "fldVp2nVrw",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 28
+      },
+      "example": "未安排分支"
+    },
+    "任务书链接": {
+      "field_id": "fldhdpTamO",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 162
+      },
+      "example": "长期范围｜仓库：docs/Implementation-Plan-V0.1.md"
+    },
+    "任务编号": {
+      "field_id": "fldzd0P1Fa",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 16
+      },
+      "example": "A"
+    },
+    "你是否已验收": {
+      "field_id": "fldFhTxSYw",
+      "field_type": "select",
+      "physical_type": "array<string>",
+      "stats": {
+        "empty_count": 22,
+        "max_length": 1,
+        "avg_length": 0.6666666666666666
+      },
+      "example": [
+        "未验收"
+      ]
+    },
+    "依赖任务": {
+      "field_id": "fldkexUF0b",
+      "field_type": "link",
+      "physical_type": "array<struct<id string>>",
+      "stats": {
+        "empty_count": 29,
+        "max_length": 3,
+        "avg_length": 0.6666666666666666
+      },
+      "example": [
+        {
+          "id": "reczz28TEER4qkxO"
+        }
+      ]
+    },
+    "先完成什么": {
+      "field_id": "fldpCIlJvL",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 59
+      },
+      "example": "无"
+    },
+    "完成依据": {
+      "field_id": "fldCG2fkEU",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 13,
+        "max_length": 730
+      },
+      "example": "独审通过"
+    },
+    "完成后的结果": {
+      "field_id": "fldoFde4gM",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 123
+      },
+      "example": "三类样本的核心档案和证据可查"
+    },
+    "展示分区": {
+      "field_id": "fldz5EMhbZ",
+      "field_type": "select",
+      "physical_type": "array<string>",
+      "stats": {
+        "empty_count": 0,
+        "max_length": 1,
+        "avg_length": 1
+      },
+      "example": [
+        "01 等你决定"
+      ]
+    },
+    "属于哪件事": {
+      "field_id": "fldWQwmQyi",
+      "field_type": "link",
+      "physical_type": "array<struct<id string>>",
+      "stats": {
+        "empty_count": 11,
+        "max_length": 1,
+        "avg_length": 0.8333333333333334
+      },
+      "example": [
+        {
+          "id": "reczz28TEER4qZQ1"
+        }
+      ]
+    },
+    "当前阶段": {
+      "field_id": "fld3NGDAaL",
+      "field_type": "select",
+      "physical_type": "array<string>",
+      "stats": {
+        "empty_count": 0,
+        "max_length": 1,
+        "avg_length": 1
+      },
+      "example": [
+        "搁置"
+      ]
+    },
+    "排序": {
+      "field_id": "fldpAL7nOm",
+      "field_type": "number",
+      "physical_type": "number|null",
+      "stats": {
+        "null_count": 0,
+        "min": 10,
+        "max": 1010,
+        "avg": 293.24242424242425
+      },
+      "example": 70
+    },
+    "最后变更日": {
+      "field_id": "fldmQZoQ8n",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 10
+      },
+      "example": "2026-11-10"
+    },
+    "给Codex的备注": {
+      "field_id": "fldu5hZRul",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 26,
+        "max_length": 6621
+      },
+      "example": "汇总节点没有新增用户实操验收。"
+    },
+    "触发条件/最晚时间": {
+      "field_id": "fldxEKhqHL",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 40,
+        "max_length": 23
+      },
+      "example": "无"
+    },
+    "还差什么／下一步谁来做": {
+      "field_id": "fldYq8zN0W",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 362
+      },
+      "example": "等你恢复桌面或分发范围"
+    },
+    "这件事要办成什么": {
+      "field_id": "fldpV5wBFm",
+      "field_type": "text",
+      "physical_type": "string|null",
+      "stats": {
+        "null_count": 0,
+        "max_length": 19
+      },
+      "example": "恢复旧设计同步工作"
+    }
+  }
+}

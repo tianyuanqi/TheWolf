@@ -1,13 +1,16 @@
 /** 新托管入口的前置拒绝：不启动桌面、不接触真实根或安装环境。 */
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {mkdtempSync,writeFileSync,symlinkSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,symlinkSync,rmSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-const launcher=fileURLToPath(new URL('start_daily.mjs',import.meta.url));
+const source=fileURLToPath(new URL('.',import.meta.url));
 function run(variant){
  const root=mkdtempSync('/private/tmp/wolf-entry-reject-');
  try{
+  const scripts=root+'/apps/desktop/scripts';mkdirSync(scripts,{recursive:true});
+  for(const name of ['start_daily.mjs','daily_release.mjs'])copyFileSync(source+name,scripts+'/'+name);
+  const launcher=scripts+'/start_daily.mjs';
   const config=root+'/config.json';writeFileSync(config,JSON.stringify({python:'/usr/bin/false'}));
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('WOLF_')));
   let args=['--config',config,'--no-open'];

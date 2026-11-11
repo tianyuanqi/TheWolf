@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { components } from '../../../contracts/generated/http';
 import { EtfFlowClient, etfReason, type EtfCurrent, type EtfView } from './etfFlowClient';
 import { etfAmount, etfNumber, etfPercent, etfState, etfTime } from './etfFlowDisplay';
@@ -7,15 +7,16 @@ type Member = EtfView['members'][number];
 type Evidence = components['schemas']['EtfEvidence'];
 
 /** 原生模态框负责焦点约束；关闭或卸载恢复触发按钮，不修改URL或服务状态。 */
-export function EtfDialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function EtfDialog({ title, children, close, module }: { title: string; children: ReactNode; close: () => void; module?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const trigger = document.activeElement as HTMLElement | null;
     const dialog = ref.current!; dialog.showModal();
     return () => { dialog.close(); if (trigger?.isConnected) trigger.focus(); };
   }, []);
-  return <dialog ref={ref} className="etf-dialog" aria-labelledby="etf-dialog-title" onCancel={event => { event.preventDefault(); close(); }}>
-    <header className="etf-panel-head"><h2 id="etf-dialog-title">{title}</h2><button autoFocus onClick={close}>关闭 ×</button></header>{children}</dialog>;
+  return <dialog ref={ref} className="etf-dialog" data-module={module} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}>
+    <header className="etf-panel-head"><h2 id={titleId}>{title}</h2><button autoFocus onClick={close}>关闭 ×</button></header>{children}</dialog>;
 }
 
 /** 证据按固定快照取得校验结果，只展示来源元数据及原文链接，不伪称已在浏览器阅读原件。 */
@@ -52,16 +53,16 @@ function ConfigurationMember({ member }: { member: EtfCurrent['members'][number]
         <br />报告期 {member.basis.report_date ?? '未提供'} · 披露日 {member.basis.published_date}</dd></dl></article>;
 }
 
-/** 所选版本与现行目录分列；没有当时记录时明确配置取自事后快照。 */
+/** 已发布口径与运行配置分列，未发布配置不能静默混入结果。 */
 export function EtfConfiguration({ view, current, close }: { view: EtfView; current: EtfCurrent; close: () => void }) {
   return <EtfDialog title="观察池配置与版本" close={close}>
     <h3>本次结果的观察池 · {view.pool.version}</h3>
-    <p>{view.mode === 'current' ? '当前版本重算' : view.data_status.original_recorded ? '当时保存版本' : '当时未记录；以下为事后快照配置，不证明当时已发布'}</p>
+    <p>按本次已发布观察池事后回算，输入选定 {etfTime(view.selection_at)}（北京时间）。</p>
     <p>生效日 {view.pool.effective_date} · 确认时间 {etfTime(view.pool.confirmed_at)}（北京时间）</p>
     <p>变更：{view.pool.change}</p><p className="etf-digest">配置摘要：{view.pool.hash}</p>
     {view.members.map(member => <ConfigurationMember key={member.id} member={member} />)}
     <h3>现行完整目录 · {current.pool_version}</h3>
-    <p>此目录单独展示，包括停用成员，不用于替换当时信号。增删、分组和启停只通过受控配置追加版本。</p>
+    <p>此目录单独展示，包括停用成员；待发布配置不替换本次固定输入。增删、分组和启停只通过受控配置追加版本。</p>
     {current.members.map(member => <ConfigurationMember key={member.id} member={member} />)}
     <h3>规则版本 · {view.rule.version}</h3><p>生效日 {view.rule.effective_date} · {view.data_status.parameters_confirmed ? '参数已确认' : '参数待确认'}</p>
     <dl className="etf-definitions"><dt>比较窗口</dt><dd>{view.rule.window} 个交易日（不含当日）</dd>
@@ -74,7 +75,7 @@ export function EtfConfiguration({ view, current, close }: { view: EtfView; curr
 export function EtfConditions({ view }: { view: EtfView }) {
   const evaluation = view.summary.evaluation;
   const c1 = evaluation?.c1, c2 = evaluation?.c2;
-  const conditionState = (value: typeof c1) => !value ? (view.mode === 'original' ? '当时未记录' : '数据不足') : value.state === 'insufficient' ? '数据不足'
+  const conditionState = (value: typeof c1) => !value ? '数据不足' : value.state === 'insufficient' ? '数据不足'
     : value.state === 'parameters_pending' ? '参数待确认' : value.incoming ? '净申购条件成立' : value.outgoing ? '净赎回条件成立' : '未触发';
   const streak = view.summary.streak;
   return <section className="etf-panel" aria-labelledby="etf-conditions" data-module="fund-flows.08">
@@ -93,24 +94,6 @@ export function EtfConditions({ view }: { view: EtfView }) {
     <div className="etf-condition"><p>连续同向：{streak.state === 'parameters_pending' ? '参数待确认' : streak.state === 'insufficient' ? '数据不足'
       : streak.state === 'not_met' ? '未满足连续条件' : `${streak.direction === 'subscription' ? '净申购' : '净赎回'} ${streak.days} 日 · ${etfAmount(streak.amount)}`}</p></div>
     <p className="etf-note">份额变化是资金活动线索，不能确认交易主体。收盘低溢价不能排除盘中套利。</p>
-  </section>;
-}
-
-/** 披露与事件沿用服务端时间筛选；后来资料逐条标识，不据披露比例推算每日资金。 */
-export function EtfDisclosures({ view, member, evidence }: { view: EtfView; member?: Member; evidence: (id: string) => void }) {
-  const items = view.disclosures.filter(item => item.member_id === member?.id);
-  return <section className="etf-panel" data-module="fund-flows.11" aria-labelledby="etf-holders">
-    <header className="etf-panel-head"><h2 id="etf-holders">持有人披露</h2><span className="etf-tag">证据参考</span></header>
-    {!items.length && <p>所选成员与回看口径下暂无已核验披露。</p>}
-    {items.map(item => <article className="etf-record" key={item.id}>
-      <strong>报告期末 {item.report_date}</strong><p>披露日 {item.published_date ?? '未知'} · {item.locator}</p>
-      {item.knowledge === 'later_comparison' && <p className="m-warning">后来披露，仅作事后对照；评估日当时不可知。</p>}
-      {item.publication_unknown && <p className="m-warning">公开日未知；服务采用已知时间 {item.known_date} 限制可见范围。</p>}
-      {item.state === 'not_disclosed' ? <p>未披露，不代表持仓为零。</p> : item.holders.map((holder, index) => <div className="etf-holder" key={index}>
-        <strong>{holder.name}</strong><p>{etfNumber(holder.shares)} 份 · {holder.percentage === null ? '—' : etfNumber(holder.percentage) + '%'}</p>
-        {holder.classification && <small>{holder.classification} · 依据：{holder.classification_basis ?? '未提供'}</small>}</div>)}
-      <p>{item.note}</p><button onClick={() => evidence(item.source_id)}>查看披露证据</button>
-    </article>)}<p className="etf-note">披露有滞后。不在前十名不代表持仓为零；持仓占比不能分摊每日净申赎。</p>
   </section>;
 }
 

@@ -28,11 +28,11 @@ function harness(){const queue=[],calls=[],cache={};
     m.parseEtfDescriptor(structuredClone(f.descriptor),f.legacy),f.ready.instance_id,signal());}};
 }
 const expected={snapshot:f.view.snapshot_id,mode:'current',period:60};
-test('实际HTTP当时无记录与当前重算输出通过，C2保留数据不足',()=>{
+test('实际HTTP按需回算输出通过，旧模式拒绝且C2保留数据不足',()=>{
   const h=harness();const view=h.m.parseEtfView(structuredClone(f.view),expected);
-  const original=h.m.parseEtfView(structuredClone(f.original),{...expected,mode:'original'});
+  assert.throws(()=>h.m.parseEtfView(structuredClone(f.view),{...expected,mode:'original'}));
   assert.equal(view.summary.evaluation.c2.state,'insufficient');assert.equal(view.summary.evaluation.amount,'40');
-  assert.equal(original.summary.evaluation,null);assert.equal(original.data_status.input_basis,'posthoc_inputs');
+  assert.equal(view.data_status.input_basis,'posthoc_inputs');assert.equal('history' in view,false);
 });
 test('负数计数、伪零C2、混入未来来源或错日都拒绝',()=>{
   const h=harness();
@@ -55,10 +55,11 @@ test('v2调整依据和完整截止严格校验，旧结构不兜底',()=>{
     v=>v.members[0].series.at(-1).metrics.adjustment=true]){
     const value=structuredClone(f.view);mutate(value);assert.throws(()=>h.m.parseEtfView(value,expected));
   }
-  const original=structuredClone(f.original);original.data_status.complete_amount_through=original.end;
-  assert.throws(()=>h.m.parseEtfView(original,{...expected,mode:'original'}));
+  const old=structuredClone(f.view);old.schema_version='etf-flow-view-v2';
+  assert.throws(()=>h.m.parseEtfView(old,expected));
   const descriptor={...f.descriptor,contract_sha256:'a'.repeat(64)};
   assert.throws(()=>h.m.parseEtfDescriptor(descriptor,f.legacy));
+  assert.throws(()=>h.m.parseEtfDescriptor({...f.descriptor,contract_version:'3.0.0'},f.legacy));
 });
 test('当前与固定版本使用真实接口路径及绑定头，全程不写',async()=>{
   const h=harness(),c=await h.connect();h.queue.push(()=>h.response(f.current));await c.current(signal());
@@ -104,4 +105,41 @@ test('POST断连不自动重发，连接改变及迟到正文均拒绝',async()=
   const late=harness(),lc=await late.connect(),controller=new AbortController();
   late.queue.push(()=>({ok:true,status:200,headers:late.response({}).headers,json:async()=>{controller.abort();return f.current;}}));
   await assert.rejects(lc.current(controller.signal));
+});
+
+test('实际报告明细校验、未知值不冒充零、请求按成员日期修订缓存',async()=>{
+  const h=harness(),c=await h.connect(),member=f.view.members[0],summary=member.holder_reports.reports[0];
+  const parsed=h.m.parseEtfHolderReport(structuredClone(f.report),f.view,member.id,summary);
+  assert.equal(parsed.report.top_ten_shares,'449');assert.equal(parsed.report.national_ratio,'0.3');
+  for(const mutate of [r=>r.snapshot_id='a'.repeat(64),r=>r.report.rows[0].subject_id=r.report.rows[1].subject_id,
+    r=>r.report.rows[0].change.value='-0.1',r=>r.report.rows[0].classification='unknown',r=>r.report.total_shares='0',
+    r=>r.report.top_ten_shares=null,r=>r.report.comparison_reason='previous_report_missing']){
+    const bad=structuredClone(f.report);mutate(bad);assert.throws(()=>h.m.parseEtfHolderReport(bad,f.view,member.id,summary));
+  }
+  h.queue.push(()=>h.response(f.report));await c.holderReport(f.view,member.id,summary.id,signal());const count=h.calls.length;
+  assert.ok(h.calls.at(-1).url.endsWith(`/members/${member.id}/reports/${summary.id}?end=${f.view.end}`));
+  await c.holderReport(f.view,member.id,summary.id,signal());assert.equal(h.calls.length,count);
+  await assert.rejects(c.holderReport(f.view,member.id,'not-in-catalog',signal()));assert.equal(h.calls.length,count);
+  c.clearViews();h.queue.push(()=>{throw Error('isolated unavailable')});await assert.rejects(c.holderReport(f.view,member.id,summary.id,signal()));
+  h.queue.push(()=>h.response(f.report));await c.holderReport(f.view,member.id,summary.id,signal());
+});
+
+test('实际HTTP允许已确认本期排除与跨期身份未知并存，计入身份不足仍拒绝',()=>{
+  const h=harness(),member=f.view.members[0],summary=member.holder_reports.reports[0];
+  const result=h.m.parseEtfHolderReport(structuredClone(f.report),f.view,member.id,summary);
+  const row=result.report.rows.at(-1);
+  assert.equal(row.identity_confirmed,false);assert.equal(row.classification,'excluded');
+  assert.ok(row.classification_basis);assert.ok(row.classification_source_id);
+  assert.equal(row.change.state,'unavailable');assert.equal(result.report.national_ratio,'0.3');
+  for(const mutate of [r=>r.classification='included',r=>r.classification='unknown',
+    r=>r.classification_basis=null,r=>r.classification_source_id=null,
+    r=>r.change={state:'new',value:null,reason:null}]){
+    const bad=structuredClone(f.report);mutate(bad.report.rows.at(-1));
+    assert.throws(()=>h.m.parseEtfHolderReport(bad,f.view,member.id,summary));
+  }
+  for(const published of [null,'2026-11-05T09:00:00+08:00']){
+    const bad=structuredClone(f.report),source={...bad.report.sources[0],object_id:'f'.repeat(64),published_at:published};
+    bad.report.sources.push(source);bad.report.rows.at(-1).classification_source_id=source.object_id;
+    assert.throws(()=>h.m.parseEtfHolderReport(bad,f.view,member.id,summary),'未公开或未来排除依据不能支持圆环');
+  }
 });

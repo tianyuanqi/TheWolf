@@ -3,16 +3,20 @@ import type { ApiClient } from './apiClient';
 import { etfConnectionDescriptor, indexConnectionDescriptor } from './browserHost';
 import { IndexSeriesClient } from './indexSeriesClient';
 import { StoredViews, type Version } from './storedViews';
-import { EtfFlowClient, etfReason, type EtfCurrent, type EtfView, type EtfPeriod, type EtfMode } from './etfFlowClient';
+import { EtfFlowClient, etfReason, type EtfCurrent, type EtfView, type EtfPeriod } from './etfFlowClient';
 import { EtfFlowChart, type EtfChartMarker } from './EtfFlowChart';
-import { EtfConditions, EtfConfiguration, EtfDisclosures, EtfEvents, EtfEvidenceDialog } from './EtfFlowDetails';
-import { etfAmount, etfNumber, etfPercent, etfState, etfTime, etfTone } from './etfFlowDisplay';
+import { EtfConditions, EtfConfiguration, EtfEvents, EtfEvidenceDialog } from './EtfFlowDetails';
+import { etfAmount, etfNumber, etfSignedNumber, etfState, etfTime, etfTone } from './etfFlowDisplay';
+import { EtfHolderDialog, EtfHoldingRing } from './EtfHolderDetails';
 import type { Theme } from './OverviewCharts';
 import './overview.css';
 import './etfFlow.css';
 
-type RecordSelection = { snapshot: string; result: string; instance: string; config: string };
-type Query = { mode: EtfMode; period: EtfPeriod; end: string; group: string; record?: RecordSelection };
+type Query = { period: EtfPeriod; end: string; group: string };
+function EtfRangeControls({period, select}: {period:EtfPeriod; select:(period:EtfPeriod)=>void}) {
+  return <div className="m-segmented" role="group" aria-label="图表范围">{([20,60,120,260] as const).map(value=><button key={value} aria-pressed={period===value} onClick={()=>select(value)}>{value}日</button>)}</div>;
+}
+
 type Loaded = { key: string; view?: EtfView; error?: string };
 const failure = (error: unknown) => error instanceof TypeError ? '本地服务连接不可用，请重新连接。' : error instanceof Error ? error.message : 'ETF读取失败';
 
@@ -76,20 +80,18 @@ export function useEtfData(legacy: ApiClient | undefined, refresh: number, query
   }, [client, versions, refresh]);
   const currentState = state?.client === client ? state : undefined;
   const current = currentState?.current;
-  const record = query.record?.instance === client?.instance && query.record?.config === client?.expected.config_id ? query.record : undefined;
-  const snapshot = record?.snapshot ?? currentState?.published?.publication_id;
+  const snapshot = currentState?.published?.publication_id;
   const key = JSON.stringify([client?.instance, client?.expected.config_id, snapshot, query, viewRetry]);
   useEffect(() => {
     if (!client || !snapshot) return;
     const abort = new AbortController(); setLoaded({ key }); viewFailed.current = false;
-    void client.view(snapshot, query.mode, query.period, abort.signal, query.end || undefined, query.group || undefined)
+    void client.view(snapshot, 'current', query.period, abort.signal, query.end || undefined, query.group || undefined)
       .then(view => {
-        if (record && view.summary.evaluation?.result_id !== record.result) throw new Error('观察记录与所选固定版本不符，请重新读取。');
         if (!abort.signal.aborted) setLoaded({ key, view });
       })
       .catch(error => { if (!abort.signal.aborted) { viewFailed.current = true; setLoaded({ key, error: failure(error) }); } });
     return () => abort.abort();
-  }, [client, snapshot, key, query.mode, query.period, query.end, query.group, record]);
+  }, [client, snapshot, key, query.period, query.end, query.group]);
   const result = snapshot && loaded?.key === key ? loaded : undefined;
   return { client, current, snapshot, lastDate: currentState?.published?.source_coverage.end,
     view: current ? result?.view : undefined, error: active?.error ?? currentState?.error ?? result?.error };
@@ -105,25 +107,24 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
   const [navOpen, setNavOpen] = useState(false);
   const navToggle = useRef<HTMLButtonElement>(null);
   const [reload, setReload] = useState(0);
-  const [query, setQuery] = useState<Query>({ mode: 'original', period: 60, end: '', group: '' });
-  useEffect(() => setQuery(previous => ({ ...previous, record: undefined })), [legacyClient]);
+  const [query, setQuery] = useState<Query>({ period: 60, end: '', group: '' });
   const [memberId, setMemberId] = useState('');
   const [singleMode, setSingleMode] = useState<'delta' | 'turnover'>('delta');
-  const [dialog, setDialog] = useState<{ type: 'configuration' } | { type: 'evidence'; id: string }>();
+  const [dialog, setDialog] = useState<{ type: 'configuration' } | { type: 'evidence'; id: string } | { type: 'holders' }>();
   const { client, current, snapshot, lastDate, view, error } = useEtfData(legacyClient, refreshToken + reload, query);
+  const [navigation, setNavigation] = useState<{client:EtfFlowClient; snapshot:string; groups:EtfView['groups']}>();
+  useEffect(()=>{if(view && client)setNavigation({client,snapshot:view.snapshot_id,groups:view.groups});},[view,client]);
+  const availableGroups = view?.groups ?? (navigation && navigation.client===client && navigation.snapshot===snapshot ? navigation.groups : []);
   const visibleError = connectionError ?? error;
   const selected = view?.members.find(member => member.id === memberId) ?? view?.members[0];
-  const modeLabel = query.mode === 'original' ? '当时版本' : '当前版本重算';
+  const modeLabel = '当前观察池 · 事后回算';
+  const [reports, setReports] = useState<{owner?: EtfView; selected: Record<string,string>}>({selected:{}});
+  const reportFor = (member: EtfView['members'][number]) => member.holder_reports.reports.find(report =>
+    report.id === (reports.owner === view ? reports.selected[member.id] : undefined))
+    ?? member.holder_reports.reports.find(report => report.id === member.holder_reports.default_report_id);
+  const selectedReport = selected ? reportFor(selected) : undefined;
   // 选择变更时关闭旧快照弹窗，避免旧证据挂到新日期或新服务。
   useEffect(() => setDialog(undefined), [view, client]);
-  const rows = useMemo(() => {
-    if (!view || !current) return [];
-    const groupName = view.groups.find(group => group.id === view.group_id)?.name;
-    const all = new Map(current.members.map(member => [member.id, member]));
-    view.members.forEach(member => all.set(member.id, member));
-    return [...all.values()].filter(member => !groupName || member.group === groupName)
-      .map(member => ({ config: member, data: view.members.find(row => row.id === member.id) }));
-  }, [view, current]);
   const aggregatePoints = useMemo(() => view?.series.map(point => ({ date: point.date,
     bar: point.evaluation?.amount ?? null, line: point.cumulative,
     readout: <><span>{point.evaluation?.partial ? '部分小计' : '当日'} {etfAmount(point.evaluation?.amount)}</span>
@@ -132,10 +133,10 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
         <span>成员：{point.evaluation.valid_ids.map(id => view.members.find(m => m.id === id)?.name ?? id).join('、') || '无'}</span>
         <span>池 {point.evaluation.pool_version} · 规则 {point.evaluation.rule_version}</span></>}</> })) ?? [], [view]);
   const singlePoints = useMemo(() => selected?.series.map(point => ({ date: point.metrics.date,
-    bar: point.metrics[singleMode], line: point.metrics.shares,
+    bar: point.metrics[singleMode], line: point.metrics.shares, price: point.metrics.close,
     readout: <><span>总份额 {etfNumber(point.metrics.shares, 1e8)} 亿份</span>
       <span>{singleMode === 'delta' ? `份额增减 ${etfNumber(point.metrics.delta, 1e8)} 亿份` : `成交额 ${etfAmount(point.metrics.turnover)}`}</span>
-      <span>净申赎 {etfAmount(point.metrics.amount)}</span>{point.metrics.adjustment && <span>已按核验折算调整</span>}
+      <span>收盘价 {etfNumber(point.metrics.close, 1, 3)} 元</span>{point.metrics.adjustment && <span>已按核验折算调整</span>}
       {point.adjustment_detail ? <span className="etf-adjustment">
         {point.adjustment_detail.kind === 'adjustment' ? '折算依据' : '已核验普通份额'}：倍率 {point.adjustment_detail.factor} · 尾差 {point.adjustment_detail.tail} 份
         <small>确认依据：{point.adjustment_detail.confirmation} · {etfTime(point.adjustment_detail.confirmed_at)}（北京时间）</small>
@@ -171,7 +172,7 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
     }));
     return [...adjustments, ...events];
   }, [view, selected]);
-  const changeQuery = (next: Partial<Query>) => setQuery(previous => ({ ...previous, record: undefined, ...next }));
+  const changeQuery = (next: Partial<Query>) => setQuery(previous => ({ ...previous, ...next }));
   return <div className={`overview-app etf-app ${navOpen ? 'm-nav-open' : ''}`} data-theme={theme}
     data-view-identity={view ? JSON.stringify([view.snapshot_id, view.mode, view.period, view.end, view.group_id,
       view.input_version, view.summary.evaluation?.result_id ?? null]) : undefined}
@@ -192,63 +193,47 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
         <div className="m-top-actions"><label><input type="checkbox" checked={notes} onChange={event => setNotes(event.target.checked)} />数据说明</label>
           <button aria-pressed={theme === 'dark'} aria-label="深色备选主题" onClick={() => setTheme(value => value === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '深色模式' : '浅色模式'}</button></div></div>
       <header className="m-heading"><div><p className="etf-eyebrow">ETF 份额监测</p><h1>大资金动向</h1>
-        <p className="m-muted">{current ? `${current.members.length} 只配置成员 · ${[...new Set(current.members.map(m => m.group))].join(' / ')}` : '观察池配置由本地服务提供'}</p></div>
+        <p className="m-muted">{view ? `${view.members.length} 只观察成员 · ${[...new Set(view.members.map(m => m.group))].join(' / ')} · 日度截至 ${lastDate ?? '未知'}` : '观察池配置由本地服务提供'}</p></div>
         <button disabled={!client} onClick={() => onUpdate('etf.flow.update')}>更新数据</button></header>
       <div className="m-connection"><p role={visibleError ? 'alert' : 'status'}>{visibleError ?? (!current ? '正在连接并读取观察池…' : !snapshot ? '尚无已发布数据，请完成获准的历史初始化与更新。' : !view ? '正在读取固定版本…' : `已读取 ${view.end} · ${modeLabel}`)}</p>
         <div><button disabled={!client} onClick={() => { changeQuery({}); setReload(value => value + 1); }}>重新读取</button><button onClick={reconnect}>重新连接</button></div></div>
-      {query.record && view && <p className="etf-note">正在查看所点记录的固定版本；重新读取可回到当前快照。</p>}
       {query.group && visibleError && <button onClick={() => changeQuery({ group: '' })}>清除分组筛选</button>}
       {current?.configuration_pending && <p className="m-warning">当前配置尚未发布到结果；{etfReason(current.configuration_reason)}。已有结果保留原配置。</p>}
       {current?.blocked_reason && <p className="m-warning">更新状态：{etfReason(current.blocked_reason)}；已有保存版本仍可回看。</p>}
       <section className="etf-scope" aria-label="观察范围" data-module="fund-flows.01">
         <div className="etf-toolbar">
-          <label>观察分组<select aria-label="观察分组" value={query.group} disabled={!view} onChange={event => changeQuery({ group: event.target.value })}>
-            <option value="">全部观察池</option>{view?.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
+          <label>观察分组<select aria-label="观察分组" value={query.group} disabled={!snapshot} onChange={event => changeQuery({ group: event.target.value })}>
+            <option value="">全部观察池</option>{availableGroups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
           <label>观察日期<input aria-label="观察日期" type="date" value={query.end || lastDate || ''} max={lastDate}
             disabled={!snapshot} onChange={event => changeQuery({ end: event.target.value })} /></label>
-          <div><span className="etf-field-label">回看方式</span><div className="m-segmented" role="group" aria-label="回看方式">
-            <button aria-pressed={query.mode === 'original'} onClick={() => changeQuery({ mode: 'original' })}>当时版本</button>
-            <button aria-pressed={query.mode === 'current'} onClick={() => changeQuery({ mode: 'current' })}>当前版本重算</button></div></div>
           {view && <div className="etf-version"><span className="etf-tag">{view.pool_version}</span><small>{modeLabel}</small></div>}
         </div><p className="etf-note">ⓘ 份额变化估算 ETF 净申赎，是资金活动线索，不能直接识别国家队买卖。</p>
-        {query.mode === 'current' && <p className="m-warning">事后重算：固定当前有效成员和已选输入版本，不能作为评估日当时已经发布的信号。</p>}
-        {view?.data_status.input_basis === 'posthoc_inputs' && <p className="m-warning">{view.mode === 'original' ? '当时没有保存的信号。单只数据取自事后输入，仅供回看；可切换“当前版本重算”。' : '输入包含事后取得或修订的资料；不代表当时可知。'}</p>}
+        <p className="m-warning">事后回算：固定当前观察池、规则和已选输入版本；资料可能后来取得或修订，不代表历史当时可知或已经发布的信号。</p>
       </section>
+      {!view && snapshot && <section className="etf-panel etf-loading"><header className="etf-panel-head"><h2>净申赎趋势</h2><EtfRangeControls period={query.period} select={period=>changeQuery({period})}/></header><p>{visibleError ? '读取失败，请重新读取。' : '正在读取所选范围…'}</p></section>}
       {view && current && <>
         <section className="etf-metrics" aria-label="净申赎摘要" data-module="fund-flows.06">
           {[[evaluation?.partial ? '当日部分小计' : '当日净申赎估算', evaluation?.amount, '份额变化 × 同日单位净值'],
             ['近 5 日累计', view.summary.amount_5, '逐日估算额相加'], ['近 20 日累计', view.summary.amount_20, '缺失不按零计']].map(([label, amount, note]) => <div key={label}>
               <span>{label}</span><p className={etfTone(amount)}>{etfAmount(amount)}</p><small>{note}</small></div>)}
-          <div><span>有效 / 启用 ETF</span><p>{evaluation ? `${evaluation.valid_count} / ${evaluation.active_count}` : '— / —'}</p><small>{evaluation ? `已准入 ${evaluation.ready_count} 只` : view.mode === 'original' ? '当时未记录，不补造覆盖数' : '当前口径无可用记录，不补造覆盖数'}</small></div>
+          <div><span>有效 / 启用 ETF</span><p>{evaluation ? `${evaluation.valid_count} / ${evaluation.active_count}` : '— / —'}</p><small>{evaluation ? `已准入 ${evaluation.ready_count} 只` : '当前口径无可用记录，不补造覆盖数'}</small></div>
         </section>
         <div className="etf-main-grid"><section className="etf-panel" data-module="fund-flows.07" aria-labelledby="etf-trend">
           <header className="etf-panel-head"><div><h2 id="etf-trend">净申赎趋势</h2><small>{view.series[0]?.date} 至 {view.end} · {modeLabel}</small></div>
-            <div className="m-segmented" role="group" aria-label="图表范围">{([20, 60, 120, 260] as const).map(period => <button key={period} aria-pressed={query.period === period} onClick={() => changeQuery({ period })}>{period}日</button>)}</div></header>
+            <EtfRangeControls period={query.period} select={period=>changeQuery({period})}/></header>
           <p className="etf-legend"><span className="m-up">■ 净申购</span><span className="m-down">■ 净赎回</span><span>— 区间累计（右轴）</span></p>
           <EtfFlowChart points={aggregatePoints} theme={theme} label="每日净申赎及区间累计" barLabel="亿元" lineLabel="累计亿元" />
-          <p className="etf-note">按逐日版本计算；缺失或部分小计会使完整累计断开，不补零。左右键查看每日成员与版本。</p>
+          <p className="etf-note">按固定当前观察池逐日回算；缺失或部分小计会使完整累计断开，不补零。左右键查看每日成员与版本。</p>
         </section><EtfConditions view={view} /></div>
-        <section className="etf-panel etf-member-panel" data-module="fund-flows.09" aria-labelledby="etf-members">
-          <header className="etf-panel-head"><div><h2 id="etf-members">观察池成员</h2><small>按配置生成；停用保留历史，未准入不进合计</small></div><button onClick={() => setDialog({ type: 'configuration' })}>查看配置与版本 ↗</button></header>
-          <div className="etf-table-scroll" role="region" tabIndex={0} aria-label="观察池成员表，窄窗口可横向滚动"><table className="etf-table"><thead><tr>
-            <th>ETF / 跟踪指数</th><th>分组</th><th>份额日变化</th><th>净申赎估算</th><th>收盘折溢价</th><th>数据状态</th></tr></thead>
-            <tbody>{rows.map(({ config, data }) => <tr key={config.id} className={selected?.id === config.id ? 'selected' : ''}>
-              <th><button aria-pressed={selected?.id === config.id} disabled={!data} onClick={() => setMemberId(config.id)}>{config.name} <small>{config.code} · {config.tracking_index}</small></button></th>
-              <td>{config.group}</td><td className={etfTone(data?.metrics.delta)}>{etfNumber(data?.metrics.delta, 1e8)} 亿份<small>{etfPercent(data?.metrics.change_rate)}</small></td>
-              <td className={etfTone(data?.metrics.amount)}>{etfAmount(data?.metrics.amount)}</td><td>{etfPercent(data?.metrics.premium)}</td>
-              <td>{!data ? '不在所选版本（现行目录）' : data.reason ? etfReason(data.reason) : !data.active ? '未参与所选口径' : '有效'}
-                {data?.input_basis === 'posthoc_inputs' && <small>事后输入</small>}</td></tr>)}</tbody></table></div>
-          <p className="etf-note">{evaluation?.exclusions.map(item => `${view.members.find(m => m.id === item.member_id)?.name ?? item.member_id}：${etfReason(item.reason)}`).join('；') || '排除情况以所选日服务记录为准。'}</p>
-        </section>
         <div className="etf-detail-grid"><section className="etf-panel" data-module="fund-flows.10" aria-labelledby="etf-single">
           <header className="etf-panel-head"><div><p className="etf-eyebrow">单只明细</p><h2 id="etf-single">{selected?.name ?? '暂无成员'}</h2><small>{selected ? `${selected.code} · ${selected.tracking_index}` : '所选版本无成员'}</small></div>
             <div className="m-segmented" role="group" aria-label="单只图表副图"><button aria-pressed={singleMode === 'delta'} onClick={() => setSingleMode('delta')}>份额增减</button><button aria-pressed={singleMode === 'turnover'} onClick={() => setSingleMode('turnover')}>成交额</button></div></header>
           {selected && <><div className="etf-single-metrics">
-            {[['总份额', `${etfNumber(selected.metrics.shares, 1e8)} 亿份`], ['单位净值', `${etfNumber(selected.metrics.nav, 1, 4)} 元`],
-              ['收盘价', `${etfNumber(selected.metrics.close, 1, 3)} 元`], ['净资产估算', etfAmount(selected.metrics.net_assets)],
-              ['成交额', etfAmount(selected.metrics.turnover)], ['成交额 / 净资产', etfPercent(selected.metrics.turnover_ratio)],
-              ['单只近 5 日累计', etfAmount(selected.amount_5)], ['单只近 20 日累计', etfAmount(selected.amount_20)]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
-            <EtfFlowChart points={singlePoints} theme={theme} label="所选ETF总份额与副图" barLabel={singleMode === 'delta' ? '增减亿份' : '成交亿元'} lineLabel="总亿份" markers={singleMarkers} />
+            {[["总份额", `${etfNumber(selected.metrics.shares, 1e8)} 亿份`], ["份额日变化", `${etfSignedNumber(selected.metrics.delta, 1e8)} 亿份`],
+              ["单位净值", `${etfNumber(selected.metrics.nav, 1, 4)} 元`]].map(([label, value]) => <div key={label}><span>{label}</span><strong className={label === '份额日变化' ? etfTone(selected.metrics.delta) : undefined}>{value}</strong></div>)}</div>
+            <p className="etf-legend"><span className="etf-shares-key">— 总份额（左轴）</span><span className="etf-price-key">— 收盘价（右轴）</span></p>
+            <EtfFlowChart points={singlePoints} theme={theme} single label="所选ETF总份额、收盘价和副图" barLabel={singleMode === 'delta' ? '增减亿份' : '成交亿元'} lineLabel="总亿份" markers={singleMarkers}
+              readoutAction={<button aria-haspopup="dialog" disabled={!selectedReport} title={selectedReport ? undefined : etfReason(selected.holder_reports.reason)} onClick={() => setDialog({type:'holders'})}>股东持股明细</button>} />
             {selected.metrics.reason && <p className="m-warning">{etfReason(selected.metrics.reason)}</p>}
             <p className="etf-note">{selected.admission ? `历史准备记录：${selected.admission.start} 至 ${selected.admission.end}，${selected.admission.required_days} 个连续交易日；首次达标 ${etfTime(selected.admission.first_qualified_at)}（北京时间）。`
               : '历史不足：尚无符合所选版本的历史准备达标记录，不进入观察池合计。'}</p>
@@ -257,17 +242,19 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
               {!view.context.indices.some(index => index.index_id === selected.index_id) && <p>对应指数：暂无同日背景数据</p>}
               {view.context.market ? <p>{view.context.market.scope_label}：{etfAmount(view.context.market.turnover)} · 较此前20日均值 {etfNumber(view.context.market.ratio_20)} 倍</p> : <p>市场成交额背景：暂无数据</p>}
               <small>背景不判断资金主体；成交额 / 净资产不是交易所换手率。</small></div></>}
-        </section><EtfDisclosures view={view} member={selected} evidence={id => setDialog({ type: 'evidence', id })} /></div>
-        <div className="etf-detail-grid"><section className="etf-panel" data-module="fund-flows.12" aria-labelledby="etf-history">
-          <header className="etf-panel-head"><h2 id="etf-history">观察记录</h2><span className="etf-tag">{modeLabel}</span></header>
-          {!view.history.length && <p>{view.mode === 'original' ? '没有当时保存的记录。首次补历史不补造过去已经发布的信号。' : '所选窗口没有已保存的重算记录，不以缺失代替零。'}</p>}
-          {view.history.slice(-5).reverse().map(item => <article className="etf-record" key={item.result_id}>
-            <button onClick={() => client && changeQuery({ end: item.date, mode: view.mode, group: item.group_id ?? '',
-              record: { snapshot: view.snapshot_id, result: item.result_id, instance: client.instance, config: client.expected.config_id } })}>{item.date} · {etfState(item.state)}</button><span> {item.partial ? '部分小计 ' : ''}{etfAmount(item.amount)}</span>
-            <p>有效 {item.valid_count}/{item.active_count} · 池 {item.pool_version} · 规则 {item.rule_version}</p>
-            <small>计算时间 {etfTime(item.calculated_at)}（北京时间）</small>
-          </article>)}<p className="etf-note">显示最近 5 条；可用观察日期回看其他交易日。当前重算不会覆盖当时记录。</p>
-        </section><EtfEvents view={view} member={selected} evidence={id => setDialog({ type: 'evidence', id })} /></div>
+        </section><section className="etf-panel etf-member-panel" data-module="fund-flows.09" aria-labelledby="etf-members">
+          <header className="etf-panel-head"><div><h2 id="etf-members">观察池成员</h2><small>{view.members.length} 只 · 日度截至 {lastDate ?? '未知'}</small></div><button onClick={() => setDialog({ type: 'configuration' })}>查看配置与版本 ↗</button></header>
+          <div className="etf-table-scroll" role="region" tabIndex={0} aria-label="观察池成员表，窄窗口可横向滚动"><table className="etf-table"><thead><tr>
+            <th>ETF / 跟踪指数</th><th>国家队持仓占比</th><th>份额日变化</th></tr></thead>
+            <tbody>{view.members.map(member => <tr key={member.id} className={selected?.id === member.id ? 'selected' : ''} onClick={() => setMemberId(member.id)}>
+              <th scope="row"><button aria-pressed={selected?.id === member.id} onClick={() => setMemberId(member.id)}>{member.name}<small>{member.code} · {member.tracking_index}</small></button>
+                {member.reason && <small>{etfReason(member.reason)}</small>}{!member.active && <small>未参与当前观察池合计</small>}</th>
+              <td><EtfHoldingRing report={reportFor(member)} /></td><td className={etfTone(member.metrics.delta)}>{etfSignedNumber(member.metrics.delta, 1e8)}<small>亿份</small></td>
+            </tr>)}</tbody></table></div>
+          <p className="etf-note">圆环仅为报告前十名中已确认主体持仓占比，不代表全部持仓或日度买卖；灰色部分不等同非国家队持仓。</p>
+          <p className="etf-note">{evaluation?.exclusions.map(item => `${view.members.find(m => m.id === item.member_id)?.name ?? item.member_id}：${etfReason(item.reason)}`).join('；') || '排除情况以所选日服务结果为准。'} 停用保留历史，历史不足不进合计。</p>
+        </section></div>
+        <EtfEvents view={view} member={selected} evidence={id => setDialog({ type: 'evidence', id })} />
         <section className="etf-data-strip" data-module="fund-flows.14" aria-label="数据与版本状态">
           <p>输入所属日 {view.end} · 显示窗口 {view.data_status.history_first} 至 {view.data_status.history_last} · 准入至少 {view.data_status.required_days} 个连续交易日</p>
           <p>{view.data_status.complete_amount_through ? `完整金额覆盖至 ${view.data_status.complete_amount_through}` : '完整金额覆盖截止日：未知'} · 所选口径最近完整金额日，不保证此前无缺口。</p>
@@ -277,10 +264,12 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
             {view.sources.map((source, index) => <p key={index}>{source.publisher} / {source.channel} · {source.locator} · 获取 {etfTime(source.retrieved_at)} · 公开 {etfTime(source.published_at)} <button onClick={() => setDialog({ type: 'evidence', id: source.object_id })}>核对证据</button></p>)}</details>
         </section>
         {notes && <aside className="etf-data-strip" aria-label="数据说明"><h2>数据说明</h2><p>可比前日份额＝前日份额×核验折算倍率＋确认尾差；净申赎估算＝可比份额变化×同日单位净值。全部计算由可信本地服务提供。不同ETF的份额不相加；缺净值、缺前日或折算未核验均不补零。</p>
-          <p>C1固定同一名单、使用此前窗口和样本标准差；C2分母为有效ETF只数。历史不足不进观察池合计，未确认参数不生成正式异常结论。停用日起不参与，历史记录保留。后来的披露仅作明确标识的事后对照。</p></aside>}
+          <p>C1固定同一名单、使用此前窗口和样本标准差；C2分母为有效ETF只数。历史不足不进观察池合计，未确认参数不生成正式异常结论。停用日起不参与，历史记录保留。持有人报告与事件仅展示观察日已公开资料，缺失或未知不补造。</p></aside>}
       </>}
       <footer className="m-footer"><span>本地已保存数据 · 研究线索，不识别具体买卖主体</span><span>THE WOLF / MARKET RESEARCH</span></footer>
     </main>
+    {dialog?.type === 'holders' && view && client && selected && selectedReport && <EtfHolderDialog client={client} view={view} member={selected} reportId={selectedReport.id}
+      select={id => setReports(previous => ({owner:view, selected:{...(previous.owner === view ? previous.selected : {}), [selected.id]:id}}))} close={() => setDialog(undefined)} />}
     {dialog?.type === 'configuration' && view && current && <EtfConfiguration view={view} current={current} close={() => setDialog(undefined)} />}
     {dialog?.type === 'evidence' && view && client && <EtfEvidenceDialog key={dialog.id} client={client} view={view} sourceId={dialog.id} close={() => setDialog(undefined)} />}
   </div>;

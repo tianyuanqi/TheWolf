@@ -444,11 +444,18 @@ class Runtime:
                                for r in unresolved]}
 
     def view(self, snapshot: str, *, mode: str, period: int, end: str | None = None, group: str | None = None) -> dict[str, Any]:
+        """以一次服务时钟标记本次回算；输入选择时刻由固定发布决定。"""
         from .view import build
         self.check()
+        now = self.now()
         return build(self.repository, snapshot, mode=mode, period=period, end=end, group=group,
-                     server_day=instant(self.now()).astimezone(SHANGHAI).date().isoformat())
+                     server_day=instant(now).astimezone(SHANGHAI).date().isoformat(), calculated_at=now)
 
     def evidence(self, snapshot: str, source: str) -> dict[str, Any]:
         self.check()
         return self.repository.evidence(snapshot, source)
+
+    def holder_report(self, snapshot: str, member: str, report: str, on: str) -> dict[str, Any]:
+        """报告日期与身份由固定发布校验；没有隐式取数或当前期兜底。"""
+        self.check()
+        return self.repository.holder_report(snapshot, member, report, on)

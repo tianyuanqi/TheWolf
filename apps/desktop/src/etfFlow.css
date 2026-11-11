@@ -45,12 +45,12 @@
 .etf-app .etf-definitions { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 8px 0; font-size: 11px; }
 .etf-app .etf-definitions dt { color: var(--m-muted); }
 .etf-app .etf-definitions dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
-.etf-app .etf-member-panel { margin-bottom: 24px; }
+.etf-app [data-module="fund-flows.13"] { margin-bottom: 24px; }
 .etf-app .etf-table-scroll { overflow-x: auto; }
-.etf-app .etf-table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 12px; }
+.etf-app .etf-table { width: 100%; min-width: 390px; border-collapse: collapse; font-size: 12px; }
 .etf-app .etf-table :is(th, td) { border-bottom: 1px solid var(--m-line); padding: 16px 12px; text-align: right; font-weight: 500; white-space: nowrap; }
 .etf-app .etf-table thead th { font-size: 11px; font-weight: 400; color: var(--m-muted); background: var(--m-bg); padding-block: 8px; }
-.etf-app .etf-table :is(th, td):is(:first-child, :nth-child(2), :last-child) { text-align: left; }
+.etf-app .etf-table :is(th, td):first-child { text-align: left; }
 .etf-app .etf-table small { display: block; font-weight: 400; font-size: 11px; }
 .etf-app .etf-table button { text-align: left; border: 0; background: transparent; padding: 0; font-size: 12px; }
 .etf-app .etf-table tr.selected { background: var(--m-soft); }
@@ -91,3 +91,38 @@
   .etf-app .etf-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .etf-app .etf-metrics > div:nth-child(3) { border-left: 0; }
 }
+
+/* 持有人明细与新版单只主副图，仍只作用于ETF页面。 */
+.etf-app .etf-chart-single { height: 350px; }
+.etf-app .etf-shares-key { color: #478ac9; }
+.etf-app .etf-price-key { color: #aa8232; }
+.etf-app[data-theme="dark"] .etf-price-key { color: #dfbd70; }
+.etf-app .etf-readout-values { display: flex; flex-wrap: wrap; gap: 8px 16px; flex: 1 1 220px; min-width: 0; }
+.etf-app .etf-readout-action { margin-left: auto; align-self: flex-end; }
+.etf-app .etf-readout-action button { white-space: nowrap; font-size: 11px; min-height: 30px; }
+.etf-app .etf-table tbody tr { cursor: pointer; }
+.etf-app .etf-table th:first-child { white-space: normal; min-width: 138px; }
+.etf-app .etf-ring-wrap { display: inline-grid; justify-items: center; gap: 4px; text-align: center; }
+.etf-app .etf-ring-disc { position: relative; width: 64px; height: 64px; }
+.etf-app .etf-ring { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.etf-app .etf-ring circle { fill: none; stroke-width: 5; }
+.etf-app .etf-ring-track { stroke: var(--m-line); }
+.etf-app .etf-ring-value { stroke: #478ac9; }
+.etf-app .etf-ring-label { position: absolute; inset: 0; display: grid; place-items: center; color: var(--m-text); font-size: 10px; line-height: 1; font-weight: 650; font-variant-numeric: tabular-nums; }
+.etf-app .etf-ring-wrap > small, .etf-app .etf-ring-missing { color: var(--m-muted); }
+.etf-app .etf-holder-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 16px 0; font-size: 12px; }
+.etf-app .etf-holder-toolbar select { margin-left: 8px; min-height: 32px; border: 1px solid var(--m-line); background: var(--m-surface); color: var(--m-text); padding: 4px 8px; max-width: 100%; }
+.etf-app .etf-holder-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; background: var(--m-soft); border-radius: 4px; padding: 16px; margin-bottom: 16px; }
+.etf-app .etf-holder-summary > div { display: grid; gap: 8px; }
+.etf-app .etf-holder-summary > div > span { color: var(--m-muted); font-size: 11px; }
+.etf-app .etf-holder-summary strong { font-size: 20px; font-weight: 550; overflow-wrap: anywhere; }
+.etf-app .etf-holder-summary small { margin-left: 4px; font-size: 11px; }
+.etf-app .etf-holder-table { width: 100%; min-width: 570px; border-collapse: collapse; font-size: 12px; }
+.etf-app .etf-holder-table :is(th,td) { padding: 12px 10px; text-align: right; border-bottom: 1px solid var(--m-line); font-weight: 400; }
+.etf-app .etf-holder-table th:first-child { text-align: left; max-width: 320px; }
+.etf-app .etf-holder-table thead th { background: var(--m-bg); font-size: 11px; color: var(--m-muted); }
+.etf-app .etf-holder-table small { display: block; color: var(--m-muted); }
+.etf-app .etf-holder-name { color: var(--m-accent); margin-right: 8px; }
+.etf-app .etf-holder-sources { margin-top: 16px; font-size: 12px; overflow-wrap: anywhere; }
+.etf-app .etf-holder-sources p { margin: 8px 0; }
+.etf-app .etf-holder-sources summary { cursor: pointer; }

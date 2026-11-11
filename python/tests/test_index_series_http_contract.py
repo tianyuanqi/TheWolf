@@ -81,7 +81,7 @@ class IndexSeriesHttpContractTests(unittest.TestCase):
         return Draft202012Validator({**self.schemas, "$ref": "#/$defs/" + name})
 
     def test_current_structure_excludes_retired_contracts_and_resources_match(self):
-        self.assertEqual(self.spec["info"]["version"], "3.0.0")
+        self.assertEqual(self.spec["info"]["version"], "4.0.0")
         self.assertNotIn("/api/slice", self.spec["paths"])
         self.assertNotIn("/api/indices/000300", self.spec["paths"])
         self.assertNotIn("OperationKind", self.spec["components"]["schemas"])

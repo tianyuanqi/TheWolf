@@ -1,0 +1,237 @@
+{
+  "fields": [
+    {
+      "default_value": null,
+      "description": "只按已有证据记录；历史自动验收不等于本人亲验。未开始和搁置留空。",
+      "id": "fldFhTxSYw",
+      "multiple": false,
+      "name": "你是否已验收",
+      "options": [
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "未验收"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "待阶段验收"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "退回"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "用户验收通过"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "无需单独验收"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "历史自动验收（非亲验）"
+        }
+      ],
+      "type": "select"
+    },
+    {
+      "default_value": null,
+      "description": "延期事项写恢复条件；有时限的写最晚影响日期。",
+      "id": "fldxEKhqHL",
+      "name": "触发条件/最晚时间",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "description": "未开始：近期候选尚未执行；搁置：退出近期安排、等待触发。完成依据另列。",
+      "id": "fld3NGDAaL",
+      "multiple": false,
+      "name": "执行进度",
+      "options": [
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "未开始"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "进行中"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "等审查"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "搁置"
+        },
+        {
+          "hue": "Green",
+          "lightness": "Lighter",
+          "name": "已完成"
+        }
+      ],
+      "type": "select"
+    },
+    {
+      "default_value": null,
+      "description": "只写授权或开工条件；前置任务放依赖任务。",
+      "id": "fldpCIlJvL",
+      "name": "先完成什么",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "description": "当前剩余工作、等待对象与下一步；没有后续动作时说明完成范围。",
+      "id": "fldYq8zN0W",
+      "name": "还差什么／下一步谁来做",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "description": "技术细节、旧编号和合并沿革；默认隐藏。",
+      "id": "fldu5hZRul",
+      "name": "给Codex的备注",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "description": "本行内容最后实际变更日期；仅核对不刷新日期。",
+      "id": "fldmQZoQ8n",
+      "name": "最后变更日",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "description": "已核实的任务材料链接；未发布的仓库材料明确标注路径，不伪造网页链接。",
+      "id": "fldhdpTamO",
+      "name": "任务书链接",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "id": "fldzd0P1Fa",
+      "name": "任务编号",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "description": "当前、待验收、已交付和延期不能只按执行状态区分，手动维护。",
+      "id": "fldz5EMhbZ",
+      "multiple": false,
+      "name": "展示分区",
+      "options": [
+        {
+          "hue": "Orange",
+          "lightness": "Lighter",
+          "name": "01 等你决定"
+        },
+        {
+          "hue": "Blue",
+          "lightness": "Lighter",
+          "name": "02 当前及下一步目标"
+        },
+        {
+          "hue": "Green",
+          "lightness": "Lighter",
+          "name": "03 已交付成果"
+        },
+        {
+          "hue": "Gray",
+          "lightness": "Lighter",
+          "name": "04 以后再安排"
+        }
+      ],
+      "type": "select"
+    },
+    {
+      "default_value": null,
+      "description": "独审、自检、限定完成范围，保留原结论。",
+      "id": "fldCG2fkEU",
+      "name": "完成依据",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "bidirectional": false,
+      "description": "当前事项属于哪个直接目标；归属不表示前置依赖。",
+      "id": "fldWQwmQyi",
+      "link_table": "tblVTEbLr6eYtLy0",
+      "name": "属于哪件事",
+      "type": "link"
+    },
+    {
+      "bidirectional": false,
+      "description": "只列直接前置；不连接自己的祖先或后代，不重复传递依赖。",
+      "id": "fldkexUF0b",
+      "link_table": "tblVTEbLr6eYtLy0",
+      "name": "依赖任务",
+      "type": "link"
+    },
+    {
+      "default_value": null,
+      "id": "fldpAL7nOm",
+      "name": "排序",
+      "style": {
+        "percentage": false,
+        "precision": 0,
+        "thousands_separator": false,
+        "type": "plain"
+      },
+      "type": "number"
+    },
+    {
+      "default_value": null,
+      "description": "通俗的动作与成果；缩进表示归属，固定任务编号保留在详情。",
+      "id": "fldpV5wBFm",
+      "name": "这件事要办成什么",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    },
+    {
+      "default_value": null,
+      "description": "可观察的交付成果及必要限定；不重复任务书细节。",
+      "id": "fldoFde4gM",
+      "name": "完成后的结果",
+      "style": {
+        "type": "plain"
+      },
+      "type": "text"
+    }
+  ],
+  "total": 16
+}

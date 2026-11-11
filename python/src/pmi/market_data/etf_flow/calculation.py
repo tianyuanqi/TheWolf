@@ -140,18 +140,25 @@ class Calculator:
         self.input_version = digest(sorted(x.hash for x in inputs))
         self._metrics: dict[tuple[str, str], Metrics] = {}
         self._window_only = False
+        self._evaluation_window: tuple[str, str, str | None] | None = None
 
     @classmethod
     def from_window(cls, configuration: Configuration, inputs: tuple[Input, ...], adjustments: tuple[Adjustment, ...],
                     admissions: tuple[Admission, ...], *, selection_at: str, end: str,
-                    input_version: str, bounds: tuple[str, str] | None) -> Calculator:
-        """只供已发布SQL版本的页面明细；完整输入身份/日历来自固定目录。"""
+                    input_version: str, bounds: tuple[str, str] | None,
+                    evaluation_window: tuple[str, str, str | None] | None = None) -> Calculator:
+        """装配已发布SQL窗口；仅允许评估明确加载了前置日的范围和分组。
+
+        完整输入身份/日历来自固定目录。窗口对象不得重做准入或原信号，
+        未声明评估范围时只供单只明细读取。
+        """
         value = cls(configuration, inputs, adjustments, admissions, selection_at=selection_at, end=end)
         start, last = bounds if bounds is not None else (end, end)
         value.calendar = trading_dates(day(start), max(day(last), end))
         value.positions = {d: i for i, d in enumerate(value.calendar)}
         value.input_version = object_id(input_version)
         value._window_only = True
+        value._evaluation_window = evaluation_window
         return value
 
     def metrics(self, member_id: str, on: str) -> Metrics:
@@ -241,7 +248,9 @@ class Calculator:
 
     def evaluate(self, on: str, group_id: str | None = None, *, original: bool = False) -> Evaluation:
         """计算只使用评估日及以前数值；原信号仅由显式发布调用，GET不能补造。"""
-        if self._window_only:
+        if self._window_only and (original or self._evaluation_window is None
+                or not self._evaluation_window[0] <= on <= self._evaluation_window[1]
+                or group_id != self._evaluation_window[2]):
             raise FlowError('etf_incomplete_calculation_inputs')
         if on not in self.positions or on > self.end:
             raise FlowError("etf_invalid_evaluation_date", 422)

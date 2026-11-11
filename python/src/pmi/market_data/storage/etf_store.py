@@ -147,11 +147,11 @@ class Store:
             if isinstance(value, dict) and set(value) == {'member_id', 'kind', 'start', 'end', 'factor', 'tail', 'source_ids', 'confirmed_at', 'confirmation'}:
                 return facts.adjustment(value)
             replacements = {}
-            if isinstance(value, dict) and value.get('format') == 'etf-flow-evidence-v1':
+            if isinstance(value, dict) and value.get('format') in {'etf-flow-evidence-v1', 'etf-flow-evidence-v2'}:
                 for adjustment in value['adjustments']:
                     replacements[id(adjustment)] = docs.reference(facts.adjustment(adjustment))
-                for kind in ('events', 'disclosures'):
-                    for event in value[kind]:
+                for kind in ('events', 'disclosures', 'holder_reports'):
+                    for event in value.get(kind, []):
                         reference = docs.put(event)
                         connection.execute('INSERT OR IGNORE INTO event VALUES(?,?,?,?,?)',
                             (reference, kind, event['id'], event['source_id'], event.get('published_date')))

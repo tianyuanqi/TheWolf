@@ -9,6 +9,11 @@ export function etfNumber(value: string | null | undefined, divisor = 1, digits 
   return number.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 export const etfPercent = (value: string | null | undefined) => value == null ? '—' : etfNumber(value, .01) + '%';
+/** 有符号展示仍使用服务原值；正变化显式加号，真实零保持中性。 */
+export function etfSignedNumber(value: string | null | undefined, divisor = 1, digits = 2): string {
+  const formatted = etfNumber(value, divisor, digits);
+  return value != null && Number(value) > 0 && !formatted.startsWith('+') ? '+' + formatted : formatted;
+}
 export const etfAmount = (value: string | null | undefined) => value == null ? '—' : etfNumber(value, 1e8) + ' 亿元';
 export const etfTone = (value: string | null | undefined) => value == null || Number(value) === 0 ? 'm-flat' : Number(value) > 0 ? 'm-up' : 'm-down';
 export const etfTime = (value: string | null | undefined) => value ? new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '未记录';

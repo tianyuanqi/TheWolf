@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>大资金动向 · THE WOLF</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/fund-pool.config.js"></script><script defer src="../shared/mock-data.js"></script>
+  <script defer src="../shared/fund-math.js"></script><script defer src="../shared/nav.js"></script>
+  <script defer src="../shared/vendor/echarts.min.js"></script><script defer src="fund-flows.js"></script>
+</head>
+<body data-page="fund-flows">
+  <a class="skip-link" href="#main">跳到页面内容</a>
+  <aside class="sidebar" id="site-nav" aria-label="全站导航"></aside>
+  <button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <main class="main" id="main" tabindex="-1">
+    <div class="topbar">
+      <div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>市场研究</span><span aria-hidden="true">/</span><strong>大资金动向</strong></div>
+      <div class="top-actions"><span class="sample-label">全部为示例数据</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">数据说明</label></div>
+    </div>
+    <header class="page-heading flow-heading">
+      <div><p class="flow-eyebrow">ETF 份额监测</p><h1>大资金动向</h1><p class="subtitle" id="pool-subtitle"></p></div>
+      <div class="flow-demo"><label for="scenario">原型场景</label><select id="scenario" aria-describedby="scenario-description"></select></div>
+    </header>
+
+    <section class="flow-scope" data-module="fund-flows.01" data-status="定稿" aria-label="观察范围">
+      <div class="flow-toolbar">
+        <label class="flow-field">观察分组<select id="group"></select></label>
+        <label class="flow-field">观察日期<input type="date" id="observation-date"></label>
+        <div class="flow-version"><span id="version-badge" class="flow-tag"></span><span id="mode-description"></span></div>
+      </div>
+      <p class="flow-boundary"><span aria-hidden="true">ⓘ</span> 份额变化估算 ETF 净申赎，不能直接识别国家队买卖。<span id="scenario-description"></span></p>
+      <p id="date-feedback" class="flow-feedback" role="status" hidden></p>
+      <aside class="data-notes" hidden><h3>fund-flows.01 · 观察范围 · 定稿</h3><dl><dt>数据</dt><dd>身份与自定义分组只来自 shared/fund-pool.config.js；每只配置包含代码、名称、管理人、交易所、跟踪指数、分组、启停日及加入依据。原始假序列统一在 mock-data.js 按配置生成。默认“四只 ETF”草稿追加本人指定的三个代码，成员各有独立假数据。首期单只场景仍可选择。</dd><dt>公式</dt><dd>启用日包含、停用日不包含。新增成员至少准备321个连续交易日的必需输入；不足时不参与合计。分组可跨指数，不据分组推定共同指数。固定当前已启用且已准备成员回算历史；不提供两种模式切换，页面标识“按当前观察池回算历史（事后结果）”。准入按当前日期判断，历史日仍须有可比份额、同日净值及规则窗口输入，不用未来数值或倒写实际启停日。</dd><dt>更新方式</dt><dd>成员加入须用户确认，增删只改配置并追加版本与生效日；停用保留身份及历史。离线原型仅切换虚构场景，刷新恢复默认；无自动加池与真实数据读写。</dd></dl></aside>
+    </section>
+
+    <section class="flow-metrics" data-module="fund-flows.06" data-status="定稿" aria-label="净申赎摘要">
+      <div class="flow-metric"><span id="day-label">当日净申赎估算</span><p id="metric-day" class="flow-metric-value numeric"></p><small id="metric-day-note"></small></div>
+      <div class="flow-metric"><span>近 5 日累计</span><p id="metric-five" class="flow-metric-value numeric"></p><small>逐日估算额相加</small></div>
+      <div class="flow-metric"><span>近 20 日累计</span><p id="metric-twenty" class="flow-metric-value numeric"></p><small id="metric-twenty-note">缺失不按零计</small></div>
+      <div class="flow-metric flow-coverage"><span>有效 / 启用 ETF</span><p id="metric-coverage" class="flow-metric-value numeric"></p><small id="coverage-note"></small></div>
+      <aside class="data-notes" hidden><h3>fund-flows.06 · 金额与覆盖 · 定稿</h3><dl><dt>数据</dt><dd>当日及前日总份额、折算倍率与确认尾差、同日单位净值、历史准入记录、版本和启停日期。金额元、份额份，展示时转换为亿元或亿份。</dd><dt>公式</dt><dd>可比前日份额＝前日份额×当日倍率＋确认尾差；ΔS＝当日份额－可比前日份额；F＝ΔS×同日NAV。有效ETF需已准入且当日和规则窗口输入齐全。仅汇总有效F，不汇总不同ETF份额。成熟成员缺数只显示部分小计，5/20日任一应参与输入缺失则完整累计缺失，不用收盘价代净值。</dd><dt>更新方式</dt><dd>固定当前观察池与输入/规则版本，随观察日和分组联动回算；成员是否达标按当前日期判断，所评历史日的必需输入缺失仍留空。原型日历仅跳过周末，正式版须核实交易日历及来源；已有数据和受保护引用保留。</dd></dl></aside>
+    </section>
+
+    <div class="flow-main-grid">
+      <section class="flow-panel" data-module="fund-flows.07" data-status="定稿" aria-labelledby="trend-title">
+        <header class="flow-panel-head"><div><h2 id="trend-title">净申赎趋势</h2><p id="trend-subtitle" class="flow-muted"></p></div><div class="segmented" id="range" role="group" aria-label="图表范围"><button data-days="20" aria-pressed="false">20日</button><button data-days="60" aria-pressed="true">60日</button><button data-days="120" aria-pressed="false">120日</button><button data-days="260" aria-pressed="false">260日</button></div></header>
+        <div class="flow-chart-legend"><span><i class="flow-swatch flow-positive"></i>净申购</span><span><i class="flow-swatch flow-negative"></i>净赎回</span><span><i class="flow-line-key"></i>区间累计（右轴）</span><span class="flow-unit">亿元</span></div>
+        <div id="aggregate-chart" class="flow-chart" tabindex="0" role="region" aria-label="每日净申赎及区间累计。左右键逐日查看，Home和End跳到首尾。" aria-describedby="aggregate-readout"></div>
+        <div id="aggregate-readout" class="flow-readout" aria-live="off"></div>
+        <p id="trend-footnote" class="flow-chart-note"></p>
+        <aside class="data-notes" hidden><h3>fund-flows.07 · 资金趋势 · 定稿</h3><dl><dt>数据</dt><dd>当前观察池版本、所选分组和日期窗口中逐日的有效成员金额和覆盖；以当前启用且达标名单回算，明确标记事后结果，不冒充当时已入池或已发出信号。</dd><dt>公式</dt><dd>柱为逐日F合计；区间累计从窗口第一日开始求和，不是持仓或净资产。遇缺失或部分小计，完整累计从缺口起断开，不补零。每日柱可悬停或键盘查看实际成员和版本。范围20/60/120/260个模拟交易日。</dd><dt>更新方式</dt><dd>切换范围只裁切当前观察池的重算序列，累计从窗口首日开始；回看旧配置生效前的日期也固定当前名单及版本，历史日缺输入仍断开。日期、分组和场景变化继续保持当前观察池回算，不切回旧名单。</dd></dl></aside>
+      </section>
+      <section class="flow-panel flow-condition-panel" data-module="fund-flows.08" data-status="定稿" aria-labelledby="conditions-title">
+        <header class="flow-panel-head"><h2 id="conditions-title">当日观察</h2><span class="flow-tag">规则演示</span></header>
+        <div id="signal-summary" aria-live="polite"></div><div id="condition-content"></div>
+        <p class="flow-rule-note">阈值仅为演示，未经回看校准或正式启用。收盘低溢价不能排除盘中套利。</p>
+        <aside class="data-notes" hidden><h3>fund-flows.08 · 条件解释 · 定稿</h3><dl><dt>数据</dt><dd>规则独立配置：窗口w、标准差倍数k、正值绝对下限、同步比例q、连续日数N、参数版本。示例参数不代表用户确认。</dd><dt>公式</dt><dd>C1用相同成员此前w日（不含当日）金额的均值及样本标准差，分母w−1；上界max(μ+kσ,L入)，下界min(μ−kσ,−L出)，σ=0暂不判定。C2为同方向份额变化只数/有效只数，零变化仅进分母；有效不足2只必须“数据不足”。只有同方向C1及C2成立且无关键缺口才显示异常；待确认、历史不足、未触发须分开。连续同号说明在零、缺失及版本/名单变化时中断。</dd><dt>更新方式</dt><dd>正式异常需确认参数；本稿固定当前观察池及所选分组回算，解释绑定历史评估日、实际有效成员、当前池版本和输入版本。C1/C2与同日趋势及摘要一致，属于事后结果；市场背景只作解释，不判断主体身份。本稿计算仅演示。</dd></dl></aside>
+      </section>
+    </div>
+
+
+    <div class="flow-detail-grid flow-member-detail-grid">
+      <section class="flow-panel" data-module="fund-flows.10" data-status="定稿" aria-labelledby="single-title">
+        <header class="flow-panel-head"><div><p class="flow-eyebrow">单只明细</p><h2 id="single-title"></h2><p class="flow-muted" id="single-subtitle"></p></div><div class="segmented" id="single-view" role="group" aria-label="单只图表副图"><button data-view="shares" aria-pressed="true">份额增减</button><button data-view="turnover" aria-pressed="false">成交额</button></div></header>
+        <div id="single-metrics" class="flow-single-metrics"></div>
+        <div id="single-chart" class="flow-single-chart" tabindex="0" role="region" aria-label="所选ETF总份额、收盘价和副图。左右键逐日查看。" aria-describedby="single-readout"></div>
+        <div class="flow-readout flow-single-readout">
+          <div id="single-readout" class="flow-readout-values" aria-live="off"></div>
+          <button id="holders-open" class="outline-button flow-holders-open" type="button" aria-haspopup="dialog" disabled>股东持股明细</button>
+        </div>
+        <div id="market-context" class="flow-context"></div>
+        <aside class="data-notes" hidden><h3>fund-flows.10 · 单只份额及背景 · 定稿</h3><dl><dt>数据</dt><dd>按当前所选成员提供总份额、成交额、收盘价、NAV、所属指数涨跌与同范围市场成交额。历史不足也显示已有单只数据。日期、单位、折算事件和来源版本须可查。</dd><dt>公式</dt><dd>主图蓝线在左轴显示总份额（亿份），金线在右轴显示同日收盘价（元）。收盘价为正值且日期与交易日相同时显示，否则断开并在读数处显示破折号。副图可切ΔS或成交额。净资产估算＝S×NAV；成交额占基金净资产比例＝成交额/(S×NAV)，不是交易所换手率。指数当日/5日涨跌和市场成交额/此前20日均值仅背景（本稿背景原始值为统一假数据），无共同基准时不编造分组指数。</dd><dt>更新方式</dt><dd>点击右侧成员行或键盘激活名称按钮时，单只标题、总份额曲线、副图、收盘价、行情读数及事件切到该成员；日期和范围联动。读数栏右侧按钮打开当前ETF的股东持股明细，观察日暂无已公开报告时禁用。缺口留空，不跨日相减；拆并事件换算前日单位并标注。历史回看不展示未来的行情或披露。</dd></dl></aside>
+      </section>
+      <!-- fund-flows.11 已按本人要求移除，编号作废；披露明细继续由.15提供。 -->
+    <section class="flow-panel flow-member-panel" data-module="fund-flows.09" data-status="定稿" aria-labelledby="members-title">
+      <header class="flow-panel-head"><div><h2 id="members-title">观察池成员</h2><p class="flow-muted" id="members-subtitle"></p></div><button id="config-open" class="outline-button">查看配置与版本 ↗</button></header>
+      <div class="flow-table-scroll"><table class="flow-table"><thead><tr><th scope="col">ETF / 跟踪指数</th><th scope="col" class="flow-holding-heading">国家队持仓占比</th><th scope="col">份额日变化（份）</th></tr></thead><tbody id="member-rows"></tbody></table></div>
+      <p id="exclusions" class="flow-table-note"></p>
+      <aside class="data-notes" hidden><h3>fund-flows.09 · 成员明细 · 定稿</h3><dl><dt>数据</dt><dd>按观察分组筛选配置，表内展示名称、代码和跟踪指数；新增三个代码标记为草稿。点击成员行联动左侧单只明细（窄窗为上方），停用成员不删除。标题下显示当前配置数及示例数据集asOf（日度数据截至日，不是报告期或浏览器日期）。模块移至单只明细右侧（原.11位置），显示ETF、国家队持仓占比、份额日变化三列；未参与合计的原因仍在表下注明。报告快照和机构归类均为虚构示例。</dd><dt>公式</dt><dd>ΔS见.06，份额变化率＝ΔS/可比前日份额；本表不展示净申购估算，其他模块仍使用原F。表头标份，数值除以一亿显示带正负号的亿单位，正红负绿、零中性；关键缺失显示破折号，不补零。单只数据仍可显示，但只有“有效”进入当次合计。圆环显示同一报告前十名中已确认主体份额合计/该报告总份额，单色弧长与中心百分比一致，其余灰色；统计口径见.15。</dd><dt>更新方式</dt><dd>当前配置用于完整成员目录；参与状态按当前启用/准入名单与历史评估日输入判断，当前停用成员不参与回算但仍可查看资料。配置详情可核对九字段和版本记录，已有数据与旧版本保留。数据集截至日不随历史回看冒充当日更新时间，持仓列显示占比圆环。报告期通过左图读数栏右侧入口打开弹窗查看。持仓默认取观察日已公开的最近报告；弹窗切期同步对应成员圆环，改变观察日后重新校验公开时间。</dd></dl></aside>
+    </section>
+    </div>
+
+    <!-- fund-flows.12 观察记录已按本人要求移除，编号作废；不删除已有数据或修改计算模型。 -->
+      <section class="flow-panel" data-module="fund-flows.13" data-status="定稿" aria-labelledby="events-title">
+        <header class="flow-panel-head"><h2 id="events-title">事件时间线</h2><span class="flow-muted">所选 ETF · 示例</span></header><div id="event-content"></div>
+        <aside class="data-notes" hidden><h3>fund-flows.13 · 事件 · 定稿</h3><dl><dt>数据</dt><dd>事件发生日或区间、发布时间、主体、基金范围、来源链接及定位。只有发布时间不晚于评估日才展示。</dd><dt>公式</dt><dd>发生日未知则使用公告日并写明“公告”，不将类别增持自动关联为单只交易，也不以公告日冒充成交日。</dd><dt>更新方式</dt><dd>第一期由用户录入或协助整理后确认；不自动抓取或加池。原型只展示统一假数据并提供本地证据详情。</dd></dl></aside>
+      </section>
+    <section class="flow-data-strip" data-module="fund-flows.14" data-status="定稿" aria-label="数据与版本状态"><div id="data-status"></div>
+      <aside class="data-notes" hidden><h3>fund-flows.14 · 数据时点与版本 · 定稿</h3><dl><dt>数据</dt><dd>输入所属日、原发布方与渠道、发布时间、获取时间、输入版本、当前观察池/规则版本、重算时间及覆盖截止日；标记事后结果，模拟时间来自数据，不使用浏览器时钟。</dd><dt>公式</dt><dd>按相同归属日对齐；净值未齐时金额缺失，完整覆盖截止日与当前观察日分开。缺失、停用、历史不足、零值分别表达。</dd><dt>更新方式</dt><dd>固定当前观察池回算，日期切换不回写配置版本或原始资料；晚到或更正输入按版本追溯，已有结果及受保护依据保留，普通重算不要求永久日度快照。正式来源和公布规律尚待核验，本原型不承诺固定更新时间。</dd></dl></aside>
+    </section>
+    <footer class="page-footer"><span>离线设计稿 · 全部行情、主体与披露均为示例 · 未接入真实数据</span><span>THE WOLF / MARKET RESEARCH</span></footer>
+  </main>
+  <dialog id="detail-dialog" class="flow-dialog" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button id="dialog-close" class="outline-button" aria-label="关闭详情">关闭 ×</button></header><div id="dialog-content"></div></dialog>
+  <dialog id="holders-dialog" class="flow-dialog flow-holders-dialog" data-module="fund-flows.15" data-status="定稿" aria-labelledby="holders-dialog-title" aria-describedby="holders-demo-note">
+    <header><div><p class="flow-eyebrow">持有人披露</p><h2 id="holders-dialog-title">股东持股明细</h2><p id="holders-fund" class="flow-muted"></p></div><button id="holders-close" class="outline-button" aria-label="关闭股东持股明细">关闭 ×</button></header>
+    <div class="flow-holder-toolbar"><label class="flow-field">报告期<select id="holders-period"></select></label><span id="holders-publication" class="flow-muted"></span><span id="holders-demo-note" class="sample-label">虚构示例 · 非真实持仓</span></div>
+    <div id="holders-summary" class="flow-holders-summary" aria-live="polite"></div>
+    <div class="flow-table-scroll"><table class="flow-holders-table"><thead><tr><th scope="col">股东名称</th><th scope="col">持仓份额（份）</th><th scope="col">占比</th><th scope="col">环比增减</th></tr></thead><tbody id="holders-rows"></tbody></table></div>
+    <div id="holders-footnote" class="flow-holders-footnote"></div>
+    <details class="flow-holders-source"><summary>来源与统计说明</summary><p id="holders-source"></p><p>国家队标记仅演示已确认名单，不是正式机构分类。未进入前十名不代表持仓为零；灰色圆环表示未计入该合计的份额，不直接等同非国家队持仓。全部主体、份额和公告均为虚构。</p></details>
+    <aside class="data-notes" hidden><h3>fund-flows.15 · 股东持股明细 · 定稿</h3><dl><dt>数据</dt><dd>shared/mock-data.js提供独立报告快照：报告期/期末、公开日、版本、总份额及分母说明、完整前十名、主体ID/原名/原始份额/确认归类、上一可比报告ID、可比及完整状态、来源说明。四只草稿按各自假份额和持有人权重生成。全部为假数据，未核实真实名单/公告；不发真实原文请求。</dd><dt>公式</dt><dd>逐行占比=原始份额/同期同口径总份额；国家队占比=前十名中已确认主体份额合计/总份额；十大合计=当期十行原始份额之和。环比=(本期份额/上期份额−1)×100%，合计环比比较两期各自前十名，可能有成员变化。上期完整且无该主体才显示新进（仅新入前十）；相同原始值为不变，增红减绿；缺上期、零分母或不可比为无法比较，不补零。显示万/亿并保留完整值，统一最后舍入。</dd><dt>更新方式</dt><dd>正式应随半年报/年报及更正追加版本、核实折算可比性和来源原件定位；本原型只切换本地示例，报告公开日晚于观察日则不可选。切换同步对应ETF圆环，不改日度观察范围；刷新恢复默认，无持久写入。弹窗由左图读数栏右侧按钮打开，关闭或按Esc后焦点回该按钮，明暗主题沿用变量。</dd></dl></aside>
+  </dialog>
+</body>
+</html>

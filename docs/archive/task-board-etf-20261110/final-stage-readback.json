@@ -1,0 +1,52 @@
+{
+  "field": {
+    "default_value": null,
+    "description": "技术完成：技术检查已完成；待你验收：已交给你检查；用户验收通过仅记本人实际确认。历史非亲验保留原意，审查依据另列。",
+    "id": "fld3NGDAaL",
+    "multiple": false,
+    "name": "当前阶段",
+    "options": [
+      {
+        "hue": "Gray",
+        "lightness": "Lighter",
+        "name": "未开始"
+      },
+      {
+        "hue": "Gray",
+        "lightness": "Lighter",
+        "name": "进行中"
+      },
+      {
+        "hue": "Gray",
+        "lightness": "Lighter",
+        "name": "等审查"
+      },
+      {
+        "hue": "Blue",
+        "lightness": "Lighter",
+        "name": "技术完成"
+      },
+      {
+        "hue": "Orange",
+        "lightness": "Lighter",
+        "name": "待你验收"
+      },
+      {
+        "hue": "Green",
+        "lightness": "Lighter",
+        "name": "用户验收通过"
+      },
+      {
+        "hue": "Gray",
+        "lightness": "Lighter",
+        "name": "搁置"
+      },
+      {
+        "hue": "Gray",
+        "lightness": "Lighter",
+        "name": "历史自动验收（非亲验）"
+      }
+    ],
+    "type": "select"
+  }
+}

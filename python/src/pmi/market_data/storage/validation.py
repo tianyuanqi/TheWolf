@@ -119,8 +119,8 @@ def check_etf(database: Database, connection: sqlite3.Connection, identity: str)
     repository = Repository(store)
     loaded = repository.load(identity)
     for group in group_ids(loaded.config, loaded.manifest['selection_at']):
-        repository.evaluations(loaded, 'current', group)
-        repository.evaluations(loaded, 'original', group)
+        repository.archived_evaluations(loaded, 'current', group)
+        repository.archived_evaluations(loaded, 'original', group)
 
 
 def check_all(database: Database, connection: sqlite3.Connection) -> None:

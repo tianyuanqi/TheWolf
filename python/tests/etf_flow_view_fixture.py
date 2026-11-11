@@ -70,7 +70,7 @@ def revisions(store, *, publish_correction=True, nav_scale=Decimal(1)):
     prior = repo.publish(config, old_ev, prior_rows, end=split_day, selection_at=dates[-1] + 'T12:00:00+08:00',
         operation_key=digest('view-original'), expected=initial, allow_daily_signal=True)
     at = '2026-11-05T12:00:00+08:00'
-    rows, ev, _ = material(at, 'view-partial', '2', '0.5', 10, True)
+    rows, ev, partial_proof = material(at, 'view-partial', '2', '0.5', 10, True)
     partial_inputs = prior_rows + tuple(x for x in rows if x.date == last)
     partial = repo.publish(config, ev, partial_inputs, end=last, selection_at=at,
         operation_key=digest('view-partial'), expected=prior, allow_daily_signal=True)
@@ -81,4 +81,4 @@ def revisions(store, *, publish_correction=True, nav_scale=Decimal(1)):
         operation_key=digest('view-corrected'), expected=partial, allow_daily_signal=True) if publish_correction else None
     return {'config': config, 'inputs': corrected_inputs, 'evidence': corrected_ev, 'dates': dates,
             'initial': initial, 'prior': prior, 'partial': partial, 'final': final,
-            'original_proof': old_proof, 'corrected_proof': new_proof}
+            'original_proof': old_proof, 'partial_proof': partial_proof, 'corrected_proof': new_proof}

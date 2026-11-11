@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>大事新闻 · TheWolf</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script><script defer src="../shared/nav.js"></script>
+  <script defer src="../shared/research-ui.js"></script><script defer src="news.js"></script>
+</head>
+<body data-page="news">
+  <a class="skip-link" href="#main">跳到页面内容</a><aside class="sidebar" id="site-nav" aria-label="全站导航"></aside><button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <main class="main r-main" id="main" tabindex="-1">
+    <div class="topbar"><div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>市场研究</span><span>/</span><strong>大事新闻</strong></div><div class="top-actions"><span class="sample-label">全部为虚构示例</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">显示数据说明</label></div></div>
+    <header class="page-heading"><div><h1>大事新闻</h1><p class="subtitle">先核对出处，再考虑是否影响判断。</p></div><p class="r-heading-note">示例截至 <time data-as-of></time><br>个人研究 · 1—3年视角</p></header>
+    <section class="r-section" data-module="news.01" data-status="草稿" aria-labelledby="news-list-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">01</span><h2 id="news-list-title">事件列表</h2></div><span class="r-draft">草稿</span></header>
+      <div id="news-list"></div>
+      <aside class="data-notes" hidden><h3>news.01 · 事件列表 · 草稿</h3><dl><dt>数据</dt><dd>events[].id/title/summary/date/publishedAt/status/type/stockId/themeId/documentIds。</dd><dt>公式与边界</dt><dd>按公司、材料状态与关键词筛选；同一事件一个ID，转载不重复计为新事件。状态描述材料情况，不是真假评分。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="news.02" data-status="草稿" aria-labelledby="news-sources-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">02</span><h2 id="news-sources-title">来源核对</h2></div><span class="r-draft">草稿</span></header>
+      <div id="news-sources"></div>
+      <aside class="data-notes" hidden><h3>news.02 · 来源核对 · 草稿</h3><dl><dt>数据</dt><dd>事件引用的documents：publisher/kind/publishedAt/acquiredAt/period/version/location/excerpt/originId/supports。资料保留所属期间、发布时间、获取时间、版本和原文定位；缺失显示“—”并说明原因。所有公司、记录与资料均为虚构。</dd><dt>公式与边界</dt><dd>同源转述显示原始来源关系，不算独立支持；引用存在不代表支持结论。仅展示固定虚构摘录，不生成真实新闻。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="news.03" data-status="草稿" aria-labelledby="news-impact-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">03</span><h2 id="news-impact-title">与我的判断有何关系</h2></div><span class="r-draft">草稿</span></header>
+      <div id="news-impact"></div>
+      <aside class="data-notes" hidden><h3>news.03 · 与我的判断有何关系 · 草稿</h3><dl><dt>数据</dt><dd>事件的thesisId、interpretation、question，以及关联公司的个人假设。</dd><dt>公式与边界</dt><dd>解释标为个人解读，保留支持与反对材料；不自动转为利好利空或买卖信号。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <footer class="page-footer"><span>仅供设计确认 · 表单切页或刷新恢复示例</span><span>THE WOLF / RESEARCH WORKSPACE</span></footer>
+  </main>
+  <dialog class="r-dialog" id="evidence-dialog" aria-labelledby="evidence-title"><header><h2 id="evidence-title">示例原始材料</h2><button class="outline-button" id="evidence-close" autofocus>关闭 ×</button></header><div id="evidence-content"></div></dialog>
+</body>
+</html>

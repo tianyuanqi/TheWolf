@@ -29,7 +29,7 @@ class ViewTests(unittest.TestCase):
     def test_old_adjustment_and_original_record_survive_correction(self):
         with self.store.writer(): fixture = revisions(self.store)
         on = fixture['dates'][-2]
-        old = self.view(fixture['final'], 'original', on)
+        old = self.view(fixture['prior'], 'current', on)
         new = self.view(fixture['final'], 'current', on)
         self.assertEqual(old['members'][0]['metrics']['amount'], '10.0')
         self.assertEqual(new['members'][0]['metrics']['amount'], '20.00')
@@ -56,9 +56,9 @@ class ViewTests(unittest.TestCase):
         complete_group = next(m.group_id for m in groups if m.group_id != groups[0].group_id)
         self.assertEqual(self.view(f['partial'], group=complete_group)['data_status']['complete_amount_through'], end)
         self.assertEqual(self.view(f['partial'], group=groups[0].group_id)['data_status']['complete_amount_through'], prior)
-        self.assertEqual(self.view(f['final'], 'original')['data_status']['complete_amount_through'], prior)
-        self.assertIsNone(self.view(f['initial'], 'original')['data_status']['complete_amount_through'])
-        self.assertIsNone(self.view(f['final'], 'original', f['dates'][-3])['data_status']['complete_amount_through'])
+        self.assertEqual(self.view(f['prior'])['data_status']['complete_amount_through'], prior)
+        self.assertEqual(self.view(f['initial'])['data_status']['complete_amount_through'], f['dates'][-3])
+        self.assertEqual(self.view(f['final'], end=f['dates'][-3])['data_status']['complete_amount_through'], f['dates'][-3])
         self.assertEqual(self.view(f['partial'])['data_status']['complete_amount_through'], prior)
 
     def test_unknown_adjustment_and_fallback_do_not_claim_a_basis(self):
@@ -102,7 +102,7 @@ class ViewTests(unittest.TestCase):
         state = lambda: {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in self.root.rglob('*') if p.is_file()}
         before = state()
         for snapshot in (f['initial'], f['partial'], f['final']):
-            for mode in ('original', 'current'):
+            for mode in ('current',):
                 view = self.view(snapshot, mode)
                 # 一次证据读取已覆盖同一只读路径，不为相同原件的五种字段定位重复载入整个库。
                 self.repo.evidence(snapshot, view['sources'][0]['object_id'])

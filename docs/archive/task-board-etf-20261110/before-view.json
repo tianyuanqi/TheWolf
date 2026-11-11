@@ -1,0 +1,20 @@
+{
+  "view": {
+    "_meta": {
+      "filter": "2 conditions",
+      "group": [
+        "fldz5EMhbZ"
+      ],
+      "sort": [
+        [
+          "fldpAL7nOm",
+          "asc"
+        ]
+      ],
+      "visible_fields": "8 fields"
+    },
+    "id": "vewP2B92zv",
+    "name": "目标—任务树",
+    "type": "grid"
+  }
+}

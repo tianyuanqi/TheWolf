@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>买入理由与假设记录 · TheWolf</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script><script defer src="../shared/nav.js"></script>
+  <script defer src="../shared/research-ui.js"></script><script defer src="thesis.js"></script>
+</head>
+<body data-page="thesis">
+  <a class="skip-link" href="#main">跳到页面内容</a><aside class="sidebar" id="site-nav" aria-label="全站导航"></aside><button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <main class="main r-main" id="main" tabindex="-1">
+    <div class="topbar"><div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>持仓与决策</span><span>/</span><strong>买入理由与假设记录</strong></div><div class="top-actions"><span class="sample-label">全部为虚构示例</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">显示数据说明</label></div></div>
+    <header class="page-heading"><div><h1>买入理由与假设记录</h1><p class="subtitle">让今天的决定，留下日后可以核对的依据。</p></div><p class="r-heading-note">示例截至 <time data-as-of></time><br>个人研究 · 1—3年视角</p></header>
+    <section class="r-section" data-module="thesis.01" data-status="草稿" aria-labelledby="thesis-original-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">01</span><h2 id="thesis-original-title">当时为什么这样想</h2></div><span class="r-draft">草稿</span></header>
+      <div id="thesis-original"></div>
+      <aside class="data-notes" hidden><h3>thesis.01 · 当时为什么这样想 · 草稿</h3><dl><dt>数据</dt><dd>theses[].id/stockId/title/createdAt/provenance/original/horizon/confidence。</dd><dt>公式与边界</dt><dd>原话原样展示；新增或修订以补充记录表达，不覆盖原话。事后补记明确标识，不能冒充买入当天记录。默认期望持有1—3年，不视为收益承诺。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="thesis.02" data-status="草稿" aria-labelledby="thesis-hypotheses-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">02</span><h2 id="thesis-hypotheses-title">假设与反证</h2></div><span class="r-draft">草稿</span></header>
+      <div id="thesis-hypotheses"></div>
+      <aside class="data-notes" hidden><h3>thesis.02 · 假设与反证 · 草稿</h3><dl><dt>数据</dt><dd>hypotheses[].text/support/counter/watch；reconsider；documents支持材料。</dd><dt>公式与边界</dt><dd>支持与反对分别展示；旧理由只引用当时已发布材料，最新资料留待复核。观察条件来自个人记录，不产生系统交易阈值。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <section class="r-section" data-module="thesis.03" data-status="草稿" aria-labelledby="thesis-decision-title">
+      <header class="r-section-head"><div class="r-section-title"><span class="module-number">03</span><h2 id="thesis-decision-title">决定与变化记录</h2></div><span class="r-draft">草稿</span></header>
+      <div id="thesis-decision"></div>
+      <aside class="data-notes" hidden><h3>thesis.03 · 决定与变化记录 · 草稿</h3><dl><dt>数据</dt><dd>decision/decisionReason/versions/reviewAt；当前页面模拟填写的决定、理由、补充记录及下次复核日。</dd><dt>公式与边界</dt><dd>允许买入、继续持有、不买、继续研究、卖出等记录，均不执行交易。模拟保存追加版本；字段不足在表单说明，不伪造完成。</dd><dt>更新方式</dt><dd>本稿只读mock-data.js中的固定示例，筛选与选择在本地进行，不请求网络。表单仅保留在当前页面内存，切页或刷新恢复示例；模拟保存不覆盖原始示例和旧记录。正式来源、更新与持久保存待本模块定稿及实施授权后确定。</dd></dl></aside>
+    </section>
+    <footer class="page-footer"><span>仅供设计确认 · 表单切页或刷新恢复示例</span><span>THE WOLF / RESEARCH WORKSPACE</span></footer>
+  </main>
+  <dialog class="r-dialog" id="evidence-dialog" aria-labelledby="evidence-title"><header><h2 id="evidence-title">示例原始材料</h2><button class="outline-button" id="evidence-close" autofocus>关闭 ×</button></header><div id="evidence-content"></div></dialog>
+</body>
+</html>
