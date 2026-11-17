@@ -15,7 +15,7 @@
 2026-11-10接续：ETF-FLOW／工2、STORAGE-BASELINE及OVERVIEW-PERF／2.1已提交9263586并合并本地master；本人现明确授权推送origin/master并附交付说明。前置为已验收且独审通过的同一成果，其他改动保留；已推送9263586，远程与本地master一致；原表同记录推送结果rev361已回读。
 
 - G-DELIVERY：已验收行情总览与前后端分离交付｜阶段：用户验收通过｜分支：master；优化在codex/etf-flow；原验收保持。
-  - MASTER-BASE：仓库基线、设计恢复、启动入口与协作流程｜所属1.1—1.3／工3｜前置G-DELIVERY、BSE、DAILY-LIVE｜可见：用户固定通过5173查看当前工作区，按受影响路径验证交付。当前状态见[status](status.md)，原验收与清理结论见[本月日志](archive/status-log/2026-11.md)。
+  - MASTER-BASE：仓库基线、设计恢复、启动入口与协作流程｜所属1.1—1.3／工3｜前置G-DELIVERY、BSE、DAILY-LIVE｜可见：用户固定通过5173查看当前工作区，按受影响路径验证交付。固定5173日常启动流程11-17用户验收通过；当前状态见[status](status.md)，原验收与清理结论见[本月日志](archive/status-log/2026-11.md)。
   - OVERVIEW-PERF：加载性能｜分支：codex/etf-flow（未提交）｜阶段：用户验收通过｜交付依据：原只读预览已关闭，其后随STORAGE-BASELINE完成只读日常交付｜完成依据：代码完成（L2独审通过）；2026-11-10用户确认通过，本人确认加载时间符合预期｜前置BSE与原独审轮次/失败记录保持，1秒为后续优化目标，未授权恢复采集/定时或Git写。[任务书](tasks/TASK-20261106-overview-load-performance.md)；原表reczz28WIyuGvryK本次验收rev345已回读，父依赖保持。
 - ETF-FLOW：大资金动向新设计｜父：无（02当前目标）｜前置ETF-DESIGN、已验收ETF／SQLite基线｜可见：按定稿展示当前池回算、净申赎、事件与持有人资料。11-12原验收及11-15成员模块验收保持；D1—D5最新增量和加载优化11-17用户验收通过；运行和当前进度见[status](status.md)，经过见[任务书](tasks/TASK-20261111-etf-flow-design-update.md)。
   - ETF-DESIGN：1．确定页面布局与展示内容｜父：ETF-FLOW｜直接前置：无｜可见：四只ETF示例、机构持仓及跨期变化、单只净流入与5/20/60日累计、上下双图；股东明细需求待定、暂缓；示例不授权真实扩池｜最新依据：[11-14定稿包](../design/versions/fund-flows-20261114.zip)；确认及当前状态见[status](status.md)，11-11历史定稿保留。
