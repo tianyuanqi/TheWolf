@@ -4,8 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "start": "node scripts/start_daily.mjs",
-    "dev": "vite",
+    "start": "node scripts/start_fixed.mjs",
+    "start:fixed": "node scripts/start_fixed.mjs",
+    "dev": "node scripts/start_fixed.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },

@@ -1,16 +1,16 @@
 # TheWolf
 
-个人本地行情研究工具。Python 服务与 React 浏览器分离，当前交付“行情总览”。`apps/desktop`沿用源码目录名，运行的是浏览器应用。
+个人本地行情研究工具，当前处于本地开发阶段。Python 服务与 React 浏览器分离；`apps/desktop`沿用源码目录名，运行的是浏览器应用。已交付功能及当前增量见[status](docs/status.md)，云端正式运行要求在实际部署前另定。
 
 ## 最小必读入口
 
-依次阅读本节、[协作规则](AGENTS.md)、[当前状态](docs/status.md)、[PRD §1–3](docs/PRD-V0.1.md)、[业务约束](docs/Business-Constraints.md)。新任务再按影响读[架构](docs/Architecture-V0.1.md)、[数据模型](docs/Data-Model-V0.1.md)、[来源口径](docs/Data-Sources-V0.1.md)、[编码规范](docs/Coding-Standards.md)、[任务流程](docs/Task-Workflow.md)和[独审规范](docs/Independent-Code-Review-Policy.md)。近期目标见[任务树](docs/Roadmap-Tree.md)。
+开始任务先读本节、[协作规则](AGENTS.md)、[当前状态](docs/status.md)。产品和金融变化再读[PRD §1–3](docs/PRD-V0.1.md)、[业务约束](docs/Business-Constraints.md)；其余按影响读[架构](docs/Architecture-V0.1.md)、[数据模型](docs/Data-Model-V0.1.md)、[来源口径](docs/Data-Sources-V0.1.md)、[编码规范](docs/Coding-Standards.md)、[任务流程](docs/Task-Workflow.md)和[独审规范](docs/Independent-Code-Review-Policy.md)。近期目标见[任务树](docs/Roadmap-Tree.md)。权限统一见[自主边界](AGENTS.md#自主边界)。同一任务中未变的内容不重复通读，历史日志仅在需要追溯时查相关条目。
 
 需求归PRD，架构归Architecture，操作命令归本页；HTTP结构只编辑`contracts/openapi.yaml`，其余生成物禁止手改。审查报告、截图、日志、来源原件、真实数据和机器私有配置只在本地保全，不纳入发布树。源码测试及合成夹具是可复现代码，保留纳管。
 
 ## 验证入口
 
-从仓库根执行。需已有 Python 3.12、Node 22.12+及锁文件对应依赖；不自动安装。项目服务依赖见`python/requirements.lock`；契约工具分别使用`tools/contracts/requirements.lock`和同目录`package-lock.json`。前端依赖见`apps/desktop/package-lock.json`。
+从仓库根执行，按本次新增及受影响路径选择以下命令；此处是检查入口，不要求每个任务全部运行。纯文档改动只查受影响条款、链接和差异；已有有效代码检查可复用。需已有 Python 3.12、Node 22.12+及锁文件对应依赖，不自动安装。项目服务依赖见`python/requirements.lock`；契约工具分别使用`tools/contracts/requirements.lock`和同目录`package-lock.json`，前端依赖见`apps/desktop/package-lock.json`。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest discover -s python/tests
@@ -36,7 +36,7 @@ WOLF_BSE_CHECK="$(mktemp -d /private/tmp/wolf-bse-smoke-XXXXXX)"
 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B python/tests/bse_smoke.py "$WOLF_BSE_CHECK"
 ```
 
-第一项覆盖四指数、图表、窄窗、错误恢复与跨根隔离；第二项覆盖沪深北、托管启动和周期更新。环境变量需导出给子进程。检查结果与截图留在本次临时根，必要证据另行本地保全后才清理。通过不代表新一轮真实来源采集或日常配置迁移已完成。文档另核链接、字数及授权含义，计量规则见任务流程§5。
+第一项覆盖四指数、图表、窄窗、错误恢复与跨根隔离；第二项覆盖沪深北、托管启动和周期更新。环境变量需导出给子进程。检查结果与截图留在本次临时根，必要证据另行本地保全后才清理。通过不代表新一轮真实来源采集或日常配置迁移已完成。文档核对链接和授权含义是否与现行规则一致。
 
 ETF迁入的合成验证沿用上述已有环境。`WOLF_CHECK_ROOT`须为本次独占目录，smoke的输出子目录必须尚不存在；`single`覆盖空数据及显式发布，`four`、`expanded`、`states`覆盖不同配置、历史与缺失状态。
 
@@ -49,15 +49,52 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/py
 WOLF_STORED_FIXTURE="$WOLF_CHECK_ROOT/stored-views.json" node apps/desktop/scripts/stored_views.harness.mjs
 ```
 
-旧首页缓存恢复的隔离检查（沿用上文已有浏览器环境变量；使用独占临时端口和合成连接）：
+启动相关改动使用以下定向检查。配置测试只用合成数据；`FixedEntryTests`短时占用5173/8000，运行前确认这两个端口空闲，结束自动清理。其余生命周期测试使用临时端口。
 
 ```bash
+node --test apps/desktop/scripts/daily_release.test.mjs apps/desktop/scripts/start_daily.test.mjs apps/desktop/scripts/start_fixed.test.mjs
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_b1_managed
+# 沿用上文已有浏览器环境变量；独占临时端口与合成连接，复现并检查旧首页缓存恢复：
 node apps/desktop/scripts/browser_entry_cache.mjs
 ```
 
 ## 启动
 
+### 本地数据与环境
+
+用户始终通过 **http://127.0.0.1:5173/** 访问，后台固定8000。日常使用、开发查看和验收共用这一入口，运行当前工作区代码。只保留一套面向用户的服务。自动化隔离测试可以使用临时端口，测试结束关闭。
+
+沿用已确认的一份本地工作库，指数、量额、ETF共用SQLite，原件保留在原件池。不因代码修改、启动或验收复制数据库；普通开发不制作备份、源码发布包或切换清单。实际数据删除、迁移和覆盖的保护要求见[业务约束§5](docs/Business-Constraints.md#5-数据保留与恢复)。
+
+### 固定验收与日常入口
+
+双击仓库根目录的`TheWolf-daily.command`，或执行：
+
+```bash
+npm --prefix apps/desktop start
+# 使用同一入口，不另开环境：
+npm --prefix apps/desktop run dev
+# 仅启动，不自动打开浏览器：
+npm --prefix apps/desktop start -- --no-open
+```
+
+`start`、`dev`、`start:fixed`均启动当前工作区并固定使用5173/8000；已有`TheWolf-daily.command`只需指向此工作区的`apps/desktop/scripts/start_fixed.mjs`。启动成功后自动打开5173，Ctrl+C关闭本次前后端。端口占用会给出明确错误，不自动改号、不接管未知进程；已有正确实例时直接使用页面。
+
 旧设计稿路径`/market/overview.html`会返回当前入口，并清除同源页面资源缓存，保留操作记录、偏好和Cookie。若Chrome缓存了旧首页和旧页面，输入根地址仍自动跳转，可打开一次`http://127.0.0.1:5173/market/overview.html?entry-reset=1`刷新旧缓存，之后继续使用根地址；无需清理全部浏览器数据。
+
+配置优先使用显式`--config`，否则读取`.local-data/config.json`。已有项目还可从旧`runtime-release.json`取得配置文件位置，或沿用旧`market-overview.json`；这些只是配置来源，不再选择旧源码包或扫描清单。配置只读取一次，端口在内存中统一为5173/8000，私有文件、数据根及金融写权限不被自动改写。无配置时说明缺少什么，不伪造真实数据或静默生成样本。
+
+前后端来自同一工作区；修改后台或启动配置后正常重启，前端修改后刷新5173。结果检查通过即可交付，不再单独切换发布环境。历史包无需搬动或整理即可使用新入口。
+
+### 开发与隔离检查入口
+
+首次配置可显式启动：
+
+```bash
+npm --prefix apps/desktop start -- --config /absolute/private/config.json
+```
+
+隔离自动化测试使用`start_daily.mjs --config … --no-open`及专用合成配置，允许临时端口；它不是用户启动入口。不要让测试实例占用用户入口，固定端口专项测试除外。
 
 使用已有依赖，不将私有配置放进仓库。服务与浏览器均仅监听`127.0.0.1`。路径须为规范绝对路径；`data_root`指向已导入并核验的统一SQLite目录，可选量额`activity.root`与ETF`etf_flow.root`必须使用同一目录。`runtime_base`位于仓库和数据根之外，私有目录权限700。此示例没有金融写权限、没有启动采集、没有周期更新；服务不会自行建库或转换旧格式。
 
@@ -92,30 +129,21 @@ ETF默认未配置。已有获准ETF资料需在托管配置中显式增加下�
 }
 ```
 
-独立进程模式使用相同`--etf-root`、`--etf-configuration`、`--etf-evidence`参数生成`describe-etf-config`，宿主通过`WOLF_ETF_BROWSER_CONFIG`读取该公开描述。不能以API响应代替预期配置；首次真实启用及启写仍须另行授权。
-
-也可独立启动两个进程。以下描述与服务必须使用同一参数：
-
-```bash
-WOLF_SESSION_DIR="$(mktemp -d /private/tmp/wolf-session-XXXXXX)"
-PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.service describe-config --data-root "${WOLF_DATA_ROOT:?指定已有规范数据根}" --port 8000 --origin http://127.0.0.1:5173 > "$WOLF_SESSION_DIR/connection.json"
-PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.service describe-index-config --data-root "$WOLF_DATA_ROOT" --port 8000 --origin http://127.0.0.1:5173 > "$WOLF_SESSION_DIR/index.json"
-# 终端一：
-PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.service serve --data-root "$WOLF_DATA_ROOT" --port 8000 --origin http://127.0.0.1:5173
-# 终端二：WOLF_SESSION_DIR使用上面实际创建的目录。
-WOLF_DEV_PORT=5173 WOLF_BROWSER_CONFIG="$WOLF_SESSION_DIR/connection.json" WOLF_INDEX_BROWSER_CONFIG="$WOLF_SESSION_DIR/index.json" WOLF_VITE_CACHE="$WOLF_SESSION_DIR/vite-cache" node apps/desktop/node_modules/vite/bin/vite.js apps/desktop --config apps/desktop/vite.config.ts --configLoader runner
-```
+独立进程模式使用相同`--etf-root`、`--etf-configuration`、`--etf-evidence`参数生成`describe-etf-config`，宿主通过`WOLF_ETF_BROWSER_CONFIG`读取该公开描述。不能以API响应代替预期配置；查询已指定工作库、启用新数据范围及金融写入按[自主边界](AGENTS.md#自主边界)区分处理。
 
 ## 基线与恢复
 
-固定日常发布包放在`.local-releases/`，与业务数据目录`.local-data/`分开；指针仍在`.local-data/daily/runtime-release.json`。发布包不纳管，入口继续核对完整清单、文件集合、规范路径及依赖锁；不能把应用包放入静态服务禁止访问的数据目录。
+当前启动直接运行工作区，不再创建或核验`.local-releases/`源码包。旧包及旧配置保留原位，不作为新入口的前置步骤；当前运行情况见[status](docs/status.md)。HTTP协议与生成物仍须匹配，业务SQLite结构及金融规则不因端口调整而变化。服务保留已有金融发布校验和定期完整性检查，旧连接描述在重启后失效。
 
-已交付基线为HTTP协议3.0.0；11-11 ETF增量工作区为4.0.0，SQLite物理schema仍为2，未随开发切换日常。日常切换状态以[迁移任务书](docs/tasks/TASK-20261107-storage-read-baseline.md)为准。前后端必须来自同一契约和固定发布包；旧连接描述会被拒绝。启动、页面GET不会转换旧根、修复数据库或重发历史请求。旧260日沪深300/002245专用页面、API、采集器和原生客户端保持退役，原对象仅供离线核对。
-
-以下为已授权维护时使用的命令。路径均须明确指定；备份目标与报告必须尚不存在，报告位于数据根之外。备份使用SQLite备份API，连同所有登记原件及逐表/逐字段指纹核对；恢复到另一新目录使用相同命令，再做全量检查和只读页面验证，不能覆盖正在运行的库。真实操作须遵守本轮授权边界。
+以下命令只在本次确需且已授权备份或恢复时使用，不是每次开发、增量接入的必跑流程。路径须明确，目标与报告须尚不存在，报告在数据根之外。现有备份工具使用SQLite备份API并核对登记原件及逐表／逐字段指纹；工具自身验证保持，不为同一任务重复制造整库副本。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python/.venv/bin/python -B tools/migrations/backup_sqlite.py --source /absolute/private/market-store --target /absolute/private/new-backup --output /absolute/private/backup-report.json
+```
+
+实际恢复或验证恢复机制时，再恢复到另一新目录，完成全量检查及受影响的只读页面验证；不能覆盖运行中的库，不因已有备份就自动创建恢复副本：
+
+```bash
 PYTHONDONTWRITEBYTECODE=1 python/.venv/bin/python -B tools/migrations/backup_sqlite.py --source /absolute/private/new-backup --target /absolute/private/new-restored --output /absolute/private/restore-report.json
 PYTHONDONTWRITEBYTECODE=1 python/.venv/bin/python -B tools/migrations/check_sqlite.py --root /absolute/private/new-restored --kind full --output /absolute/private/full-check-report.json
 ```

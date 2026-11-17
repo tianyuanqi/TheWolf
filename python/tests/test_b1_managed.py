@@ -25,6 +25,16 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.index_write_ids,());self.assertEqual(config.public_index_descriptor()['policy']['network']['max_attempts'],0)
         self.assertEqual(disk(self.root/'data'),self.before_data);self.assertEqual(list((self.root/'runtime').iterdir()),[])
         self.assertIn('--index-max-attempts',service_arguments(value))
+    def test_fixed_ports_override_legacy_ports_without_changing_permissions(self):
+        raw=json.dumps(self.value)
+        value,config,_=parse(raw,REPO,fixed_ports=True)
+        self.assertEqual((value['browser_port'],config.port),(5173,8000))
+        self.assertEqual(config.allowed_origins,('http://127.0.0.1:5173',))
+        self.assertEqual(config.index_write_ids,())
+        self.assertEqual(json.loads(raw),self.value)
+        with self.assertRaises(ValueError):
+            parse(raw[:-1]+',"browser_port":5174}',REPO,fixed_ports=True)
+
     def test_duplicate_unknown_boolean_budget_and_startup_subset(self):
         with self.assertRaises(ValueError):parse(json.dumps(self.value|{'slice_write':False}),REPO)
         for replacement in [{'unknown':1},{'index':{'write_ids':[],'startup_ids':['sse:000001:price'],'max_attempts':0,'max_bytes':0}},
@@ -61,7 +71,7 @@ class LifecycleTests(unittest.TestCase):
     def launch(self, ready=True):
         path=self.root/'config.json';path.write_text(json.dumps(self.value));stream=(self.root/f'log-{len(self.children)}').open('w');self.streams.append(stream)
         env={k:v for k,v in os.environ.items() if not k.startswith('WOLF_')}
-        child=subprocess.Popen(['node',str(REPO/'apps/desktop/scripts/start_daily.mjs'),'--config',str(path),'--no-open'],env=env,stdout=subprocess.PIPE,stderr=stream,text=True);self.children.append(child)
+        child=subprocess.Popen(['node',str(REPO/'apps/desktop/scripts'/getattr(self, 'entry', 'start_daily.mjs')),'--config',str(path),'--no-open'],env=env,stdout=subprocess.PIPE,stderr=stream,text=True);self.children.append(child)
         if not ready:return child
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout,selectors.EVENT_READ)
@@ -151,3 +161,44 @@ class LifecycleTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class FixedEntryTests(unittest.TestCase):
+    """统一入口真实启动，验证固定端口、原配置保持和自有进程回收。"""
+    setUp = LifecycleTests.setUp
+    tearDown = LifecycleTests.tearDown
+    launch = LifecycleTests.launch
+    stopped = LifecycleTests.stopped
+    entry = 'start_fixed.mjs'
+
+    def test_fixed_page_and_restart(self):
+        from urllib.request import urlopen
+        self.value.update(browser_port=18881,service_port=18880)
+        child=self.launch()
+        original=(self.root/'config.json').read_text()
+        self.value.update(browser_port=5173,service_port=8000)
+        with urlopen('http://127.0.0.1:5173/__wolf/config',timeout=3) as response:
+            descriptor=json.load(response)
+        self.assertEqual(descriptor['endpoint'],'http://127.0.0.1:8000')
+        with urlopen('http://127.0.0.1:5173/',timeout=3) as response:
+            self.assertEqual(response.status,200)
+        self.assertEqual((self.root/'config.json').read_text(),original)
+        child.send_signal(signal.SIGINT)
+        self.assertEqual(child.wait(12),0)
+        self.stopped()
+        self.assertEqual(list((self.root/'runtime').iterdir()),[])
+        reopened=self.launch()
+        reopened.send_signal(signal.SIGINT)
+        self.assertEqual(reopened.wait(12),0)
+
+    def test_occupied_fixed_port_does_not_fall_back(self):
+        self.value.update(browser_port=5173,service_port=8000)
+        with socket.socket() as occupied:
+            occupied.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            occupied.bind(('127.0.0.1',5173));occupied.listen()
+            child=self.launch(False)
+            self.assertNotEqual(child.wait(10),0)
+            with socket.socket() as probe:
+                self.assertEqual(probe.connect_ex(('127.0.0.1',5173)),0)
+            self.assertIn('端口 5173 无法使用',(self.root/'log-0').read_text())
+            self.assertEqual(list((self.root/'runtime').iterdir()),[])

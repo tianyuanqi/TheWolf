@@ -36,9 +36,11 @@ def disjoint(left: Path, right: Path) -> bool:
     return left != right and left not in right.parents and right not in left.parents
 
 
-def parse(raw: str, repo: Path) -> tuple[dict, ServiceConfig, Path]:
+def parse(raw: str, repo: Path, *, fixed_ports: bool = False) -> tuple[dict, ServiceConfig, Path]:
     """冻结显式设置，返回服务配置和安全运行基目录；失败无持久副作用。"""
     value = json.loads(raw, object_pairs_hook=unique, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('非法数值')))
+    if fixed_ports and isinstance(value, dict):
+        value = value | {'service_port': 8000, 'browser_port': 5173}
     required = {'python', 'data_root', 'service_port', 'browser_port', 'runtime_base'}
     if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'index', 'activity', 'periodic', 'etf_flow'}:
         raise ValueError('配置字段不完整或含未知字段')

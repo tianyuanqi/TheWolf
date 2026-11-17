@@ -49,15 +49,18 @@ def main() -> None:
         raise ValueError('监护者必须在macOS独占进程组中启动')
     node, repo = sys.argv[1], Path(sys.argv[2]).resolve()
     payload = json.loads(sys.stdin.readline(131073))
-    value, config, base = parse(payload['config'], repo)
+    value, config, base = parse(payload['config'], repo, fixed_ports=payload.get('fixed_ports') is True)
     location(payload['config_path'], directory=False)
     if any(key.startswith('WOLF_') for key in os.environ):
         raise ValueError('托管配置禁止环境覆盖')
     # 只探测端口可绑定性；真正监听仍严格失败，不以探测结果认领外部服务。
     for port in (config.port, value['browser_port']):
-        with socket.socket() as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind(('127.0.0.1', port))
+        try:
+            with socket.socket() as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind(('127.0.0.1', port))
+        except OSError as error:
+            raise ValueError(f'端口 {port} 无法使用，请先关闭占用它的程序；项目不会自动换端口。') from error
     run_id = str(uuid.uuid4()); run = base / run_id
     run.mkdir(mode=0o700)
     directory_fd = os.open(run, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -161,7 +164,7 @@ def main() -> None:
         origin=f"http://127.0.0.1:{value['browser_port']}"
         def browser_ready():
             body,_=request(origin+'/__wolf/config')
-            if body != json.loads((run/'connection.json').read_text()): raise ValueError('浏览器宿主配置不匹配')
+            if body != descriptors[0][0]: raise ValueError('浏览器宿主配置不匹配')
             with opener.open(origin+'/', timeout=.5) as response:
                 return response.status==200 and response.headers.get('X-Frame-Options')=='DENY'
         wait_ready(browser_ready,time.monotonic()+30)
@@ -202,7 +205,7 @@ def main() -> None:
             held = os.fstat(lease)
             if registered['lease'][:2] != (held.st_dev, held.st_ino):
                 raise ValueError('租约不再对应已持有的锁，保留')
-            location(str(base));parse(payload['config'],repo)
+            location(str(base))
             remove_tree(directory_fd);run.rmdir()
         except (OSError, ValueError) as error:
             print('运行目录未清理：'+str(error),file=sys.stderr)
