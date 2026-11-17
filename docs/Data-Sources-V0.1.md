@@ -19,6 +19,8 @@
 
 ### 字段与状态
 
+字段定义、实际保存和覆盖快照统一查[数据目录](Data-Model-V0.1.md#data-catalog)：R4—R7b对应[个股样本](Data-Model-V0.1.md#stock-data)，R9a—R12对应[ETF](Data-Model-V0.1.md#etf-data)，R1a—R2b对应[指数](Data-Model-V0.1.md#index-data)，R3a—R3c对应[市场量额](Data-Model-V0.1.md#market-data)，R8a—R8b对应[美债](Data-Model-V0.1.md#treasury-data)，R13—R17对应[暂缓资料](Data-Model-V0.1.md#deferred-data)。目录中的“已实现／样本／待定”描述技术形态，不替代下表四种来源状态。库中有旧数据、字段已结构化或目录补全，都不提升本清单状态；本次只增加导航，原来源行、条件和登记依据保持。
+
 | 清单字段 | 含义 |
 |---|---|
 | 编号与范围 | 稳定行号、限定对象及输入；同一字段因来源、口径或接入状态不同而拆行 |

@@ -25,3 +25,25 @@
 2026-11-11大资金动向新设计已由本人定稿：统一当前观察池历史回算，取消当时版本和每日信号永久快照要求，精简页面并新增持仓圆环/股东明细及份额/收盘价双轴。金融定义、页面和验证要求仅在[ETF需求附件](tasks/ETF-Requirements-Draft-20261105.md)维护；范围及标准见[开发任务](tasks/TASK-20261111-etf-flow-design-update.md)，当前授权和交付状态集中见[status](status.md)。必要追溯和既有数据保留，四只设计示例不授权真实扩池；原首只验收不覆盖新增要求。
 
 后续功能先明确产品范围和可观察结果，再按[自主边界](../AGENTS.md#自主边界)实施；不为内部步骤增建任务，不从设计稿推导真实取数或数据迁移授权。
+
+<a id="feature-data-dependencies"></a>
+
+## 6. 功能的数据依赖（2026-11-18文档整理）
+
+本节将既有功能和草稿关联到[数据目录](Data-Model-V0.1.md#data-catalog)，不改变前述确认程度、金融口径或验收结论。目录ID是文档索引；字段定义和实际覆盖只在数据模型维护，关系及技术实现归架构，HTTP结构只在OpenAPI维护。以下是按既有资料作的数据适配判断，不是新增任务或取数授权。
+
+| 已有功能／需求 | 依赖的数据目录项 | 现有能力与缺口 |
+|---|---|---|
+| 四指数行情总览、走势和量额 | [index.identity／price／volume／amount／derived](Data-Model-V0.1.md#index-data) | 已有固定发布和范围读取；实际发布覆盖与图窗分别判断，不能由另外两指数有历史事实推定同等交付 |
+| 沪深北成交额 | [market.amount](Data-Model-V0.1.md#market-data) | 依赖同日指定市场分项，缺项不计算；两市版本不顶替三市版本 |
+| ETF份额／收盘曲线、净申赎估算及累计 | [etf.shares／nav／close／volume／turnover](Data-Model-V0.1.md#etf-daily-data)、`etf.adjustments/flow` | 四只已有固定输入和服务；计算前置窗口、缺项和背景日期按原需求处理，不从曲线推断投资组合调仓 |
+| ETF机构汇总与既有报告明细 | [etf.holder_report／holder_rows／institution](Data-Model-V0.1.md#etf-holder-data) | 按指定报告版本、公开日及分母读取；机构汇总不补全十大明细，新增`.15`范围继续暂缓 |
+| 股票搜索与收藏 | [stock.identity／favorites](Data-Model-V0.1.md#stock-data) | 三只资料包及不完整身份登记不能直接当全市场检索目录；拼音等搜索资料和正式收藏保存仍未齐备，原型仅演示 |
+| 已确认的股票经营分析 | `stock.identity/business/profile_reference`及报告来源，见[个股目录](Data-Model-V0.1.md#stock-data) | 已有半年分部样本，不具备完整三维度、正式报告概括引用和逐项核对形态；首批公司／报告期未定，按§5.4明确范围后再判断提取、模型和读取缺口 |
+| 股票行业比较 | `stock.sector_membership`及同期间可比指标 | 原型同行不是正式行业成员；分类体系、成员时点和比较范围待明确 |
+| 股票财务趋势、估值参考 | `stock.revenue/parent_profit/operating_cashflow/eps/bps/roe/market_cap/total_shares/float_shares/pb_source/valuation` | 现有四期与单日估值样本不能覆盖草稿全部指标、单季度或历史分位；正式口径与输入范围继续按§5.5细化 |
+| 美债本地事实及日更 | [treasury.yield](Data-Model-V0.1.md#treasury-data) | 沿用已接入两期限及既定更新／保留规则；不推出美债详情页已开发 |
+
+对每项准备实施的已确认功能，在其原需求或现有任务中写清：所需目录项、标的／日期／报告期、现有保存与读取能力、实际缺口，以及受影响位置。判断顺序为：输入和口径满足则复用；原件有但未结构化则补提取核对；数据有但服务未接则补读取；结构支持但范围不足则按授权补数据；缺新的关系或粒度才评估模型变化。来源或金融含义待定的依赖先明确，不能以加字段代替。
+
+本次目录中标出的ETF投资组合、指数成分及板块关系只说明缺口；未为它们追加产品范围、完成标准或开发安排。

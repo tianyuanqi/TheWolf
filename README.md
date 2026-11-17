@@ -8,6 +8,13 @@
 
 需求归PRD，架构归Architecture，操作命令归本页；HTTP结构只编辑`contracts/openapi.yaml`，其余生成物禁止手改。审查报告、截图、日志、来源原件、真实数据和机器私有配置只在本地保全，不纳入发布树。源码测试及合成夹具是可复现代码，保留纳管。
 
+| 要查的问题 | 唯一入口 |
+|---|---|
+| 已保存哪些字段、覆盖什么标的／期间、能否读取 | [数据目录与阅读说明](docs/Data-Model-V0.1.md#data-reading)；覆盖数字带盘点时点，区分已实现、样本和待定 |
+| 数据如何关联、存在哪里、由谁校验 | [架构的数据关系与存储映射](docs/Architecture-V0.1.md#data-relationships) |
+| 某个功能还缺什么数据 | [PRD数据依赖](docs/PRD-V0.1.md#feature-data-dependencies)，引用数据目录项，不再抄字段定义 |
+| 数据来自哪里、是否准入及允许怎样获取 | [来源唯一清单](docs/Data-Sources-V0.1.md#数据源清单)；任务授权、进度和验收仍查status |
+
 ## 验证入口
 
 从仓库根执行，按本次新增及受影响路径选择以下命令；此处是检查入口，不要求每个任务全部运行。纯文档改动只查受影响条款、链接和差异；已有有效代码检查可复用。需已有 Python 3.12、Node 22.12+及锁文件对应依赖，不自动安装。项目服务依赖见`python/requirements.lock`；契约工具分别使用`tools/contracts/requirements.lock`和同目录`package-lock.json`，前端依赖见`apps/desktop/package-lock.json`。
