@@ -4,7 +4,7 @@
 
 ## 最小必读入口
 
-开始任务先读本节、[协作规则](AGENTS.md)、[当前状态](docs/status.md)。产品和金融变化再读[PRD §1–3](docs/PRD-V0.1.md)、[业务约束](docs/Business-Constraints.md)；其余按影响读[架构](docs/Architecture-V0.1.md)、[数据模型](docs/Data-Model-V0.1.md)、[来源口径](docs/Data-Sources-V0.1.md)、[编码规范](docs/Coding-Standards.md)、[任务流程](docs/Task-Workflow.md)和[独审规范](docs/Independent-Code-Review-Policy.md)。近期目标见[任务树](docs/Roadmap-Tree.md)。权限统一见[自主边界](AGENTS.md#自主边界)。同一任务中未变的内容不重复通读，历史日志仅在需要追溯时查相关条目。
+开始任务先读本节、[协作规则](AGENTS.md)、[当前状态](docs/status.md)。产品和金融变化再读[PRD §1–3](docs/PRD-V0.1.md)、[业务约束](docs/Business-Constraints.md)；涉及外部数据的开发或数据更新先读[取数规范与唯一清单](docs/Data-Sources-V0.1.md#取数规范)。其余按影响读[架构](docs/Architecture-V0.1.md)、[数据模型](docs/Data-Model-V0.1.md)、[编码规范](docs/Coding-Standards.md)、[任务流程](docs/Task-Workflow.md)和[独审规范](docs/Independent-Code-Review-Policy.md)。近期目标见[任务树](docs/Roadmap-Tree.md)。权限统一见[自主边界](AGENTS.md#自主边界)。同一任务中未变的内容不重复通读，历史日志仅在需要追溯时查相关条目。
 
 需求归PRD，架构归Architecture，操作命令归本页；HTTP结构只编辑`contracts/openapi.yaml`，其余生成物禁止手改。审查报告、截图、日志、来源原件、真实数据和机器私有配置只在本地保全，不纳入发布树。源码测试及合成夹具是可复现代码，保留纳管。
 
