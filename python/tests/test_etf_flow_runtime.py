@@ -87,6 +87,36 @@ class RuntimeTests(unittest.TestCase):
         plan = (runtime or self.runtime).plan()
         return {"plan_id": plan.id, "expected_snapshot_id": plan.raw["expected_snapshot_id"]}
 
+    def test_current_reads_each_input_once_and_keeps_unpublished_revision(self):
+        """状态请求复用内容ID，不把已发布旧值当作未发布修订；读取不改发布或额度。"""
+        published_inputs = self.runtime.cache.inputs()
+        with self.store.writer():
+            published = self.runtime.repository.publish(self.config, self.evidence, published_inputs, end=END,
+                selection_at=AT, operation_key=digest('loading-test'), expected=None)
+        original_plan = self.runtime.plan()
+        raw = deepcopy(self.inputs[-1].raw)
+        raw['fields']['shares']['value'] = str(self.inputs[-1].value('shares') + 1)
+        raw['revision_reason'] = '隔离未发布修订'
+        revised = Input.parse(raw)
+        with self.store.writer():
+            self.runtime.cache.save_inputs((revised,))
+        expected = self.runtime.plan()
+        self.assertNotEqual(expected.id, original_plan.id)
+        self.assertEqual(expected.inputs[-1].value('shares'), revised.value('shares'))
+        before = self.runtime.budget.usage()
+        with patch.object(self.runtime.repository, 'load', wraps=self.runtime.repository.load) as load, \
+             patch.object(self.runtime.store, 'get_many', wraps=self.runtime.store.get_many) as reads, \
+             patch.object(self.runtime.transport, 'fetch', side_effect=AssertionError('只读不得出站')):
+            current = self.runtime.current('isolated-loading')
+        self.assertEqual(load.call_count, 1)
+        decoded = [ref for call in reads.call_args_list for ref in call.args[0]]
+        self.assertEqual(len(decoded), len(set(decoded)), '同次请求相同内容ID只解码一次')
+        self.assertEqual(len(decoded), len(published_inputs) + 1, '只额外读取未发布的新修订')
+        self.assertEqual(current['plan']['id'], expected.id)
+        self.assertEqual(current['snapshot_id'], published)
+        self.assertEqual(self.store.current_id(), published)
+        self.assertEqual(self.runtime.budget.usage(), before)
+
     def queued(self, request="operation-1"):
         parameters = self.parameters()
         with patch.object(threading.Thread, "start", return_value=None):

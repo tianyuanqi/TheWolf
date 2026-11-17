@@ -14,7 +14,7 @@ from pmi.market_data.storage.etf_cache import Cache
 from .calendar import preceding_window
 from .model import Configuration, FlowError, Input, SHANGHAI, day, digest, exact, identifier, instant, object_id
 from .options import Options, Settings
-from .repository import Repository
+from .repository import Loaded, Repository
 from .sources import Parsed, parse, plan as source_plan, verify_nav_pages
 from pmi.market_data.storage.etf_store import Store
 from pmi.market_data.storage.database import CommitUncertain
@@ -83,15 +83,21 @@ class Runtime:
         """可信配置和已有输入冻结整批计划；生成计划本身不扣额、不建账。"""
         self.check()
         now = self.now()
+        with self.store.database.read():
+            current = self.store.current_id()
+            old = self.repository.load(current) if current else None
+            return self._plan(now, current, old)
+
+    def _plan(self, now: str, current: str | None, old: Loaded | None) -> Plan:
+        """复用同次事务已装配的发布与输入，不跨请求缓存更新计划。"""
         today = instant(now).astimezone(SHANGHAI).date()
         end = preceding_window((today - timedelta(days=1)).isoformat(), 1)[-1]
         pool, rule = self.settings.config.selected(now)
         start = preceding_window(end, rule.required_days)[0]
-        current = self.store.current_id()
-        old = self.repository.load(current) if current else None
         if old and not self.settings.config.extends(old.config):
             raise FlowError("etf_config_history_changed")
-        rows = merge(old.inputs if old else (), self.cache.inputs(), "合并已发布输入与已验证缓存")
+        published = old.inputs if old else ()
+        rows = merge(published, self.cache.inputs(reuse=published), "合并已发布输入与已验证缓存")
         members = tuple(m for m in pool.members if m.active(today.isoformat()))
         lookup = {(x.member_id, x.date): x for x in rows}
         requests = tuple(r for member in members for r in source_plan(member, start, end, lookup,
@@ -405,11 +411,15 @@ class Runtime:
     def current(self, instance: str) -> dict[str, Any]:
         """只读当前发布、待发布配置和固定计划摘要；不初始化额度或恢复任务。"""
         self.check()
+        with self.store.database.read():
+            return self._current(instance)
+
+    def _current(self, instance: str) -> dict[str, Any]:
         now = self.now()
         current = self.store.current_id()
         loaded = self.repository.load(current) if current else None
         pool, rule = self.settings.config.selected(now)
-        planned = self.plan()
+        planned = self._plan(now, current, loaded)
         reason = None
         usage = None
         if not self.settings.options.write_enabled:

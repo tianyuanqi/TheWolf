@@ -123,7 +123,8 @@ class Cache:
             if key != budget.key or reference != checked or ledger['attempts']:
                 raise FlowError('etf_cache_configuration_missing')
 
-    def inputs(self) -> tuple[Input, ...]:
+    def inputs(self, *, reuse: tuple[Input, ...] = ()) -> tuple[Input, ...]:
+        """读取现行缓存；仅复用调用者在同次事务中已解析的相同内容ID，修订仍重新读取。"""
         reference, value = self.store.journal(self.inputs_key)
         self.check_configuration(required=reference is not None)
         if reference is None:
@@ -131,8 +132,9 @@ class Cache:
         value = exact(value, {'input_refs'})
         if not isinstance(value['input_refs'], list):
             raise FlowError('etf_invalid_cache')
-        values = self.store.get_many(value['input_refs'])
-        rows = tuple(Input.parse(values[ref]) for ref in value['input_refs'])
+        known = {row.hash: row for row in reuse}
+        values = self.store.get_many([ref for ref in value['input_refs'] if ref not in known])
+        rows = tuple(known[ref] if ref in known else Input.parse(values[ref]) for ref in value['input_refs'])
         if len({(row.member_id, row.date) for row in rows}) != len(rows):
             raise FlowError('etf_invalid_cache')
         if any(row.member_id not in self.members for row in rows):

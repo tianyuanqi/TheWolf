@@ -54,16 +54,17 @@ function ConfigurationMember({ member }: { member: EtfCurrent['members'][number]
 }
 
 /** 已发布口径与运行配置分列，未发布配置不能静默混入结果。 */
-export function EtfConfiguration({ view, current, close }: { view: EtfView; current: EtfCurrent; close: () => void }) {
+export function EtfConfiguration({ view, current, currentError, close }: { view: EtfView; current?: EtfCurrent; currentError?: string; close: () => void }) {
   return <EtfDialog title="观察池配置与版本" close={close}>
     <h3>本次结果的观察池 · {view.pool.version}</h3>
     <p>按本次已发布观察池事后回算，输入选定 {etfTime(view.selection_at)}（北京时间）。</p>
     <p>生效日 {view.pool.effective_date} · 确认时间 {etfTime(view.pool.confirmed_at)}（北京时间）</p>
     <p>变更：{view.pool.change}</p><p className="etf-digest">配置摘要：{view.pool.hash}</p>
     {view.members.map(member => <ConfigurationMember key={member.id} member={member} />)}
-    <h3>现行完整目录 · {current.pool_version}</h3>
+    <h3>现行完整目录{current && ` · ${current.pool_version}`}</h3>
     <p>此目录单独展示，包括停用成员；待发布配置不替换本次固定输入。增删、分组和启停只通过受控配置追加版本。</p>
-    {current.members.map(member => <ConfigurationMember key={member.id} member={member} />)}
+    {current ? current.members.map(member => <ConfigurationMember key={member.id} member={member} />)
+      : <p role={currentError ? 'alert' : 'status'}>{currentError ? `更新状态读取失败：${currentError}` : '正在读取现行目录与更新状态…'}</p>}
     <h3>规则版本 · {view.rule.version}</h3><p>生效日 {view.rule.effective_date} · {view.data_status.parameters_confirmed ? '参数已确认' : '参数待确认'}</p>
     <dl className="etf-definitions"><dt>比较窗口</dt><dd>{view.rule.window} 个交易日（不含当日）</dd>
       <dt>标准差倍数</dt><dd>{view.rule.k == null ? '待确认' : etfNumber(view.rule.k)}</dd><dt>净申购下限</dt><dd>{etfNumber(view.rule.min_in,1e8)} 亿元</dd>

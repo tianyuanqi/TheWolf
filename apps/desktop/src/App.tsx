@@ -4,6 +4,7 @@ import { connectionDescriptor } from "./browserHost";
 import { OperationCenter } from "./OperationCenter";
 import { EtfFlowPage } from "./EtfFlowPage";
 import { ProductionOverview } from "./ProductionOverview";
+import { useEtfData, type EtfQuery } from "./useEtfData";
 
 type Page = "overview" | "fund-flows";
 function requestedPage(): Page {
@@ -19,6 +20,9 @@ export function App() {
   const [refresh, setRefresh] = useState(0);
   const [requested, setRequested] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const [etfQuery, setEtfQuery] = useState<EtfQuery>({ period: 60, end: '', group: '' });
+  const [etfReload, setEtfReload] = useState(0);
+  const etfData = useEtfData(client, refresh + etfReload, etfQuery, page === 'fund-flows');
   useEffect(() => {
     const changed = () => { setPage(requestedPage()); setAttempt(value => value + 1); };
     window.addEventListener("hashchange", changed);
@@ -53,7 +57,8 @@ export function App() {
   const reconnect = () => setAttempt(value => value + 1);
   return <>
     <OperationCenter client={client} requested={requested} onPublished={() => setRefresh(value => value + 1)} reconnect={reconnect} />
-    {page === "fund-flows" ? <EtfFlowPage legacyClient={client} connectionError={error} reconnect={reconnect} navigate={navigate} refreshToken={refresh} onUpdate={onUpdate} />
+    {page === "fund-flows" ? <EtfFlowPage data={etfData} query={etfQuery} changeQuery={next => setEtfQuery(previous => ({ ...previous, ...next }))}
+      reload={() => setEtfReload(value => value + 1)} connectionError={error} reconnect={reconnect} navigate={navigate} onUpdate={onUpdate} />
     : <ProductionOverview navigate={navigate} connectionClient={client} refreshToken={refresh} onUpdate={onUpdate} connectionError={error} reconnect={reconnect} />}
   </>;
 }

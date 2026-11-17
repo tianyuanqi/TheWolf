@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ApiClient } from './apiClient';
-import { etfConnectionDescriptor, indexConnectionDescriptor } from './browserHost';
-import { IndexSeriesClient } from './indexSeriesClient';
-import { StoredViews, type Version } from './storedViews';
-import { EtfFlowClient, etfReason, type EtfCurrent, type EtfView, type EtfPeriod } from './etfFlowClient';
+import { etfReason, type EtfFlowClient, type EtfView, type EtfPeriod } from './etfFlowClient';
+import type { EtfData, EtfQuery } from './useEtfData';
 import { EtfFlowChart, type EtfChartMarker } from './EtfFlowChart';
 import { EtfConditions, EtfConfiguration, EtfEvents, EtfEvidenceDialog } from './EtfFlowDetails';
 import { etfDate, etfReportPeriod, etfViewNumber as etfNumber, etfViewSigned as etfSignedNumber, etfViewTone, etfScaled, etfScaledText, etfState, etfTime } from './etfFlowDisplay';
@@ -12,106 +9,23 @@ import type { Theme } from './OverviewCharts';
 import './overview.css';
 import './etfFlow.css';
 
-type Query = { period: EtfPeriod; end: string; group: string };
 function EtfRangeControls({period, select}: {period:EtfPeriod; select:(period:EtfPeriod)=>void}) {
   return <div className="m-segmented" role="group" aria-label="图表范围">{([20,60,120,260] as const).map(value=><button key={value} aria-pressed={period===value} onClick={()=>select(value)}>{value}日</button>)}</div>;
 }
 
-type Loaded = { key: string; view?: EtfView; error?: string };
-const failure = (error: unknown) => error instanceof TypeError ? '本地服务连接不可用，请重新连接。' : error instanceof Error ? error.message : 'ETF读取失败';
-
-/** 连接只来自受控宿主；查询按固定快照与完整选择归属，取消及迟到结果不得覆盖新选择。 */
-export function useEtfData(legacy: ApiClient | undefined, refresh: number, query: Query) {
-  const [connection, setConnection] = useState<{ owner: ApiClient; client?: EtfFlowClient; versions?: StoredViews; error?: string }>();
-  const [state, setState] = useState<{ client: EtfFlowClient; current?: EtfCurrent; published?: Version | null; error?: string }>();
-  const [loaded, setLoaded] = useState<Loaded>();
-  const [retry, setRetry] = useState(0);
-  const [viewRetry, setViewRetry] = useState(0);
-  const viewFailed = useRef(false);
-  useEffect(() => {
-    if (!legacy) return;
-    const abort = new AbortController(); let owned: EtfFlowClient | undefined, versionClient: IndexSeriesClient | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    setConnection({ owner: legacy });
-    void (async () => {
-      const descriptor = await etfConnectionDescriptor(legacy.expected, abort.signal);
-      if (!descriptor) throw new Error('未配置大资金动向服务');
-      const next = await EtfFlowClient.connect(descriptor, legacy.instance, abort.signal);
-      if (abort.signal.aborted) { next.close(); return; }
-      owned = next;
-      const expected = await indexConnectionDescriptor(legacy.expected, abort.signal);
-      if (!expected) throw new Error('未配置本地版本连接');
-      versionClient = await IndexSeriesClient.connect(expected, legacy.instance, abort.signal);
-      if (abort.signal.aborted) { versionClient.close(); return; }
-      setConnection({ owner: legacy, client: next, versions: new StoredViews(versionClient) });
-    })().catch(error => {
-      if (abort.signal.aborted) return;
-      owned?.close(); versionClient?.close(); setConnection({ owner: legacy, error: failure(error) });
-      timer = setTimeout(() => { if (!abort.signal.aborted) setRetry(value => value + 1); }, 30000);
-    });
-    return () => { abort.abort(); if (timer) clearTimeout(timer); owned?.close(); versionClient?.close(); };
-  }, [legacy, retry]);
-  const active = connection?.owner === legacy ? connection : undefined;
-  const client = active?.client;
-  const versions = active?.versions;
-  useEffect(() => {
-    if (!client || !versions) return;
-    const abort = new AbortController(); setState({ client });
-    let timer: ReturnType<typeof setTimeout> | undefined, last: string | undefined;
-    const inspect = async () => {
-      try {
-        const version = await versions.versions(abort.signal);
-        const identity = JSON.stringify([version.store_id, version.etf]);
-        if (identity !== last) {
-          // 计划/额度是显式状态读取；正常轮询只取得SQL版本，不重复装配计划。
-          const current = await client.current(abort.signal);
-          // current是计划/现行目录；期间有新发布，也只按先前固定的发布ID读取图表。
-          if (!abort.signal.aborted) { client.clearViews(); last = identity; setState({ client, current, published: version.etf }); }
-        }
-        if (!abort.signal.aborted && viewFailed.current) { client.clearViews(); viewFailed.current = false; setViewRetry(value => value + 1); }
-      } catch (error) {
-        last = undefined; client.clearViews();
-        if (!abort.signal.aborted) setState({ client, error: failure(error) });
-      }
-      if (!abort.signal.aborted) timer = setTimeout(inspect, 30000);
-    };
-    void inspect();
-    return () => { abort.abort(); if (timer) clearTimeout(timer); };
-  }, [client, versions, refresh]);
-  const currentState = state?.client === client ? state : undefined;
-  const current = currentState?.current;
-  const snapshot = currentState?.published?.publication_id;
-  const key = JSON.stringify([client?.instance, client?.expected.config_id, snapshot, query, viewRetry]);
-  useEffect(() => {
-    if (!client || !snapshot) return;
-    const abort = new AbortController(); setLoaded({ key }); viewFailed.current = false;
-    void client.view(snapshot, 'current', query.period, abort.signal, query.end || undefined, query.group || undefined)
-      .then(view => {
-        if (!abort.signal.aborted) setLoaded({ key, view });
-      })
-      .catch(error => { if (!abort.signal.aborted) { viewFailed.current = true; setLoaded({ key, error: failure(error) }); } });
-    return () => abort.abort();
-  }, [client, snapshot, key, query.period, query.end, query.group]);
-  const result = snapshot && loaded?.key === key ? loaded : undefined;
-  return { client, current, snapshot, lastDate: currentState?.published?.source_coverage.end,
-    view: current ? result?.view : undefined, error: active?.error ?? currentState?.error ?? result?.error };
-}
-
 /** 已认可的ETF页面：真实服务结果驱动全部分组、成员、时间版本和证据，不提供样例后备。 */
-export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate, refreshToken, onUpdate }: {
-  legacyClient?: ApiClient; connectionError?: string; reconnect: () => void; navigate: (page: string) => void;
-  refreshToken: number; onUpdate: (target: string) => void;
+export function EtfFlowPage({ data, query, changeQuery, reload, connectionError, reconnect, navigate, onUpdate }: {
+  data: EtfData; query: EtfQuery; changeQuery: (next: Partial<EtfQuery>) => void; reload: () => void;
+  connectionError?: string; reconnect: () => void; navigate: (page: string) => void; onUpdate: (target: string) => void;
 }) {
   const [theme, setTheme] = useState<Theme>('light');
   const [notes, setNotes] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const navToggle = useRef<HTMLButtonElement>(null);
-  const [reload, setReload] = useState(0);
-  const [query, setQuery] = useState<Query>({ period: 60, end: '', group: '' });
   const [memberId, setMemberId] = useState('');
   const [singleMode, setSingleMode] = useState<'delta' | 'turnover'>('delta');
   const [dialog, setDialog] = useState<{ type: 'configuration' } | { type: 'evidence'; id: string } | { type: 'holders' }>();
-  const { client, current, snapshot, lastDate, view, error } = useEtfData(legacyClient, refreshToken + reload, query);
+  const { client, current, currentError, published, snapshot, lastDate, view, error } = data;
   const [navigation, setNavigation] = useState<{client:EtfFlowClient; snapshot:string; groups:EtfView['groups']}>();
   useEffect(()=>{if(view && client)setNavigation({client,snapshot:view.snapshot_id,groups:view.groups});},[view,client]);
   const availableGroups = view?.groups ?? (navigation && navigation.client===client && navigation.snapshot===snapshot ? navigation.groups : []);
@@ -162,7 +76,6 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
     }));
     return [...adjustments, ...events];
   }, [view, selected]);
-  const changeQuery = (next: Partial<Query>) => setQuery(previous => ({ ...previous, ...next }));
   return <div className={`etf-app ${navOpen ? 'm-nav-open' : ''}`} data-theme={theme}
     data-view-identity={view ? JSON.stringify([view.snapshot_id, view.mode, view.period, view.end, view.group_id,
       view.input_version, view.summary.evaluation?.result_id ?? null]) : undefined}
@@ -188,8 +101,8 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
         <p className="subtitle">{view ? `${view.group_id ? view.groups.find(group => group.id === view.group_id)?.name : '全部分组'} · ${view.summary.evaluation?.active_count ?? '—'} 只启用 ETF · 观察日 ${etfDate(view.end)}` : '—'}</p></div>
         <button className="outline-button" disabled={!client} onClick={() => onUpdate('etf.flow.update')}>更新数据</button></header>
       <div className={view && !visibleError && !notes ? 'm-sr-only' : 'etf-live-status'}>
-        <p role={visibleError ? 'alert' : 'status'}>{visibleError ?? (!current ? '正在连接并读取观察池…' : !snapshot ? '尚无已发布数据，请完成获准的历史初始化与更新。' : !view ? '正在读取固定版本…' : `已读取 ${view.end} · 当前观察池 · 事后回算`)}</p>
-        {(notes || visibleError || !view) && <div><button className="outline-button" disabled={!client} onClick={() => { changeQuery({}); setReload(value => value + 1); }}>重新读取</button><button className="outline-button" onClick={reconnect}>重新连接</button></div>}
+        <p role={visibleError ? 'alert' : 'status'}>{visibleError ?? (published === undefined ? '正在连接并读取观察池…' : !snapshot ? '尚无已发布数据，请完成获准的历史初始化与更新。' : !view ? '正在读取固定版本…' : `已读取 ${view.end} · 当前观察池 · 事后回算`)}</p>
+        {(notes || visibleError || !view) && <div><button className="outline-button" disabled={!client} onClick={reload}>重新读取</button><button className="outline-button" onClick={reconnect}>重新连接</button></div>}
       </div>
       {query.group && visibleError && <button className="outline-button" onClick={() => changeQuery({ group: '' })}>清除分组筛选</button>}
       <section className="etf-scope" aria-label="观察范围" data-module="fund-flows.01">
@@ -202,7 +115,7 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
         </div><p className="etf-boundary"><span aria-hidden="true">ⓘ</span> 份额变化估算 ETF 净申赎，不能直接识别国家队买卖。</p>
       </section>
       {!view && snapshot && <section className="etf-panel etf-loading"><header className="etf-panel-head"><h2>净申赎趋势</h2><EtfRangeControls period={query.period} select={period=>changeQuery({period})}/></header><p>{visibleError ? '读取失败，请重新读取。' : '正在读取所选范围…'}</p></section>}
-      {view && current && <>
+      {view && <>
         <section className="etf-metrics" aria-label="净申赎摘要" data-module="fund-flows.06">
           {[[evaluation?.partial ? '部分成员金额小计' : '当日净申赎估算', evaluation?.amount, !evaluation?.valid_count ? '暂无可参与合计的成员' : evaluation.partial ? '关键数据未齐，不代表完整观察池' : '份额日变化 × 同日单位净值'],
             ['近 5 日累计', view.summary.amount_5, '逐日估算额相加'], ['近 20 日累计', view.summary.amount_20, '按当前观察池回算历史']].map(([label, amount, note]) => <div className="etf-metric" key={label}>
@@ -259,8 +172,9 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
         {notes && <aside className="data-notes etf-extra-notes" aria-label="数据说明"><h2>数据说明</h2>
           <p>可比前日份额＝前日份额×核验折算倍率＋确认尾差；净申赎估算＝可比份额变化×同日单位净值。</p>
           <p>固定当前观察池、规则和已选输入版本回算；资料可能后来取得或修订，不代表历史当时可知或已经发布的信号。</p>
-          {current.configuration_pending && <p>当前配置尚未发布：{etfReason(current.configuration_reason)}</p>}
-          {current.blocked_reason && <p>更新状态：{etfReason(current.blocked_reason)}</p>}
+          {!current && <p role={currentError ? 'alert' : 'status'}>{currentError ? `更新状态读取失败：${currentError}` : '正在读取现行目录与更新状态…'}</p>}
+          {current?.configuration_pending && <p>当前配置尚未发布：{etfReason(current.configuration_reason)}</p>}
+          {current?.blocked_reason && <p>更新状态：{etfReason(current.blocked_reason)}</p>}
           <p className="etf-digest">固定快照 {view.snapshot_id} · 输入 {view.input_version} · 输入选定 {etfTime(view.selection_at)}</p>
           {selected && <><h3>单只数据与依据</h3><p>{selected.reason && etfReason(selected.reason)}</p>
             <p>{selected.admission ? `历史准备记录：${selected.admission.start} 至 ${selected.admission.end}，${selected.admission.required_days} 个连续交易日；首次达标 ${etfTime(selected.admission.first_qualified_at)}（北京时间）。` : '历史不足'}</p>
@@ -295,7 +209,7 @@ export function EtfFlowPage({ legacyClient, connectionError, reconnect, navigate
     </main>
     {dialog?.type === 'holders' && view && client && selected && selectedReport && <EtfHolderDialog client={client} view={view} member={selected} reportId={selectedReport.id}
       select={id => setReports(previous => ({owner:view, selected:{...(previous.owner === view ? previous.selected : {}), [selected.id]:id}}))} close={() => setDialog(undefined)} />}
-    {dialog?.type === 'configuration' && view && current && <EtfConfiguration view={view} current={current} close={() => setDialog(undefined)} />}
+    {dialog?.type === 'configuration' && view && <EtfConfiguration view={view} current={current} currentError={currentError} close={() => setDialog(undefined)} />}
     {dialog?.type === 'evidence' && view && client && <EtfEvidenceDialog key={dialog.id} client={client} view={view} sourceId={dialog.id} close={() => setDialog(undefined)} />}
   </div>;
 }
