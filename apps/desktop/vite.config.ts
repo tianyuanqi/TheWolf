@@ -73,6 +73,17 @@ export default defineConfig(({ command }) => {
       || Object.keys(headers).some(key => key === "forwarded" || key.startsWith("x-forwarded-"));
     if (invalid) { response.statusCode = 403; response.end("Forbidden"); return; }
     const configPath = request.url?.split("?")[0];
+    // 旧设计首页可能仍从HTTP缓存跳到此路径；清除同源资源缓存后回到正式入口。
+    // 只清cache，保留操作记录、偏好及Cookie；Location不带片段，旧会话身份仍由浏览器保留并校验。
+    if (configPath === "/market/overview.html") {
+      if (!["GET", "HEAD"].includes(request.method ?? "")) {
+        response.statusCode = 405; response.setHeader("Allow", "GET, HEAD"); response.end(); return;
+      }
+      response.statusCode = 302;
+      response.setHeader("Clear-Site-Data", '"cache"');
+      response.setHeader("Location", "/");
+      response.end(); return;
+    }
     if (configPath === validatorPath) {
       if (!["GET", "HEAD"].includes(request.method ?? "")) {
         response.statusCode = 405; response.setHeader("Allow", "GET, HEAD"); response.end(); return;
