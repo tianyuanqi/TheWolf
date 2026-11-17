@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal, localcontext
 from typing import Any
 
+from .institutions import InstitutionHolding, calculate_institution
 from .model import FlowError, SHANGHAI, Source, day, decimal, exact, identifier, instant, number, object_id, text
 
 
@@ -61,11 +62,16 @@ class HolderReport:
     source_id: str
     locator: str
     rows: tuple[ReportHolder, ...]
+    institution: InstitutionHolding | None = None
 
     @classmethod
-    def parse(cls, raw: Any) -> HolderReport:
+    def parse(cls, raw: Any, *, institutions: bool = False) -> HolderReport:
         """报告完整性不由旧holders字段或日度份额反推；矛盾输入拒绝。"""
-        v = exact(raw, set(cls.__dataclass_fields__))
+        fields = set(cls.__dataclass_fields__) - {'institution'}
+        if institutions and isinstance(raw, dict) and 'institution' in raw:
+            fields.add('institution')
+        v = exact(raw, fields)
+        institution = InstitutionHolding.parse(v['institution']) if v.get('institution') is not None else None
         report = day(v['report_date'])
         published = day(v['published_date']) if v['published_date'] is not None else None
         if published is not None and published < report:
@@ -82,6 +88,8 @@ class HolderReport:
         if len(identities) != len(rows):
             raise FlowError('etf_ambiguous_holder_identity', 422)
         total = decimal(v['total_shares'], minimum=Decimal(0)) if v['total_shares'] is not None else None
+        if institution is not None and institution.shares is not None and total is not None and institution.shares > total:
+            raise FlowError('etf_institution_shares_exceed_total', 422)
         basis = text(v['denominator_basis'], 1000) if v['denominator_basis'] is not None else None
         if (total is None) != (basis is None):
             raise FlowError('etf_invalid_report_denominator', 422)
@@ -96,7 +104,7 @@ class HolderReport:
             identifier(v['previous_report_id']) if v['previous_report_id'] is not None else None,
             v['comparable'], text(v['comparability_basis'], 1000) if v['comparability_basis'] is not None else None,
             identifier(v['supersedes']) if v['supersedes'] is not None else None,
-            object_id(v['source_id']), text(v['locator'], 1000), rows)
+            object_id(v['source_id']), text(v['locator'], 1000), rows, institution)
 
 
 def validate_reports(reports: tuple[HolderReport, ...], members: set[str], sources: dict[str, Source]) -> None:
@@ -113,6 +121,8 @@ def validate_reports(reports: tuple[HolderReport, ...], members: set[str], sourc
             raise FlowError('etf_duplicate_holder_report_version', 422)
         versions.add(version)
         refs = {report.source_id}
+        if report.institution is not None:
+            refs.add(report.institution.source_id)
         for row in report.rows:
             if row.identity_source_id is not None:
                 refs.add(row.identity_source_id)
@@ -272,7 +282,8 @@ def report_catalog(reports: tuple[HolderReport, ...], sources: dict[str, Source]
     items = []
     for report in visible_reports(reports, member, on):
         result = calculate_report(report, reports, sources, on)
-        items.append({key: result[key] for key in ('id', 'label', 'report_date', 'published_date', 'version',
-            'national_ratio', 'national_reason', 'completeness')})
+        items.append({**{key: result[key] for key in ('id', 'label', 'report_date', 'published_date', 'version',
+            'national_ratio', 'national_reason', 'completeness')},
+            'institution': calculate_institution(report, reports, sources, on)})
     return {'reports': items, 'default_report_id': items[0]['id'] if items else None,
             'reason': None if items else 'no_public_report'}

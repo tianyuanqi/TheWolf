@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { init, use } from 'echarts/core';
 import { BarChart, LineChart } from 'echarts/charts';
-import { GridComponent, AxisPointerComponent } from 'echarts/components';
+import { GridComponent, AxisPointerComponent, TooltipComponent, MarkLineComponent, GraphicComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { Theme } from './OverviewCharts';
 import { placeEtfMarkers } from './etfFlowMarkers';
+import { etfDate, etfViewNumber, etfScaledText, etfScaled } from './etfFlowDisplay';
 
-use([BarChart, LineChart, GridComponent, AxisPointerComponent, CanvasRenderer]);
-export type EtfChartPoint = { date: string; bar: string | null; line: string | null; price?: string | null; readout: ReactNode };
+use([BarChart, LineChart, GridComponent, AxisPointerComponent, TooltipComponent, MarkLineComponent, GraphicComponent, CanvasRenderer]);
+export type EtfChartPoint = { date: string; bar: string | null; line: string | null; price?: string | null; delta?: string | null; amount?: string | null; turnover?: string | null; readout: ReactNode };
 export type EtfChartMarker = { id: string; date: string; label: string; description?: string; detail: ReactNode };
 const NO_MARKERS: EtfChartMarker[] = [];
 
 /** 仅把服务端的元/份换成亿用于坐标显示；不计算金额、累计或跨日差值。 */
-export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, markers = NO_MARKERS, single = false, readoutAction }: {
+export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, markers = NO_MARKERS, single = false, neutralBars = false, readoutAction, subhead }: {
   points: EtfChartPoint[]; theme: Theme; label: string; barLabel: string; lineLabel: string;
-  markers?: EtfChartMarker[]; single?: boolean; readoutAction?: ReactNode;
+  markers?: EtfChartMarker[]; single?: boolean; neutralBars?: boolean; readoutAction?: ReactNode; subhead?: ReactNode;
 }) {
+  const chartRef = useRef<ReturnType<typeof init> | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState(points.length - 1);
   const cursorRef = useRef(cursor); cursorRef.current = cursor;
@@ -25,55 +27,77 @@ export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, marker
   useEffect(() => setMarkerId(undefined), [points, markers]);
   useEffect(() => {
     setCursor(points.length - 1);
-    const dark = theme === 'dark';
-    const color = { text: dark ? '#a5b2c2' : '#626c7b', grid: dark ? '#2d3948' : '#e3e7ed',
-      line: dark ? '#5aa9e6' : '#3a4f8c', up: dark ? '#f0625a' : '#c43d4a', down: dark ? '#34c38f' : '#16784a' };
+    const style = getComputedStyle(host.current!);
+    const css = (name: string) => style.getPropertyValue('--' + name).trim();
+    const axisText = { color: css('muted'), fontFamily: css('font'), fontSize: 11 };
     const chart = init(host.current!, undefined, { renderer: 'canvas' });
+    chartRef.current = chart;
     const category = { type: 'category', data: points.map(p => p.date), axisTick: { show: false },
-      axisLine: { lineStyle: { color: color.grid } }, axisLabel: { color: color.text, hideOverlap: true } };
-    const valueAxis = (name: string, scale: boolean, gridIndex = 0) => ({ type: 'value', name, scale, gridIndex,
-      nameTextStyle: { color: color.text, fontSize: 10 }, axisLabel: { color: color.text, formatter: (value: number) => value !== 0 && Math.abs(value) < .01 ? value.toExponential(1) : String(Number(value.toPrecision(5))) },
-      splitLine: { show: !scale, lineStyle: { color: color.grid, type: 'dashed' } } });
-    const bars = { type: 'bar', name: barLabel, xAxisIndex: single ? 1 : 0, yAxisIndex: single ? 2 : 0,
-      barMaxWidth: 12, data: points.map(p => ({ value: p.bar === null ? null : Number(p.bar) / 1e8,
-        itemStyle: { color: p.bar !== null && Number(p.bar) < 0 ? color.down : color.up } })) };
-    const shares = { type: 'line', name: lineLabel, yAxisIndex: single ? 0 : 1, connectNulls: false, showSymbol: false,
-      lineStyle: { width: 1.6, color: single ? '#478ac9' : color.line },
+      axisLine: { lineStyle: { color: css('line') } }, axisLabel: { ...axisText, hideOverlap: true, formatter: (date: string) => date.slice(5).replace('-', '/') } };
+    const gridLines = { lineStyle: { color: css('line'), type: 'dashed' } };
+    const bars = { type: 'bar', name: single ? neutralBars ? '成交额' : '份额增减' : '每日净申赎', xAxisIndex: single ? 1 : 0, yAxisIndex: single ? 1 : 0,
+      barMaxWidth: single ? 9 : 10, data: points.map(p => ({ value: p.bar === null ? null : Number(p.bar) / 1e8,
+        itemStyle: { color: css(neutralBars ? 'bar' : p.bar === null || Number(p.bar) === 0 ? 'flat' : Number(p.bar) < 0 ? 'down' : 'up') } })),
+      ...(!single ? {markLine: {silent:true, symbol:'none',label:{show:false},data:[{yAxis:0}],lineStyle:{color:css('subtle'),width:1,type:'solid'}}} : {}) };
+    const shares = { type: 'line', name: single ? '总份额' : '区间累计', yAxisIndex: single ? 0 : 1, connectNulls: false, showSymbol: false,
+      lineStyle: { width: 2, color: css('accent') }, itemStyle: {color:css('accent')},
       data: points.map(p => p.line === null ? null : Number(p.line) / 1e8) };
-    chart.setOption({ animation: false,
-      grid: single ? [{ top: 24, left: 52, right: 52, height: '52%' }, { top: '73%', left: 52, right: 52, bottom: 30 }]
-        : { top: 24, left: 52, right: 52, bottom: 30 },
-      axisPointer: { show: true, triggerTooltip: false, type: 'line', label: { show: false }, link: [{ xAxisIndex: 'all' }] },
-      xAxis: single ? [{ ...category, axisLabel: { show: false } }, { ...category, gridIndex: 1 }] : category,
-      yAxis: single ? [valueAxis(lineLabel, true), { ...valueAxis('收盘元', true), position: 'right' }, valueAxis(barLabel, false, 1)]
-        : [valueAxis(barLabel, false), valueAxis(lineLabel, true)],
-      series: single ? [shares, { type: 'line', name: '收盘价', yAxisIndex: 1, connectNulls: false, showSymbol: false,
-        lineStyle: { width: 1.6, color: dark ? '#dfbd70' : '#aa8232' },
-        data: points.map(p => p.price == null ? null : Number(p.price)) }, bars] : [bars, shares] });
+    chart.setOption({ animation: false, textStyle: {fontFamily:css('font')},
+      grid: single ? [{ top: 22, left: 76, right: 48, height: 121 }, { top: 206, left: 76, right: 48, bottom: 24 }]
+        : { top: 16, left: 48, right: 48, bottom: 28 },
+      tooltip:{trigger:'axis',confine:true,backgroundColor:css('surface'),borderColor:css('line'),textStyle:{color:css('text'),fontSize:12},formatter:(params:unknown)=>{
+        const entries = Array.isArray(params) ? params : [params];
+        const point = points[(entries[0] as {dataIndex?:number})?.dataIndex ?? -1];
+        if (!point) return '';
+        const escape = (value:string) => value.replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]!));
+        const fields = single ? [
+          ['总份额',etfViewNumber(point.line,1e8)+' 亿份',''],
+          ['份额增减',etfScaledText(point.delta,'份'),etfScaled(point.delta,'份').tone],
+          ['申购净流入（估算）',etfScaledText(point.amount,'元'),etfScaled(point.amount,'元').tone],
+          ['收盘价',etfViewNumber(point.price)+' 元','etf-price-value'],
+          ['成交额',etfViewNumber(point.turnover,1e8)+' 亿元','']
+        ] : [['每日净申赎',etfViewNumber(point.bar,1e8)+' 亿元',''],['区间累计',etfViewNumber(point.line,1e8)+' 亿元','']];
+        return `<div class="etf-chart-tooltip"><time class="numeric">${escape(etfDate(point.date))}</time>${fields.map(([name,value,color])=>`<div class="etf-tooltip-row"><span>${name}</span><strong class="numeric ${color}">${escape(value)}</strong></div>`).join('')}${single?'<small>份额变化 × 同日净值；负值为净赎回</small>':''}</div>`;
+      }},
+      axisPointer: { show: true, triggerTooltip: true, type: 'line', label: { show: false }, link: [{ xAxisIndex: 'all' }] },
+      xAxis: single ? [{ ...category, axisLine:{show:false},axisLabel: { show: false } }, { ...category, gridIndex: 1 }] : category,
+      yAxis: single ? [
+        {type:'value',gridIndex:0,position:'left',scale:true,splitNumber:2,axisLabel:{...axisText,color:css('accent'),formatter:(value:number)=>value.toFixed(2)},splitLine:gridLines},
+        {type:'value',gridIndex:1,position:'left',splitNumber:2,axisLabel:{...axisText,formatter:(value:number)=>neutralBars?value.toFixed(2):etfScaledText((value*1e8).toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:20}),'份').replace('份','')},splitLine:gridLines},
+        {type:'value',gridIndex:0,position:'right',scale:true,splitNumber:2,minInterval:.01,show:points.some(p=>p.price!=null),axisLabel:{...axisText,color:css('flow-price'),formatter:(value:number)=>value.toFixed(2)},splitLine:{show:false}}
+      ] : [0,1].map(axis=>({type:'value',position:axis?'right':'left',splitNumber:4,axisLabel:{...axisText,formatter:(value:number)=>value.toFixed(2)},splitLine:{show:!axis,...gridLines}})),
+      graphic:single?[
+        {type:'text',top:0,left:0,style:{text:'总份额 · 亿份',fill:css('accent'),font:`11px ${css('font')}`}},
+        {type:'text',top:0,right:0,style:{text:'收盘价 · 元',fill:css('flow-price'),font:`11px ${css('font')}`}}
+      ]:[],
+      series: single ? [shares, bars, { type: 'line', name: '收盘价', yAxisIndex: 2, connectNulls: false, showSymbol: false,
+        lineStyle: { width: 2, color: css('flow-price') },itemStyle:{color:css('flow-price')},
+        data: points.map(p => p.price == null ? null : Number(p.price)) }] : [bars, shares] });
     chart.on('updateAxisPointer', (event: unknown) => {
       const index = (event as { axesInfo?: { value?: unknown }[] }).axesInfo?.[0]?.value;
       if (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < points.length) setCursor(index);
     });
     const resize = new ResizeObserver(() => chart.resize()); resize.observe(host.current!);
-    return () => { resize.disconnect(); chart.dispose(); };
-  }, [points, theme, barLabel, lineLabel, single]);
+    return () => { resize.disconnect(); chartRef.current = null; chart.dispose(); };
+  }, [points, theme, barLabel, lineLabel, single, neutralBars]);
   const selected = points[Math.min(cursor, points.length - 1)];
-  return <><div className="etf-chart-frame"><div ref={host} className={`etf-chart ${single ? 'etf-chart-single' : ''}`} role="region" tabIndex={0}
+  return <><div className={`etf-chart-frame ${single ? 'etf-single-frame' : ''}`}><div ref={host} className={single ? 'etf-single-chart etf-chart-single' : 'etf-chart'} role="region" tabIndex={0}
     aria-label={`${label}。左右键逐日查看，Home和End跳到首尾。`} onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? points.length - 1
         : cursorRef.current + (event.key === 'ArrowLeft' ? -1 : 1);
-      setCursor(Math.max(0, Math.min(points.length - 1, next)));
-    }} />{located.length > 0 && <svg className="etf-chart-marker-lines" aria-hidden="true">
+      const index = Math.max(0, Math.min(points.length - 1, next));
+      setCursor(index);
+      chartRef.current?.dispatchAction({type:'showTip',seriesIndex:0,dataIndex:index});
+    }} />{subhead && <div className="etf-single-subhead">{subhead}</div>}{located.length > 0 && <svg className="etf-chart-marker-lines" aria-hidden="true">
       {located.map(({ marker, position }) => <g key={marker.id}>
         <line x1={`${position * 100}%`} x2={`${position * 100}%`} y1="8" y2="100%" />
         <circle cx={`${position * 100}%`} cy="5" r="3" />
       </g>)}
     </svg>}</div>
     {located.length > 0 && <div className="etf-chart-marker-list" role="group" aria-label={`${label}图上标记`}>
-      <span>虚线圆点：{label}中的日期标记。选择查看依据；非交易日置于相邻交易日之间。</span>
-      {located.map(({ marker, nonTrading }) => <button key={marker.id} aria-pressed={markerId === marker.id}
+      {located.map(({ marker, nonTrading }) => <button className="etf-text-button" key={marker.id} aria-pressed={markerId === marker.id}
         title={marker.description} aria-label={`${marker.date} · ${marker.label}${nonTrading ? '（非交易日）' : ''}${marker.description ? '：' + marker.description : ''}`}
         onClick={() => setMarkerId(marker.id)}>{marker.date} · {marker.label}{nonTrading ? '（非交易日）' : ''}</button>)}
     </div>}
@@ -81,5 +105,5 @@ export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, marker
       <strong>{selectedMarker.marker.date} · {selectedMarker.marker.label}{selectedMarker.nonTrading ? '（非交易日，不对应交易数据点）' : ''}</strong>
       {selectedMarker.marker.detail}
     </div>}
-    <div className="etf-readout" aria-live="off"><div className="etf-readout-values">{selected ? <><time>{selected.date}</time>{selected.readout}</> : '暂无数据'}</div>{readoutAction && <div className="etf-readout-action">{readoutAction}</div>}</div></>;
+    <div className={`etf-readout ${single ? 'etf-single-readout' : ''}`} aria-live="off"><div className="etf-readout-values">{selected ? <><time className="numeric" dateTime={selected.date}>{etfDate(selected.date)}</time>{selected.readout}</> : '暂无数据'}</div>{readoutAction && <div className="etf-readout-action">{readoutAction}</div>}</div></>;
 }

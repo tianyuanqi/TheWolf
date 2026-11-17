@@ -43,6 +43,18 @@ test('负数计数、伪零C2、混入未来来源或错日都拒绝',()=>{
     const value=structuredClone(f.view);mutate(value);assert.throws(()=>h.m.parseEtfView(value,expected));
   }
 });
+test('机构报告新增来源仅接受确切HTTPS域名，拒绝相似域名和凭据',()=>{
+  const h=harness();
+  for(const host of ['www.chinaamc.com.cn','pdf.dfcfw.com']){
+    const value=structuredClone(f.view);value.sources[0].url=`https://${host}/report.pdf`;
+    assert.doesNotThrow(()=>h.m.parseEtfView(value,expected));
+    for(const url of [`http://${host}/report.pdf`,`https://${host}.example.com/report.pdf`,
+      `https://user:password@${host}/report.pdf`,`https://${host}:8443/report.pdf`]){
+      const rejected=structuredClone(f.view);rejected.sources[0].url=url;
+      assert.throws(()=>h.m.parseEtfView(rejected,expected));
+    }
+  }
+});
 test('v2调整依据和完整截止严格校验，旧结构不兜底',()=>{
   const h=harness();
   for(const mutate of [v=>v.schema_version='etf-flow-view-v1',v=>delete v.data_status.complete_amount_through,
@@ -142,4 +154,37 @@ test('实际HTTP允许已确认本期排除与跨期身份未知并存，计入�
     bad.report.sources.push(source);bad.report.rows.at(-1).classification_source_id=source.object_id;
     assert.throws(()=>h.m.parseEtfHolderReport(bad,f.view,member.id,summary),'未公开或未来排除依据不能支持圆环');
   }
+});
+
+test('机构摘要独立、旧明细兼容；60日与新字段坏值拒绝',()=>{
+ const h=harness(),valid=structuredClone(f.view),summary=valid.members[0].holder_reports.reports[0];
+ const previous=valid.members[0].holder_reports.reports.find(report=>report.report_date<summary.report_date);
+ summary.institution={shares:'660',ratio:'0.66',ratio_reason:null,points:'6',points_reason:null,
+  change_rate:'0.1',change_reason:null,previous_report_id:previous.id,previous_report_date:previous.report_date,
+  previous_label:previous.label,source_id:f.report.report.source_id,locator:'隔离汇总第2页',total_shares:'1000',denominator_basis:'合成同期分母',
+  denominator_source_id:f.report.report.source_id,denominator_locator:'合成分母第1页',
+  previous:{id:previous.id,label:previous.label,report_date:previous.report_date,published_date:previous.published_date,version:previous.version,
+    shares:'600',total_shares:'1000',denominator_basis:'合成同期分母',source_id:previous.institution.denominator_source_id,locator:'合成上期机构汇总',
+    denominator_source_id:previous.institution.denominator_source_id,denominator_locator:'合成上期分母'}};
+ for(const source of f.report.report.sources)if(!valid.sources.some(s=>s.object_id===source.object_id))valid.sources.push(source);
+ assert.equal(h.m.parseEtfView(valid,expected).members[0].holder_reports.reports[0].institution.ratio,'0.66');
+ assert.equal(h.m.parseEtfHolderReport(structuredClone(f.report),valid,valid.members[0].id,summary).report.national_ratio,'0.3');
+ for(const mutate of [v=>v.members[0].amount_60='NaN',v=>v.members[0].amount_60='1e9',
+  v=>v.members[0].holder_reports.reports[0].institution.ratio='1.1',
+  v=>v.members[0].holder_reports.reports[0].institution.points='101',
+  v=>v.members[0].holder_reports.reports[0].institution.source_id='f'.repeat(64),
+  v=>v.members[0].holder_reports.reports[0].institution.previous.id='wrong-revision',
+  v=>v.members[0].holder_reports.reports[0].institution.previous=null,
+  v=>v.members[0].holder_reports.reports[0].institution.previous.published_date='2099-01-01',
+  v=>v.members[0].holder_reports.reports[0].institution.previous.source_id='f'.repeat(64),
+  v=>v.members[0].holder_reports.reports[0].institution.total_shares='-1',
+  v=>{const i=v.members[0].holder_reports.reports[0].institution;i.total_shares=null;i.denominator_basis=null;},
+  v=>v.members[0].holder_reports.reports[0].institution.change_rate='-1.1',
+  v=>v.members[0].holder_reports.reports[0].institution.previous_report_date='2099-01-01',
+  v=>v.members[0].holder_reports.reports[0].institution.ratio_reason='denominator_invalid']){
+  const bad=structuredClone(valid);mutate(bad);assert.throws(()=>h.m.parseEtfView(bad,expected));
+ }
+ const legacy=structuredClone(f.view);delete legacy.members[0].amount_60;
+ for(const report of legacy.members[0].holder_reports.reports)delete report.institution;
+ assert.doesNotThrow(()=>h.m.parseEtfView(legacy,expected));
 });

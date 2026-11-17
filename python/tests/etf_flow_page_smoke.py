@@ -59,7 +59,7 @@ def page_seed(root: Path) -> dict:
         ev['events'] = [{'id': 'test-event', 'member_ids': [members[0].id], 'occurred_start': None, 'occurred_end': None,
             'published_date': '2026-11-05', 'source_id': proof, 'locator': '测试公告第1段',
             'description': '虚构待核事件，不代表真实买卖', 'subjects': ['虚构测试主体']}]
-        holder_raw = holder_bundle(config, Evidence.parse(ev, {m.id for m in members}), store, unconfirmed_excluded=True)
+        holder_raw = holder_bundle(config, Evidence.parse(ev, {m.id for m in members}), store, unconfirmed_excluded=True, institutions=True, revised_previous=True)
         if case == 'states':
             for report in holder_raw['holder_reports']:
                 if report['member_id'] == members[2].id:

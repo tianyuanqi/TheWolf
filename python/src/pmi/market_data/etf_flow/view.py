@@ -109,6 +109,7 @@ def build(repository: Repository, snapshot: str, *, mode: str, period: int, end:
             "admission": admission_public, "reason": reason, "metrics": metrics,
             "amount_5": calc.member_cumulative(member.id, end, 5) if end in calc.positions else None,
             "amount_20": calc.member_cumulative(member.id, end, 20) if end in calc.positions else None,
+            "amount_60": calc.member_cumulative(member.id, end, 60) if end in calc.positions else None,
             "series": member_series, "input_basis": material_mode, "input_version": calc.input_version,
             "input_selected_at": calc.selection_at,
             "holder_reports": report_catalog(evidence.holder_reports, {s.object_id: s for s in evidence.sources}, member.id, end)})
@@ -117,6 +118,13 @@ def build(repository: Repository, snapshot: str, *, mode: str, period: int, end:
     disclosures = [d for d in public["disclosures"] if d["member_id"] in allowed_ids]
     events = [e for e in public["events"] if not e["member_ids"] or allowed_ids.intersection(e["member_ids"])]
     referenced = {d["source_id"] for d in disclosures} | {e["source_id"] for e in events} | adjustment_sources
+    # 机构汇总可来自独立原件；仅纳入已公开目录中实际可核对的来源，不借前十来源兜底。
+    for member in member_rows:
+        for report in member['holder_reports']['reports']:
+            institution = report['institution']
+            for basis in (institution, institution['previous']):
+                if basis:
+                    referenced.update(ref for ref in (basis['source_id'], basis['denominator_source_id']) if ref)
     for source in evidence.sources:
         if source.object_id in referenced:
             source_map[digest(asdict(source))] = asdict(source)

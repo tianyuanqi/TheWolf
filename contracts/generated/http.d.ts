@@ -1858,6 +1858,7 @@ export interface components {
             input_version: components["schemas"]["PublicDigest"];
             input_selected_at: string;
             holder_reports: components["schemas"]["EtfHolderCatalog"];
+            amount_60?: string | null;
         };
         EtfGroup: {
             id: components["schemas"]["PublicDigest"];
@@ -2579,6 +2580,7 @@ export interface components {
             national_reason: string | null;
             /** @enum {string} */
             completeness: "complete" | "partial" | "unverified";
+            institution?: components["schemas"]["EtfInstitutionSummary"];
         };
         EtfHolderCatalog: {
             reports: components["schemas"]["EtfHolderSummary"][];
@@ -2637,6 +2639,41 @@ export interface components {
             confirmed_at: string;
             confirmation: string;
             report: components["schemas"]["EtfHolderReportDetail"];
+        };
+        /** @description 全部机构汇总，独立于前十完整性；ratio/change_rate为小数比值，points为百分点，各指标分别报告缺失原因。 */
+        EtfInstitutionSummary: {
+            shares: string | null;
+            ratio: string | null;
+            points: string | null;
+            change_rate: string | null;
+            ratio_reason: string | null;
+            points_reason: string | null;
+            change_reason: string | null;
+            previous_report_id: string | null;
+            previous_report_date: string | null;
+            previous_label: string | null;
+            source_id: components["schemas"]["PublicDigest"] | null;
+            locator: string | null;
+            total_shares: string | null;
+            denominator_basis: string | null;
+            denominator_source_id: components["schemas"]["PublicDigest"] | null;
+            denominator_locator: string | null;
+            previous: components["schemas"]["EtfInstitutionBasis"] | null;
+        };
+        /** @description 明确关联且观察日已公开的上期修订原值和来源，不以同一期可选更正版替换。 */
+        EtfInstitutionBasis: {
+            id: string;
+            label: string;
+            report_date: string;
+            published_date: string;
+            version: string;
+            shares: string | null;
+            source_id: components["schemas"]["PublicDigest"] | null;
+            locator: string | null;
+            total_shares: string | null;
+            denominator_basis: string | null;
+            denominator_source_id: components["schemas"]["PublicDigest"] | null;
+            denominator_locator: string | null;
         };
     };
     responses: never;

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {compareEtfDesign} from './etf_flow_design_check.mjs';
 import {pathToFileURL} from 'node:url';
 const {chromium}=await import(pathToFileURL(path.join(process.env.WOLF_PLAYWRIGHT_MODULE,'index.mjs')).href);
 const root=process.env.WOLF_ETF_TEST_ROOT;
@@ -21,17 +22,25 @@ page.on('response',async r=>{
 const app=page.locator('.etf-app'),section=n=>app.locator(`[data-module="fund-flows.${n}"]`),center=page.locator('#operation-center');
 let view;
 async function loaded(){
- await page.waitForFunction(()=>{const a=document.querySelector('.etf-app'),raw=a?.getAttribute('data-view-identity');if(!raw)return false;
+ const rendered=await page.waitForFunction(()=>{const a=document.querySelector('.etf-app'),raw=a?.getAttribute('data-view-identity');if(!raw)return false;
  const [,mode,period,end,group]=JSON.parse(raw);return mode==='current'&&a.querySelector('[aria-label="观察日期"]').value===end
- &&a.querySelector('[aria-label="观察分组"]').value===(group??'')&&a.querySelector('[aria-label="图表范围"] button[aria-pressed="true"]').textContent===period+'日';});
- const key=await app.getAttribute('data-view-identity');
+ &&a.querySelector('[aria-label="观察分组"]').value===(group??'')&&a.querySelector('[aria-label="图表范围"] button[aria-pressed="true"]').textContent===period+'日'&&raw;});
+ const key=await rendered.jsonValue();await rendered.dispose();
  for(let i=0;i<100&&!responses.has(key);i++)await page.waitForTimeout(10);
  view=responses.get(key);assert.ok(view,'渲染必须匹配已收到的真实服务结果');
- await app.getByText(`已读取 ${view.end} · 当前观察池 · 事后回算`,{exact:true}).waitFor();
- assert.ok((await section('09').locator('header').innerText()).includes('日度截至 '+expected.end));
- assert.ok((await app.locator('.m-heading').innerText()).includes('日度截至 '+expected.end));return view;
+ await app.getByText(`已读取 ${view.end} · 当前观察池 · 事后回算`,{exact:true}).waitFor({state:'attached'});
+ assert.ok((await section('09').locator('header').innerText()).includes('持有人报告'));
+ assert.ok((await app.locator('.m-heading').innerText()).includes('观察日 '+view.end.replaceAll('-','.')));return view;
 }
 async function read(action){await action();return loaded();}
+async function reload(){
+ const response=page.waitForResponse(r=>/\/api\/etf-flow\/snapshots\/[a-f0-9]+\?/.test(r.url())&&r.status()===200);
+ await app.getByRole('switch',{name:'数据说明',exact:true}).check();
+ await app.getByRole('button',{name:'重新读取',exact:true}).click();
+ const received=await (await response).json();
+ await page.waitForFunction(key=>document.querySelector('.etf-app')?.getAttribute('data-view-identity')===key,identity(received));
+ return loaded();
+}
 async function ringCentered(){
  const measures=await section('09').locator('.etf-ring-disc').evaluateAll(discs=>discs.map(d=>{
   const svg=d.querySelector('svg').getBoundingClientRect(),label=d.querySelector('.etf-ring-label');
@@ -59,16 +68,74 @@ try{
   result.checks.push('empty-no-fallback-explicit-update-through-operation-center');
  }
  await loaded();assert.equal(view.period,60);assert.equal(await section('09').locator('tbody tr').count(),expected.expected_count);
- assert.equal(await section('09').locator('thead th').count(),3);assert.equal(await section('10').locator('.etf-single-metrics > div').count(),3);
+ assert.equal(await section('09').locator('thead th').count(),3);assert.equal(await section('10').locator('.etf-single-metrics > div').count(),4);
  for(const text of ['总份额','份额日变化','单位净值'])assert.ok((await section('10').locator('.etf-single-metrics').innerText()).includes(text));
+ const selected=()=>view.members.find(member=>member.id===sectionMemberId)??view.members[0];
+ let sectionMemberId=view.members[0].id;
+ const scaled=(value,unit)=>{if(value==null)return '—';const big=value.replace(/^-/,'').split('.')[0].length>=9;const n=Number((Number(value)/(big?1e8:1e4)).toFixed(2));return (n>0?'+':n<0?'−':'')+Math.abs(n).toFixed(2)+' '+(big?'亿':'万')+unit;};
+ async function financialDisplay(){
+  const member=selected();
+  assert.equal(await section('10').locator('.etf-single-metrics > div').count(),4);
+  assert.equal((await section('10').locator('.etf-single-metrics > div').last().locator('strong').innerText()).replace(/\s/g,''),scaled(member.metrics.amount,'元').replace(/\s/g,''));
+  for(const days of [5,20,60])assert.equal(await section('10').locator(`[data-flow-days="${days}"] b`).innerText(),scaled(member[`amount_${days}`],'元'));
+  for(const y of [65,235]){
+   const chart=section('10').locator('.etf-single-chart');await chart.scrollIntoViewIfNeeded();const rect=await chart.boundingBox();
+   await page.mouse.move(rect.x+76+(rect.width-124)*.45,rect.y+y);
+   const tip=section('10').locator('.etf-chart-tooltip');await tip.waitFor({state:'visible'});
+   const date=(await tip.locator('time').innerText()).replaceAll('.','-');
+   const point=member.series.find(item=>item.metrics.date===date)?.metrics;assert.ok(point,'tooltip date belongs to selected member');
+   assert.deepEqual(await tip.locator('.etf-tooltip-row > span').allTextContents(),['总份额','份额增减','申购净流入（估算）','收盘价','成交额']);
+   const values=await tip.locator('.etf-tooltip-row strong').allTextContents();
+   assert.equal(values[1],scaled(point.delta,'份'));assert.equal(values[2],scaled(point.amount,'元'));
+   assert.equal(values[3],point.close==null?'— 元':Number(point.close).toFixed(2)+' 元');
+  }
+  await page.mouse.move(0,0);
+ }
+ await financialDisplay();
+ await app.getByRole('switch',{name:'数据说明',exact:true}).check();
+ const institutionFacts=app.getByRole('region',{name:'机构报告原值与来源',exact:true}).locator('article').first();
+ const institution=view.members[0].holder_reports.reports[0].institution;
+ assert.equal(await institutionFacts.locator('[title^="未舍入原值"]').first().getAttribute('title'),`未舍入原值：${institution.shares} 份`);
+ assert.equal(await institutionFacts.locator('[title^="未舍入原值"]').last().getAttribute('title'),`未舍入原值：${institution.total_shares} 份`);
+ assert.notEqual(institution.source_id,institution.denominator_source_id);
+ for(const [label,id] of [['核对机构汇总证据',institution.source_id],['核对报告分母证据',institution.denominator_source_id]]){
+  const trigger=institutionFacts.getByRole('button',{name:label,exact:true});await trigger.click();
+  await page.getByText(/服务已核对保存原件的摘要及归属/).waitFor();
+  assert.ok((await page.locator('dialog .etf-digest').innerText()).includes(id));
+  await page.keyboard.press('Escape');assert.ok(await trigger.evaluate(el=>el===document.activeElement));
+ }
+ const previousFacts=app.getByRole('region',{name:'机构报告原值与来源',exact:true}).locator('article').nth(1);
+ assert.equal(await previousFacts.getAttribute('data-report-id'),institution.previous_report_id);
+ assert.equal(await previousFacts.locator('[title^="未舍入原值"]').first().getAttribute('title'),'未舍入原值：600 份');
+ assert.equal(view.members[0].holder_reports.reports[1].institution.shares,'700');
+ assert.equal(institution.change_rate,'0.1');
+ const previousProof=previousFacts.getByRole('button',{name:'核对机构汇总证据',exact:true});await previousProof.click();
+ await page.getByText(/服务已核对保存原件的摘要及归属/).waitFor();
+ assert.ok((await page.locator('dialog .etf-digest').innerText()).includes(institution.previous.source_id));
+ await page.keyboard.press('Escape');
+ await app.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
+ result.checks.push('actual-linked-previous-600-preserved-despite-visible-revised-700');
+ result.checks.push('institution-raw-numerator-denominator-independent-evidence-and-focus-without-holder-dialog');
+ assert.deepEqual(await section('09').locator('thead th').allTextContents(),['ETF / 跟踪指数','机构持仓占比','机构份额变化（较上期）']);
+ result.checks.push('institution-headings-single-four-metrics-5-20-60-and-real-mouse-two-grids-tooltip');
+
  for(const n of ['11','12'])assert.equal(await section(n).count(),0);assert.equal(await app.getByRole('button',{name:'当时版本',exact:true}).count(),0);
  const left=await section('10').boundingBox(),right=await section('09').boundingBox();assert.ok(left.x<right.x&&Math.abs(left.y-right.y)<2);
  assert.equal(view.summary.evaluation.amount,({single:'40',four:'160',expanded:'200',states:'40'})[expected.case]);
  if(expected.case==='single'){assert.ok((await section('08').innerText()).includes('数据不足'));assert.ok((await section('08').innerText()).includes('参数待确认'));}
- const c=view.summary.evaluation.c2;await section('08').getByText(`增加 ${c.positive_count??'—'} / ${c.denominator??'—'} 只 · 减少 ${c.negative_count??'—'} / ${c.denominator??'—'} 只`,{exact:true}).waitFor();
+ const c=view.summary.evaluation.c2;assert.equal(await section('08').locator('.etf-sync-row b').first().innerText(),`${c.positive_count??'—'} / ${c.denominator??'—'}`);assert.equal(await section('08').locator('.etf-sync-row b').last().innerText(),`${c.negative_count??'—'} / ${c.denominator??'—'}`);
  assert.equal(view.data_status.complete_amount_through,expected.case==='states'?expected.previous:expected.end);
- result.checks.push('default-60-three-metrics-three-columns-left-chart-right-table','retired-modules-absent','pool-amount-c2-complete-cutoff');
- for(const days of [20,120,260,60]){await read(()=>app.getByRole('button',{name:`${days}日`,exact:true}).click());assert.equal(view.period,days);}
+ result.checks.push('default-60-four-metrics-three-columns-left-chart-right-table','retired-modules-absent','pool-amount-c2-complete-cutoff');
+ const totalsBefore=view.members.map(m=>[m.id,m.amount_5,m.amount_20,m.amount_60]);
+ for(const days of [20,120,260,60]){await read(()=>app.getByRole('button',{name:`${days}日`,exact:true}).click());assert.equal(view.period,days);
+  assert.deepEqual(view.members.map(m=>[m.id,m.amount_5,m.amount_20,m.amount_60]),totalsBefore);}
+ for(const member of expected.members){
+  await section('09').getByRole('button',{name:new RegExp(member.name)}).click();
+  await section('10').getByRole('heading',{name:member.name,exact:true}).waitFor();
+  sectionMemberId=member.id;await financialDisplay();
+ }
+ await section('09').getByRole('button',{name:new RegExp(expected.members[0].name)}).click();sectionMemberId=expected.members[0].id;
+ result.checks.push('every-configured-member-selected-cumulative-independent-of-20-day-chart-and-hover');
  const groups=await app.getByLabel('观察分组',{exact:true}).locator('option').evaluateAll(a=>a.map(o=>({value:o.value,text:o.textContent})));
  assert.equal(groups.length,1+new Set(expected.members.map(m=>m.group)).size);
  await read(()=>app.getByLabel('观察分组',{exact:true}).selectOption(groups[1].value));
@@ -78,9 +145,9 @@ try{
  await section('10').getByRole('heading',{name:last.name,exact:true}).waitFor();
  await section('10').getByRole('button',{name:'成交额',exact:true}).click();assert.equal(await section('10').getByRole('button',{name:'成交额',exact:true}).getAttribute('aria-pressed'),'true');
  await section('09').getByRole('button',{name:new RegExp(expected.members[0].name)}).click();
- const chart=section('10').getByRole('region');await chart.focus();await page.keyboard.press('Home');assert.notEqual(await section('10').locator('.etf-readout time').innerText(),expected.end);
- await page.keyboard.press('End');assert.equal(await section('10').locator('.etf-readout time').innerText(),expected.end);
- assert.ok((await section('10').locator('.etf-readout').innerText()).includes('收盘价'));assert.ok((await section('10').innerText()).includes('已核验普通份额'));
+ const chart=section('10').getByRole('region');await chart.focus();await page.keyboard.press('Home');assert.notEqual(await section('10').locator('.etf-readout time').getAttribute('datetime'),expected.end);
+ await page.keyboard.press('End');assert.equal(await section('10').locator('.etf-readout time').getAttribute('datetime'),expected.end);
+ assert.ok((await section('10').locator('.etf-readout').innerText()).includes('收盘价'));await app.getByRole('switch',{name:'数据说明',exact:true}).check();assert.ok((await app.locator('.etf-extra-notes').innerText()).includes('已核验普通份额'));await app.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
  const config=app.getByRole('button',{name:'查看配置与版本 ↗',exact:true});await config.click();
  for(const m of expected.members)for(const value of [m.name,m.code,m.manager,m.exchange,m.tracking_index,m.group,m.enabled_date,m.basis.locator])assert.ok((await page.getByRole('dialog').innerText()).includes(value));
  await page.keyboard.press('Escape');assert.ok(await config.evaluate(e=>e===document.activeElement));
@@ -99,7 +166,7 @@ try{
  await page.getByLabel('持有人报告期',{exact:true}).selectOption(earlyChoices[0]);await reportLoaded();
  result.checks.push('report-loading-no-old-rows-cancel-late-period-ownership');
  assert.equal(await page.locator('dialog .etf-holder-table tbody tr').count(),10);
- assert.equal((await activeReport()).national_ratio,'0.3');assert.ok((await section('09').locator('tbody tr').first().innerText()).includes('30.00%'));
+ assert.equal((await activeReport()).national_ratio,'0.3');assert.ok((await section('09').locator('tbody tr').first().innerText()).includes('66%'));
  const firstReport=(await activeReport());assert.equal(firstReport.top_ten_shares,'449');assert.equal(firstReport.rows[0].change.value,'1.2');
  const excluded=firstReport.rows.at(-1);assert.equal(excluded.classification,'excluded');assert.equal(excluded.identity_confirmed,false);
  assert.ok(excluded.classification_basis);assert.equal(excluded.change.state,'unavailable');
@@ -107,9 +174,9 @@ try{
  result.checks.push('confirmed-exclusion-retains-ring-and-basis-with-unconfirmed-cross-period-identity');
  const reportSelect=page.getByLabel('持有人报告期',{exact:true});const choices=await reportSelect.locator('option').evaluateAll(a=>a.map(o=>o.value));assert.equal(choices.length,2);
  await reportSelect.selectOption(choices[1]);await reportLoaded();assert.equal((await activeReport()).top_ten_shares,'358');
- assert.ok((await section('09').locator('tbody tr').first().innerText()).includes('18.00%'));
+ assert.ok((await section('09').locator('tbody tr').first().innerText()).includes('70%'));
  await reportSelect.selectOption(choices[0]);await reportLoaded();
- await page.locator('dialog').getByText('来源、原始值与统计说明',{exact:true}).click();
+ await page.locator('dialog').getByText('来源与统计说明',{exact:true}).click();
  const proof=page.locator('dialog').getByRole('button',{name:'核对报告证据',exact:true}).first();await proof.click();
  await page.getByText(/服务已核对保存原件的摘要及归属/).waitFor();assert.equal(await page.locator('dialog[open]').count(),2);
  await page.keyboard.press('Escape');assert.equal(await page.locator('dialog[open]').count(),1);assert.ok(await proof.evaluate(e=>e===document.activeElement));
@@ -118,11 +185,11 @@ try{
  await read(()=>app.getByLabel('观察日期',{exact:true}).fill('2026-09-01'));await open.click();await reportLoaded();
  assert.equal((await activeReport()).national_ratio,'0.28');assert.equal((await activeReport()).top_ten_shares,'429');
  await page.keyboard.press('Escape');await read(()=>app.getByLabel('观察日期',{exact:true}).fill('2026-03-30'));
- assert.ok(await open.isDisabled());assert.ok((await section('09').innerText()).includes('无已公开且已整理的报告'));
+ assert.ok(await open.isDisabled());assert.equal(await section('09').locator('.etf-ring-label').first().innerText(),'—');assert.equal(view.members[0].holder_reports.reason,'no_public_report');
  await read(()=>app.getByLabel('观察日期',{exact:true}).fill(expected.end));
  result.checks.push('future-correction-hidden','no-public-report-disabled');
  if(expected.case==='single'){
-  await read(()=>app.getByRole('button',{name:'重新读取',exact:true}).click());
+  await reload();
   const abortReport=route=>route.abort('failed');await page.route('**/api/etf-flow/snapshots/*/members/*/reports/*?*',abortReport);
   await open.click();await page.locator('dialog').getByRole('alert').waitFor();assert.equal(await page.locator('dialog .etf-holder-table').count(),0);
   await page.unroute('**/api/etf-flow/snapshots/*/members/*/reports/*?*',abortReport);await page.getByRole('button',{name:'重新读取报告',exact:true}).click();await reportLoaded();await page.keyboard.press('Escape');
@@ -131,13 +198,17 @@ try{
  if(expected.case==='states'){
   assert.equal(view.members[0].metrics.close,null);assert.ok((await section('10').locator('.etf-readout').innerText()).includes('收盘价 — 元'));
   result.checks.push('missing-close-break-and-dash-no-price-fallback');
-  for(const [index,text] of [[2,'归类待确认'],[3,'分母'],[4,'未齐全']])assert.ok((await section('09').locator('tbody tr').nth(index).innerText()).includes(text));
+  assert.equal(await section('09').locator('.etf-ring-label').nth(2).innerText(),'60%'); // 主体分类未知不阻断全部机构
+  assert.equal(await section('09').locator('.etf-ring-label').nth(3).innerText(),'—'); // 分母缺失
+  assert.equal(await section('09').locator('.etf-ring-label').nth(4).innerText(),'66%'); // 前十缺失不阻断机构汇总
+  for(const text of ['具名前十名资料未齐全','圆环仅为报告前十名','排除情况以所选日服务结果为准'])assert.ok(!(await section('09').innerText()).includes(text));
   const unready=groups.find(g=>g.text===expected.members.at(-1).group);await read(()=>app.getByLabel('观察分组',{exact:true}).selectOption(unready.value));
   assert.equal(view.summary.evaluation.valid_count,0);assert.equal(view.data_status.complete_amount_through,null);assert.ok((await section('08').innerText()).includes('数据不足'));
   await read(()=>app.getByLabel('观察分组',{exact:true}).selectOption(''));result.checks.push('unknown-classification-missing-denominator-partial-report-zero-valid');
  }
+ if(expected.case==='four'){await section('10').getByRole('button',{name:'份额增减',exact:true}).click();await compareEtfDesign(page,root,view);}
  await ringCentered();await page.screenshot({path:path.join(root,'etf-page-light.png'),fullPage:true});
- await app.getByRole('button',{name:'深色备选主题',exact:true}).click();await app.getByLabel('数据说明',{exact:true}).check();
+ await app.getByRole('button',{name:'深色备选主题',exact:true}).click();await app.getByRole('switch',{name:'数据说明',exact:true}).check();
  await page.setViewportSize({width:980,height:900});await ringCentered();await page.screenshot({path:path.join(root,'etf-page-dark-980.png'),fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.setViewportSize({width:760,height:900});await ringCentered();await open.click();await reportLoaded();await page.screenshot({path:path.join(root,'etf-holders-dark-760.png'),fullPage:true});
@@ -146,13 +217,13 @@ try{
  // 新范围未缓存：延迟旧请求，后选范围胜出；迟到响应不得倒灌。
  let release,hit;const held=new Promise(r=>release=r),arrived=new Promise(r=>hit=r);
  const handler=async route=>{if(route.request().url().includes('period=20')){hit();await held;}await route.continue().catch(()=>{});};
- await app.getByRole('button',{name:'重新读取',exact:true}).click();await loaded();
+ await reload();
  await page.route('**/api/etf-flow/snapshots/*?*',handler);await app.getByRole('button',{name:'20日',exact:true}).click();await arrived;
  await app.getByText('正在读取固定版本…',{exact:true}).waitFor();await read(()=>app.getByRole('button',{name:'120日',exact:true}).click());
  release();await page.unroute('**/api/etf-flow/snapshots/*?*',handler);assert.equal(view.period,120);
- const abort=route=>route.abort('failed');await page.route('**/api/etf-flow/snapshots/*?*',abort);await app.getByRole('button',{name:'重新读取',exact:true}).click();
+ const abort=route=>route.abort('failed');await page.route('**/api/etf-flow/snapshots/*?*',abort);await (async()=>{await app.getByRole('switch',{name:'数据说明',exact:true}).check();await app.getByRole('button',{name:'重新读取',exact:true}).click();})();
  await app.getByRole('alert').filter({hasText:'本地服务连接不可用'}).waitFor();assert.equal(await app.locator('canvas').count(),0);
- await page.unroute('**/api/etf-flow/snapshots/*?*',abort);await read(()=>app.getByRole('button',{name:'重新读取',exact:true}).click());
+ await page.unroute('**/api/etf-flow/snapshots/*?*',abort);await reload();
  result.checks.push('loading-error-no-fallback-cancel-late-range-explicit-recovery');
  assert.equal(await posts(),expected.case==='single'?1:0);assert.deepEqual(result.errors,[]);assert.deepEqual(result.external,[]);result.passed=true;
 }finally{

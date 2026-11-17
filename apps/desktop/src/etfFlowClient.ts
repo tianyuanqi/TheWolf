@@ -21,7 +21,7 @@ export type EtfIdentity = { operation: 'etf.flow.update'; instance_id: string; c
   parameters: components['schemas']['EtfUpdateBody']; index_id?: never; series_id?: never };
 const hash = /^[a-f0-9]{64}$/;
 const sourceHosts = new Set(['www.sse.com.cn','query.sse.com.cn','static.sse.com.cn','www.huatai-pb.com',
-  'huatai-pb.com','api.fund.eastmoney.com','fund.eastmoney.com']);
+  'huatai-pb.com','api.fund.eastmoney.com','fund.eastmoney.com','www.chinaamc.com.cn','pdf.dfcfw.com']);
 
 function stable(value: unknown): string {
   if (Array.isArray(value)) return '['+value.map(stable).join(',')+']';
@@ -43,7 +43,7 @@ function numericTree(value: unknown, key=''): void {
   if (typeof value==='number' && (!Number.isSafeInteger(value) || value<0)) throw new Error('ETF整数响应无效');
   if (typeof value==='string' && ['shares','delta','comparable_previous','change_rate','amount','nav','close','turnover','volume',
     'net_assets','premium','turnover_ratio','mean','standard_deviation','upper','lower','positive_ratio','negative_ratio',
-    'threshold','amount_5','amount_20','cumulative','k','min_in','min_out','direction_ratio','percentage','return_1','return_5','ratio_20','factor','tail',
+    'threshold','amount_5','amount_20','amount_60','points','cumulative','k','min_in','min_out','direction_ratio','percentage','return_1','return_5','ratio_20','factor','tail',
     'ratio','national_ratio','total_shares','top_ten_shares','top_ten_ratio','value'].includes(key)
     && !Number.isFinite(Number(value))) throw new Error('ETF显示数值超出有限范围');
   if (value && typeof value==='object') for (const [name,item] of Object.entries(value)) numericTree(item,name);
@@ -58,6 +58,7 @@ export function parseEtfDescriptor(value: unknown, legacy: ConnectionDescriptor)
 }
 
 export const etfReason = (code?: string | null): string => ({
+  institution_not_disclosed:'未披露全部机构汇总',institution_unverified:'机构汇总口径待核实',institution_not_public:'机构汇总来源尚未公开',
   etf_disabled:'未配置大资金动向服务',etf_not_initialized:'ETF数据尚未初始化',etf_update_disabled:'ETF更新未启用',
   etf_budget_exhausted:'本次取数授权额度已用尽',etf_grant_expired:'本次取数授权已到期',etf_plan_changed:'计划或已保存版本已变化，请重新读取',
   etf_unresolved_operation:'存在未核对的原请求，请先核对',etf_busy:'ETF数据正在处理',periodic_busy:'其他更新正在处理',
@@ -151,6 +152,10 @@ export function parseEtfView(value: unknown, expected: {snapshot: string;mode: E
     if(!unique(catalog.reports.map(report=>report.id)) || catalog.default_report_id!==(catalog.reports[0]?.id??null)
         || (catalog.reports.length===0)!==(catalog.reason==='no_public_report')) throw new Error('ETF报告目录状态不符');
     catalog.reports.forEach((report,i)=>{
+      if (report.institution) {
+        validateInstitution(report.institution, report.report_date, value.end);
+        if ([report.institution,report.institution.previous].filter(basis=>basis!==null).flatMap(basis=>[basis.source_id,basis.denominator_source_id]).some(id=>id!==null && !value.sources.some(source=>source.object_id===id))) throw new Error('ETF机构来源归属无效');
+      }
       if(!validDay(report.report_date) || !validDay(report.published_date) || report.report_date>report.published_date || report.published_date>value.end
           || i>0 && report.report_date>=catalog.reports[i-1].report_date
           || (report.national_ratio===null)!==(report.national_reason!==null)
@@ -169,13 +174,43 @@ export function parseEtfView(value: unknown, expected: {snapshot: string;mode: E
   return freeze(value);
 }
 
+type InstitutionBasis = Pick<components['schemas']['EtfInstitutionSummary'], 'shares'|'source_id'|'locator'|'total_shares'|'denominator_basis'|'denominator_source_id'|'denominator_locator'>;
+function validateInstitutionBasis(value: InstitutionBasis): void {
+  if ((value.source_id===null)!==(value.locator===null)
+      || (value.denominator_source_id===null)!==(value.denominator_locator===null)
+      || (value.total_shares===null)!==(value.denominator_basis===null)
+      || value.total_shares!==null && (Number(value.total_shares)<0 || value.denominator_source_id===null
+        || value.shares!==null && Number(value.shares)>Number(value.total_shares))
+      || value.shares!==null && (Number(value.shares)<0 || value.source_id===null)) throw new Error('ETF机构原值及来源无效');
+}
+/** 校验独立机构摘要和实际关联上期；不依赖前十完整性，不在前端重算金融结果。 */
+function validateInstitution(value: components['schemas']['EtfInstitutionSummary'], reportDate: string, on: string): void {
+  validateInstitutionBasis(value);
+  const previous = [value.previous_report_id,value.previous_report_date,value.previous_label];
+  if (previous.some(v=>v===null) && previous.some(v=>v!==null)
+      || value.previous_report_date!==null && (!validDay(value.previous_report_date) || value.previous_report_date>=reportDate || value.previous_report_date>on)
+      || (value.previous===null)!==(value.previous_report_id===null)) throw new Error('ETF机构摘要归属无效');
+  if (value.previous) {
+    const basis=value.previous;
+    validateInstitutionBasis(basis);
+    if (basis.id!==value.previous_report_id || basis.report_date!==value.previous_report_date || basis.label!==value.previous_label
+        || !validDay(basis.published_date) || basis.published_date>on || basis.report_date>basis.published_date) throw new Error('ETF机构比较原值版本不符');
+  }
+  for (const [number,reason] of [[value.ratio,value.ratio_reason],[value.points,value.points_reason],[value.change_rate,value.change_reason]]) {
+    if ((number===null)!==(reason!==null)) throw new Error('ETF机构指标缺失状态无效');
+  }
+  if (value.ratio!==null && (Number(value.ratio)<0 || Number(value.ratio)>1 || value.shares===null || value.total_shares===null || Number(value.total_shares)<=0)
+      || value.points!==null && (Math.abs(Number(value.points))>100 || value.ratio===null || value.previous?.shares==null || value.previous.total_shares===null || Number(value.previous.total_shares)<=0)
+      || value.change_rate!==null && (Number(value.change_rate)<-1 || value.shares===null || value.previous?.shares==null || Number(value.previous.shares)<=0)) throw new Error('ETF机构指标范围无效');
+}
+
 /** 报告请求必须仍属于页面中选定的修订；未知归类和不可比状态不能伪装零值。 */
 export function parseEtfHolderReport(value:unknown, view:EtfView, memberId:string, summary:EtfHolderSummary):EtfHolderReport {
   if(!validHolderReport(value) || value.snapshot_id!==view.snapshot_id || value.member_id!==memberId || value.observation_date!==view.end
       || value.evidence_version!==view.data_status.evidence_version || !time(value.confirmed_at) || Date.parse(value.confirmed_at)>Date.parse(view.selection_at)) throw new Error('ETF持有人报告归属不符');
   numericTree(value);
   const report=value.report;
-  if(report.member_id!==memberId || Object.entries(summary).some(([key,item])=>stable(item)!==stable(report[key as keyof typeof report]))
+  if(report.member_id!==memberId || Object.entries(summary).some(([key,item])=>key !== 'institution' && stable(item)!==stable(report[key as keyof typeof report]))
       || !time(report.retrieved_at) || Date.parse(report.retrieved_at)>Date.parse(value.confirmed_at)
       || !unique(report.rows.map(row=>row.subject_id)) || !unique(report.sources.map(item=>item.object_id))
       || (report.completeness==='complete' && report.rows.length!==10)

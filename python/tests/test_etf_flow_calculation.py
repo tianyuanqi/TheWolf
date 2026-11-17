@@ -194,6 +194,32 @@ class CalculationTests(unittest.TestCase):
         with self.assertRaises(FlowError):
             Configuration.parse(raw_config)
 
+class SingleSixtyTests(unittest.TestCase):
+    def test_sixty_daily_amounts_use_each_days_nav_and_preserve_missing(self):
+        config, rows, adjustments, dates = sample(count=80)
+        member = config.pools[-1].members[0].id
+        # 每日份额+10，交替净值1/2；60天为30*10+30*20，不是600*末日净值。
+        changed = tuple(replace_field(replace_field(row,'shares',str(1000+i*10)), 'nav', '1' if i%2==0 else '2') for i,row in enumerate(rows))
+        calc=calculator(config,changed,adjustments,qualify=False)
+        self.assertEqual(Decimal(calc.member_cumulative(member,END,60)),Decimal(900))
+        self.assertIsNone(calc.member_cumulative(member,dates[59],60)) # 首日没有前值
+        self.assertEqual(Decimal(calc.member_cumulative(member,dates[60],60)),Decimal(900))
+        missing=tuple(replace_field(row,'nav',None) if row.date==dates[-30] else row for row in changed)
+        calc=calculator(config,missing,adjustments,qualify=False)
+        self.assertIsNone(calc.member_cumulative(member,END,60))
+        self.assertIsNotNone(calc.member_cumulative(member,END,20))
+
+    def test_sixty_cross_year_negative_and_zero(self):
+        config, rows, adjustments, dates = sample(count=322)
+        member=config.pools[-1].members[0].id
+        on=next(date for date in dates if date.startswith('2026-01'))
+        index=dates.index(on)
+        self.assertNotEqual(dates[index-59][:4],on[:4])
+        for step, expected in [(-10, '-900'),(0,'0')]:
+            changed=tuple(replace_field(replace_field(row,'shares',str(10000+i*step)),'nav','1' if i%2==0 else '2') for i,row in enumerate(rows))
+            calc=calculator(config,changed,adjustments,qualify=False)
+            self.assertEqual(Decimal(calc.member_cumulative(member,on,60)),Decimal(expected))
+
 
 if __name__ == "__main__":
     unittest.main()

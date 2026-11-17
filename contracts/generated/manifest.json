@@ -10,13 +10,13 @@
     "requirements.lock": "a49693eaa30a0f925f2c3f258b8847bb13bad39e6afb9d63b7c6f862b60d1e10"
   },
   "outputs": {
-    "http.d.ts": "3f03d3d33272e57ee8d421c2fcf440fcfd798c0fc449fc75efa8faf83ad02a8f",
-    "http_dto.py": "9948dd0404c0c829e068afa079c4e86c6e30e60b8066b37c6254ba67a8d357e4",
-    "openapi.resource": "ccb3bb5a18c0d1744545b3f137241dc31484176bd5423b3fa2506b9e52233ca1",
-    "operations.json": "e2c4640fcab2430786ce4cf83c3c14e2702d3a337205acc4643be930594e7425",
-    "schemas.json": "a51b9746cfdcaa7a89379a7365534dbb9800aca9bf6e34fd65c7d65e14b939b4",
-    "validators.d.mts": "5489b9c2a6a3b80760f11cad8a46ed53b1f9f27cc007594107c95971d5647878",
-    "validators.mjs": "9232f8e03fa75379521509447d7ea6da0e5ca897f40d0ba0fcf0f36ed041ebd6"
+    "http.d.ts": "0a806ace4d41f9f1a03f9f397764cbc743884974c73b95632a516986fa6bab72",
+    "http_dto.py": "303d736c9785d43a271e28e187716d3016b82e8c9206a1e0c3765be95e28aec2",
+    "openapi.resource": "e93de5981d730ff0987dd73cf2889b41e2eb67fe9596c42219ef7f6a5940666e",
+    "operations.json": "bd2e5ab24071e7f3f47d50a48d0fd2537929e9c54c41cedad5c9725cd23f1908",
+    "schemas.json": "239710a6c3193087e2f7cd24b6856c5a59c1c8175c6e4d7b262fe0e625882503",
+    "validators.d.mts": "375949acb12f991aa2566569495053cd9b2cb475a17975c471520066bb208495",
+    "validators.mjs": "be04d7b9fc3c62a92467a5dbd849369d0817b2981f0d4e7fb7acc9c16e2fdde2"
   },
   "product_runtime_integrated_operations": [
     "GET /api/health",
@@ -89,6 +89,6 @@
     "openapi-spec-validator": "0.8.5",
     "pydantic": "2.13.5"
   },
-  "source_sha256": "ccb3bb5a18c0d1744545b3f137241dc31484176bd5423b3fa2506b9e52233ca1",
+  "source_sha256": "e93de5981d730ff0987dd73cf2889b41e2eb67fe9596c42219ef7f6a5940666e",
   "source_version": "4.0.0"
 }

@@ -73,7 +73,7 @@ class Repository:
         _, bounds = self.store.input_window(identity['input_refs'], view_end, view_end, set())
         calendar = trading_dates(bounds[0] if bounds else end, max(bounds[1] if bounds else end, end))
         dates = [on for on in calendar if on <= view_end]
-        count = max(period, 20, metadata.rule.streak_days or 2)
+        count = max(period, 60, metadata.rule.streak_days or 2)
         first = max(0, len(dates) - count)
         evaluation_start = dates[first] if dates else view_end
         start = dates[max(0, first - metadata.rule.window - 1)] if dates else view_end

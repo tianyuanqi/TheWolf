@@ -15,7 +15,8 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 FIELDS = frozenset({"shares", "nav", "close", "turnover", "volume"})
 UNITS = {"shares": "份", "nav": "元/份", "close": "元/份", "turnover": "元", "volume": "份"}
 SOURCE_HOSTS = frozenset({"www.sse.com.cn", "query.sse.com.cn", "static.sse.com.cn",
-                          "www.huatai-pb.com", "huatai-pb.com", "api.fund.eastmoney.com", "fund.eastmoney.com"})
+                          "www.huatai-pb.com", "huatai-pb.com", "api.fund.eastmoney.com", "fund.eastmoney.com",
+                          "www.chinaamc.com.cn", "pdf.dfcfw.com"})
 FORMULA_VERSION = "etf-flow-v1"
 
 

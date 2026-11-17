@@ -2109,6 +2109,12 @@ class Amount20(RootModel[StrictStr]):
     )
 
 
+class Amount60(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
 class MemberId(RootModel[StrictStr]):
     root: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
 
@@ -3369,31 +3375,8 @@ class NationalReason(RootModel[StrictStr]):
     root: StrictStr = Field(..., pattern='^[a-z_]{1,100}$')
 
 
-class EtfHolderSummary(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
-    label: StrictStr = Field(..., max_length=200, min_length=1)
-    report_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-    published_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
-    version: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
-    national_ratio: NationalRatio | None
-    national_reason: NationalReason | None
-    completeness: Literal['complete', 'partial', 'unverified']
-
-
 class DefaultReportId(RootModel[StrictStr]):
     root: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
-
-
-class EtfHolderCatalog(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    reports: list[EtfHolderSummary]
-    default_report_id: DefaultReportId | None
-    reason: Literal['no_public_report'] | None
 
 
 class Ratio(RootModel[StrictStr]):
@@ -3514,6 +3497,54 @@ class EtfHolderReport(BaseModel):
     )
     confirmation: StrictStr = Field(..., max_length=1000, min_length=1)
     report: EtfHolderReportDetail
+
+
+class Points(RootModel[StrictStr]):
+    root: StrictStr = Field(
+        ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
+    )
+
+
+class RatioReason(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[a-z_]{1,100}$')
+
+
+class PointsReason(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[a-z_]{1,100}$')
+
+
+class ChangeReason(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[a-z_]{1,100}$')
+
+
+class PreviousLabel(RootModel[StrictStr]):
+    root: StrictStr = Field(..., max_length=200, min_length=1)
+
+
+class Locator(RootModel[StrictStr]):
+    root: StrictStr = Field(..., max_length=1000, min_length=1)
+
+
+class DenominatorLocator(RootModel[StrictStr]):
+    root: StrictStr = Field(..., max_length=1000, min_length=1)
+
+
+class EtfInstitutionBasis(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    label: StrictStr = Field(..., max_length=200, min_length=1)
+    report_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    published_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    version: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    shares: Shares | None
+    source_id: PublicDigest | None
+    locator: Locator | None
+    total_shares: TotalShares | None
+    denominator_basis: DenominatorBasis | None
+    denominator_source_id: PublicDigest | None
+    denominator_locator: DenominatorLocator | None
 
 
 class Ready(BaseModel):
@@ -3760,6 +3791,76 @@ class EtfMemberPoint(BaseModel):
     adjustment_detail: EtfAdjustmentDetail | None
 
 
+class EtfInstitutionSummary(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    shares: Shares | None
+    ratio: Ratio | None
+    points: Points | None
+    change_rate: ChangeRate | None
+    ratio_reason: RatioReason | None
+    points_reason: PointsReason | None
+    change_reason: ChangeReason | None
+    previous_report_id: PreviousReportId | None
+    previous_report_date: PreviousReportDate | None
+    previous_label: PreviousLabel | None
+    source_id: PublicDigest | None
+    locator: Locator | None
+    total_shares: TotalShares | None
+    denominator_basis: DenominatorBasis | None
+    denominator_source_id: PublicDigest | None
+    denominator_locator: DenominatorLocator | None
+    previous: EtfInstitutionBasis | None
+
+
+class MarketActivitySnapshot(
+    RootModel[
+        MarketActivityIndexSnapshot
+        | MarketActivityMarketSnapshot
+        | MarketActivityTwoMarketSnapshot
+    ]
+):
+    root: (
+        MarketActivityIndexSnapshot
+        | MarketActivityMarketSnapshot
+        | MarketActivityTwoMarketSnapshot
+    )
+
+
+class MarketActivityCombinedView(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    current: MarketActivityCurrent
+    snapshot: MarketActivitySnapshot
+    calculations: CompactActivityCalculations
+
+
+class EtfHolderSummary(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    label: StrictStr = Field(..., max_length=200, min_length=1)
+    report_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    published_date: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    version: StrictStr = Field(..., pattern='^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$')
+    national_ratio: NationalRatio | None
+    national_reason: NationalReason | None
+    completeness: Literal['complete', 'partial', 'unverified']
+    institution: EtfInstitutionSummary | None = None
+
+
+class EtfHolderCatalog(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    reports: list[EtfHolderSummary]
+    default_report_id: DefaultReportId | None
+    reason: Literal['no_public_report'] | None
+
+
 class EtfMemberView(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3790,6 +3891,7 @@ class EtfMemberView(BaseModel):
         pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',
     )
     holder_reports: EtfHolderCatalog
+    amount_60: Amount60 | None = None
 
 
 class EtfView(BaseModel):
@@ -3827,26 +3929,3 @@ class EtfView(BaseModel):
     data_status: EtfDataStatus
     rule: EtfRule
     pool: EtfPool
-
-
-class MarketActivitySnapshot(
-    RootModel[
-        MarketActivityIndexSnapshot
-        | MarketActivityMarketSnapshot
-        | MarketActivityTwoMarketSnapshot
-    ]
-):
-    root: (
-        MarketActivityIndexSnapshot
-        | MarketActivityMarketSnapshot
-        | MarketActivityTwoMarketSnapshot
-    )
-
-
-class MarketActivityCombinedView(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    current: MarketActivityCurrent
-    snapshot: MarketActivitySnapshot
-    calculations: CompactActivityCalculations

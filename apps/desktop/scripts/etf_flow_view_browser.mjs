@@ -20,13 +20,14 @@ async function read(action){
  &&a.querySelector('[aria-label="观察分组"]').value===(group??'')&&a.querySelector('[aria-label="图表范围"] button[aria-pressed="true"]').textContent===period+'日';});
  const key=await app.getAttribute('data-view-identity');for(let i=0;i<100&&!responses.has(key);i++)await page.waitForTimeout(10);
  received=responses.get(key);assert.ok(received);view=received.value;
- await app.getByText(`已读取 ${view.end} · 当前观察池 · 事后回算`,{exact:true}).waitFor();
- assert.ok((await section('09').locator('header').innerText()).includes('日度截至 '+expected.end));
- assert.ok((await app.locator('.m-heading').innerText()).includes('日度截至 '+expected.end));
+ await app.getByText(`已读取 ${view.end} · 当前观察池 · 事后回算`,{exact:true}).waitFor({state:'attached'});
+ assert.ok((await section('09').locator('header').innerText()).includes('持有人报告'));
+ assert.equal(await app.getByLabel('观察日期',{exact:true}).getAttribute('max'),expected.end);
+ assert.ok((await app.locator('.m-heading').innerText()).includes('观察日 '+view.end.replaceAll('-','.')));
  result.views.push({snapshot:view.snapshot_id,end:view.end,group:view.group_id,input:view.input_version,amount:view.summary.evaluation.amount,complete:view.data_status.complete_amount_through});
 }
 async function adjustment(factor,tail,proof){
- const line=section('10').locator('.etf-readout');await line.getByText(new RegExp(`倍率 ${factor} · 尾差 ${tail.replace('.','\\.')} 份`)).waitFor();
+ await app.getByRole('switch',{name:'数据说明',exact:true}).check();const line=app.locator('.etf-extra-notes');await line.getByText(new RegExp(`倍率 ${factor} · 尾差 ${tail.replace('.','\\.')} 份`)).waitFor();
  await line.getByRole('button',{name:new RegExp('查看调整证据 '+proof.slice(0,8))}).click();
  await page.getByRole('dialog').getByText(/测试折算公告倍率和尾差段/).waitFor();await page.keyboard.press('Escape');assert.equal(await line.locator('button:focus').count(),1);
 }
@@ -37,15 +38,19 @@ try{
  const group=view.groups.find(g=>g.member_ids.includes(expected.members[0].id));
  await read(()=>app.getByLabel('观察分组',{exact:true}).selectOption(group.id));await read(()=>app.getByLabel('观察日期',{exact:true}).fill(expected.previous));
  assert.equal(view.summary.evaluation.amount,'40.0');assert.equal(view.summary.evaluation.valid_count,2);await adjustment('2','0.5',expected.old_proof);
- for(const n of [1,2])assert.ok((await section('13').innerText()).includes(`同一公告第${n}段`));
+ for(const n of [1,2]){await section('13').locator('.etf-event button').nth(n-1).click();assert.ok((await page.getByRole('dialog').innerText()).includes(`同一公告第${n}段`));await page.keyboard.press('Escape');}
  const marker=section('10').getByRole('button',{name:new RegExp(expected.previous+' · 折算')});await marker.click();
  assert.ok((await section('10').getByRole('region',{name:'图上标记依据',exact:true}).innerText()).includes('尾差 0.5'));
  await section('10').getByRole('button',{name:/查看折算标记证据/}).click();await page.getByRole('dialog').getByText(/服务已核对保存原件的摘要及归属/).waitFor();await page.keyboard.press('Escape');
  result.checks.push('group-date-fixed-inputs-old-adjustment-source','event-distinct-locators-chart-marker-evidence');
  const old=structuredClone(view),oldRequest=received;
- const currentResponse=page.waitForResponse(async r=>r.url().endsWith('/api/etf-flow/current')&&r.status()===200&&(await r.json()).snapshot_id!==old.snapshot_id);
- await app.getByRole('button',{name:'更新数据',exact:true}).click();const center=page.locator('#operation-center');await center.getByRole('button',{name:'明确发起新检查',exact:true}).click();
- await center.getByText('该请求已精确确认完成；其他未知记录仍保留',{exact:true}).waitFor({timeout:30000});await currentResponse;
+ console.log('before-update',JSON.stringify({dialogs:await page.locator('dialog[open]').count(),checks:result.checks}));
+ await page.screenshot({path:path.join(root,'before-update.png'),fullPage:true});
+ const center=page.locator('#operation-center');
+ await Promise.all([
+  page.waitForResponse(async r=>r.url().endsWith('/api/etf-flow/current')&&r.status()===200&&(await r.json()).snapshot_id!==old.snapshot_id),
+  (async()=>{await app.getByRole('button',{name:'更新数据',exact:true}).click();console.log('update-open');await center.getByRole('button',{name:'明确发起新检查',exact:true}).click();console.log('update-submitted');await center.getByText('该请求已精确确认完成；其他未知记录仍保留',{exact:true}).waitFor({timeout:30000});})()
+ ]);
  await read(()=>app.getByRole('button',{name:'重新读取',exact:true}).click());
  assert.notEqual(view.snapshot_id,old.snapshot_id);assert.notEqual(view.input_version,old.input_version);assert.equal(view.group_id,group.id);assert.equal(view.summary.evaluation.amount,'50.00');
  await adjustment('3','0.75',expected.new_proof);
@@ -54,11 +59,11 @@ try{
  result.checks.push('explicit-update-new-current-version-keeps-group-date','old-published-version-and-adjustment-unchanged');
  await read(()=>app.getByLabel('观察分组',{exact:true}).selectOption(''));await read(()=>app.getByLabel('观察日期',{exact:true}).fill(expected.end));
  assert.equal(view.data_status.complete_amount_through,expected.end);assert.equal(view.summary.evaluation.amount,'100.00');
- await section('08').getByText('增加 3 / 4 只 · 减少 0 / 4 只',{exact:true}).waitFor();
- await section('14').getByText(new RegExp('完整金额覆盖至 '+expected.end)).waitFor();
+ assert.deepEqual(await section('08').locator('.etf-sync-row b').allInnerTexts(),['3 / 4','0 / 4']);
+ assert.ok((await section('14').innerText()).includes(expected.end.replaceAll('-','.')));
  await read(()=>app.getByLabel('观察日期',{exact:true}).fill(expected.first_input));
  assert.equal(view.summary.evaluation.valid_count,0);assert.equal(view.summary.evaluation.amount,null);assert.equal(view.data_status.complete_amount_through,null);
- await section('08').getByText('增加 — / — 只 · 减少 — / — 只',{exact:true}).waitFor();
+ assert.deepEqual(await section('08').locator('.etf-sync-row b').allInnerTexts(),['— / —','— / —']);
  result.checks.push('late-nav-completeness-c2-zero-denominator-rule','earliest-input-no-previous-share-no-fabricated-zero');
  await read(()=>app.getByLabel('观察日期',{exact:true}).fill(expected.previous));
  await read(()=>app.getByRole('button',{name:'120日',exact:true}).click());

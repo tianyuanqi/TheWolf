@@ -103,10 +103,10 @@ class Evidence:
     def parse(cls, raw: Any, member_ids: set[str]) -> Evidence:
         """所有归属和原件引用须明确；无事件覆盖可合法为空但无法计算差分。"""
         fields = {"format", "version", "confirmed_at", "confirmation", "sources", "adjustments", "disclosures", "events"}
-        if isinstance(raw, dict) and raw.get('format') == 'etf-flow-evidence-v2':
+        if isinstance(raw, dict) and raw.get('format') in {'etf-flow-evidence-v2', 'etf-flow-evidence-v3'}:
             fields.add('holder_reports')
         v = exact(raw, fields)
-        if v["format"] not in {"etf-flow-evidence-v1", "etf-flow-evidence-v2"} or any(not isinstance(v[k], list) for k in ("sources", "adjustments", "disclosures", "events")):
+        if v["format"] not in {"etf-flow-evidence-v1", "etf-flow-evidence-v2", "etf-flow-evidence-v3"} or any(not isinstance(v[k], list) for k in ("sources", "adjustments", "disclosures", "events")):
             raise FlowError("etf_invalid_evidence", 422)
         if not isinstance(v.get('holder_reports', []), list):
             raise FlowError('etf_invalid_holder_report', 422)
@@ -116,7 +116,7 @@ class Evidence:
         adjustments = tuple(Adjustment.parse(x) for x in v["adjustments"])
         disclosures = tuple(Disclosure.parse(x) for x in v["disclosures"])
         events = tuple(Event.parse(x) for x in v["events"])
-        reports = tuple(HolderReport.parse(x) for x in v.get('holder_reports', []))
+        reports = tuple(HolderReport.parse(x, institutions=v['format'] == 'etf-flow-evidence-v3') for x in v.get('holder_reports', []))
         if len(source_map) != len(sources) or any(instant(s.retrieved_at) > confirmed for s in sources):
             raise FlowError("etf_invalid_evidence", 422)
         if any(a.member_id not in member_ids or not set(a.source_ids) <= source_map.keys() or instant(a.confirmed_at) > confirmed for a in adjustments):

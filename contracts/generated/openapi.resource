@@ -16130,6 +16130,18 @@
           },
           "holder_reports": {
             "$ref": "#/components/schemas/EtfHolderCatalog"
+          },
+          "amount_60": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -20041,6 +20053,9 @@
               "partial",
               "unverified"
             ]
+          },
+          "institution": {
+            "$ref": "#/components/schemas/EtfInstitutionSummary"
           }
         },
         "required": [
@@ -20463,6 +20478,347 @@
           "confirmed_at",
           "confirmation",
           "report"
+        ],
+        "additionalProperties": false
+      },
+      "EtfInstitutionSummary": {
+        "description": "全部机构汇总，独立于前十完整性；ratio/change_rate为小数比值，points为百分点，各指标分别报告缺失原因。",
+        "type": "object",
+        "properties": {
+          "shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change_rate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ratio_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "points_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z_]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_report_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_report_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator_source_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator_locator": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EtfInstitutionBasis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "shares",
+          "ratio",
+          "points",
+          "change_rate",
+          "ratio_reason",
+          "points_reason",
+          "change_reason",
+          "previous_report_id",
+          "previous_report_date",
+          "previous_label",
+          "source_id",
+          "locator",
+          "total_shares",
+          "denominator_basis",
+          "denominator_source_id",
+          "denominator_locator",
+          "previous"
+        ],
+        "additionalProperties": false
+      },
+      "EtfInstitutionBasis": {
+        "description": "明确关联且观察日已公开的上期修订原值和来源，不以同一期可选更正版替换。",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "report_date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "published_date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$"
+          },
+          "shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locator": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 400
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator_basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator_source_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "denominator_locator": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "report_date",
+          "published_date",
+          "version",
+          "shares",
+          "source_id",
+          "locator",
+          "total_shares",
+          "denominator_basis",
+          "denominator_source_id",
+          "denominator_locator"
         ],
         "additionalProperties": false
       }

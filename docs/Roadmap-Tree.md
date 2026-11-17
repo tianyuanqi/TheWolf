@@ -17,8 +17,8 @@
 - G-DELIVERY：已验收行情总览与前后端分离交付｜阶段：用户验收通过｜分支：master；优化在codex/etf-flow；原验收保持。
   - MASTER-BASE：仓库基线、设计恢复、启动入口与协作流程｜所属1.1—1.3／工3｜前置G-DELIVERY、BSE、DAILY-LIVE｜可见：用户固定通过5173查看当前工作区，按受影响路径验证交付。当前状态见[status](status.md)，原验收与清理结论见[本月日志](archive/status-log/2026-11.md)。
   - OVERVIEW-PERF：加载性能｜分支：codex/etf-flow（未提交）｜阶段：用户验收通过｜交付依据：原只读预览已关闭，其后随STORAGE-BASELINE完成只读日常交付｜完成依据：代码完成（L2独审通过）；2026-11-10用户确认通过，本人确认加载时间符合预期｜前置BSE与原独审轮次/失败记录保持，1秒为后续优化目标，未授权恢复采集/定时或Git写。[任务书](tasks/TASK-20261106-overview-load-performance.md)；原表reczz28WIyuGvryK本次验收rev345已回读，父依赖保持。
-- ETF-FLOW：大资金动向：首只ETF页面交付与验收｜阶段：进行中（11-11新版）；旧版11-10验收保持｜父：无（02当前目标）｜直接前置：ETF-DESIGN定稿及已验收ETF/SQLite基线｜等：追加一轮三项修改及定向验证完成，待独立复查；真实联调操作另批｜可见：首只份额、净申赎、累计与依据｜分支：codex/etf-flow（未提交）。技术已完成、独审通过，原历史结论保留；复用工2。[任务书][etf-current]
-  - ETF-DESIGN：1．确定页面布局与展示内容｜阶段：用户验收通过（11-11本次设计定稿）｜父：ETF-FLOW｜直接前置：无｜可见：四只ETF示例、当前池历史回算、份额与收盘价双轴图、股东明细｜定稿：.01、.06—.10、.13—.15；.11/.12作废｜[定稿包](../design/versions/fund-flows-20261111.zip) · [任务书](tasks/TASK-20261110-etf-holders-prototype.md#2026-11-11设计定稿)｜原表reczz28XtrZPVmt6 rev376已回读。
+- ETF-FLOW：大资金动向新设计｜父：无（02当前目标）｜前置ETF-DESIGN、已验收ETF／SQLite基线｜可见：按定稿展示当前池回算、净申赎、事件与持有人资料。11-12原验收及11-15成员模块验收保持；D1—D5最新增量11-17用户验收通过；运行和当前进度见[status](status.md)，经过见[任务书](tasks/TASK-20261111-etf-flow-design-update.md)。
+  - ETF-DESIGN：1．确定页面布局与展示内容｜父：ETF-FLOW｜直接前置：无｜可见：四只ETF示例、机构持仓及跨期变化、单只净流入与5/20/60日累计、上下双图；股东明细需求待定、暂缓；示例不授权真实扩池｜最新依据：[11-14定稿包](../design/versions/fund-flows-20261114.zip)；确认及当前状态见[status](status.md)，11-11历史定稿保留。
   - ETF-S1：2．确认首只ETF的数据来源｜阶段：技术完成｜父：ETF-FLOW｜直接前置：ETF-DESIGN｜等：已选来源A；来源覆盖和事件限制保留｜可见：来源、日期、单位和历史覆盖有据可查｜分支：codex/etf-flow（未提交）。[任务书][etf-original]
   - ETF-S2：3．保存数据并计算份额与净申赎｜阶段：技术完成｜父：ETF-FLOW｜直接前置：ETF-S1｜等：原阻断已关闭；正式阈值尚未确认｜可见：可读取计算结果、版本和缺数说明｜分支：codex/etf-flow（未提交）。[任务书][etf-original]
   - ETF-S3：4．把服务结果接到大资金动向页面｜阶段：技术完成｜父：ETF-FLOW｜直接前置：ETF-S2｜等：已完成页面接入；产品统一待你验收｜可见：摘要、图表、明细与证据可联动查看｜分支：codex/etf-flow（未提交）。[任务书][etf-original]
@@ -27,7 +27,7 @@
   - ETF-DISPLAY：7．补齐单只累计值和图上事件标记｜阶段：技术完成｜父：ETF-FLOW｜直接前置：ETF-MIGRATE｜等：展示修复已完成；随父目标一起验收｜可见：可查单只近5/20日累计及事件、折算依据｜分支：codex/etf-flow（未提交）。[任务书][etf-current]
   - ETF-READY：8．准备只读页面供你检查｜阶段：技术完成｜父：ETF-FLOW｜直接前置：ETF-DISPLAY｜等：等你反馈；页面检查未覆盖真实折算实例｜可见：已审版本可查看，服务已保留供你验收｜分支：codex/etf-flow（未提交）。[任务书][etf-current]
   - ETF-PARAMS：待安排：确认异常提示的正式参数｜阶段：搁置｜父：ETF-FLOW｜直接前置：ETF-S4｜等：等你决定参数及启用范围；本轮不执行｜可见：参数获确认后，按已定口径显示异常提示｜分支：未安排分支。[任务书][etf-original]
-  - ETF-EXPAND：待安排：加入后续ETF观察对象｜阶段：搁置｜父：ETF-FLOW｜直接前置：ETF-S4｜等：等你确定名单、生效日及取数额度｜可见：新增对象经确认并补齐历史后参与观察｜分支：未安排分支。[任务书][etf-original]
+  - ETF-EXPAND：加入后续ETF观察对象｜父：ETF-FLOW｜直接前置：ETF-S4、ETF-DESIGN的本轮范围｜可见：新增对象补齐历史后参与观察；实施沿用[最新开发任务](tasks/TASK-20261111-etf-flow-design-update.md#2026-11-14-开发任务机构指标资金展示与etf接入)，不包含股东明细；本次对象及机构持仓增量见[ETF需求§1](tasks/ETF-Requirements-Draft-20261105.md#10-已确认的观察对象)，当前授权、问题及进度见[status](status.md)。[原阶段记录][etf-original]
 - STOCK-QUERY：标的查询｜阶段：进行中；未验收，未纳入master｜分支：codex/multi-asset-query（未提交）；原表沿用DEFER-STOCK。
 
 - STORAGE-BASELINE：分支：codex/etf-flow（未提交）｜挂G-DELIVERY→OVERVIEW-PERF，复用切片2.1／工2；前置规则、基准、盘点与方案保持｜阶段：用户验收通过｜交付依据：方案独审→备份→导入→56版本核对→恢复→代码独审→只读日常切换→9项旧读取退役已完成｜完成依据：独审通过；2026-11-10用户确认通过，本人确认加载时间符合预期｜本人限项追加P5/P6复查通过；本轮首页≤2.1秒、日增量≤90秒，原失败及后续目标保留；旧数据/备份保留、不加依赖、不扩功能、不恢复采集/定时。[任务书及报告](tasks/TASK-20261107-storage-read-baseline.md)；原表reczz28WIyuGvryK原技术收尾rev344已回读；本次验收rev345已回读，原记录/父依赖保持。

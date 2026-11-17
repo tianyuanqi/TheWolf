@@ -48,7 +48,7 @@ class WindowTests(unittest.TestCase):
                             actual = build(repo, snapshot, **parameters)
                         self.assertEqual(expected, actual, (mode, end, period, group))
                         members = {member['id'] for member in actual['members']}
-                        self.assertLessEqual(len(materialized), (max(period, 20, loaded.calculator.rule.streak_days or 0) + loaded.calculator.rule.window + 1) * len(members))
+                        self.assertLessEqual(len(materialized), (max(period, 60, loaded.calculator.rule.streak_days or 0) + loaded.calculator.rule.window + 1) * len(members))
                         self.assertTrue(all(row['member_id'] in members and row['date'] <= actual['end'] for row in materialized))
                         self.assertEqual(actual['input_version'], expected['input_version'])
         return repo
