@@ -41,10 +41,30 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
   await page.keyboard.press('End');
   assert.notEqual(await page.locator('#single-readout').innerText(), firstSingleReadout);
   assert.equal(await holdersOpen.isEnabled(), true);
+  async function checkSingleFlows() {
+    const result = await page.evaluate(() => {
+      const config = window.WolfFundPoolConfig;
+      const scenario = config.scenarios.find(item => item.id === document.getElementById('scenario').value);
+      const pool = window.WolfMock.fundPools.find(item => item.id === scenario.id);
+      const fundId = document.querySelector('#member-rows .selected').dataset.memberId;
+      const model = window.WolfFundMath.createModel(config, scenario, pool);
+      const rows = model.rows.get(fundId).filter(row => row.date <= document.getElementById('observation-date').value);
+      return [rows.at(-1)?.flow, ...[5, 20, 60].map(days => {
+        const selected = rows.slice(-days);
+        return selected.length === days && selected.every(row => Number.isFinite(row.flow)) ? selected.reduce((sum, row) => sum + row.flow, 0) : null;
+      })];
+    });
+    const format = value => { if (!Number.isFinite(value)) return '—'; const large = Math.abs(value) >= 1e8; return (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value / (large ? 1e8 : 1e4)).toFixed(2) + (large ? '亿元' : '万元'); };
+    assert.deepEqual(await page.locator('#single-metrics > div > span').allTextContents(), ['总份额', '份额日变化', '同日单位净值', '资金净流入']);
+    const actual = [await page.locator('#single-metrics > div').last().locator('strong').innerText(), ...await page.locator('#single-flow-totals b').allTextContents()];
+    assert.deepEqual(actual.map(text => text.replaceAll(/\s/g, '')), result.map(format));
+    assert.deepEqual(await page.locator('#single-flow-totals > span > span').allTextContents(), ['5日净流入', '20日净流入', '60日净流入']);
+  }
   for (const member of draftMembers) {
     const row = page.locator(`[data-member-id="${member.id}"]`);
     await row.locator('td').last().click();
     assert.equal(await page.locator('#single-title').innerText(), member.name);
+    await checkSingleFlows();
     assert.equal(await row.locator('[data-fund]').getAttribute('aria-pressed'), 'true');
     const values = await page.evaluate(({ scenarioId, fundId }) => {
       const rows = window.WolfMock.fundPools.find(pool => pool.id === scenarioId).funds.find(fund => fund.id === fundId).rows;
@@ -55,11 +75,29 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
       };
     }, { scenarioId: draft.id, fundId: member.id });
     assert.deepEqual(values.chart, values.expected);
-    assert((await page.locator('#single-readout').innerText()).includes(`收盘价 ${values.expected[2].toFixed(4)} 元`));
+    assert((await page.locator('#single-readout').innerText()).includes(`收盘价 ${values.expected[2].toFixed(2)} 元`));
     await holdersOpen.click();
     assert((await page.locator('#holders-fund').innerText()).includes(member.code));
     await page.locator('#holders-close').click();
   }
+  const originalTotals = await page.locator('#single-flow-totals').innerText();
+  await page.locator('[data-days="20"]').click();
+  assert.equal(await page.locator('#single-flow-totals').innerText(), originalTotals);
+  await checkSingleFlows();
+  await page.locator('[data-days="60"]').click();
+  await page.locator('#observation-date').fill('2026-09-17');
+  await page.locator('#observation-date').dispatchEvent('change');
+  await checkSingleFlows();
+  await page.locator('#observation-date').fill(fixture.date);
+  await page.locator('#observation-date').dispatchEvent('change');
+  passed('单只当日和5/20/60日净流入复算、成员/日期联动，累计不随绘图窗口截断');
+  // 通过实际轴格式化器核对正负及1亿边界；缩放数据仍保持亿份，不改变柱高。
+  const unitLabels = await page.locator('#single-chart').evaluate(element => {
+    const format = echarts.getInstanceByDom(element).getOption().yAxis[1].axisLabel.formatter;
+    return [0, 0.5, -0.5, 0.99999999, 1, -1, 1.23456].map(format);
+  });
+  assert.deepEqual(unitLabels, ['0.00 万', '+5000.00 万', '−5000.00 万', '+10000.00 万', '+1.00 亿', '−1.00 亿', '+1.23 亿']);
+  passed('份额增减万/亿单位按绝对值切换，零、负值、1亿边界与两位小数');
   for (const [name, width, dark] of [['light', 1440, false], ['dark', 1440, true], ['narrow', 768, false]]) {
     await page.setViewportSize({ width, height: 1100 });
     const isDark = await page.evaluate(() => document.documentElement.dataset.theme === 'dark');
@@ -83,6 +121,45 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
         && price.lineStyle.color === getComputedStyle(document.documentElement).getPropertyValue('--flow-price').trim();
     });
     assert(separateAxes, name + ' price and shares use distinct colors and axes');
+    await page.mouse.move(0, 0);
+    assert.equal(await page.locator('#single-subchart-title').innerText(), '份额增减');
+    const fits = await page.locator('.flow-single-subhead').evaluate(element => {
+      const items = [element.firstElementChild, ...element.querySelectorAll('#single-flow-totals > span')];
+      const rects = items.map(item => item.getBoundingClientRect());
+      const font = getComputedStyle(items[0]).fontSize;
+      return rects.every((rect, index) => rect.right <= element.getBoundingClientRect().right + 1 && (!index || rect.left >= rects[index - 1].right)) && items.every(item => getComputedStyle(item).fontSize === font);
+    });
+    assert(fits, name + ' cumulative metrics fit and share caption font size');
+    const cleanShot = path.join(evidence, `single-inflow-${name}.png`);
+    await page.locator('[data-module="fund-flows.10"]').screenshot({ path: cleanShot }); report.screenshots.push(cleanShot);
+    await page.locator('#single-chart').scrollIntoViewIfNeeded();
+    for (const gridIndex of [0, 1]) {
+      const target = await page.locator('#single-chart').evaluate((element, gridIndex) => {
+        const chart = echarts.getInstanceByDom(element), option = chart.getOption();
+        const index = 25, date = option.xAxis[0].data[index];
+        const rect = element.getBoundingClientRect();
+        const config = window.WolfFundPoolConfig, pool = window.WolfMock.fundPools.find(item => item.id === config.initialScenario);
+        const fundId = document.querySelector('#member-rows .selected').dataset.memberId;
+        const model = window.WolfFundMath.createModel(config, config.scenarios.find(item => item.id === config.initialScenario), pool);
+        const point = model.rows.get(fundId).find(item => item.date === date);
+        return { x: rect.left + chart.convertToPixel({ xAxisIndex: gridIndex }, index), y: rect.top + (gridIndex ? 235 : 65), date: date.replaceAll('-', '.'), flow: point.flow, price: point.close, change: point.change };
+      }, gridIndex);
+      await page.mouse.move(target.x, target.y);
+      const tooltip = page.locator('.flow-single-tooltip');
+      await tooltip.waitFor({ state: 'visible' });
+      assert.equal(await tooltip.locator('time').innerText(), target.date);
+      assert.deepEqual(await tooltip.locator('.flow-tooltip-row > span').allTextContents(), ['总份额', '份额增减', '申购净流入（估算）', '收盘价', '成交额']);
+      const texts = await tooltip.locator('.flow-tooltip-row > strong').allTextContents();
+      assert(texts.every(text => /^[+−]?\d+\.\d{2} (亿份|万份|亿元|万元|元)$/.test(text)), name + ' all tooltip values have two decimals');
+      const signedValue = value => (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value).toFixed(2);
+      assert.equal(texts[2], signedValue(target.flow / (Math.abs(target.flow) >= 1e8 ? 1e8 : 1e4)) + (Math.abs(target.flow) >= 1e8 ? ' 亿元' : ' 万元'));
+      assert.equal(texts[3], target.price.toFixed(2) + ' 元');
+      const large = Math.abs(target.change) >= 1e8;
+      assert.equal(texts[1], signedValue(target.change / (large ? 1e8 : 1e4)) + (large ? ' 亿份' : ' 万份'));
+      assert(await tooltip.evaluate(element => { const r = element.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }), name + ' tooltip fits');
+    }
+    const hoverShot = path.join(evidence, `single-tooltip-${name}.png`);
+    await page.locator('[data-module="fund-flows.10"]').screenshot({ path: hoverShot }); report.screenshots.push(hoverShot);
     const shot = path.join(evidence, `four-etf-${name}.png`);
     await page.locator('.flow-member-detail-grid').screenshot({ path: shot }); report.screenshots.push(shot);
   }
@@ -91,31 +168,20 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
   const initial = fixture.config.scenarios[0];
   await page.locator('#scenario').selectOption(initial.id);
   assert.equal(await page.locator('#member-rows tr').count(), initial.versions[0].members.length);
-  assert.deepEqual(await page.locator('.flow-member-panel thead th').allTextContents(), ['ETF / 跟踪指数', '国家队持仓占比', '份额日变化（份）']);
-  assert.equal(await page.locator('#members-subtitle').innerText(), `${initial.versions[0].members.length} 条配置，数据更新至 ${fixture.date.replaceAll('-', '.')}`);
-  for (const index of [2]) {
-    const cell = page.locator('#member-rows tr').first().locator('th, td').nth(index);
-    assert.match(await cell.innerText(), /^\+\d+\.\d{2}亿/);
-    assert((await cell.getAttribute('class')).includes('up'));
-  }
-  const negativeDate = await page.evaluate(() => {
-    const config = window.WolfFundPoolConfig, scenario = config.scenarios[0], data = window.WolfMock.fundPools[0];
-    return window.WolfFundMath.createModel(config, scenario, data).rows.get(scenario.versions[0].members[0]).find(row => row.date >= data.calendar.at(-260) && row.change < 0 && row.flow < 0).date;
-  });
-  await page.locator('#observation-date').fill(negativeDate);
+  assert.deepEqual(await page.locator('.flow-member-panel thead th').allTextContents(), ['ETF / 跟踪指数', '机构持仓占比', '机构份额变化（较上期）']);
+  assert.equal(await page.locator('#members-subtitle').innerText(), `${initial.versions[0].members.length} 条配置 · 持有人报告示例`);
+  const latestHolding = await page.locator('#member-rows').innerText();
+  // 同一期报告内移动观察日，不应将机构指标替换成当日总份额变化。
+  await page.locator('#observation-date').fill('2026-10-22');
   await page.locator('#observation-date').dispatchEvent('change');
-  for (const index of [2]) {
-    const cell = page.locator('#member-rows tr').first().locator('th, td').nth(index);
-    assert.match(await cell.innerText(), /^−\d+\.\d{2}亿/);
-    assert((await cell.getAttribute('class')).includes('down'));
-  }
+  assert.equal(await page.locator('#member-rows').innerText(), latestHolding);
   await page.locator('#observation-date').fill(fixture.date);
   await page.locator('#observation-date').dispatchEvent('change');
   assert.equal(await page.locator('[data-module="fund-flows.11"]').count(), 0);
   assert.equal(await page.locator('#holder-content').count(), 0);
   assert.equal(await page.locator('.flow-member-detail-grid .flow-member-panel').count(), 1);
   assert.equal(await page.locator('.flow-member-panel').count(), 1);
-  passed('成员模块位于单只明细同区、原披露模块移除、三列表头、日期与红绿亿份');
+  passed('成员模块位于单只明细同区、原披露模块移除、三列表头、机构报告与日度观察时间分离');
   assert.equal(await page.locator('#c2-status').innerText(), '数据不足');
   assert.equal(await page.locator('.flow-sync-in').evaluate(element => element.style.width), '0%');
   assert(!(await page.locator('#metric-day').innerText()).startsWith('—'));
@@ -150,7 +216,7 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
   await page.locator('#notes-toggle').uncheck();
   passed('九字段配置、版本、证据详情、Esc与焦点返回、逐模块数据说明');
   const ring = page.locator('.flow-holding-ring').first();
-  assert.equal(await ring.locator('strong').innerText(), '70%');
+  assert.equal(await ring.locator('strong').innerText(), '90%');
   assert.equal(await ring.locator('.flow-ring-value').count(), 1);
   const currentRing = await ring.getAttribute('aria-label');
   await holdersOpen.click();
@@ -218,7 +284,7 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
   await page.locator('#observation-date').fill(fixture.date);
   await page.locator('#observation-date').dispatchEvent('change');
   assert.equal(await ring.getAttribute('aria-label'), currentRing);
-  passed('单色70%圆环、十大明细与合计、增减状态、切期联动、比较缺失、公开日隔离、弹窗明暗与窄窗');
+  passed('单色机构圆环、十大明细与合计、增减状态、切期联动、比较缺失、公开日隔离、弹窗明暗与窄窗');
   const expanded = fixture.config.scenarios.find(item => item.versions.length > 1);
   await page.locator('#scenario').selectOption(expanded.id);
   assert.equal(await page.locator('#member-rows tr').count(), new Set(expanded.versions.flatMap(version => version.members)).size);
@@ -285,10 +351,14 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
   passed('第二观察池、动态分组及明细、停用保留、历史日期固定当前名单与摘要/趋势/C1/C2一致、披露公开日隔离');
   const waitNav = fixture.config.scenarios.find(item => Object.values(item.overrides || {}).some(value => value.missingLatestNav));
   await page.locator('#scenario').selectOption(waitNav.id);
+  const missingFund = Object.entries(waitNav.overrides).find(([, value]) => value.missingLatestNav)[0];
+  await page.locator(`[data-fund="${missingFund}"]`).click();
+  await checkSingleFlows();
+  assert.deepEqual(await page.locator('#single-flow-totals b').allTextContents(), ['—', '—', '—']);
   assert.equal(await page.locator('#day-label').innerText(), '部分成员金额小计');
   assert((await page.locator('#metric-five').innerText()).startsWith('—'));
   assert((await page.locator('#exclusions').innerText()).includes('等待净值'));
-  assert((await page.locator('#member-rows tr').last().locator('td').last().innerText()).includes('亿')); // 净值缺失仍显示份额，净申购列已移除。
+  assert((await page.locator('#member-rows tr').last().locator('td').last().innerText()).includes('%')); // 日度净值缺失不抹掉报告机构指标。
   const short = fixture.config.scenarios.find(item => Object.values(item.overrides || {}).some(value => value.historyDays));
   await page.locator('#scenario').selectOption(short.id);
   assert((await page.locator('#signal-summary').innerText()).includes('历史不足'));
@@ -303,6 +373,8 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
   assert((await page.locator('#single-metrics').innerText()).includes('—'));
   assert(!(await page.locator('#single-metrics').innerText()).includes('0.00'));
   assert.equal(await page.locator('#single-readout .flow-price-value').innerText(), '—');
+  await checkSingleFlows();
+  assert.deepEqual(await page.locator('#single-flow-totals b').allTextContents(), ['—', '—', '—']);
   const noPrice = await page.locator('#single-chart').evaluate(element => {
     const chart = echarts.getInstanceByDom(element).getOption();
     const price = chart.series.find(item => item.name === '收盘价');
@@ -325,12 +397,39 @@ function passed(name) { report.tests.push(name); console.log('PASS ' + name); }
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name + ' page overflow');
     const shot = path.join(evidence, `fund-flows-${name}.png`);
     await page.screenshot({ path: shot, fullPage: true }); report.screenshots.push(shot);
+    await page.locator('.flow-member-panel').screenshot({path: path.join(evidence, `institution-members-${name}.png`)});
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   const allModuleStates = await page.locator('[data-module^="fund-flows."]').evaluateAll(elements => elements.map(element => [element.dataset.module, element.dataset.status]));
-  assert(allModuleStates.every(([, status]) => status === '定稿'));
-  passed('浅深主题、桌面与窄窗口无整页横向溢出，当前模块均已定稿');
+  const statusByModule = { 'fund-flows.09': '已开发', 'fund-flows.15': '草稿' };
+  for (const [id, status] of allModuleStates) {
+    assert.equal(status, statusByModule[id] ?? '定稿', id);
+  }
+  const comparisons = await page.evaluate(() => {
+    const pool = window.WolfMock.fundPools.find(pool => pool.id === window.WolfFundPoolConfig.initialScenario);
+    return pool.funds.map(fund => {
+      const report = fund.holderReports[0], previous = fund.holderReports.find(item => item.id === report.previousId);
+      const row = document.querySelector(`[data-member-id="${fund.id}"]`);
+      return { points: (report.institutionShares / report.totalShares - previous.institutionShares / previous.totalShares) * 100,
+        rate: report.institutionShares / previous.institutionShares - 1,
+        pointText: row.querySelector('.flow-holding-delta strong').textContent,
+        rateText: row.querySelector('.flow-institution-change strong').textContent,
+        pointClass: row.querySelector('.flow-holding-delta strong').className,
+        rateClass: row.querySelector('.flow-institution-change strong').className };
+    });
+  });
+  const signed = (v, digits) => { v = Number(v.toFixed(digits)); return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(digits); };
+  for (const comparison of comparisons) {
+    assert.equal(comparison.pointText, signed(comparison.points, 2));
+    assert.equal(comparison.rateText, signed(comparison.rate * 100, 2) + '%');
+    assert(comparison.pointClass.includes(Number(comparison.points.toFixed(2)) > 0 ? 'up' : Number(comparison.points.toFixed(2)) < 0 ? 'down' : 'flat'));
+    assert(comparison.rateClass.includes(Number((comparison.rate * 100).toFixed(2)) > 0 ? 'up' : Number((comparison.rate * 100).toFixed(2)) < 0 ? 'down' : 'flat'));
+  }
+  assert(comparisons.some(item => item.points > 0));
+  assert(comparisons.some(item => item.points < 0));
+  passed('四只机构汇总、百分点与份额变化率及红绿方向核对');
+  passed('浅深主题、桌面与窄窗口无整页横向溢出，主表与图表定稿，股东明细按最新要求保持草稿');
   // 真实调用者回归：共用假数据和样式仍可驱动其他设计页。
   await page.goto(pathToFileURL(path.join(design, 'index.html')).href);
   await page.waitForURL('**/market/overview.html');

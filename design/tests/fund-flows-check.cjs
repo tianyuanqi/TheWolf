@@ -134,3 +134,20 @@ if (process.argv[2]) {
     for (const key of Object.keys(before.window.WolfMock).filter(key => key !== 'etfs')) assert.equal(JSON.stringify(mock[key]), JSON.stringify(before.window.WolfMock[key]), key);
   });
 }
+
+check('机构份额增长但占比下降，前十完整性不限制机构汇总', () => {
+  const result = math.institutionComparison({ totalShares: 120, institutionShares: 66, comparable: true, complete: false }, { totalShares: 100, institutionShares: 60, comparable: true });
+  assert.equal(result.ratio, .55);
+  assert(Math.abs(result.points + 5) < 1e-10);
+  assert(Math.abs(result.change - .1) < 1e-10);
+});
+check('机构报告缺失、上期零份额及不可比不计算增长率；合法零不当缺失', () => {
+  const current = { totalShares: 100, institutionShares: 50, comparable: true };
+  for (const previous of [undefined, {...current, institutionShares: 0}, {...current, institutionShares: null}, {...current, comparable: false}]) assert.equal(math.institutionComparison(current, previous).change, null);
+  assert.equal(math.institutionComparison({...current, institutionShares: null}, current).ratio, null);
+  assert.equal(math.institutionComparison({...current, totalShares: 0}, current).ratio, null);
+  const zero = math.institutionComparison({...current, institutionShares: 0}, current);
+  assert.equal(zero.ratio, 0); assert.equal(zero.change, -1); assert.equal(zero.points, -50);
+  const same = math.institutionComparison(current, current);
+  assert.equal(same.change, 0); assert.equal(same.points, 0);
+});
