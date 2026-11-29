@@ -113,7 +113,7 @@ export function ProductionOverview({ connectionClient, connectionError, reconnec
       <p className="m-nav-group">市场研究</p><nav aria-label="市场研究">
         <button aria-current="page" onClick={() => setNavOpen(false)}><span>↗</span>行情总览</button>
         <button disabled={!navigate} onClick={() => navigate?.("fund-flows")}><span aria-hidden="true">◇</span>大资金动向</button>
-        {["量价分析", "题材概念", "个股查询", "大事新闻"].map(name => <button key={name} disabled title="尚未接入正式页面"><span>◇</span>{name}</button>)}
+        {["量价分析", "题材概念", "标的查询", "大事新闻"].map(name => <button key={name} disabled={name !== "标的查询" || !navigate} onClick={() => navigate?.("stock-query")}><span aria-hidden="true">◇</span>{name}</button>)}
       </nav><div className="m-nav-bottom"><span>●</span> 本地研究工作台</div>
     </aside>
     {navOpen && <button className="m-backdrop" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}

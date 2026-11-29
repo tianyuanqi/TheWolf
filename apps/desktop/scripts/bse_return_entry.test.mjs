@@ -10,7 +10,7 @@ test('fresh root binding never replaces an explicit identity or bypasses descrip
  async function probe(hash='',extra={}) {
   let replacements=0; const location={pathname:'/',search:'',hash,...extra.location};
   const descriptor={connection_mode:'managed',run_id:run,expected_instance_id:instance};
-  const context={URLSearchParams,DOMException,location,history:{replaceState(_a,_b,url){replacements++;location.hash=url;}},
+  const context={URLSearchParams,DOMException,location,history:{replaceState(_a,_b,url){replacements++;location.hash=url.slice(url.indexOf('#'));if(url.startsWith('/'))location.search='';}},
    parseDescriptor(value){if(extra.badDescriptor)throw Error('version mismatch');return value;},
    fetch:async()=>({ok:true,headers:new Map([['content-type','application/json']]),json:async()=>descriptor})};
   const ctx=vm.createContext(context);vm.runInContext(js,ctx);
@@ -20,6 +20,11 @@ test('fresh root binding never replaces an explicit identity or bypasses descrip
  }
  const fresh=await probe();assert.equal(fresh.replacements,1);assert.ok(fresh.location.hash.includes(run));assert.equal(fresh.error,undefined);
  const good=await probe(fresh.location.hash);assert.equal(good.replacements,0);assert.equal(good.error,undefined);
+ const stock=await probe('',{location:{search:'?stock=002245.SZ'}});assert.equal(stock.error,undefined);
+ assert.match(stock.location.hash,/page=stock-query&stock=002245.SZ/);assert.equal(stock.location.search,'');
+ const search=await probe('',{location:{search:'?page=stock-query'}});assert.equal(search.error,undefined);
+ assert.ok(search.location.hash.endsWith('&page=stock-query'));assert.equal(search.location.search,'');
+ assert.match((await probe('',{location:{search:'?page=stock-query&endpoint=other'}})).error,/身份不符/);
  for(const hash of ['#wolf-run=old','#wolf-instance='+instance,'#wolf-run='+run+'&wolf-run='+run+'&wolf-instance='+instance,'#overview','#wolf-run='+run+'&wolf-instance=old']){
   const result=await probe(hash);assert.equal(result.replacements,0);assert.match(result.error,/身份不符/);
  }

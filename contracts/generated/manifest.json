@@ -10,13 +10,13 @@
     "requirements.lock": "a49693eaa30a0f925f2c3f258b8847bb13bad39e6afb9d63b7c6f862b60d1e10"
   },
   "outputs": {
-    "http.d.ts": "0a806ace4d41f9f1a03f9f397764cbc743884974c73b95632a516986fa6bab72",
-    "http_dto.py": "303d736c9785d43a271e28e187716d3016b82e8c9206a1e0c3765be95e28aec2",
-    "openapi.resource": "e93de5981d730ff0987dd73cf2889b41e2eb67fe9596c42219ef7f6a5940666e",
-    "operations.json": "bd2e5ab24071e7f3f47d50a48d0fd2537929e9c54c41cedad5c9725cd23f1908",
-    "schemas.json": "239710a6c3193087e2f7cd24b6856c5a59c1c8175c6e4d7b262fe0e625882503",
-    "validators.d.mts": "375949acb12f991aa2566569495053cd9b2cb475a17975c471520066bb208495",
-    "validators.mjs": "be04d7b9fc3c62a92467a5dbd849369d0817b2981f0d4e7fb7acc9c16e2fdde2"
+    "http.d.ts": "555c49263b7ec67ced09e19d7607418f3c07e0c07c369f12804dd9ba9e789c20",
+    "http_dto.py": "025d7eff17b5b9aaf2127e4346f556a2779dc408d3c2c8315499924ace64d2f5",
+    "openapi.resource": "e45476cee0f8709ead0e81f955756be2c5b8e3e55b054a3ea65a966b87563229",
+    "operations.json": "52bdcbb7cde4017cbeaf7905e146c023450b903f47b3cb6d30fc1402d7b9c510",
+    "schemas.json": "8690ecb32d75f651aa7a1c53fee3aff2d82e51744fcc156d4412482cb4c84cdf",
+    "validators.d.mts": "2099e9b3531dfc168b42be12403002da54be56994d2c1f0ec6085e74988ffcc6",
+    "validators.mjs": "922bb2bbebefb7f93eb55d6e967d61b4ec7a50820e391994dc77a630fedeb6c5"
   },
   "product_runtime_integrated_operations": [
     "GET /api/health",
@@ -79,7 +79,31 @@
     "GET /api/storage/status",
     "OPTIONS /api/storage/status",
     "OPTIONS /api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}",
-    "GET /api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}"
+    "GET /api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}",
+    "GET /api/stocks/catalog",
+    "OPTIONS /api/stocks/catalog",
+    "GET /api/stocks/favorites",
+    "OPTIONS /api/stocks/favorites",
+    "POST /api/stocks/{stock_id}/favorite",
+    "OPTIONS /api/stocks/{stock_id}/favorite",
+    "GET /api/stocks/{stock_id}/details",
+    "OPTIONS /api/stocks/{stock_id}/details",
+    "POST /api/stocks/{stock_id}/download",
+    "OPTIONS /api/stocks/{stock_id}/download",
+    "GET /api/stocks/{stock_id}/materials/{kind}/{object_id}",
+    "OPTIONS /api/stocks/{stock_id}/materials/{kind}/{object_id}",
+    "GET /api/stocks/{stock_id}/research",
+    "OPTIONS /api/stocks/{stock_id}/research",
+    "GET /api/stocks/recent",
+    "OPTIONS /api/stocks/recent",
+    "GET /api/stocks/default",
+    "OPTIONS /api/stocks/default",
+    "POST /api/stocks/{stock_id}/visit",
+    "OPTIONS /api/stocks/{stock_id}/visit",
+    "GET /api/stocks/{stock_id}/peer-status",
+    "OPTIONS /api/stocks/{stock_id}/peer-status",
+    "POST /api/stocks/{stock_id}/peer-download",
+    "OPTIONS /api/stocks/{stock_id}/peer-download"
   ],
   "product_runtime_profile": "RB-RO-1: read; POST disabled; no native host",
   "python": {
@@ -89,6 +113,6 @@
     "openapi-spec-validator": "0.8.5",
     "pydantic": "2.13.5"
   },
-  "source_sha256": "e93de5981d730ff0987dd73cf2889b41e2eb67fe9596c42219ef7f6a5940666e",
+  "source_sha256": "e45476cee0f8709ead0e81f955756be2c5b8e3e55b054a3ea65a966b87563229",
   "source_version": "4.0.0"
 }

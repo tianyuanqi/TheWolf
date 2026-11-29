@@ -3547,6 +3547,361 @@ class EtfInstitutionBasis(BaseModel):
     denominator_locator: DenominatorLocator | None
 
 
+class StockLookupId(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[0-9]{6}\\.(SH|SZ|BJ)$')
+
+
+class StockMaterialKind(
+    RootModel[Literal['prices', 'finance', 'annual', 'interim', 'capital']]
+):
+    root: Literal['prices', 'finance', 'annual', 'interim', 'capital']
+
+
+class StockIdentity(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StockLookupId
+    code: StrictStr = Field(..., pattern='^[0-9]{6}$')
+    market: Literal['SH', 'SZ', 'BJ']
+    name: StrictStr | None
+    pinyin: StrictStr | None
+
+
+class StockCatalog(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[StockIdentity]
+    total: StrictInt = Field(..., ge=0)
+    offset: StrictInt = Field(..., ge=0)
+    catalog_count: StrictInt = Field(..., ge=0)
+    complete: StrictBool
+    updated_at: StrictStr | None
+    issue: StrictStr | None
+
+
+class StockFavorites(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[StockIdentity]
+
+
+class StockFavoriteBody(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    selected: StrictBool
+
+
+class StockDisplayValue(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    label: StrictStr
+    value: StrictStr
+    unit: StrictStr
+
+
+class StockFilingCoverage(RootModel[Literal['partial', 'complete']]):
+    root: Literal['partial', 'complete']
+
+
+class PeriodsToCheckItem(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+
+
+class StockMaterial(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    periods_to_check: list[PeriodsToCheckItem] | None = None
+    coverage: StockFilingCoverage | None = None
+    kind: StockMaterialKind
+    state: Literal['missing', 'downloading', 'checking', 'ready', 'failed']
+    period: StrictStr
+    source: StrictStr | None
+    note: StrictStr | None
+    object_id: PublicDigest | None
+    count: StrictInt = Field(..., ge=0)
+    values: list[StockDisplayValue]
+
+
+class StockDetail(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    job_active: StrictBool | None = None
+    page_complete: StrictBool | None = Field(
+        None, description='本次下载的五个模块全部应有字段已从 SQLite 核实可读。'
+    )
+    local_plan_id: PublicDigest | None = None
+    requested_id: StockLookupId
+    stock: StockIdentity
+    as_of: StrictStr
+    enabled: StrictBool
+    reason: StrictStr | None
+    plan_id: PublicDigest | None
+    request_id: StrictStr | None
+    materials: list[StockMaterial]
+
+
+class StockFile(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    stock_id: StockLookupId
+    kind: StockMaterialKind
+    object_id: PublicDigest
+    media_type: Literal['application/json', 'application/pdf']
+    content: StrictStr
+
+
+class StockDownloadBody(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    report_kind: Literal['finance', 'annual', 'interim', 'finance_index'] | None = None
+    plan_id: PublicDigest
+
+
+class StockCandle(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    start: StrictStr
+    end: StrictStr
+    open: StrictStr
+    high: StrictStr
+    low: StrictStr
+    close: StrictStr
+    volume: StrictStr
+    amount: StrictStr
+    ma5: StrictStr | None
+    ma20: StrictStr | None
+    change: StrictStr | None
+    change_pct: StrictStr | None
+    coverage: StrictStr
+
+
+class StockPriceHistory(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    source: StrictStr
+    version: StrictStr | None
+    note: StrictStr
+    daily: list[StockCandle]
+    weekly: list[StockCandle]
+    monthly: list[StockCandle]
+
+
+class StockRevenueLine(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    dimension: StrictStr
+    name: StrictStr
+    amount: StrictStr
+    pct: StrictStr | None
+    page: StrictInt | None = None
+
+
+class Notes(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    product: StrictStr
+    industry: StrictStr
+    region: StrictStr
+
+
+class StockBusinessReport(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    net_income_breakdown: StrictBool | None = None
+    kind: StrictStr
+    period: StrictStr
+    published: StrictStr
+    version: StrictStr
+    source: StrictStr
+    profile: StrictStr
+    profile_page: StrictInt | None
+    total: StrictStr | None
+    lines: list[StockRevenueLine]
+    notes: Notes
+
+
+class StockFinancialValue(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    key: StrictStr
+    value: StrictStr | None
+    reason: StrictStr
+    proof: StrictStr
+    quarter: StrictStr | None
+    quarter_reason: StrictStr
+    quarter_proof: StrictStr
+    yoy: StrictStr | None
+    yoy_reason: StrictStr
+
+
+class StockPeerRow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StockLookupId
+    value: StrictStr | None
+    rank: StrictInt | None
+
+
+class StockPeerMetric(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    key: StrictStr
+    date: StrictStr
+    median: StrictStr | None
+    rows: list[StockPeerRow]
+    valid: StrictInt
+    version: StrictStr
+
+
+class StockPeerMember(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    source_id: StockLookupId
+    stock: StockIdentity
+
+
+class StockPeerIndustry(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    path: StrictStr
+    observed: StrictStr
+    table_period: StrictStr | None = None
+    headline_count: StrictInt | None = None
+    version: StrictStr
+    members: list[StockPeerMember]
+    metrics: list[StockPeerMetric]
+    comparable_pe_period: StrictStr | None
+
+
+class StockMultiple(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    key: StrictStr
+    value: StrictStr | None
+    base: StrictStr | None
+    period: StrictStr
+    published: StrictStr | None
+    reason: StrictStr
+    proof: StrictStr
+    peer: StrictStr | None
+    peer_note: StrictStr
+
+
+class StockValuation(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    a_share_cap: StrictStr | None = None
+    a_share_note: StrictStr | None = None
+    date: StrictStr | None
+    close: StrictStr | None
+    shares: StrictStr | None
+    share_note: StrictStr
+    cap: StrictStr | None
+    cap_note: StrictStr
+    items: list[StockMultiple]
+
+
+class StockFilingLink(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    period: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    published: StrictStr = Field(..., pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    title: StrictStr
+    url: StrictStr = Field(..., pattern='^https://')
+
+
+class Issues(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    prices: StrictStr
+    finance: StrictStr
+    annual: StrictStr
+    interim: StrictStr
+    peers: StrictStr
+
+
+class FinanceGap(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    period: StrictStr
+    reason: StrictStr
+
+
+class StockQuarterPoint(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    key: StrictStr
+    quarter: StrictInt
+    value: StrictStr | None
+    proof: StrictStr
+    reason: StrictStr
+
+
+class StockQuarterSeries(RootModel[list[StockQuarterPoint]]):
+    root: list[StockQuarterPoint]
+
+
+class StockReportedQuarter(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    key: StrictStr
+    quarter: StrictInt
+    value: StrictStr
+    proof: StrictStr
+
+
+class StockRecent(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[StockIdentity] = Field(..., max_length=10)
+
+
+class StockDefault(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    stock: StockIdentity | None
+
+
+class StockPeerDownload(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    requested_id: StockLookupId
+    as_of: StrictStr
+    active: StrictBool
+    enabled: StrictBool
+    note: StrictStr
+    request_id: RequestId | None
+
+
 class Ready(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3812,6 +4167,33 @@ class EtfInstitutionSummary(BaseModel):
     denominator_source_id: PublicDigest | None
     denominator_locator: DenominatorLocator | None
     previous: EtfInstitutionBasis | None
+
+
+class StockFinancialReport(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    period: StrictStr
+    published: StrictStr
+    version: StrictStr | None
+    metrics: list[StockFinancialValue]
+    quarter_series: StockQuarterSeries | None = None
+    reported_quarters: list[StockReportedQuarter]
+
+
+class StockResearch(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    filings: list[StockFilingLink] | None = None
+    requested_id: StockLookupId
+    prices: StockPriceHistory
+    business: list[StockBusinessReport]
+    finance: list[StockFinancialReport]
+    peers: StockPeerIndustry | None
+    valuation: StockValuation
+    issues: Issues
+    finance_gaps: list[FinanceGap] | None = None
 
 
 class MarketActivitySnapshot(

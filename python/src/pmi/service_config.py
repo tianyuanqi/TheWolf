@@ -13,6 +13,7 @@ from pmi.market_data import MarketData
 from pmi.market_data import ActivityOptions, ACTIVITY_SERIES
 from pmi.market_data.periodic_budget import PeriodicOptions
 from pmi.market_data import EtfOptions
+from pmi.market_data.stock_lookup import StockSource
 
 SERVICE_ID = "thewolf-local-service"
 SERVICE_VERSION = "0.1.0"
@@ -39,6 +40,8 @@ class ServiceConfig:
     activity_options: ActivityOptions | None = field(default=None, kw_only=True)
     periodic_options: PeriodicOptions | None = field(default=None, kw_only=True)
     etf_options: EtfOptions | None = field(default=None, kw_only=True)
+    stock_source: StockSource | None = field(default=None, kw_only=True)
+    stock_catalog_daily_root: Path | None = field(default=None, kw_only=True)
     market_data: MarketData = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -61,10 +64,18 @@ class ServiceConfig:
             raise ValueError("启动补齐指数必须显式启写")
         object.__setattr__(self, "index_write_ids", tuple(sorted(self.index_write_ids)))
         object.__setattr__(self, "startup_index_ids", tuple(sorted(self.startup_index_ids)))
+        if self.stock_catalog_daily_root is not None:
+            from pmi.market_data.storage.database import location
+            root = self.stock_catalog_daily_root
+            location(root, directory=True)
+            if root == self.data_root or root in self.data_root.parents or self.data_root in root.parents:
+                raise ValueError("股票目录原件与工作库位置不能重叠")
+            if self.stock_source and self.stock_source.daily_at:
+                raise ValueError("两种股票目录更新方式不能同时启用")
         object.__setattr__(self, "market_data", MarketData(self.data_root,
             {key: True for key in self.index_write_ids},
             index_max_attempts=self.index_max_attempts, index_max_bytes=self.index_max_bytes, activity_options=self.activity_options, periodic_options=self.periodic_options,
-            etf_options=self.etf_options, etf_connection_id=digest({"authority": self.authority,
+            stock_source=self.stock_source, stock_catalog_daily_root=self.stock_catalog_daily_root, etf_options=self.etf_options, etf_connection_id=digest({"authority": self.authority,
                 "allowed_origins": list(self.allowed_origins), "data_root": str(self.data_root), "contract_major": 4})))
 
     def check_location(self) -> None:
@@ -86,7 +97,11 @@ class ServiceConfig:
 
     @property
     def config_id(self) -> str:
-        return digest({"identity_format": IDENTITY_FORMAT, "data_scope_id": self.data_scope_id,
+        stock = self.stock_source
+        stock_config = {"stock_source": stock.config_identity()} if stock else {}
+        if self.stock_catalog_daily_root is not None:
+            stock_config["stock_catalog_daily"] = str(self.stock_catalog_daily_root)
+        return digest({**stock_config, "identity_format": IDENTITY_FORMAT, "data_scope_id": self.data_scope_id,
                        "storage": self.market_data.storage_identity, "backend_authority": self.authority,
                        "allowed_origins": list(self.allowed_origins), "contract_major": 4})
 

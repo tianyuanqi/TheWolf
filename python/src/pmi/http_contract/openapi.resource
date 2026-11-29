@@ -9688,6 +9688,4235 @@
         },
         "x-wolf-response-context": "wolf-etf-flow-config-v1：独立可信配置、当前连接身份及原持久请求身份分别核对。"
       }
+    },
+    "/api/stocks/catalog": {
+      "get": {
+        "operationId": "stockCatalog",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,6}$"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockCatalog"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
+      },
+      "options": {
+        "operationId": "preflightstockCatalog",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/favorites": {
+      "get": {
+        "operationId": "stockFavorites",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockFavorites"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
+      },
+      "options": {
+        "operationId": "preflightstockFavorites",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/favorite": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "setStockFavorite",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "415": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError415"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockFavorites"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockFavoriteBody"
+              }
+            }
+          }
+        },
+        "description": "POST必须携带精确许可Origin；空JSON对象且最多4096字节。五元身份(instance/config/request/operation/index)重复只回放首次回执，跨身份复用409，不透明重试写入。"
+      },
+      "options": {
+        "operationId": "preflightsetStockFavorite",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/details": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "stockDetails",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockDetail"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
+      },
+      "options": {
+        "operationId": "preflightstockDetails",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/download": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "startStockDownload",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "415": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError415"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "202": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockDetail"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockDownloadBody"
+              }
+            }
+          }
+        },
+        "description": "POST必须携带精确许可Origin；空JSON对象且最多4096字节。五元身份(instance/config/request/operation/index)重复只回放首次回执，跨身份复用409，不透明重试写入。"
+      },
+      "options": {
+        "operationId": "preflightstartStockDownload",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/materials/{kind}/{object_id}": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        },
+        {
+          "name": "kind",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockMaterialKind"
+          }
+        },
+        {
+          "name": "object_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/PublicDigest"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "stockMaterialFile",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockFile"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
+      },
+      "options": {
+        "operationId": "preflightstockMaterialFile",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/research": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "stockResearch",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockResearch"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
+      },
+      "options": {
+        "operationId": "preflightstockResearch",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/recent": {
+      "get": {
+        "operationId": "stockRecent",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "按本地股票服务的请求边界返回错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockRecent"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "沿用股票查询已握手的本地实例和 config_id。已绑定的业务响应返回实例与配置头。",
+        "description": "按主动打开顺序读取本套本地系统的最近十家。"
+      },
+      "options": {
+        "operationId": "preflightstockRecent",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/default": {
+      "get": {
+        "operationId": "stockDefault",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "按本地股票服务的请求边界返回错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockDefault"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "沿用股票查询已握手的本地实例和 config_id。已绑定的业务响应返回实例与配置头。",
+        "description": "先查最新添加的自选，再查最近浏览，返回首家有可展示详情的公司。"
+      },
+      "options": {
+        "operationId": "preflightstockDefault",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/visit": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "recordStockVisit",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "按本地股票服务的请求边界返回错误。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "415": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError415"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockRecent"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "沿用股票查询已握手的本地实例和 config_id。已绑定的业务响应返回实例与配置头。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRequest"
+              }
+            }
+          }
+        },
+        "description": "主动点开时按证券身份记录浏览。相同请求标识只记录一次，重放返回当前顺序。"
+      },
+      "options": {
+        "operationId": "preflightrecordStockVisit",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/peer-status": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "stockPeerDownload",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "200": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockPeerDownload"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。",
+        "description": "读取该股同行任务状态"
+      },
+      "options": {
+        "operationId": "preflightstockPeerDownload",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/stocks/{stock_id}/peer-download": {
+      "parameters": [
+        {
+          "name": "stock_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/StockLookupId"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "startStockPeerDownload",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "403": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "409": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "415": {
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError415"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "422": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "503": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "500": {
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalError"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "202": {
+            "description": "当前绑定实例的股票查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockPeerDownload"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          },
+          "404": {
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/BusinessError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRequest"
+              }
+            }
+          }
+        },
+        "description": "手动获取该股所属的一个同花顺三级行业。同股同日的进行中任务合并。"
+      },
+      "options": {
+        "operationId": "preflightstartStockPeerDownload",
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Access-Control-Request-Method",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GET"
+              ]
+            }
+          },
+          {
+            "name": "Access-Control-Request-Headers",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "type": "string",
+                  "const": "0"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed preflight.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError400"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Host, Origin or metadata denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError403"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError404"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Preflight route/method fallback; no business I/O.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoundaryError405"
+                }
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
     }
   },
   "components": {
@@ -20819,6 +25048,1178 @@
           "denominator_basis",
           "denominator_source_id",
           "denominator_locator"
+        ],
+        "additionalProperties": false
+      },
+      "StockLookupId": {
+        "type": "string",
+        "pattern": "^[0-9]{6}\\.(SH|SZ|BJ)$"
+      },
+      "StockMaterialKind": {
+        "type": "string",
+        "enum": [
+          "prices",
+          "finance",
+          "annual",
+          "interim",
+          "capital"
+        ]
+      },
+      "StockIdentity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$"
+          },
+          "market": {
+            "type": "string",
+            "enum": [
+              "SH",
+              "SZ",
+              "BJ"
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinyin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "market",
+          "name",
+          "pinyin"
+        ],
+        "additionalProperties": false
+      },
+      "StockCatalog": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockIdentity"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "catalog_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "catalog_count",
+          "complete",
+          "updated_at",
+          "issue"
+        ],
+        "additionalProperties": false
+      },
+      "StockFavorites": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockIdentity"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "StockFavoriteBody": {
+        "type": "object",
+        "properties": {
+          "selected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "selected"
+        ],
+        "additionalProperties": false
+      },
+      "StockDisplayValue": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "unit"
+        ],
+        "additionalProperties": false
+      },
+      "StockFilingCoverage": {
+        "type": "string",
+        "enum": ["partial", "complete"]
+      },
+      "StockMaterial": {
+        "type": "object",
+        "properties": {
+          "periods_to_check": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/StockFilingCoverage"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StockMaterialKind"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "downloading",
+              "checking",
+              "ready",
+              "failed"
+            ]
+          },
+          "period": {
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "object_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockDisplayValue"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "state",
+          "period",
+          "source",
+          "note",
+          "object_id",
+          "count",
+          "values"
+        ],
+        "additionalProperties": false
+      },
+      "StockDetail": {
+        "type": "object",
+        "description": "stock-structured-v1 返回本地五模块完整性，stock-filing-v1 沿用原分项覆盖字段。",
+        "properties": {
+          "job_active": { "type": "boolean" },
+          "page_complete": {
+            "type": "boolean",
+            "description": "本次下载的五个模块全部应有字段已从 SQLite 核实可读。"
+          },
+          "local_plan_id": {
+            "$ref": "#/components/schemas/PublicDigest"
+          },
+          "requested_id": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "stock": {
+            "$ref": "#/components/schemas/StockIdentity"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicDigest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materials": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockMaterial"
+            }
+          }
+        },
+        "required": [
+          "requested_id",
+          "stock",
+          "as_of",
+          "enabled",
+          "reason",
+          "plan_id",
+          "request_id",
+          "materials"
+        ],
+        "additionalProperties": false
+      },
+      "StockFile": {
+        "type": "object",
+        "properties": {
+          "stock_id": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/StockMaterialKind"
+          },
+          "object_id": {
+            "$ref": "#/components/schemas/PublicDigest"
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "application/json",
+              "application/pdf"
+            ]
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "stock_id",
+          "kind",
+          "object_id",
+          "media_type",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "StockDownloadBody": {
+        "type": "object",
+        "properties": {
+          "report_kind": {
+            "type": "string",
+            "enum": ["finance", "annual", "interim", "finance_index"]
+          },
+          "plan_id": {
+            "$ref": "#/components/schemas/PublicDigest"
+          }
+        },
+        "required": [
+          "plan_id"
+        ],
+        "additionalProperties": false
+      },
+      "StockCandle": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "open": {
+            "type": "string"
+          },
+          "high": {
+            "type": "string"
+          },
+          "low": {
+            "type": "string"
+          },
+          "close": {
+            "type": "string"
+          },
+          "volume": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "ma5": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ma20": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "change": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "change_pct": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverage": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume",
+          "amount",
+          "ma5",
+          "ma20",
+          "change",
+          "change_pct",
+          "coverage"
+        ],
+        "additionalProperties": false
+      },
+      "StockPriceHistory": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockCandle"
+            }
+          },
+          "weekly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockCandle"
+            }
+          },
+          "monthly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockCandle"
+            }
+          }
+        },
+        "required": [
+          "source",
+          "version",
+          "note",
+          "daily",
+          "weekly",
+          "monthly"
+        ],
+        "additionalProperties": false
+      },
+      "StockRevenueLine": {
+        "type": "object",
+        "properties": {
+          "dimension": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "pct": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dimension",
+          "name",
+          "amount",
+          "pct"
+        ],
+        "additionalProperties": false
+      },
+      "StockBusinessReport": {
+        "type": "object",
+        "properties": {
+          "net_income_breakdown": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string"
+          },
+          "published": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "profile_page": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockRevenueLine"
+            }
+          },
+          "notes": {
+            "type": "object",
+            "properties": {
+              "product": {
+                "type": "string"
+              },
+              "industry": {
+                "type": "string"
+              },
+              "region": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "product",
+              "industry",
+              "region"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "kind",
+          "period",
+          "published",
+          "version",
+          "source",
+          "profile",
+          "profile_page",
+          "total",
+          "lines",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "StockFinancialValue": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "quarter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quarter_reason": {
+            "type": "string"
+          },
+          "quarter_proof": {
+            "type": "string"
+          },
+          "yoy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "yoy_reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "reason",
+          "proof",
+          "quarter",
+          "quarter_reason",
+          "quarter_proof",
+          "yoy",
+          "yoy_reason"
+        ],
+        "additionalProperties": false
+      },
+      "StockFinancialReport": {
+        "type": "object",
+        "properties": {
+          "period": {
+            "type": "string"
+          },
+          "published": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockFinancialValue"
+            }
+          },
+          "quarter_series": {
+            "$ref": "#/components/schemas/StockQuarterSeries"
+          },
+          "reported_quarters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockReportedQuarter"
+            }
+          }
+        },
+        "required": [
+          "period",
+          "published",
+          "version",
+          "metrics",
+          "reported_quarters"
+        ],
+        "additionalProperties": false
+      },
+      "StockPeerRow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rank": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "value",
+          "rank"
+        ],
+        "additionalProperties": false
+      },
+      "StockPeerMetric": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "median": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockPeerRow"
+            }
+          },
+          "valid": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "date",
+          "median",
+          "rows",
+          "valid",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "StockPeerMember": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "stock": {
+            "$ref": "#/components/schemas/StockIdentity"
+          }
+        },
+        "required": [
+          "source_id",
+          "stock"
+        ],
+        "additionalProperties": false
+      },
+      "StockPeerIndustry": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "observed": {
+            "type": "string"
+          },
+          "table_period": {
+            "type": "string"
+          },
+          "headline_count": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockPeerMember"
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockPeerMetric"
+            }
+          },
+          "comparable_pe_period": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "observed",
+          "version",
+          "members",
+          "metrics",
+          "comparable_pe_period"
+        ],
+        "additionalProperties": false
+      },
+      "StockMultiple": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "period": {
+            "type": "string"
+          },
+          "published": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          },
+          "peer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "peer_note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "base",
+          "period",
+          "published",
+          "reason",
+          "proof",
+          "peer",
+          "peer_note"
+        ],
+        "additionalProperties": false
+      },
+      "StockValuation": {
+        "type": "object",
+        "properties": {
+          "a_share_cap": {
+            "type": ["string", "null"]
+          },
+          "a_share_note": {
+            "type": "string"
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "close": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shares": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "share_note": {
+            "type": "string"
+          },
+          "cap": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cap_note": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockMultiple"
+            }
+          }
+        },
+        "required": [
+          "date",
+          "close",
+          "shares",
+          "share_note",
+          "cap",
+          "cap_note",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "StockFilingLink": {
+        "type": "object",
+        "properties": {
+          "period": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "published": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "title": { "type": "string" },
+          "url": { "type": "string", "pattern": "^https://" }
+        },
+        "required": ["period", "published", "title", "url"],
+        "additionalProperties": false
+      },
+      "StockResearch": {
+        "type": "object",
+        "properties": {
+          "filings": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/StockFilingLink" }
+          },
+          "requested_id": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "prices": {
+            "$ref": "#/components/schemas/StockPriceHistory"
+          },
+          "business": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockBusinessReport"
+            }
+          },
+          "finance": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockFinancialReport"
+            }
+          },
+          "peers": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StockPeerIndustry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valuation": {
+            "$ref": "#/components/schemas/StockValuation"
+          },
+          "issues": {
+            "type": "object",
+            "properties": {
+              "prices": {
+                "type": "string"
+              },
+              "finance": {
+                "type": "string"
+              },
+              "annual": {
+                "type": "string"
+              },
+              "interim": {
+                "type": "string"
+              },
+              "peers": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "prices",
+              "finance",
+              "annual",
+              "interim",
+              "peers"
+            ],
+            "additionalProperties": false
+          },
+          "finance_gaps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "period": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "period",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "requested_id",
+          "prices",
+          "business",
+          "finance",
+          "peers",
+          "valuation",
+          "issues"
+        ],
+        "additionalProperties": false
+      },
+      "StockQuarterPoint": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "quarter": {
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proof": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "quarter",
+          "value",
+          "proof",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "StockQuarterSeries": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/StockQuarterPoint"
+        }
+      },
+      "StockReportedQuarter": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "quarter": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "quarter",
+          "value",
+          "proof"
+        ],
+        "additionalProperties": false
+      },
+      "StockRecent": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockIdentity"
+            },
+            "maxItems": 10
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "StockDefault": {
+        "type": "object",
+        "properties": {
+          "stock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StockIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "stock"
+        ],
+        "additionalProperties": false
+      },
+      "StockPeerDownload": {
+        "type": "object",
+        "properties": {
+          "requested_id": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RequestId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "requested_id",
+          "as_of",
+          "enabled",
+          "active",
+          "note",
+          "request_id"
         ],
         "additionalProperties": false
       }

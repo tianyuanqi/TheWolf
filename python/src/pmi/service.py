@@ -35,6 +35,10 @@ def main() -> None:
     parser.add_argument("--etf-refresh-revision")
     for key in ('daily-requests', 'daily-bytes', 'monthly-requests', 'monthly-bytes'):
         parser.add_argument('--periodic-'+key, type=int)
+    parser.add_argument("--stock-source-root", type=Path)
+    parser.add_argument("--stock-daily-at")
+    parser.add_argument("--stock-catalog-daily-root", type=Path)
+    parser.add_argument("--stock-source-host", action="append", default=[])
     parser.add_argument("--managed-run-id")
     parser.add_argument("--managed-control-fd", type=int)
     parser.add_argument("--managed-watch-fd", type=int)
@@ -63,9 +67,18 @@ def main() -> None:
             from pmi.market_data import EtfOptions
             etf = EtfOptions(args.etf_root, args.etf_configuration, args.etf_evidence, args.etf_grant,
                              args.etf_write == "true", args.etf_refresh_revision)
+        from pmi.market_data.stock_lookup import StockSource
+        from pmi.managed_config import disjoint
+        stock = None
+        if args.stock_source_root:
+            if not disjoint(args.data_root, args.stock_source_root):
+                raise ValueError('股票来源和工作库须分开')
+            stock = StockSource(args.stock_source_root, args.stock_daily_at, tuple(args.stock_source_host))
+        elif args.stock_daily_at or args.stock_source_host:
+            raise ValueError('股票选项须显式指定来源目录')
         config = ServiceConfig(args.data_root, args.port, tuple(args.origin),
                                index_write_ids=tuple(args.index_write_id), startup_index_ids=tuple(args.startup_index_id),
-                               index_max_attempts=args.index_max_attempts, index_max_bytes=args.index_max_bytes, activity_options=activity, periodic_options=periodic, etf_options=etf)
+                               index_max_attempts=args.index_max_attempts, index_max_bytes=args.index_max_bytes, activity_options=activity, periodic_options=periodic, etf_options=etf, stock_source=stock, stock_catalog_daily_root=args.stock_catalog_daily_root)
     except ValueError as error:
         parser.error(str(error))
     if args.action in {"describe-config", "describe-index-config", "describe-activity-config", "describe-etf-config"}:

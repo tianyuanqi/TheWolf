@@ -1,0 +1,265 @@
+"""统一SQLite中的股票目录、用户收藏和按证券分开保存的下载进度。"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager, ExitStack
+from threading import RLock
+from time import monotonic, sleep
+
+from pmi.market_data.storage import Database, StorageError
+from pmi.market_data.storage import state
+from pmi.market_data.storage.database import digest, now
+from pmi.market_data.storage.documents import Documents
+from pmi.market_data.storage.publications import Publications
+
+from .sources import STOCK_ID, StockError
+
+DOMAIN = "stock-lookup-v1"
+# 仅给库里已登记且名称相符的旧身份补回已核对缩写。全市场目录完全取自目录批次。
+LEGACY_NAMES = {
+    "002245.SZ": ("蔚蓝锂芯", "wllx"),
+    "600036.SH": ("招商银行", "zsyh"),
+    "600019.SH": ("宝钢股份", "bggf"),
+}
+
+
+class StockRepository:
+    def __init__(self, database: Database):
+        self.db = database
+        self._catalog_lock = RLock()
+        self._catalog_ref = None
+        self._catalog_batch = None
+
+    @contextmanager
+    def transaction(self):
+        """只等待短时写者，开始事务后发生的错误绝不重放。"""
+        with ExitStack() as lease:
+            deadline = monotonic() + 3
+            while True:
+                try:
+                    lease.enter_context(self.db.writer())
+                    break
+                except StorageError as exc:
+                    if str(exc) != "storage_writer_busy" or monotonic() >= deadline:
+                        raise
+                    sleep(0.035)
+            with self.db.transaction() as connection:
+                yield connection
+
+    @staticmethod
+    def ensure_domain(c: sqlite3.Connection) -> None:
+        Publications(c).domain(DOMAIN, digest(DOMAIN))
+
+    @staticmethod
+    def read(c: sqlite3.Connection, key: str):
+        return state.read(c, DOMAIN, key)
+
+    @staticmethod
+    def write(c: sqlite3.Connection, key: str, value):
+        return state.write(c, DOMAIN, key, value)
+
+    def catalog_data(self, c: sqlite3.Connection) -> dict:
+        """同一次读取固定目录版本。仅有登记身份时明确返回局部覆盖。"""
+        head = c.execute(
+            "SELECT revision FROM state WHERE domain_id=? AND key='catalog'", (DOMAIN,)
+        ).fetchone()
+        if head:
+            with self._catalog_lock:
+                if self._catalog_ref != head[0]:
+                    self._catalog_batch = Documents(c).get(head[0])
+                    self._catalog_ref = head[0]
+                return self._catalog_batch
+        stocks = []
+        for row in c.execute("SELECT id,name FROM instrument WHERE kind='stock' ORDER BY id"):
+            sid, name = row
+            if not STOCK_ID.fullmatch(sid):
+                continue
+            old_name, initials = LEGACY_NAMES.get(sid, (None, None))
+            stocks.append(
+                {
+                    "id": sid,
+                    "code": sid[:6],
+                    "market": sid[7:],
+                    "name": name or old_name,
+                    "pinyin": initials if not name or name == old_name else None,
+                }
+            )
+        return {"stocks": stocks, "complete": False, "updated_at": None}
+
+    def stock_keys(self, c, sid: str) -> tuple[str, str]:
+        """交易所正式换码后的显示 ID 和该证券本地资料的固定键。"""
+        aliases = self.catalog_data(c).get("aliases", {})
+        current = aliases.get(sid, sid)
+        for candidate in [current, *(old for old, new in aliases.items() if new == current)]:
+            if c.execute(
+                "SELECT 1 FROM state WHERE domain_id=? AND key IN (?,?)", (DOMAIN, "api-job:" + candidate, "download:" + candidate)
+            ).fetchone():
+                return current, candidate
+        return current, current
+
+    def identity(self, c: sqlite3.Connection, sid: str) -> dict:
+        sid, saved_id = self.stock_keys(c, sid)
+        for item in self.catalog_data(c)["stocks"]:
+            if item["id"] == sid:
+                return item
+        # 更名或移出目录后仍能回看自选及已保存资料。
+        for item in self.favorites(c)["items"]:
+            if item["id"] == sid:
+                return item
+        saved = self.read(c, "api-job:" + saved_id) or self.read(c, "download:" + saved_id)
+        if saved:
+            return saved["stock"]
+        raise StockError("stock_not_found", "当前本地目录中没有该股票", 404)
+
+    def search(self, query: str, offset: int) -> dict:
+        """同一证券在最佳匹配等级中只出现一次，并以稳定顺序分页。"""
+        with self.db.read() as c:
+            batch = self.catalog_data(c)
+            issue = self.read(c, "catalog-issue")
+        term = query.strip().casefold()
+        hits = []
+        for row in batch["stocks"]:
+            fields = [value.casefold() for value in (row["code"], row["name"], row["pinyin"]) if value]
+            if not term or term in fields:
+                rank = 0
+            elif any(value.startswith(term) for value in fields):
+                rank = 1
+            elif any(term in value for value in fields):
+                rank = 2
+            else:
+                continue
+            hits.append((rank, row["id"], row))
+        hits.sort(key=lambda hit: hit[:2])
+        return {
+            "items": [h[2] for h in hits[offset : offset + 80]],
+            "total": len(hits),
+            "offset": offset,
+            "catalog_count": len(batch["stocks"]),
+            "complete": batch["complete"],
+            "updated_at": batch["updated_at"],
+            "issue": issue,
+        }
+
+    def _favorite_entries(self, c: sqlite3.Connection) -> list[dict]:
+        saved = self.read(c, "favorites") or []
+        if not saved:
+            return []
+        catalog = self.catalog_data(c)
+        identities = {item["id"]: item for item in catalog["stocks"]}
+        aliases = catalog.get("aliases", {})
+        entries = {}
+        for entry in saved:
+            stock = entry.get("stock", entry)
+            sid = aliases.get(stock["id"], stock["id"])
+            entries.setdefault(
+                sid, {"stock": identities.get(sid, stock), "added_at": entry.get("added_at")}
+            )
+        return list(entries.values())
+
+    def favorites(self, c: sqlite3.Connection) -> dict:
+        return {"items": [entry["stock"] for entry in self._favorite_entries(c)]}
+
+    def recent(self, c: sqlite3.Connection) -> list[dict]:
+        """按主动打开顺序读取，交易所换码后旧记录仍属于同一证券。"""
+        batch = self.catalog_data(c)
+        current = {s["id"]: s for s in batch["stocks"]}
+        ordered = {}
+        for stock in self.read(c, "recent") or []:
+            sid = batch.get("aliases", {}).get(stock["id"], stock["id"])
+            ordered.setdefault(sid, current.get(sid, stock))
+        return list(ordered.values())[:10]
+
+    def record_visit(self, sid: str, request_id: str) -> dict:
+        """只供主动打开调用。重放旧操作不会把公司移回第一位。"""
+        with self.transaction() as c:
+            self.ensure_domain(c)
+            key, intent = "request:" + request_id, ["visit", sid]
+            receipt = self.read(c, key)
+            if receipt is not None:
+                if receipt != intent:
+                    raise StockError("stock_request_conflict", "请求标识已经用于其他操作")
+                return {"items": self.recent(c)}
+            stock = self.identity(c, sid)
+            saved = [other for other in self.recent(c) if other["id"] != stock["id"]]
+            items = [stock, *saved[:9]]
+            self.write(c, "recent", items)
+            self.write(c, key, intent)
+            return {"items": items}
+
+    def set_favorite(self, sid: str, selected: bool, request_id: str) -> dict:
+        """按显式意图修改一条收藏，重放较早请求不能覆盖后来的取消或加入。"""
+        with self.transaction() as c:
+            self.ensure_domain(c)
+            request_key = "request:" + request_id
+            intent = ["favorite", sid, selected]
+            old = self.read(c, request_key)
+            if old is not None and old != intent:
+                raise StockError("stock_request_conflict", "请求标识已经用于其他操作")
+            if old is None:
+                item = self.identity(c, sid)
+                sid = item["id"]
+                saved = self._favorite_entries(c)
+                exists = any(entry["stock"]["id"] == sid for entry in saved)
+                if selected != exists:
+                    self.write(
+                        c,
+                        "favorites",
+                        (
+                            [{"stock": item, "added_at": now()}, *saved]
+                            if selected
+                            else [entry for entry in saved if entry["stock"]["id"] != sid]
+                        ),
+                    )
+                self.write(c, request_key, intent)
+            return self.favorites(c)
+
+    def refresh(self, batch: dict, checked_day: str) -> None:
+        """已完整核对的一批才在短事务中替换目录指针。保留原版元数据及旧收藏。"""
+        with self.transaction() as c:
+            self.ensure_domain(c)
+            if self.read(c, "catalog-day") == checked_day:
+                return
+            previous = self.catalog_data(c)
+            if previous.get("as_of", "") > batch["as_of"] or (
+                previous["complete"] and not batch["complete"]
+            ):
+                raise StockError("stock_catalog_regression", "目录范围或日期退回，保留已有目录")
+            aliases = dict(previous.get("aliases", {}))
+            changes = batch.get("aliases", {})
+            by_id = {item["id"]: item for item in previous["stocks"]}
+            if batch.get("sources"):
+                incoming = {item["id"] for item in batch["stocks"]}
+                for sid in by_id.keys() - incoming:
+                    if sid.endswith(".BJ") and sid not in changes:
+                        raise StockError("stock_catalog_mapping", "北市代码移出，需核对退市或官方换码关系，保留原目录")
+            # 交易所名录不提供拼音。只复用同一证券、同一简称此前已核对的缩写。
+            stocks = []
+            for item in batch["stocks"]:
+                old = by_id.get(item["id"])
+                if old and old["name"] == item["name"] and old.get("pinyin") and not item.get("pinyin"):
+                    item = {**item, "pinyin": old["pinyin"]}
+                stocks.append(item)
+            for old, new in changes.items():
+                if old in aliases and aliases[old] not in (new, old):
+                    raise StockError("stock_catalog_mapping", "北市换码关系发生冲突")
+                aliases[old] = new
+            # 保存跨日换码关系，旧书签、收藏和固定原件均可继续使用。
+            for old, current in list(aliases.items()):
+                seen = {old}
+                while current in aliases:
+                    if current in seen:
+                        raise StockError("stock_catalog_mapping", "北市换码对照含循环")
+                    seen.add(current)
+                    current = aliases[current]
+                aliases[old] = current
+            self.write(c, "catalog", dict(batch, stocks=stocks, aliases=aliases, updated_at=now()))
+            self.write(c, "catalog-day", checked_day)
+            self.write(c, "catalog-issue", None)
+
+    def catalog_failed(self, checked_day: str, message: str) -> None:
+        with self.transaction() as c:
+            self.ensure_domain(c)
+            if self.read(c, "catalog-day") != checked_day:
+                self.write(c, "catalog-issue", checked_day + " · " + message)
+                self.write(c, "catalog-attempt", checked_day)

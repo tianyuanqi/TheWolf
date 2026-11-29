@@ -50,7 +50,7 @@ class MarketData:
     _etf_runtime: object = field(repr=False)
 
     def __init__(self, root: Path, writes: Mapping[str, bool], *,
-                 index_max_attempts: int = 16, index_max_bytes: int = 16 * 1024 * 1024, activity_options: ActivityOptions | None = None, periodic_options=None, etf_options=None, etf_connection_id: str | None = None):
+                 index_max_attempts: int = 16, index_max_bytes: int = 16 * 1024 * 1024, activity_options: ActivityOptions | None = None, periodic_options=None, etf_options=None, etf_connection_id: str | None = None, stock_source=None, stock_catalog_daily_root=None):
         from pmi.market_data.index_catalog import search_indices
         from pmi.market_data.index_series_fetch import NetworkBudget
         from pmi.market_data.index_series_update import Runtime
@@ -79,6 +79,8 @@ class MarketData:
         object.__setattr__(self, '_range_cache', ResultCache())
         object.__setattr__(self, '_maintenance', Maintenance(database, self._range_cache.clear))
         object.__setattr__(self, '_storage_views', Views(database))
+        from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
+        object.__setattr__(self, 'stock_lookup', StructuredStockLookup(database, stock_source, self.check_write_paths, catalog_root=stock_catalog_daily_root))
         object.__setattr__(self, "_series_budget", NetworkBudget(index_max_attempts, index_max_bytes))
         object.__setattr__(self, "_series_runtime", Runtime())
         activity_runtime = None

@@ -49,6 +49,15 @@ CREATE TABLE integrity_health(singleton INTEGER PRIMARY KEY CHECK(singleton=1), 
 INSERT INTO integrity_health VALUES(1,0,NULL,NULL,NULL);
 '''
 
+# 同行行情按行业只留一组。旧工作库仅在首次显式发布时增建此表。
+PEER_QUOTE_SCHEMA = """CREATE TABLE IF NOT EXISTS stock_peer_quote_current(
+    industry TEXT PRIMARY KEY, trade_date TEXT NOT NULL, fingerprint TEXT NOT NULL,
+    batch BLOB NOT NULL, source_files BLOB NOT NULL)"""
+PEER_QUOTE_INPUT_SCHEMA = """CREATE TABLE IF NOT EXISTS stock_peer_quote_input(
+    industry TEXT NOT NULL, metric TEXT NOT NULL, membership TEXT NOT NULL, trade_date TEXT NOT NULL,
+    source BLOB NOT NULL, body BLOB NOT NULL, PRIMARY KEY(industry,metric)) WITHOUT ROWID"""
+SCHEMA += PEER_QUOTE_SCHEMA + ";\n" + PEER_QUOTE_INPUT_SCHEMA + ";\n"
+
 # 只允许变更指针、状态和检查记录；事实、原件身份与历史依据永不原地覆盖。
 for _table in ('store_identity', 'domain', 'node', 'node_edge', 'document', 'document_original', 'price_row', 'daily_metric',
                'source_price_value', 'source_price_binding', 'source_price_projection', 'source_observation', 'row_provenance', 'price_projection', 'metric_projection',

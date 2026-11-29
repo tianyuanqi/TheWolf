@@ -89,7 +89,7 @@ export function EtfFlowPage({ data, query, changeQuery, reload, connectionError,
         {[
           ['量价分析','M4 17V9m5 8V4m5 13v-6m5 6V7'],['题材概念','M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
           ['标的查询','M16 16l5 5M18 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0'],['大事新闻','M5 4h14v16H5zM8 8h8M8 12h8M8 16h5']
-        ].map(([name,icon]) => <button disabled key={name}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon}/></svg><span>{name}</span></button>)}
+        ].map(([name,icon]) => <button disabled={name !== "标的查询"} onClick={() => navigate("stock-query")} key={name}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon}/></svg><span>{name}</span></button>)}
       </nav><div className="m-nav-bottom"><span className="status-dot" aria-hidden="true"/>本地研究工作台</div>
     </aside>
     {navOpen && <button className="m-backdrop" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}

@@ -1,15 +1,20 @@
 import { useEffect, useState } from "react";
 import { ApiClient } from "./apiClient";
-import { connectionDescriptor } from "./browserHost";
+import { connectionDescriptor, stockQueryEntry } from "./browserHost";
 import { OperationCenter } from "./OperationCenter";
 import { EtfFlowPage } from "./EtfFlowPage";
+import { StockLookupPage } from "./StockLookupPage";
 import { ProductionOverview } from "./ProductionOverview";
 import { useEtfData, type EtfQuery } from "./useEtfData";
 
-type Page = "overview" | "fund-flows";
+type Page = "overview" | "fund-flows" | "stock-query";
+function pageName(value: string): Page {
+  return value === "fund-flows" || value === "stock-query" ? value : "overview";
+}
 function requestedPage(): Page {
+  if (stockQueryEntry()) return "stock-query";
   const fragment = new URLSearchParams(location.hash.slice(1));
-  return (fragment.get("page") ?? location.hash.slice(1)) === "fund-flows" ? "fund-flows" : "overview";
+  return pageName(fragment.get("page") ?? location.hash.slice(1));
 }
 
 /** 总览与ETF入口；实例变化时卸载连接及所有相关读取。 */
@@ -39,16 +44,17 @@ export function App() {
         connected = next; setClient(next);
         // 握手成功后仅归一化页面名称，不改受控运行身份。
         const fragment = new URLSearchParams(location.hash.slice(1));
-        if (fragment.has("wolf-run")) { fragment.set("page", requestedPage()); history.replaceState(null, "", "#" + fragment); }
-        else if (location.hash) history.replaceState(null, "", "#" + requestedPage());
+        if (fragment.has("wolf-run")) { fragment.set("page", requestedPage()); history.replaceState(history.state, "", "#" + fragment); }
+        else if (location.hash && !fragment.has("stock")) history.replaceState(null, "", "#" + requestedPage());
       }).catch(reason => {
         if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "本地服务未就绪");
       });
     return () => { controller.abort(); connected?.close(); };
   }, [attempt]);
   const navigate = (target: string) => {
-    const next: Page = target === "fund-flows" ? "fund-flows" : "overview";
+    const next = pageName(target);
     const fragment = new URLSearchParams(location.hash.slice(1));
+    if (next !== "stock-query") fragment.delete("stock");
     if (fragment.has("wolf-run")) { fragment.set("page", next); history.replaceState(null, "", "#" + fragment); }
     else history.replaceState(null, "", "#" + next);
     setPage(next);
@@ -57,7 +63,8 @@ export function App() {
   const reconnect = () => setAttempt(value => value + 1);
   return <>
     <OperationCenter client={client} requested={requested} onPublished={() => setRefresh(value => value + 1)} reconnect={reconnect} />
-    {page === "fund-flows" ? <EtfFlowPage data={etfData} query={etfQuery} changeQuery={next => setEtfQuery(previous => ({ ...previous, ...next }))}
+    {page === "stock-query" ? <StockLookupPage key={client?.instance ?? "connecting"} connection={client}
+      error={error} reconnect={reconnect} navigate={navigate} /> : page === "fund-flows" ? <EtfFlowPage data={etfData} query={etfQuery} changeQuery={next => setEtfQuery(previous => ({ ...previous, ...next }))}
       reload={() => setEtfReload(value => value + 1)} connectionError={error} reconnect={reconnect} navigate={navigate} onUpdate={onUpdate} />
     : <ProductionOverview navigate={navigate} connectionClient={client} refreshToken={refresh} onUpdate={onUpdate} connectionError={error} reconnect={reconnect} />}
   </>;

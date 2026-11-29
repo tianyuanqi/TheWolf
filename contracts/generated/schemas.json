@@ -273,6 +273,12 @@
     "Boundary_00fad7bcb00c5730": {
       "type": "string"
     },
+    "Boundary_010e10e4e09d29e6": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
     "Boundary_014d4e42502d79c7": {
       "type": "string"
     },
@@ -290,8 +296,21 @@
     "Boundary_026fea92db315524": {
       "type": "string"
     },
+    "Boundary_0465233f5ed4d2a5": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_06210176e8ce0752": {
+      "type": "string"
+    },
     "Boundary_07cf60de2cb85c82": {
       "$ref": "#/$defs/Day"
+    },
+    "Boundary_0b8aaf42437fb7ef": {
+      "type": "string"
+    },
+    "Boundary_0bc1bf6ff94c6a8e": {
+      "type": "string"
     },
     "Boundary_0c15899bea2aeb67": {
       "$ref": "#/$defs/PublicDigest"
@@ -327,6 +346,14 @@
       ],
       "type": "string"
     },
+    "Boundary_11737ee71fea4a4f": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_12eb69fcea97dfa9": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_135f6b868e1dcdb8": {
       "minLength": 1,
       "type": "string"
@@ -338,10 +365,21 @@
     "Boundary_138e71c8c58d5233": {
       "$ref": "#/$defs/ObjectId"
     },
+    "Boundary_13951a0eb55d14b2": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_1461aaac86f0fa3b": {
       "type": "string"
     },
     "Boundary_1489479c1adbcf8f": {
+      "type": "string"
+    },
+    "Boundary_1499317513d409cb": {
+      "$ref": "#/$defs/StockMaterialKind"
+    },
+    "Boundary_15b86ea82b0f1fc4": {
+      "pattern": "^[0-9]{1,6}$",
       "type": "string"
     },
     "Boundary_16a047c4f04e5ec8": {
@@ -350,7 +388,17 @@
       ],
       "type": "string"
     },
+    "Boundary_16eb2770e144c721": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_175eb0e67be246d0": {
+      "type": "string"
+    },
+    "Boundary_177cb55d21e878cf": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_17af2cbc8e3c45fe": {
@@ -368,6 +416,9 @@
     },
     "Boundary_183901b0fac14434": {
       "$ref": "#/$defs/Day"
+    },
+    "Boundary_1a309878bfcf9502": {
+      "type": "string"
     },
     "Boundary_1b4a7a43ce910536": {
       "enum": [
@@ -395,6 +446,16 @@
     "Boundary_1d5932ce8a2ba22f": {
       "$ref": "#/$defs/Day"
     },
+    "Boundary_1d8be853702df92d": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_1e26f2735252331d": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
     "Boundary_1eb2eeb1350634d8": {
       "enum": [
         "GET"
@@ -406,6 +467,12 @@
     },
     "Boundary_1f2fff5c67e1d1f0": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_20642f675d303143": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_2072e775805f94e7": {
@@ -420,6 +487,10 @@
     "Boundary_2271aceb51e8af5e": {
       "type": "string"
     },
+    "Boundary_2358982219272671": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_2360753d0acaa079": {
       "minLength": 1,
       "type": "string"
@@ -432,11 +503,32 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_24dde67138d167b6": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_25d349df87633f7c": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
+    "Boundary_261ead061a7ae16b": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_271f620478ac4f87": {
       "type": "string"
     },
+    "Boundary_27330a4dca0ba9fc": {
+      "$ref": "#/$defs/PublicDigest"
+    },
     "Boundary_28c272a897328847": {
       "pattern": "^(none|(?:5|10|20|30|60|120|180|250)(?:,(?:5|10|20|30|60|120|180|250))*)$",
+      "type": "string"
+    },
+    "Boundary_2a94bfc2d706b1c1": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_2c1925885ff6279a": {
@@ -487,6 +579,10 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_31b0de94c897d82b": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_323eb31a797599a0": {
       "type": "string"
     },
@@ -529,6 +625,17 @@
         "GET",
         "POST"
       ],
+      "type": "string"
+    },
+    "Boundary_3a12b9079865c9e8": {
+      "maxLength": 160,
+      "type": "string"
+    },
+    "Boundary_3acdeceb16e69eda": {
+      "$ref": "#/$defs/StockLookupId"
+    },
+    "Boundary_3b1dd086fa226ff2": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_3b232c78335d0801": {
@@ -589,6 +696,10 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_48d767f05a45213d": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_4a5c2c64893beb45": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
@@ -602,6 +713,9 @@
     },
     "Boundary_4ca88dfffeda9639": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_4d1a7455796e3d96": {
       "type": "string"
     },
     "Boundary_4d5190e3951a896e": {
@@ -635,6 +749,10 @@
     "Boundary_52623136a709df86": {
       "type": "string"
     },
+    "Boundary_544361aab119bda4": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_552ea905041b5c5a": {
       "enum": [
         "GET"
@@ -654,15 +772,29 @@
     "Boundary_57a3e2123844e71b": {
       "type": "string"
     },
+    "Boundary_57ea4b0d233b0ef3": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_584e1be39049594b": {
+      "type": "string"
+    },
     "Boundary_588e083a12e66e39": {
       "minLength": 1,
       "type": "string"
+    },
+    "Boundary_58eddb26df66c163": {
+      "$ref": "#/$defs/StockLookupId"
     },
     "Boundary_59700378bbbfdc10": {
       "minLength": 1,
       "type": "string"
     },
     "Boundary_59ecd2c6fd5600e2": {
+      "type": "string"
+    },
+    "Boundary_5a1f68946e279945": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_5aeee1ef5afe33f1": {
@@ -695,6 +827,10 @@
     "Boundary_5f5efff4e8c1fcc2": {
       "$ref": "#/$defs/Day"
     },
+    "Boundary_61742898bb69df55": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_61de8b33379b5a1a": {
       "enum": [
         "GET"
@@ -725,7 +861,17 @@
     "Boundary_68e6b3c153f17212": {
       "type": "string"
     },
+    "Boundary_69181706907916b7": {
+      "$ref": "#/$defs/StockLookupId"
+    },
+    "Boundary_6a370d0b6d983c01": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_6a62caff17576e24": {
+      "type": "string"
+    },
+    "Boundary_6a7bc50392485672": {
       "type": "string"
     },
     "Boundary_6ae3d02d6ffd1527": {
@@ -746,6 +892,10 @@
     },
     "Boundary_6d2fedfa9503fd5f": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_6d6d1f6d2fccab06": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_6e8466449840d186": {
@@ -811,6 +961,9 @@
     "Boundary_77ab2aba8de414dd": {
       "type": "string"
     },
+    "Boundary_78513ba33888e53c": {
+      "type": "string"
+    },
     "Boundary_786cd342324853b4": {
       "minLength": 1,
       "type": "string"
@@ -819,6 +972,13 @@
       "type": "string"
     },
     "Boundary_78b24a17616d6f0b": {
+      "type": "string"
+    },
+    "Boundary_797b91219bea43d3": {
+      "type": "string"
+    },
+    "Boundary_7983553ef134d7f7": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
     "Boundary_79d0866fdfa5676e": {
@@ -833,8 +993,15 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_7bb7c55765f6b3a7": {
+      "$ref": "#/$defs/StockLookupId"
+    },
     "Boundary_7bce636fdf768b47": {
       "$ref": "#/$defs/ObjectId"
+    },
+    "Boundary_7c54d9b2f9800e89": {
+      "const": "0",
+      "type": "string"
     },
     "Boundary_7cca88240cf5cef9": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -853,11 +1020,27 @@
     "Boundary_7d0ea6fd67a01e6f": {
       "type": "string"
     },
+    "Boundary_7daea93b4b7f19a7": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
     "Boundary_7e303c3ea60cc0a3": {
       "$ref": "#/$defs/ObjectId"
     },
     "Boundary_7e5d964046d65304": {
       "const": "0",
+      "type": "string"
+    },
+    "Boundary_7fa33db139d521b3": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_80ab7e02ac8f91ea": {
+      "type": "string"
+    },
+    "Boundary_80fcc338956a405f": {
       "type": "string"
     },
     "Boundary_8153200e48fbc49e": {
@@ -873,7 +1056,14 @@
     "Boundary_83de8918594d498e": {
       "type": "string"
     },
+    "Boundary_84c7a951ffe26631": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_84d17f63d724010c": {
+      "type": "string"
+    },
+    "Boundary_865cc0d097cdb465": {
       "type": "string"
     },
     "Boundary_8669887027c46a15": {
@@ -899,6 +1089,13 @@
       ],
       "type": "string"
     },
+    "Boundary_8b2371b273cebdae": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_8b7f60e8c44d54dc": {
+      "type": "string"
+    },
     "Boundary_8c62c7eae52feebc": {
       "type": "string"
     },
@@ -917,10 +1114,18 @@
     "Boundary_8d3209182b019c81": {
       "type": "string"
     },
+    "Boundary_8d532921cc5ea964": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_8e19db85143f41c5": {
       "enum": [
         "GET"
       ],
+      "type": "string"
+    },
+    "Boundary_8edf883004ccef39": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_8ee0bd70682d5c2d": {
@@ -944,6 +1149,10 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_9127e2642aca644c": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_9196bd3eb30c544a": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
@@ -954,6 +1163,10 @@
     },
     "Boundary_92717ee01c05a5c6": {
       "$ref": "#/$defs/ObjectId"
+    },
+    "Boundary_9280a91d5ef2f2ba": {
+      "const": "0",
+      "type": "string"
     },
     "Boundary_929176c0249324f4": {
       "enum": [
@@ -966,16 +1179,30 @@
       ],
       "type": "string"
     },
+    "Boundary_936cd916a584c839": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_9374193eea50aa59": {
+      "type": "string"
+    },
+    "Boundary_93ff6d9e9e42ac75": {
       "type": "string"
     },
     "Boundary_9545e33a90df6935": {
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_959e6b043289d2ed": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_96bd5e04f8e52efc": {
       "minLength": 1,
       "type": "string"
+    },
+    "Boundary_9701a1d77c534a44": {
+      "$ref": "#/$defs/StockLookupId"
     },
     "Boundary_97624f1bae9e3adc": {
       "minLength": 1,
@@ -984,8 +1211,16 @@
     "Boundary_977c1d6186eb8c66": {
       "type": "string"
     },
+    "Boundary_98bcff10c67b629d": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_98c6908515985fbd": {
       "$ref": "#/$defs/ObjectId"
+    },
+    "Boundary_998059ae84dce114": {
+      "minLength": 1,
+      "type": "string"
     },
     "Boundary_99c8d0e45839cac9": {
       "$ref": "#/$defs/PublicInstanceId"
@@ -1011,6 +1246,9 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_9f0f29e987aa30a1": {
+      "type": "string"
+    },
     "Boundary_9f14eee6b7a796eb": {
       "type": "string"
     },
@@ -1024,6 +1262,10 @@
     },
     "Boundary_a10f22931971e030": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
+      "type": "string"
+    },
+    "Boundary_a301a3badd9fa63a": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_a32ed8bfb2e00530": {
@@ -1058,6 +1300,12 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_aade8081bfbe8b84": {
+      "type": "string"
+    },
+    "Boundary_ab0eda71fed6899c": {
+      "type": "string"
+    },
     "Boundary_abad5a55be24e0b4": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
@@ -1070,11 +1318,26 @@
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
+    "Boundary_ac1177e881a41bee": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_acc085f0e4bc6cce": {
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_ad38498ed0db827c": {
+      "type": "string"
+    },
     "Boundary_ae36493c8e75bb78": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_afa52dbf94f5b5f0": {
+      "const": "0",
+      "type": "string"
+    },
+    "Boundary_afe58445a1d612df": {
       "minLength": 1,
       "type": "string"
     },
@@ -1122,8 +1385,18 @@
     "Boundary_b4c018c977809625": {
       "$ref": "#/$defs/IndexSeriesId"
     },
+    "Boundary_b54c2ee1c30860b1": {
+      "type": "string"
+    },
     "Boundary_b5ac16f60a3f1be8": {
       "const": "0",
+      "type": "string"
+    },
+    "Boundary_b5e8bac97d17a688": {
+      "const": "0",
+      "type": "string"
+    },
+    "Boundary_b60b17171ba75d0e": {
       "type": "string"
     },
     "Boundary_b63a90d447cdb379": {
@@ -1134,6 +1407,9 @@
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
+    "Boundary_b65ab2e6c968d97f": {
+      "type": "string"
+    },
     "Boundary_b6715505b047dabe": {
       "type": "string"
     },
@@ -1141,8 +1417,15 @@
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
+    "Boundary_b79d6123b0381584": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_b8312b4b5ad2d610": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_b857a3bd50f73ca8": {
       "type": "string"
     },
     "Boundary_b8d4aab344128ea7": {
@@ -1248,12 +1531,19 @@
       ],
       "type": "string"
     },
+    "Boundary_c6cc996cfeba15c2": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_c728e7f022d8e70c": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
     "Boundary_c754c1576579b53c": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_c77d62d5794069ff": {
       "type": "string"
     },
     "Boundary_c84b3b3301e61247": {
@@ -1279,6 +1569,9 @@
     "Boundary_ccfd05abb6aefc65": {
       "type": "string"
     },
+    "Boundary_cd82200716e82888": {
+      "type": "string"
+    },
     "Boundary_d0cf6954d50fd868": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
       "type": "string"
@@ -1287,6 +1580,10 @@
       "type": "string"
     },
     "Boundary_d3a166ea114e7acb": {
+      "type": "string"
+    },
+    "Boundary_d43da4cd845e88e0": {
+      "const": "0",
       "type": "string"
     },
     "Boundary_d4cf579ef78d9404": {
@@ -1300,6 +1597,10 @@
       "enum": [
         "GET"
       ],
+      "type": "string"
+    },
+    "Boundary_d660880c307aaa9d": {
+      "const": "0",
       "type": "string"
     },
     "Boundary_d7732fe9bfc70879": {
@@ -1319,13 +1620,30 @@
     "Boundary_dbf301bdfaece81e": {
       "$ref": "#/$defs/PublicDigest"
     },
+    "Boundary_dcf409abbd936c23": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_de8fc96bb55f0939": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_deab64be69e448da": {
       "$ref": "#/$defs/ObjectId"
+    },
+    "Boundary_df1ce9db5afa2e6e": {
+      "$ref": "#/$defs/StockLookupId"
+    },
+    "Boundary_dfb92a2a448da732": {
+      "type": "string"
     },
     "Boundary_dfeb01c64455b92a": {
       "enum": [
         "GET"
       ],
+      "type": "string"
+    },
+    "Boundary_e02e8a247f2d4c57": {
       "type": "string"
     },
     "Boundary_e0fbd55bc4c1cbc9": {
@@ -1344,6 +1662,9 @@
     "Boundary_e35f0e40b23a45eb": {
       "type": "string"
     },
+    "Boundary_e38ba9e15e7728a2": {
+      "type": "string"
+    },
     "Boundary_e4131dc127093b2f": {
       "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
       "type": "string"
@@ -1351,6 +1672,9 @@
     "Boundary_e4180e77f737154f": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
+    },
+    "Boundary_e558e6168c983c62": {
+      "$ref": "#/$defs/StockLookupId"
     },
     "Boundary_e58716f8672795fa": {
       "const": "0",
@@ -1362,8 +1686,17 @@
     "Boundary_e6d3afb0e4686b2e": {
       "type": "string"
     },
+    "Boundary_e7acda2eb3ae9020": {
+      "type": "string"
+    },
     "Boundary_e812aa7955f8c1a5": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_e821aa6a0b085773": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_e897097e1ec04f7a": {
@@ -1377,12 +1710,18 @@
       ],
       "type": "string"
     },
+    "Boundary_e8a8e212f0edbd2a": {
+      "$ref": "#/$defs/StockLookupId"
+    },
     "Boundary_e9194f9ef74e4a79": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
       "type": "string"
     },
     "Boundary_e93da67643154af5": {
       "const": "0",
+      "type": "string"
+    },
+    "Boundary_e94f13b11465a4ae": {
       "type": "string"
     },
     "Boundary_ea4d7527536e3b20": {
@@ -1398,6 +1737,12 @@
       ],
       "type": "string"
     },
+    "Boundary_eb5d86628a5052f3": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
     "Boundary_eb9c1aad26d8535f": {
       "minLength": 1,
       "type": "string"
@@ -1405,8 +1750,18 @@
     "Boundary_ebba0f4688edf304": {
       "$ref": "#/$defs/PublicDigest"
     },
+    "Boundary_ec061361c88ae562": {
+      "const": "0",
+      "type": "string"
+    },
+    "Boundary_ecf8e54ea57d6862": {
+      "type": "string"
+    },
     "Boundary_ede2adb701640c13": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_ee6e425298643f67": {
       "type": "string"
     },
     "Boundary_eeb5bbdd9d50d5f6": {
@@ -1414,6 +1769,10 @@
       "type": "string"
     },
     "Boundary_ef1f5cdafdd5f171": {
+      "type": "string"
+    },
+    "Boundary_ef3d0cd3b78dfcc7": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_ef771ba1ca11d4e7": {
@@ -1431,6 +1790,12 @@
       "type": "string"
     },
     "Boundary_f0ed6cfccc9b1bb6": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
+    "Boundary_f111baf14440fa19": {
       "enum": [
         "GET"
       ],
@@ -1466,6 +1831,12 @@
     "Boundary_f3c4af4b3f6b2016": {
       "$ref": "#/$defs/ObjectId"
     },
+    "Boundary_f3da4ac86c5e26c3": {
+      "type": "string"
+    },
+    "Boundary_f3eb29255a7ea7e6": {
+      "type": "string"
+    },
     "Boundary_f3fb306f3e9d2011": {
       "const": "0",
       "type": "string"
@@ -1474,7 +1845,17 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_f4c18a831c6f306d": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
     "Boundary_f4cecdc1a65a5ca6": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_f653aa8c2834865f": {
       "minLength": 1,
       "type": "string"
     },
@@ -1485,6 +1866,15 @@
       "type": "string"
     },
     "Boundary_f7228568626f27aa": {
+      "type": "string"
+    },
+    "Boundary_f75b90be752ff4cb": {
+      "type": "string"
+    },
+    "Boundary_f77b0c3f63d74f18": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_f7a68967c31559a4": {
@@ -1499,8 +1889,14 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_f8a16c47f8c8af2b": {
+      "type": "string"
+    },
     "Boundary_f8e11c432d6de1b5": {
       "$ref": "#/$defs/PublicDigest"
+    },
+    "Boundary_fa08ed72c2673048": {
+      "type": "string"
     },
     "Boundary_fa0df70946712bae": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -1519,6 +1915,10 @@
       ],
       "type": "string"
     },
+    "Boundary_fb9bf302ef7aa246": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_fc19e52fce2afa2b": {
       "type": "string"
     },
@@ -1531,11 +1931,21 @@
     "Boundary_fec237236eb78a61": {
       "type": "string"
     },
+    "Boundary_fedcef4105bae435": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_fef8a5ec30f4bc41": {
       "type": "string"
     },
     "Boundary_ff2155709b8b5e37": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_ff58c7650256d526": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_ff610905600fda0c": {
@@ -11108,6 +11518,1212 @@
         "close",
         "locator",
         "raw_values"
+      ],
+      "type": "object"
+    },
+    "StockBusinessReport": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/StockRevenueLine"
+          },
+          "type": "array"
+        },
+        "net_income_breakdown": {
+          "type": "boolean"
+        },
+        "notes": {
+          "additionalProperties": false,
+          "properties": {
+            "industry": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string"
+            },
+            "region": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "product",
+            "industry",
+            "region"
+          ],
+          "type": "object"
+        },
+        "period": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "profile_page": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "published": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "total": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "period",
+        "published",
+        "version",
+        "source",
+        "profile",
+        "profile_page",
+        "total",
+        "lines",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "StockCandle": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": "string"
+        },
+        "change": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "change_pct": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "close": {
+          "type": "string"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "high": {
+          "type": "string"
+        },
+        "low": {
+          "type": "string"
+        },
+        "ma20": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ma5": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "open": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "volume": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "ma5",
+        "ma20",
+        "change",
+        "change_pct",
+        "coverage"
+      ],
+      "type": "object"
+    },
+    "StockCatalog": {
+      "additionalProperties": false,
+      "properties": {
+        "catalog_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "issue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/StockIdentity"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "offset",
+        "catalog_count",
+        "complete",
+        "updated_at",
+        "issue"
+      ],
+      "type": "object"
+    },
+    "StockDefault": {
+      "additionalProperties": false,
+      "properties": {
+        "stock": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StockIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "stock"
+      ],
+      "type": "object"
+    },
+    "StockDetail": {
+      "additionalProperties": false,
+      "description": "stock-structured-v1 返回本地五模块完整性，stock-filing-v1 沿用原分项覆盖字段。",
+      "properties": {
+        "as_of": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "job_active": {
+          "type": "boolean"
+        },
+        "local_plan_id": {
+          "$ref": "#/$defs/PublicDigest"
+        },
+        "materials": {
+          "items": {
+            "$ref": "#/$defs/StockMaterial"
+          },
+          "type": "array"
+        },
+        "page_complete": {
+          "description": "本次下载的五个模块全部应有字段已从 SQLite 核实可读。",
+          "type": "boolean"
+        },
+        "plan_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublicDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_id": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "stock": {
+          "$ref": "#/$defs/StockIdentity"
+        }
+      },
+      "required": [
+        "requested_id",
+        "stock",
+        "as_of",
+        "enabled",
+        "reason",
+        "plan_id",
+        "request_id",
+        "materials"
+      ],
+      "type": "object"
+    },
+    "StockDisplayValue": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "StockDownloadBody": {
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/PublicDigest"
+        },
+        "report_kind": {
+          "enum": [
+            "finance",
+            "annual",
+            "interim",
+            "finance_index"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "plan_id"
+      ],
+      "type": "object"
+    },
+    "StockFavoriteBody": {
+      "additionalProperties": false,
+      "properties": {
+        "selected": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "selected"
+      ],
+      "type": "object"
+    },
+    "StockFavorites": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/StockIdentity"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "StockFile": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/StockMaterialKind"
+        },
+        "media_type": {
+          "enum": [
+            "application/json",
+            "application/pdf"
+          ],
+          "type": "string"
+        },
+        "object_id": {
+          "$ref": "#/$defs/PublicDigest"
+        },
+        "stock_id": {
+          "$ref": "#/$defs/StockLookupId"
+        }
+      },
+      "required": [
+        "stock_id",
+        "kind",
+        "object_id",
+        "media_type",
+        "content"
+      ],
+      "type": "object"
+    },
+    "StockFilingCoverage": {
+      "enum": [
+        "partial",
+        "complete"
+      ],
+      "type": "string"
+    },
+    "StockFilingLink": {
+      "additionalProperties": false,
+      "properties": {
+        "period": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "published": {
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "pattern": "^https://",
+          "type": "string"
+        }
+      },
+      "required": [
+        "period",
+        "published",
+        "title",
+        "url"
+      ],
+      "type": "object"
+    },
+    "StockFinancialReport": {
+      "additionalProperties": false,
+      "properties": {
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/StockFinancialValue"
+          },
+          "type": "array"
+        },
+        "period": {
+          "type": "string"
+        },
+        "published": {
+          "type": "string"
+        },
+        "quarter_series": {
+          "$ref": "#/$defs/StockQuarterSeries"
+        },
+        "reported_quarters": {
+          "items": {
+            "$ref": "#/$defs/StockReportedQuarter"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "period",
+        "published",
+        "version",
+        "metrics",
+        "reported_quarters"
+      ],
+      "type": "object"
+    },
+    "StockFinancialValue": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "proof": {
+          "type": "string"
+        },
+        "quarter": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "quarter_proof": {
+          "type": "string"
+        },
+        "quarter_reason": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "yoy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "yoy_reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "reason",
+        "proof",
+        "quarter",
+        "quarter_reason",
+        "quarter_proof",
+        "yoy",
+        "yoy_reason"
+      ],
+      "type": "object"
+    },
+    "StockIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "pattern": "^[0-9]{6}$",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "market": {
+          "enum": [
+            "SH",
+            "SZ",
+            "BJ"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pinyin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "market",
+        "name",
+        "pinyin"
+      ],
+      "type": "object"
+    },
+    "StockLookupId": {
+      "pattern": "^[0-9]{6}\\.(SH|SZ|BJ)$",
+      "type": "string"
+    },
+    "StockMaterial": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "coverage": {
+          "$ref": "#/$defs/StockFilingCoverage"
+        },
+        "kind": {
+          "$ref": "#/$defs/StockMaterialKind"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "object_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublicDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "period": {
+          "type": "string"
+        },
+        "periods_to_check": {
+          "items": {
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "missing",
+            "downloading",
+            "checking",
+            "ready",
+            "failed"
+          ],
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "$ref": "#/$defs/StockDisplayValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "state",
+        "period",
+        "source",
+        "note",
+        "object_id",
+        "count",
+        "values"
+      ],
+      "type": "object"
+    },
+    "StockMaterialKind": {
+      "enum": [
+        "prices",
+        "finance",
+        "annual",
+        "interim",
+        "capital"
+      ],
+      "type": "string"
+    },
+    "StockMultiple": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "peer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "peer_note": {
+          "type": "string"
+        },
+        "period": {
+          "type": "string"
+        },
+        "proof": {
+          "type": "string"
+        },
+        "published": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "value",
+        "base",
+        "period",
+        "published",
+        "reason",
+        "proof",
+        "peer",
+        "peer_note"
+      ],
+      "type": "object"
+    },
+    "StockPeerDownload": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "as_of": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_id": {
+          "$ref": "#/$defs/StockLookupId"
+        }
+      },
+      "required": [
+        "requested_id",
+        "as_of",
+        "enabled",
+        "active",
+        "note",
+        "request_id"
+      ],
+      "type": "object"
+    },
+    "StockPeerIndustry": {
+      "additionalProperties": false,
+      "properties": {
+        "comparable_pe_period": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headline_count": {
+          "type": "integer"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/StockPeerMember"
+          },
+          "type": "array"
+        },
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/StockPeerMetric"
+          },
+          "type": "array"
+        },
+        "observed": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "table_period": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "observed",
+        "version",
+        "members",
+        "metrics",
+        "comparable_pe_period"
+      ],
+      "type": "object"
+    },
+    "StockPeerMember": {
+      "additionalProperties": false,
+      "properties": {
+        "source_id": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "stock": {
+          "$ref": "#/$defs/StockIdentity"
+        }
+      },
+      "required": [
+        "source_id",
+        "stock"
+      ],
+      "type": "object"
+    },
+    "StockPeerMetric": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "median": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/StockPeerRow"
+          },
+          "type": "array"
+        },
+        "valid": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "date",
+        "median",
+        "rows",
+        "valid",
+        "version"
+      ],
+      "type": "object"
+    },
+    "StockPeerRow": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "value",
+        "rank"
+      ],
+      "type": "object"
+    },
+    "StockPriceHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "daily": {
+          "items": {
+            "$ref": "#/$defs/StockCandle"
+          },
+          "type": "array"
+        },
+        "monthly": {
+          "items": {
+            "$ref": "#/$defs/StockCandle"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "weekly": {
+          "items": {
+            "$ref": "#/$defs/StockCandle"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "source",
+        "version",
+        "note",
+        "daily",
+        "weekly",
+        "monthly"
+      ],
+      "type": "object"
+    },
+    "StockQuarterPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "proof": {
+          "type": "string"
+        },
+        "quarter": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "quarter",
+        "value",
+        "proof",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "StockQuarterSeries": {
+      "items": {
+        "$ref": "#/$defs/StockQuarterPoint"
+      },
+      "type": "array"
+    },
+    "StockRecent": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/StockIdentity"
+          },
+          "maxItems": 10,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "StockReportedQuarter": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "proof": {
+          "type": "string"
+        },
+        "quarter": {
+          "type": "integer"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "quarter",
+        "value",
+        "proof"
+      ],
+      "type": "object"
+    },
+    "StockResearch": {
+      "additionalProperties": false,
+      "properties": {
+        "business": {
+          "items": {
+            "$ref": "#/$defs/StockBusinessReport"
+          },
+          "type": "array"
+        },
+        "filings": {
+          "items": {
+            "$ref": "#/$defs/StockFilingLink"
+          },
+          "type": "array"
+        },
+        "finance": {
+          "items": {
+            "$ref": "#/$defs/StockFinancialReport"
+          },
+          "type": "array"
+        },
+        "finance_gaps": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "period": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "period",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "issues": {
+          "additionalProperties": false,
+          "properties": {
+            "annual": {
+              "type": "string"
+            },
+            "finance": {
+              "type": "string"
+            },
+            "interim": {
+              "type": "string"
+            },
+            "peers": {
+              "type": "string"
+            },
+            "prices": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "prices",
+            "finance",
+            "annual",
+            "interim",
+            "peers"
+          ],
+          "type": "object"
+        },
+        "peers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StockPeerIndustry"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prices": {
+          "$ref": "#/$defs/StockPriceHistory"
+        },
+        "requested_id": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "valuation": {
+          "$ref": "#/$defs/StockValuation"
+        }
+      },
+      "required": [
+        "requested_id",
+        "prices",
+        "business",
+        "finance",
+        "peers",
+        "valuation",
+        "issues"
+      ],
+      "type": "object"
+    },
+    "StockRevenueLine": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": "string"
+        },
+        "dimension": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "page": {
+          "type": "integer"
+        },
+        "pct": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dimension",
+        "name",
+        "amount",
+        "pct"
+      ],
+      "type": "object"
+    },
+    "StockValuation": {
+      "additionalProperties": false,
+      "properties": {
+        "a_share_cap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "a_share_note": {
+          "type": "string"
+        },
+        "cap": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cap_note": {
+          "type": "string"
+        },
+        "close": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/StockMultiple"
+          },
+          "type": "array"
+        },
+        "share_note": {
+          "type": "string"
+        },
+        "shares": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "date",
+        "close",
+        "shares",
+        "share_note",
+        "cap",
+        "cap_note",
+        "items"
       ],
       "type": "object"
     },

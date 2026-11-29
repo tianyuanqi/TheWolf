@@ -23,6 +23,10 @@ ACTIVITY_OPERATIONS = frozenset({"marketActivityReady", "currentMarketActivity",
 
 ETF_OPERATIONS = frozenset({"etfFlowReady", "currentEtfFlow", "etfFlowView", "etfFlowEvidence", "etfFlowHolderReport", "startEtfFlow", "etfFlowOperation"})
 
+STOCK_OPERATIONS = frozenset({"stockCatalog", "stockFavorites", "stockRecent", "stockDefault", "stockDetails",
+                              "stockResearch", "stockMaterialFile", "setStockFavorite", "recordStockVisit",
+                              "startStockDownload", "stockPeerDownload", "startStockPeerDownload"})
+
 @dataclass
 class Rejected(Exception):
     """可公开的稳定边界拒绝，不携带内部路径或原始载荷。"""
@@ -166,6 +170,15 @@ class Boundary:
             allow = ", ".join(k.upper() for k in item if k in {"get", "post", "options"})
             raise Rejected(405, "method_not_allowed", "请求方法不受支持", allow)
         operation = item[method]["operationId"]
+        if operation == "stockResearch":
+            profile = request.headers.get("accept")
+            paths["a_share_profile"] = profile == "application/json;profile=stock-structured-v2"
+            paths["structured_profile"] = paths["a_share_profile"] or profile == "application/json;profile=stock-structured-v1"
+            paths["quarter_series"] = paths["structured_profile"] or profile == "application/json;profile=stock-quarters-v1"
+        if operation in {"stockDetails", "startStockDownload"}:
+            profile = request.headers.get("accept")
+            paths["structured_profile"] = profile == "application/json;profile=stock-structured-v1"
+            paths["filing_coverage"] = paths["structured_profile"] or profile == "application/json;profile=stock-filing-v1"
         parameters = self.parameters(item, method)
         query_items = parse_qsl(request.scope.get("query_string", b"").decode("ascii", errors="replace"), keep_blank_values=True)
         query = dict(query_items)
@@ -186,6 +199,26 @@ class Boundary:
             await self.activity_body(request, headers, paths)
         elif method == "post" and operation == "startEtfFlow":
             await self.etf_body(request, headers, paths)
+        elif method == "post" and operation in STOCK_OPERATIONS:
+            from pmi.managed_config import unique
+            if headers.get("origin") is None:
+                raise Rejected(403, "bad_origin", "写请求必须提供许可来源")
+            if headers.get("content-type", "").replace(" ", "").lower() not in {"application/json", "application/json;charset=utf-8"}:
+                raise Rejected(415, "unsupported_media_type", "需要JSON媒体类型")
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > 4096:
+                    raise Rejected(422, "invalid_request", "请求正文超出限制")
+            try:
+                value = json.loads(body, object_pairs_hook=unique)
+            except (ValueError, UnicodeError, RecursionError):
+                raise Rejected(422, "invalid_request", "JSON正文无效") from None
+            schema = {"setStockFavorite": "StockFavoriteBody", "recordStockVisit": "UpdateRequest",
+                      "startStockDownload": "StockDownloadBody", "startStockPeerDownload": "UpdateRequest"}[operation]
+            if not self.valid(schema, value) or not self.valid("RequestId", headers.get("x-wolf-request-id")):
+                raise Rejected(422, "invalid_request", "股票操作或请求标识无效")
+            paths.update(request_id=headers["x-wolf-request-id"], stock_body=value)
         elif method == "post":
             if headers.get("origin") is None:
                 raise Rejected(403, "bad_origin", "写请求必须提供许可来源")

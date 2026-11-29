@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import uuid
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from pmi.http_boundary import Boundary, Rejected, INDEX_SERIES_OPERATIONS, ACTIVITY_OPERATIONS, ETF_OPERATIONS
+from pmi.http_boundary import Boundary, Rejected, INDEX_SERIES_OPERATIONS, ACTIVITY_OPERATIONS, ETF_OPERATIONS, STOCK_OPERATIONS
 from pmi.http_contract import response_value, verify_resources
 from pmi.market_data import ReadUnavailable, SnapshotError, StorageError
 from pmi.service_config import ServiceConfig
@@ -24,6 +25,8 @@ def _dispatch(boundary: Boundary, operation: str, paths: dict, query: dict, upda
 
 
 def _dispatch_value(boundary: Boundary, operation: str, paths: dict, query: dict, updates: UpdateService) -> Response:
+    if operation in STOCK_OPERATIONS:
+        return _dispatch_stock(boundary, operation, paths, query)
     if operation in ETF_OPERATIONS:
         return _dispatch_etf(boundary, operation, paths, query)
     if operation in ACTIVITY_OPERATIONS:
@@ -190,6 +193,71 @@ def _dispatch_etf(boundary: Boundary, operation: str, paths: dict, query: dict) 
             "message": "ETF资料或引用无法安全核验；已保存版本保留，不用假数据代替"}}), status_code=409)
 
 
+def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict) -> Response:
+    from pmi.market_data.stock_lookup import StockError
+    stock = boundary.config.market_data.stock_lookup
+    try:
+        boundary.config.check_location()
+        status = 200
+        if operation == "stockCatalog":
+            value = stock.store.search(query.get("query", ""), int(query.get("offset", "0")))
+        elif operation == "stockFavorites":
+            value = stock.favorites()
+        elif operation == "stockRecent":
+            with stock.store.db.read() as c:
+                value = {"items": stock.store.recent(c)}
+        elif operation == "stockDefault":
+            boundary.config.check_write_paths()
+            value = {"stock": stock.default_stock()}
+        elif operation == "recordStockVisit":
+            boundary.config.check_write_paths()
+            value = stock.store.record_visit(paths["stock_id"], paths["request_id"])
+        elif operation == "setStockFavorite":
+            boundary.config.check_write_paths()
+            value = stock.store.set_favorite(paths["stock_id"], paths["stock_body"]["selected"], paths["request_id"])
+        elif operation == "stockResearch":
+            boundary.config.check_write_paths()
+            value = stock.research(paths["stock_id"], quarter_series=paths.get("quarter_series", False))
+            if not paths.get("a_share_profile"):
+                value["valuation"].pop("a_share_cap", None)
+                value["valuation"].pop("a_share_note", None)
+            if not paths.get("structured_profile"):
+                value.pop("filings", None)
+                for report in value.get("business", []):
+                    report["lines"] = [line for line in report["lines"] if "page" in line]
+        elif operation == "stockDetails":
+            boundary.config.check_write_paths()
+            value = stock.details(paths["stock_id"])
+        elif operation in {"stockPeerDownload", "startStockPeerDownload"}:
+            boundary.config.check_write_paths()
+            if operation == "startStockPeerDownload":
+                status, value = 202, stock.peers.start(paths["stock_id"], paths["request_id"])
+            else:
+                value = stock.peers.status(paths["stock_id"])
+        elif operation == "startStockDownload":
+            boundary.config.check_write_paths()
+            body = paths["stock_body"]
+            status, value = 202, stock.start(paths["stock_id"], paths["request_id"], body["plan_id"], body.get("report_kind"))
+        else:
+            boundary.config.check_write_paths()
+            value = stock.file(paths["stock_id"], paths["kind"], paths["object_id"])
+        if operation in {"stockDetails", "startStockDownload"}:
+            value = dict(value, requested_id=paths["stock_id"])
+            if not paths.get("structured_profile"):
+                value.pop("page_complete", None)
+                value.pop("job_active", None)
+            if not paths.get("filing_coverage"):
+                value.pop("local_plan_id", None)
+                value["materials"] = [{k: v for k, v in part.items() if k not in ("coverage", "periods_to_check")}
+                                      for part in value["materials"]]
+        boundary.config.check_location()
+        return JSONResponse(value, status_code=status, headers={"Vary":"Accept"} if ("filing_coverage" in paths or "quarter_series" in paths) else None)
+    except StockError as error:
+        return JSONResponse({"detail": {"code": error.code, "message": error.message}}, status_code=error.status)
+    except (StorageError, ReadUnavailable, sqlite3.Error):
+        return JSONResponse({"detail": {"code": "stock_store_unavailable", "message": "本地资料库暂不可用，请重试读取当前状态"}}, status_code=409)
+
+
 def create_app(config: ServiceConfig) -> FastAPI:
     """从显式配置装配一个实例；没有环境默认根或隐式样本，启写仍须显式请求。"""
     verify_resources()
@@ -202,6 +270,8 @@ def create_app(config: ServiceConfig) -> FastAPI:
     app.state.updates = updates
     app.add_event_handler("startup", config.market_data.start_maintenance)
     app.add_event_handler("startup", updates.start_startup)
+    app.add_event_handler("startup", config.market_data.stock_lookup.start_schedule)
+    app.add_event_handler("shutdown", config.market_data.stock_lookup.close)
 
     async def close_index_workers() -> None:
         if not await run_in_threadpool(updates.close):

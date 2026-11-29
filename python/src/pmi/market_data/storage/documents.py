@@ -30,6 +30,13 @@ class Documents:
             raise StorageError('storage_missing_node')
         return row[0]
 
+    def contains_reference(self, identifier: str) -> bool:
+        """固定输入 ID 在不可变文档图中按字符串保存，按节点指纹查询。"""
+        return self.connection.execute(
+            "SELECT 1 FROM node WHERE fingerprint=? AND kind='str' AND atom=?",
+            (digest(["str", identifier, ()]), identifier),
+        ).fetchone() is not None
+
     def node(self, kind: str, atom: str | None = None,
              children: tuple[tuple[str | None, int], ...] = ()) -> int:
         # 内部引用用整数缩小索引；内容身份仍由孩子指纹计算，与插入顺序无关。

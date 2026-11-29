@@ -28,8 +28,7 @@
   - ETF-READY：8．准备只读页面供你检查｜阶段：技术完成｜父：ETF-FLOW｜直接前置：ETF-DISPLAY｜等：等你反馈；页面检查未覆盖真实折算实例｜可见：已审版本可查看，服务已保留供你验收｜分支：codex/etf-flow（未提交）。[任务书][etf-current]
   - ETF-PARAMS：待安排：确认异常提示的正式参数｜阶段：搁置｜父：ETF-FLOW｜直接前置：ETF-S4｜等：等你决定参数及启用范围；本轮不执行｜可见：参数获确认后，按已定口径显示异常提示｜分支：未安排分支。[任务书][etf-original]
   - ETF-EXPAND：加入后续ETF观察对象｜父：ETF-FLOW｜直接前置：ETF-S4、ETF-DESIGN的本轮范围｜可见：新增对象补齐历史后参与观察；实施沿用[最新开发任务](tasks/TASK-20261111-etf-flow-design-update.md#2026-11-14-开发任务机构指标资金展示与etf接入)，不包含股东明细；本次对象及机构持仓增量见[ETF需求§1](tasks/ETF-Requirements-Draft-20261105.md#10-已确认的观察对象)，当前授权、问题及进度见[status](status.md)。[原阶段记录][etf-original]
-- STOCK-QUERY：标的查询｜阶段：进行中；未验收，未纳入master｜分支：codex/multi-asset-query（未提交）；原表沿用DEFER-STOCK。
-  - [美债本地接入](tasks/TASK-20261115-treasury-yields-storage.md)覆盖美国财政部 10 年、30 年名义平价收益率。
+- STOCK-QUERY：标的查询｜沿用DEFER-STOCK；[股票需求](PRD-V0.1.md#stock-query-requirements)对应[开发任务与验收范围](tasks/TASK-20261118-stock-query-development.md)｜前置：相应模块定稿、首批对象／期间及金融口径明确、来源满足准入和具体操作授权｜可交付：限定股票范围的搜索、自选、走势、经营分析、财务趋势、行业对比及估值参考，正式页面与数据可追溯。ETF、黄金、石油、美债等其他查询以后再做；原codex/multi-asset-query成果保全，不纳入本基线。既有[10年／30年美债本地存储与接入](tasks/TASK-20261115-treasury-yields-storage.md)保留为数据基础里程碑，前置七品种调研及已验收统一存储，不代表美债查询页获准实施。当前授权、进度及待定问题只见[status](status.md)，挂树不授权开工。
   - 美债日常更新与数据保护｜沿用STOCK-QUERY／DEFER-STOCK｜前置：上述本地接入及本人确认[一页实施计划](tasks/TASK-20261116-treasury-yields-daily-update.md)｜可交付：北京时间08:00本地更新、停机补更、月度FRED核对与60次额度、可恢复备份；不含详情页和其他品种。当前授权及进度只见[status](status.md)。
 
 - STORAGE-BASELINE：分支：codex/etf-flow（未提交）｜挂G-DELIVERY→OVERVIEW-PERF，复用切片2.1／工2；前置规则、基准、盘点与方案保持｜阶段：用户验收通过｜交付依据：方案独审→备份→导入→56版本核对→恢复→代码独审→只读日常切换→9项旧读取退役已完成｜完成依据：独审通过；2026-11-10用户确认通过，本人确认加载时间符合预期｜本人限项追加P5/P6复查通过；本轮首页≤2.1秒、日增量≤90秒，原失败及后续目标保留；旧数据/备份保留、不加依赖、不扩功能、不恢复采集/定时。[任务书及报告](tasks/TASK-20261107-storage-read-baseline.md)；原表reczz28WIyuGvryK原技术收尾rev344已回读；本次验收rev345已回读，原记录/父依赖保持。

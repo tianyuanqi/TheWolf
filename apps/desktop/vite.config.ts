@@ -16,7 +16,7 @@ export default defineConfig(({ command }) => {
   // 同源生成物已是独立ESM；按原URL直接发送，避免每次启动重复转换及生成巨量调试映射。
   const validatorFile = resolve(appRoot, "../../contracts/generated/validators.mjs");
   const validatorPath = "/@fs" + encodeURI(validatorFile);
-  const validatorCode = serving ? readFileSync(validatorFile) : null;
+  let validatorCode = serving ? readFileSync(validatorFile) : null;
   const port = Number(process.env.WOLF_DEV_PORT);
   let descriptor = "";
   let indexDescriptor: string | undefined;
@@ -105,7 +105,15 @@ export default defineConfig(({ command }) => {
     next();
   };
   return {
-    plugins: [{ name: "wolf-browser-host", configureServer(server) { server.middlewares.use(guard); },
+    plugins: [{ name: "wolf-browser-host", configureServer(server) {
+      server.watcher.add(validatorFile);
+      server.watcher.on("all", (event, path) => {
+        if (path !== validatorFile) return;
+        try { validatorCode = event === "unlink" ? null : readFileSync(validatorFile); }
+        catch { validatorCode = null; }
+      });
+      server.middlewares.use(guard);
+    },
       configurePreviewServer(server) { server.middlewares.use(guard); } }, react()],
     cacheDir: process.env.WOLF_VITE_CACHE ?? "node_modules/.vite",
     server: { host: "127.0.0.1", port, strictPort: true, hmr: false, cors: { origin }, headers: responseHeaders,

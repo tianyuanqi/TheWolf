@@ -47,6 +47,9 @@ export class ApiClient {
   }
 
   /** 连接失效后只能重新握手，不复活旧Client。 */
+  /** 已提交的单股下载跟随连接生命周期，切换股票不撤销用户操作。 */
+  get signal(): AbortSignal { return this.lifetime.signal; }
+
   get closed(): boolean { return this.lifetime.signal.aborted; }
 
   /** 断开本连接代次；业务读取由各特性Client取消。 */

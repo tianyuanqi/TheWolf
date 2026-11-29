@@ -42,7 +42,7 @@ def parse(raw: str, repo: Path, *, fixed_ports: bool = False) -> tuple[dict, Ser
     if fixed_ports and isinstance(value, dict):
         value = value | {'service_port': 8000, 'browser_port': 5173}
     required = {'python', 'data_root', 'service_port', 'browser_port', 'runtime_base'}
-    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'index', 'activity', 'periodic', 'etf_flow'}:
+    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - {'index', 'activity', 'periodic', 'etf_flow', 'stock_query', 'stock_catalog_daily_root'}:
         raise ValueError('配置字段不完整或含未知字段')
     executable = value['python']
     if not isinstance(executable, str) or not Path(executable).is_absolute() or not Path(executable).is_file() or not os.access(executable, os.X_OK):
@@ -88,6 +88,22 @@ def parse(raw: str, repo: Path, *, fixed_ports: bool = False) -> tuple[dict, Ser
         protected += [etf.root, etf.configuration_path, etf.evidence_path]
         if etf.grant_path is not None:
             protected.append(etf.grant_path)
+    stock = None
+    if 'stock_query' in value:
+        from pmi.market_data.stock_lookup import StockSource
+        cfg = value['stock_query']
+        if not isinstance(cfg, dict) or 'source_root' not in cfg or cfg.keys() - {'source_root', 'daily_at', 'hosts'}:
+            raise ValueError('股票来源配置字段无效')
+        if not isinstance(cfg.get('hosts', []), list):
+            raise ValueError('股票来源域名列表无效')
+        source_root = location(cfg['source_root'])
+        if not disjoint(root, source_root):
+            raise ValueError('股票来源和工作库须分开')
+        stock = StockSource(source_root, cfg.get('daily_at'), tuple(cfg.get('hosts', [])))
+        protected.append(source_root)
+    catalog_root = location(value['stock_catalog_daily_root']) if 'stock_catalog_daily_root' in value else None
+    if catalog_root is not None:
+        protected.append(catalog_root)
     if any(not disjoint(base, p) for p in protected):
         raise ValueError('运行位置与业务位置或仓库重叠')
     if base.stat().st_uid != os.getuid() or base.stat().st_mode & 0o022:
@@ -101,7 +117,7 @@ def parse(raw: str, repo: Path, *, fixed_ports: bool = False) -> tuple[dict, Ser
         periodic = PeriodicOptions(**policy)
     config = ServiceConfig(root, value['service_port'], (f"http://127.0.0.1:{value['browser_port']}",),
                            index_write_ids=tuple(idx['write_ids']), startup_index_ids=tuple(idx['startup_ids']),
-                           index_max_attempts=idx['max_attempts'], index_max_bytes=idx['max_bytes'], activity_options=activity, periodic_options=periodic, etf_options=etf)
+                           index_max_attempts=idx['max_attempts'], index_max_bytes=idx['max_bytes'], activity_options=activity, periodic_options=periodic, etf_options=etf, stock_source=stock, stock_catalog_daily_root=catalog_root)
     return value, config, base
 
 
@@ -130,4 +146,13 @@ def service_arguments(value: dict) -> list[str]:
             args.extend(['--etf-grant', etf['grant']])
         if etf['refresh_revision'] is not None:
             args.extend(['--etf-refresh-revision', etf['refresh_revision']])
+    if 'stock_catalog_daily_root' in value:
+        args.extend(['--stock-catalog-daily-root', value['stock_catalog_daily_root']])
+    stock = value.get('stock_query')
+    if stock:
+        args.extend(['--stock-source-root', stock['source_root']])
+        if stock.get('daily_at'):
+            args.extend(['--stock-daily-at', stock['daily_at']])
+        for host in stock.get('hosts', []):
+            args.extend(['--stock-source-host', host])
     return args
