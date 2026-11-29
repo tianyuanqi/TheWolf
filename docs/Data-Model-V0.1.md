@@ -279,6 +279,16 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 覆盖引用总览；994条停发空值与62日原因待核缺行分别保留，1994-04-01另有已知上午交易但来源缺值，不能用范围端点证明无缺口。原11-16接入核对结论、11-17新增日期FRED规则及旧失败记录分别沿用，不借本次盘点作新的逐值核验。旧原件释放后的可追溯身份与原件可回读能力不同，保留规则只见[业务约束§5](Business-Constraints.md#5-数据保留与恢复)。以下为原字段决定，未改变其金融含义。
 
+### 美债指标复用（2026-11-15）
+
+不新增表或列。`instrument`仅登记`UST:PAR:10Y`、`UST:PAR:30Y`两条`indicator`；`daily_metric`使用`metric=nominal_par_yield`、`unit=percent_per_annum`，`trade_date`在本领域表示美国当地观察日，`value`保存两位十进制百分数原值（7.94%存`7.94`）。收益率不生成开高低收、成交量或成交额。
+
+缺失原因用现有`daily_metric.missing_reason`：`series_discontinued`表示30年停发，`source_missing`表示原表单项缺值；空值与零分开。行版本用`daily_metric.row_version`；来源通过`daily_metric.id → row_provenance.row_id → source_observation.id`关联，取得时间用`source_observation.retrieved_at`，未知发布时间保持空。来源字段元数据保存`calendar_id=US-TREASURY-OBSERVATIONS`、口径版本、`America/New_York`、日粒度、原件指纹与原行定位；它标识本领域口径，不能代替完整休市证据。现有指标投影及发布引用固定行版本，旧值和旧证据保留。
+
+完整财政部原表进入原件池及文档登记，其他期限不生成事实。已确认休市不造行；未知缺行单列待核，不补值。原表两期限均空时，除已核实的休市占位外停止整批解析，先核实该日原因。
+
+对照其余五品种：现有指标事实可承载数值型序列，价格事实独立承载适用的四价，来源、日期、时间和版本无需重建。未来应按各自已确认口径选用事实类型；本次没有为这些品种增加身份、字段或代码，也没有修改现有价格表。
+
 <a id="deferred-data"></a>
 
 ### 7.3 其他暂缓品种

@@ -36,7 +36,7 @@ def logical_fingerprints(connection: sqlite3.Connection) -> dict:
     return result
 
 
-def backup(source_root: Path, target_root: Path) -> dict:
+def backup(source_root: Path, target_root: Path, *, omit_treasury: bool = False) -> dict:
     """冻结共用写租约，SQLite在线备份API复制库，逐原件同步后核对。"""
     source = Database(source_root)
     if (target_root.resolve() != target_root or target_root.exists() or source_root == target_root
@@ -52,6 +52,9 @@ def backup(source_root: Path, target_root: Path) -> dict:
     os.close(lock)
     with source.exclusive_read() as reader:
         before = logical_fingerprints(reader)
+        from pmi.market_data.treasury_yields.retention import read as retention, owned, omit_from_backup
+        released = set(retention(reader)['released'])
+        omitted = owned(reader) if omit_treasury else set()
         destination = target_root / source.path.name
         descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         os.close(descriptor)
@@ -63,6 +66,8 @@ def backup(source_root: Path, target_root: Path) -> dict:
         raw_manifest = {}
         originals = Originals(source)
         for identity, size in reader.execute('SELECT id,byte_length FROM original_object ORDER BY id'):
+            if identity in released or identity in omitted:
+                continue
             raw = originals._bytes(source_root / 'objects' / identity, 64 * 1024 * 1024)
             if len(raw) != size or hashlib.sha256(raw).hexdigest() != identity:
                 raise StorageError('backup_original_changed')
@@ -89,9 +94,14 @@ def backup(source_root: Path, target_root: Path) -> dict:
         after = logical_fingerprints(connection)
     if before != after:
         raise StorageError('backup_logical_mismatch')
+    if omit_treasury:
+        omit_from_backup(restored)
+        with restored.read() as connection:
+            after = logical_fingerprints(connection)
     for identity in raw_manifest:
         Originals(restored).get(identity)
-    return {'passed': True, 'seconds': time.perf_counter() - started, 'tables': before,
+    return {'passed': True, 'seconds': time.perf_counter() - started, 'tables': after,
+        'source_tables': before, 'omitted_treasury_originals': sorted(omitted | released),
         'original_count': len(raw_manifest), 'original_bytes': sum(raw_manifest.values()),
         'original_manifest_sha256': hashlib.sha256(canonical(raw_manifest)).hexdigest(),
         'database_bytes': restored.path.stat().st_size}

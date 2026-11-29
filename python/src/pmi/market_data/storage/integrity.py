@@ -125,9 +125,13 @@ class Integrity:
                 if digest(values[identity]) != expected:
                     raise StorageError('storage_document_fingerprint_invalid')
                 checked['documents'] += 1
+        from pmi.market_data.treasury_yields.retention import read as treasury_retention
+        released = treasury_retention(connection)['released']
+        checked['released_treasury_originals'] = len(released)
         for row in connection.execute('SELECT id FROM original_object ORDER BY id'):
-            Originals(self.database).get(row[0])
-            checked['originals'] += 1
+            if row[0] not in released:
+                Originals(self.database).get(row[0])
+                checked['originals'] += 1
         semantic_check(connection)
         return checked
 

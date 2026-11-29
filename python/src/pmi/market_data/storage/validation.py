@@ -132,6 +132,9 @@ def check_all(database: Database, connection: sqlite3.Connection) -> None:
             check_activity(database, connection, row['id'])
         elif row['domain_id'] == 'etf':
             check_etf(database, connection, row['id'])
+        elif row['domain_id'] == 'treasury-yields':
+            from pmi.market_data.treasury_yields.store import validate
+            validate(database, connection, row['id'])
         elif row['domain_id'] not in ('retired-csi', 'retired-slice', 'stock-query') or row['legacy_status'] not in ('retired', 'unaccepted'):
             raise StorageError('storage_unknown_publication_domain')
     if connection.execute("SELECT 1 FROM domain WHERE id='etf'").fetchone():

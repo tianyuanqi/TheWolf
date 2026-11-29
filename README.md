@@ -138,6 +138,76 @@ ETF默认未配置。已有获准ETF资料需在托管配置中显式增加下�
 
 独立进程模式使用相同`--etf-root`、`--etf-configuration`、`--etf-evidence`参数生成`describe-etf-config`，宿主通过`WOLF_ETF_BROWSER_CONFIG`读取该公开描述。不能以API响应代替预期配置；查询已指定工作库、启用新数据范围及金融写入按[自主边界](AGENTS.md#自主边界)区分处理。
 
+## 美债本地接入与手动增量
+
+只服务10年、30年财政部名义平价收益率。此节保留历史导入及显式修订工具；新增日常运行使用[下节入口](#美债日常更新)，不从旧命令另开额度账。以下示例从仓库根目录运行，路径须换成已明确的私有目录；所有输出报告必须在数据库目录之外且尚不存在。真实操作范围以[status](docs/status.md)为准。
+
+首次回补复用已下载的完整原件清单，不重新联网；写入同时要求同批原件的完整验收报告，以及已存在的独立备份父目录：
+
+```bash
+PYTHONPATH=python/src PYTHONDONTWRITEBYTECODE=1 python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli import --downloads /absolute/private/treasury-downloads --root /absolute/private/market-store --files /absolute/private/treasury-downloads/backfill-files.json --end 2026-11-13 --output /absolute/private/treasury-import-result.json --acceptance /absolute/private/treasury-downloads/acceptance.json --apply --backup-parent /absolute/private/treasury-backups
+```
+
+首次回补完成后手动更新，`--end`指定获准的美国观察日期上限。下载从各序列末条所在月到指定月的月表，跨月本月为空也检查上月；只写末条之后的新行，旧行差异放在报告的`differences`，不自动采纳。没有新数据时正常返回`no_new_data`。省略`--apply`与`--backup-parent`可仅下载、核对并预览；预览也消耗请求额度。
+
+```bash
+PYTHONPATH=python/src PYTHONDONTWRITEBYTECODE=1 python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli update --downloads /absolute/private/treasury-downloads --root /absolute/private/market-store --end 2026-11-13 --output /absolute/private/treasury-update-result.json --apply --backup-parent /absolute/private/treasury-backups
+```
+
+旧工具要求原`requests.json`及其原件，不能另建空账本绕过旧累计上限；既有110/110次任务账封存，不再用该下载入口启动日更。按新策略清理过的历史原件不能用于旧工具重放。实际需重新回补或修订时仍先明确具体授权，不修改旧额度或把日更月账移给旧工具。
+
+有新事实的写入先自动备份并实际恢复核验，再确认工作库与备份基线一致后原子提交；备份后若其他工作改变了库则本次停止。首次回补验收报告须为`passed=true`，且样本、FRED、日历、独审各项通过并匹配日期和原件指纹。验收标志必须由实际检查和本人已明确批准的例外支持，不能为通过而直接改标志；例外清单保留适用日期、本人决定和仍未验证内容，不等于证据已核实。旧值修订只在本人明确逐条决定后用本地`import --decisions`追加版本，不能把差异报告直接当授权。
+
+FRED官方接口只取得核对资料，不写数据库；得到文件后仍须完成全段对账，不把下载成功当对账通过。私有配置文件权限须仅本人可读写，字段为`fred_api_key`，密钥不放在命令行或聊天里：
+
+```bash
+PYTHONPATH=python/src PYTHONDONTWRITEBYTECODE=1 python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli fred-check --downloads /absolute/private/treasury-downloads --fred-config /absolute/private/treasury-private.json --end 2026-11-13 --output /absolute/private/treasury-fred-files.json
+```
+
+## 美债日常更新
+
+新入口默认禁用，只有显式配置`enabled: true`及`daily-run --apply`才可能联网和追加；首次原件清理未完成也会拒绝运行。每天08:00及每月5日08:00用北京时间计算，不受宿主时区影响；原件／备份政策见[业务约束§5](docs/Business-Constraints.md#5-数据保留与恢复)。以下路径均为占位符，真实初始化、首次清理及调度启用必须在status的授权范围内；开发测试不执行这些真实动作。
+
+先只读生成具体清单，输出须位于工作库和旧下载目录之外且尚不存在：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli daily-inventory --root /absolute/private/market-store --downloads /absolute/private/treasury-downloads --output /absolute/private/treasury-cleanup-inventory.json
+```
+
+运行目录须是已创建的独立空目录，备份父目录也须存在且与工作库／运行目录互不重叠；日历沿用已核来源的`日期: {status, source}`记录，不能把待核日期写成休市。初始化会绑定工作库与唯一运行账本并生成禁用配置；不能换目录重置额度。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli daily-prepare --root /absolute/private/market-store --state /absolute/private/treasury-daily-state --backup-parent /absolute/private/treasury-backups --calendar /absolute/private/treasury-calendar.json --output /absolute/private/treasury-daily-config.json --apply
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli daily-cleanup --config /absolute/private/treasury-daily-config.json --inventory /absolute/private/treasury-cleanup-inventory.json --confirm-sha256 CONFIRMED_INVENTORY_SHA256 --apply
+```
+
+`CONFIRMED_INVENTORY_SHA256`为具体清单内的`sha256`，不能使用历史候选清单；文件或库已变化会停止。清理前自动完成备份／恢复检查，再把最新文件转入原件池，按清单移除旧字节和重复副本；记录保留。新日常备份明确不含美债原件，其他领域原件仍覆盖。`daily-status`只读账本和候选备份清理列表；候选不会自动删除。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli daily-status --config /absolute/private/treasury-daily-config.json
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli daily-run --config /absolute/private/treasury-daily-config.json --apply
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.treasury_yields.cli daily-launchd --config /absolute/private/treasury-daily-config.json --output /absolute/private/local.thewolf.treasury-daily.plist
+```
+
+最后一条只生成可审阅的macOS登录代理文件，不安装、不加载；`RunAtLoad`和60秒轮询只用于本地判断到期。未到期且无中断清理／周恢复欠账时不扫描全库、不取写租约、不联网、不逐次记录空轮询。关机、未登录或断网不保证准点，恢复后合并补一次。配置设回`enabled: false`可停联网／写入，既有历史事实继续读；不要删除或回退运行账本。备份／恢复未完成、提交结果不确定时先保留现场核对，不清零状态重跑。
+
+日常FRED只请求新增待核日期：首次切换按当前已入库末日建立`fred_incremental.baseline`，这是免重复边界，不是新的核对通过记录；以后按序列保存进度及缺失日期。每月5日核对截至上月末的新增，无新增则不请求；超时由同一代理在次日北京时间08:00只补未完成部分，继续超时则顺延。两源及失败、重试共用每月60次额度，每资源每轮最多两次。`daily-status`可查边界与进度`fred_incremental`、月度最近结果`fred_reports`、各轮历史`fred_round_reports`及额度等待月份`fred_wait_month`。切换前的全历史失败记录原样保留，旧报告中的重试时间不再触发请求；新增范围报告的`next_retry_at`仍受额度限制。不要删除进度以重新初始化边界，原手动历史验收工具不作日更入口。
+
+已获真实启用授权后，把生成的plist保存到本人`Library/LaunchAgents/local.thewolf.treasury-daily.plist`，再注册到当前登录用户。下列路径须换成该文件的实际绝对路径；`print`可确认注册、运行次数和最近退出码，间歇任务完成后显示`not running`仍可在下一间隔触发。停用时先将本任务配置`enabled`设为false，再卸载代理，保留额度账和数据。
+
+```bash
+launchctl bootstrap "gui/$(id -u)" /absolute/user/Library/LaunchAgents/local.thewolf.treasury-daily.plist
+launchctl print "gui/$(id -u)/local.thewolf.treasury-daily"
+# 仅在要停用日更时执行：
+launchctl bootout "gui/$(id -u)/local.thewolf.treasury-daily"
+```
+
+定向合成验证不联网、不接触工作库，结束清理自有临时根：
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_treasury_daily test_treasury_yields test_sqlite_integrity test_sqlite_original_sync test_sqlite_import test_sqlite_writer_runtime test_index_series_runtime.RecoveryTests
+```
+
 ## 基线与恢复
 
 当前启动直接运行工作区，不再创建或核验`.local-releases/`源码包。旧包及旧配置保留原位，不作为新入口的前置步骤；当前运行情况见[status](docs/status.md)。HTTP协议与生成物仍须匹配，业务SQLite结构及金融规则不因端口调整而变化。服务保留已有金融发布校验和定期完整性检查，旧连接描述在重启后失效。
