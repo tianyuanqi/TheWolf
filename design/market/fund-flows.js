@@ -5,12 +5,24 @@
   const math = window.WolfFundMath;
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  // 主表只显示年份和报告类型；原型简称按同一展示格式展开，原报告标签保持。
+  const reportPeriod = label => label?.match(/\d{4}年(?:年度|中期|半年度|第[一二三四]季度)报告/)?.[0]
+    ?? label?.replace(/^(\d{4})年中报$/, '$1年中期报告').replace(/^(\d{4})年报$/, '$1年年度报告') ?? '—';
   const css = name => getComputedStyle(document.documentElement).getPropertyValue('--' + name).trim();
   const finite = Number.isFinite;
   const tone = value => !finite(value) || value === 0 ? 'flat' : value > 0 ? 'up' : 'down';
   const number = (value, digits = 2) => finite(value) ? value.toFixed(digits) : '—';
   const signed = (value, digits = 2) => finite(value) ? (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value).toFixed(digits) : '—';
   const amount = value => signed(finite(value) ? value / 1e8 : null);
+  // 单位按原始份额的绝对值选择，换单位不改变图表数据及计算精度。
+  const scaledChange = (value, suffix) => {
+    const large = finite(value) && Math.abs(value) >= 1e8;
+    return { value: signed(finite(value) ? value / (large ? 1e8 : 1e4) : null), unit: finite(value) ? (large ? '亿' : '万') + suffix : '' };
+  };
+  const shareChange = value => scaledChange(value, '份');
+  const cashChange = value => scaledChange(value, '元');
+  const cashChangeText = value => { const display = cashChange(value); return display.value + (display.unit ? ' ' + display.unit : ''); };
+  const shareChangeText = value => { const display = shareChange(value); return display.value + (display.unit ? ' ' + display.unit : ''); };
   const unsignedAmount = value => number(finite(value) ? value / 1e8 : null);
   const pct = value => finite(value) ? signed(value * 100) + '%' : '—';
   const dateText = value => (value || '').replaceAll('-', '.');
@@ -31,13 +43,24 @@
   };
   const holdingSum = report => report?.complete && report.rows.every(row => finite(row.shares)) ? report.rows.reduce((sum, row) => sum + row.shares, 0) : null;
   const holdingRatio = (shares, report) => finite(shares) && report?.totalShares > 0 ? shares / report.totalShares : null;
-  const nationalRatio = report => holdingRatio(finite(holdingSum(report)) ? report.rows.filter(row => row.nationalTeam).reduce((sum, row) => sum + row.shares, 0) : null, report);
-  const compactPercent = value => finite(value) ? Number((value * 100).toFixed(2)) + '%' : '—';
-  const holdingShares = value => !finite(value) ? '—' : value >= 1e8 ? number(value / 1e8) + '亿' : value >= 1e4 ? number(value / 1e4) + '万' : value.toLocaleString('zh-CN');
+  const institutionRatio = report => math.institutionComparison(report).ratio;
+  const compactPercent = value => finite(value) ? number(value * 100) + '%' : '—';
+  const holdingShares = value => !finite(value) ? '—' : value >= 1e8 ? number(value / 1e8) + '亿' : value >= 1e4 ? number(value / 1e4) + '万' : number(value);
+  function institutionComparison(fund) {
+    const report = holdingReport(fund);
+    const previous = holdingReports(fund).find(item => item.id === report?.previousId);
+    return { report, previous, ...math.institutionComparison(report, previous) };
+  }
   function holdingCell(fund) {
-    const report = holdingReport(fund), ratio = nationalRatio(report);
-    const percentage = compactPercent(ratio);
-    return `<td class="flow-holding-cell"><div class="flow-holding-content"><div class="flow-holding-ring" role="img" aria-label="国家队持仓占比 ${percentage}${report ? '，' + esc(report.label) : '，暂无披露'}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="flow-ring-track" cx="32" cy="32" r="27"/><circle class="flow-ring-value" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="${finite(ratio) ? ratio * 100 : 0} 100"/></svg><strong class="numeric">${percentage}</strong></div></div></td>`;
+    const { report, ratio, points: rawPoints } = institutionComparison(fund);
+    const points = finite(rawPoints) ? Number(rawPoints.toFixed(2)) : null;
+    const percentage = finite(ratio) ? Math.round(ratio * 100) + '%' : '—';
+    return `<td class="flow-holding-cell"><div class="flow-holding-content"><div class="flow-holding-ring" role="img" aria-label="机构持仓占比 ${percentage}${report ? '，' + esc(report.label) : '，暂无披露'}"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="flow-ring-track" cx="32" cy="32" r="27"/><circle class="flow-ring-value" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="${finite(ratio) ? ratio * 100 : 0} 100"/></svg><strong class="numeric">${percentage}</strong></div><div class="flow-holding-delta"><span>较上期</span><strong class="numeric ${tone(points)}">${finite(points) ? signed(points) : '—'}</strong><span>${finite(points) ? '个百分点' : '无法比较'}</span></div></div></td>`;
+  }
+  function institutionChangeCell(fund) {
+    const { report, previous, change: rawChange } = institutionComparison(fund);
+    const change = finite(rawChange) ? Number((rawChange * 100).toFixed(2)) / 100 : null;
+    return `<td class="flow-institution-change"><strong class="numeric ${tone(change)}">${finite(change) ? pct(change) : '—'}</strong><small>${!report ? '暂无已公开报告' : !finite(change) ? '无法比较' : '机构持有份额'}</small><div class="flow-report-period" title="${esc(report?.reportAt ?? '—')} 对比 ${esc(previous?.reportAt ?? '—')}">${esc(reportPeriod(report?.label))}<br>对比 ${previous ? esc(reportPeriod(previous.label)) : '无可比上期'}</div></td>`;
   }
   function holdingChange(current, previous, comparable) {
     if (!comparable || !finite(current) || !finite(previous) || previous <= 0) return '<span class="flat">无法比较</span>';
@@ -56,15 +79,16 @@
     $('holders-period').innerHTML = reports.map(item => `<option value="${esc(item.id)}">${esc(item.label)} · ${item.reportAt}</option>`).join('');
     $('holders-period').value = report.id;
     $('holders-publication').textContent = `披露日 ${dateText(report.publishedAt)}`;
-    $('holders-summary').innerHTML = `<div><span>十大持有人合计</span><strong class="numeric" title="${total?.toLocaleString('zh-CN')}份">${holdingShares(total)}<small>份</small></strong></div><div><span>合计持仓占比</span><strong class="numeric">${finite(totalRatio) ? number(totalRatio * 100) + '<small>%</small>' : '—'}</strong></div><div><span>持有份额环比</span><strong class="numeric flow-holders-change">${!comparable || !finite(previousTotal) || previousTotal <= 0 || !finite(total) ? '<span class="flat">无法比较</span>' : total === previousTotal ? '<span class="flat">不变</span>' : `<span class="${tone(total - previousTotal)}">${pct(total / previousTotal - 1)}</span>`}</strong></div>`;
+    $('holders-summary').innerHTML = `<div><span>十大持有人合计</span><strong class="numeric" title="${number(total)}份">${holdingShares(total)}<small>份</small></strong></div><div><span>合计持仓占比</span><strong class="numeric">${finite(totalRatio) ? number(totalRatio * 100) + '<small>%</small>' : '—'}</strong></div><div><span>持有份额环比</span><strong class="numeric flow-holders-change">${!comparable || !finite(previousTotal) || previousTotal <= 0 || !finite(total) ? '<span class="flat">无法比较</span>' : total === previousTotal ? '<span class="flat">不变</span>' : `<span class="${tone(total - previousTotal)}">${pct(total / previousTotal - 1)}</span>`}</strong></div>`;
     $('holders-rows').innerHTML = report.rows.map(row => {
       const prior = previous?.rows.find(item => item.id === row.id);
       const change = !prior && previous?.complete && comparable ? '<span class="flat" title="新进入前十大，不代表首次买入">新进</span>' : holdingChange(row.shares, prior?.shares, comparable);
       const ratio = holdingRatio(row.shares, report);
-      return `<tr><th scope="row"><span class="flow-holder-name">${esc(row.name)}</span>${row.nationalTeam ? '<span class="flow-national-tag">国家队</span>' : ''}</th><td class="numeric" title="${row.shares?.toLocaleString('zh-CN')}份">${holdingShares(row.shares)}</td><td class="numeric">${finite(ratio) ? number(ratio * 100) + '%' : '—'}</td><td class="numeric">${change}</td></tr>`;
+      return `<tr><th scope="row"><span class="flow-holder-name">${esc(row.name)}</span>${row.nationalTeam ? '<span class="flow-national-tag">国家队</span>' : ''}</th><td class="numeric" title="${number(row.shares)}份">${holdingShares(row.shares)}</td><td class="numeric">${finite(ratio) ? number(ratio * 100) + '%' : '—'}</td><td class="numeric">${change}</td></tr>`;
     }).join('');
     $('holders-footnote').innerHTML = `<p>${previous ? `比较期：${esc(previous.label)}（${previous.reportAt}）；环比按持有份额计算。` : '缺少上一可比披露期，环比无法比较。'}</p><p>“新进”仅指新进入前十大；合计环比可能包含名单变化。</p>`;
-    $('holders-source').textContent = `${report.source} · ${report.version}。占比分母：${report.denominator}，${finite(report.totalShares) ? report.totalShares.toLocaleString('zh-CN') + '份' : '缺失'}；报告期末 ${report.reportAt}。`;
+    $('holders-institution').innerHTML = `<strong>机构持仓占比 ${compactPercent(institutionRatio(report))}</strong><span>机构持有 ${holdingShares(report.institutionShares)}份 · ${esc(report.institutionSource)}</span>`;
+    $('holders-source').textContent = `${report.source} · ${report.version}。占比分母：${report.denominator}，${finite(report.totalShares) ? number(report.totalShares) + '份' : '缺失'}；报告期末 ${report.reportAt}。`;
     syncNotes();
   }
   function openHolders(id) {
@@ -131,7 +155,7 @@
     const streak = model.streak(state.date, replayMode, state.group);
     $('signal-summary').innerHTML = `<div class="flow-signal"><span class="flow-signal-label">${esc(result.signal)}${result.signal.startsWith('异常') ? '<small>示例</small>' : ''}</span><p>${esc(why)}</p></div>`;
     $('condition-content').innerHTML = `<div class="flow-condition"><div class="flow-condition-title"><span class="flow-condition-id">C1</span><strong>净申赎量级</strong><span class="flow-condition-state">${scenario.parametersPending ? '参数待确认' : esc(c1.status)}</span></div><p>当日 <b class="numeric ${tone(result.amount)}">${amount(result.amount)}</b> 亿元</p><div class="flow-condition-values"><span>净申购门槛 <b class="numeric">${amount(c1.upper)}</b></span><span>净赎回门槛 <b class="numeric">${amount(c1.lower)}</b></span></div><small>此前 ${config.rules.window} 日，同一成员集 · 门槛单位：亿元</small></div>
-      <div class="flow-condition"><div class="flow-condition-title"><span class="flow-condition-id">C2</span><strong>有效成员同步</strong><span id="c2-status" class="flow-condition-state">${c2.count < 2 ? '数据不足' : scenario.parametersPending ? '参数待确认' : c2.inMet ? '净申购同步' : c2.outMet ? '净赎回同步' : '未达同步比例'}</span></div><div class="flow-sync-row"><span>增加 <b class="numeric">${c2.positiveCount} / ${c2.count}</b></span><span>减少 <b class="numeric">${c2.negativeCount} / ${c2.count}</b></span></div><div class="flow-sync-track" aria-hidden="true"><span class="flow-sync-in" style="width:${c2.count >= 2 ? c2.positiveCount / c2.count * 100 : 0}%"></span><span class="flow-sync-out" style="width:${c2.count >= 2 ? c2.negativeCount / c2.count * 100 : 0}%"></span></div><small>${c2.count < 2 ? '至少 2 只有效成员才计算同步比例' : `同向达到 ${number(config.rules.directionRatio * 100, 1)}% 才成立；零变化只计分母`}</small></div>
+      <div class="flow-condition"><div class="flow-condition-title"><span class="flow-condition-id">C2</span><strong>有效成员同步</strong><span id="c2-status" class="flow-condition-state">${c2.count < 2 ? '数据不足' : scenario.parametersPending ? '参数待确认' : c2.inMet ? '净申购同步' : c2.outMet ? '净赎回同步' : '未达同步比例'}</span></div><div class="flow-sync-row"><span>增加 <b class="numeric">${c2.positiveCount} / ${c2.count}</b></span><span>减少 <b class="numeric">${c2.negativeCount} / ${c2.count}</b></span></div><div class="flow-sync-track" aria-hidden="true"><span class="flow-sync-in" style="width:${c2.count >= 2 ? c2.positiveCount / c2.count * 100 : 0}%"></span><span class="flow-sync-out" style="width:${c2.count >= 2 ? c2.negativeCount / c2.count * 100 : 0}%"></span></div><small>${c2.count < 2 ? '至少 2 只有效成员才计算同步比例' : `同向达到 ${number(config.rules.directionRatio * 100)}% 才成立；零变化只计分母`}</small></div>
       <div class="flow-streak">${streak ? `连续 ${Math.abs(streak)} 日净${streak > 0 ? '申购' : '赎回'}（方向描述）` : `连续 ${config.rules.streak} 日同向：未满足或数据不足`}</div>`;
   }
   function statusFor(id, result) {
@@ -146,11 +170,12 @@
   }
   function renderMembers(result) {
     const funds = visibleFunds();
-    $('members-subtitle').textContent = `${funds.length} 条配置，数据更新至 ${dateText(context().data.asOf)}`;
+    $('members-subtitle').textContent = `${funds.length} 条配置 · 持有人报告示例`;
     $('member-rows').innerHTML = funds.map(fund => {
-      const item = statusFor(fund.id, result), row = item.row, meta = item.member;
-      return `<tr data-member-id="${esc(fund.id)}" ${fund.id === state.fund ? 'class="selected"' : ''}><th scope="row"><button class="flow-member-button" data-fund="${esc(fund.id)}" aria-pressed="${fund.id === state.fund}"><span>${esc(meta.name)}</span><small><span class="numeric">${esc(meta.code)}</span> · ${esc(meta.trackingIndex)}${meta.draft ? ' · 草稿' : ''}</small></button></th>${holdingCell(fund)}<td class="numeric ${tone(row.change)}">${finite(row.change) ? amount(row.change) + '亿' : '—'}<small>${pct(row.rate)}</small></td></tr>`;
+      const item = statusFor(fund.id, result), meta = item.member;
+      return `<tr data-member-id="${esc(fund.id)}" ${fund.id === state.fund ? 'class="selected"' : ''}><th scope="row"><button class="flow-member-button" data-fund="${esc(fund.id)}" aria-pressed="${fund.id === state.fund}"><span>${esc(meta.name)}</span><small><span class="numeric">${esc(meta.code)}</span> · ${esc(meta.trackingIndex)}${meta.draft ? ' · 草稿' : ''}</small></button></th>${holdingCell(fund)}${institutionChangeCell(fund)}</tr>`;
     }).join('');
+    $('members-holding-note').textContent = '报告期末持有情况，非实时仓位。占比与份额变化可不同向；缺失不按零计算。';
     const excluded = result.items.filter(item => item.enabled && item.status !== '有效');
     $('exclusions').textContent = excluded.length ? '未参与：' + excluded.map(item => `${item.member.name}（${item.status}）`).join('；') + '。' : '合计仅包含当次有效成员；停用不删除，加入必须由用户确认。';
   }
@@ -179,7 +204,7 @@
     $('trend-footnote').textContent = '柱：每日净申赎估算。线：所示区间累计；遇缺口中断。悬停或用 ← → 查看。';
     charts.aggregate.setOption({ ...options, grid: { left: 48, right: 48, top: 16, bottom: 28 },
       xAxis: { type: 'category', data: aggregatePoints.map(point => point.date), axisTick: { show: false }, axisLine: { lineStyle: { color: css('line') } }, axisLabel: { ...label, hideOverlap: true, formatter: value => value.slice(5).replace('-', '/') } },
-      yAxis: [0, 1].map(axis => ({ type: 'value', position: axis ? 'right' : 'left', splitNumber: 4, axisLabel: { ...label, formatter: value => number(value, 0) }, splitLine: { show: !axis, lineStyle: { color: css('line'), type: 'dashed' } } })),
+      yAxis: [0, 1].map(axis => ({ type: 'value', position: axis ? 'right' : 'left', splitNumber: 4, axisLabel: { ...label, formatter: value => number(value) }, splitLine: { show: !axis, lineStyle: { color: css('line'), type: 'dashed' } } })),
       tooltip: { ...options.tooltip, formatter: params => {
         const point = aggregatePoints[params[0]?.dataIndex];
         return point ? `${dateText(point.date)} · ${esc(point.version)}<br>${point.partial ? '部分小计' : '净申赎'}：${amount(point.amount)} 亿元<br>有效成员：${point.validCount} / ${point.enabledCount}<br>区间累计：${number(cumulative[params[0].dataIndex])} 亿元` : '';
@@ -195,7 +220,7 @@
     singleCursor = Math.max(0, Math.min(singlePoints.length - 1, index));
     const row = singlePoints[singleCursor];
     if (!row) return;
-    $('single-readout').innerHTML = `<time class="numeric">${dateText(row.date)}</time><span>总份额 <b class="numeric">${unsignedAmount(row.totalShares)}</b> 亿份</span><span>收盘价 <b class="numeric flow-price-value">${number(sameDayClose(row), 4)}</b> 元</span><span>${state.singleView === 'shares' ? `增减 <b class="numeric ${tone(row.change)}">${amount(row.change)}</b> 亿份` : `成交额 <b class="numeric">${unsignedAmount(row.turnover)}</b> 亿元`}</span>`;
+    $('single-readout').innerHTML = `<time class="numeric">${dateText(row.date)}</time><span>总份额 <b class="numeric">${unsignedAmount(row.totalShares)}</b> 亿份</span><span>收盘价 <b class="numeric flow-price-value">${number(sameDayClose(row))}</b> 元</span><span>${state.singleView === 'shares' ? `增减 <b class="numeric ${tone(row.change)}">${shareChangeText(row.change)}</b>` : `成交额 <b class="numeric">${unsignedAmount(row.turnover)}</b> 亿元`}</span>`;
   }
   function renderDetails() {
     const { model, data } = context();
@@ -209,7 +234,16 @@
     const row = all[end - 1];
     $('single-title').textContent = meta.name;
     $('single-subtitle').textContent = `${meta.code} · ${meta.exchange} · ${meta.manager}`;
-    $('single-metrics').innerHTML = `<div><span>总份额</span><strong class="numeric">${unsignedAmount(row.totalShares)}<small>亿份</small></strong></div><div><span>份额日变化</span><strong class="numeric ${tone(row.change)}">${amount(row.change)}<small>亿份</small></strong></div><div><span>同日单位净值</span><strong class="numeric">${finite(row.nav) ? number(row.nav, 4) : '等待净值'}<small>${finite(row.nav) ? '元' : ''}</small></strong></div>`;
+    $('single-metrics').innerHTML = `<div><span>总份额</span><strong class="numeric">${unsignedAmount(row.totalShares)}<small>亿份</small></strong></div><div><span>份额日变化</span><strong class="numeric ${tone(row.change)}">${shareChange(row.change).value}<small>${shareChange(row.change).unit}</small></strong></div><div><span>同日单位净值</span><strong class="numeric">${finite(row.nav) ? number(row.nav) : '等待净值'}<small>${finite(row.nav) ? '元' : ''}</small></strong></div>`;
+    const dailyCash = cashChange(row.flow);
+    $('single-metrics').insertAdjacentHTML('beforeend', `<div title="份额变化 × 同日净值的净申赎估算"><span>资金净流入</span><strong class="numeric ${tone(row.flow)}">${dailyCash.value}<small>${dailyCash.unit}</small></strong></div>`);
+    // 使用完整交易日序列，60日累计不受图表选20日窗口的影响。
+    $('single-flow-totals').innerHTML = [5, 20, 60].map(days => {
+      const rows = all.slice(Math.max(0, end - days), end);
+      const total = rows.length === days && rows.every(point => finite(point.flow)) ? rows.reduce((sum, point) => sum + point.flow, 0) : null;
+      return `<span data-flow-days="${days}" title="截至${dateText(state.date)}，含当日的最近${days}个交易日净申赎估算；缺少任一天有效输入则不计算"><span>${days}日净流入</span><b class="numeric ${tone(total)}">${cashChangeText(total)}</b></span>`;
+    }).join('');
+    $('single-subchart-title').textContent = state.singleView === 'shares' ? '份额增减' : '成交额';
     document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === state.singleView)));
     const { label, options } = chartBase();
     const shareView = state.singleView === 'shares';
@@ -217,22 +251,30 @@
     const closes = singlePoints.map(sameDayClose);
     const axisGrid = { show: true, lineStyle: { color: css('line'), type: 'dashed' } };
     const captionFont = `${label.fontSize}px ${css('font')}`;
-    charts.single.setOption({ ...options, grid: [{ left: 48, right: 48, top: 22, height: 121 }, { left: 48, right: 48, top: 176, bottom: 24 }],
+    charts.single.setOption({ ...options, grid: [{ left: 76, right: 48, top: 22, height: 121 }, { left: 76, right: 48, top: 206, bottom: 24 }],
       xAxis: [0, 1].map(index => ({ type: 'category', gridIndex: index, data: singlePoints.map(point => point.date), axisTick: { show: false }, axisLine: { show: !!index, lineStyle: { color: css('line') } }, axisLabel: { ...label, show: !!index, hideOverlap: true, formatter: value => value.slice(5).replace('-', '/') } })),
       yAxis: [
-        { type: 'value', gridIndex: 0, position: 'left', scale: true, splitNumber: 2, axisLabel: { ...label, color: shareColor, formatter: value => number(value, 0) }, splitLine: axisGrid },
-        { type: 'value', gridIndex: 1, position: 'left', splitNumber: 2, axisLabel: { ...label, formatter: value => number(value, 1) }, splitLine: axisGrid },
-        { type: 'value', gridIndex: 0, position: 'right', scale: true, splitNumber: 2, minInterval: 0.001, show: closes.some(finite), axisLabel: { ...label, color: priceColor, formatter: value => number(value, 3) }, splitLine: { show: false } }
+        { type: 'value', gridIndex: 0, position: 'left', scale: true, splitNumber: 2, axisLabel: { ...label, color: shareColor, formatter: value => number(value) }, splitLine: axisGrid },
+        { type: 'value', gridIndex: 1, position: 'left', splitNumber: 2, axisLabel: { ...label, formatter: value => shareView ? shareChangeText(value * 1e8).replace('份', '') : number(value) }, splitLine: axisGrid },
+        { type: 'value', gridIndex: 0, position: 'right', scale: true, splitNumber: 2, minInterval: 0.01, show: closes.some(finite), axisLabel: { ...label, color: priceColor, formatter: value => number(value) }, splitLine: { show: false } }
       ],
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       graphic: [
         { type: 'text', top: 0, left: 0, style: { text: '总份额 · 亿份', fill: shareColor, font: captionFont } },
-        { type: 'text', top: 0, right: 0, style: { text: '收盘价 · 元', fill: priceColor, font: captionFont } },
-        { type: 'text', top: 153, left: 0, style: { text: shareView ? '份额增减 · 亿份' : '成交额 · 亿元', fill: css('muted'), font: captionFont } }
+        { type: 'text', top: 0, right: 0, style: { text: '收盘价 · 元', fill: priceColor, font: captionFont } }
       ],
       tooltip: { ...options.tooltip, formatter: params => {
+        // 两个网格的系列可能同时触发；按唯一日期记录渲染，不拼接系列默认提示。
         const point = singlePoints[params[0]?.dataIndex];
-        return point ? `${dateText(point.date)}<br>总份额 ${unsignedAmount(point.totalShares)} 亿份<br>收盘价 ${number(sameDayClose(point), 4)} 元<br>份额增减 ${amount(point.change)} 亿份<br>净申赎估算 ${amount(point.flow)} 亿元<br>成交额 ${unsignedAmount(point.turnover)} 亿元` : '';
+        if (!point) return '';
+        const fields = [
+          ['总份额', unsignedAmount(point.totalShares) + ' 亿份', ''],
+          ['份额增减', shareChangeText(point.change), tone(point.change)],
+          ['申购净流入（估算）', cashChangeText(point.flow), tone(point.flow)],
+          ['收盘价', number(sameDayClose(point)) + ' 元', 'flow-price-value'],
+          ['成交额', unsignedAmount(point.turnover) + ' 亿元', '']
+        ];
+        return `<div class="flow-single-tooltip"><time class="numeric">${dateText(point.date)}</time>${fields.map(([name, value, color]) => `<div class="flow-tooltip-row"><span>${name}</span><strong class="numeric ${color}">${value}</strong></div>`).join('')}<small>份额变化 × 同日净值；负值为净赎回</small></div>`;
       } },
       series: [
         { name: '总份额', type: 'line', data: singlePoints.map(point => finite(point.totalShares) ? point.totalShares / 1e8 : null), showSymbol: false, connectNulls: false, lineStyle: { color: shareColor, width: 2 }, itemStyle: { color: shareColor } },

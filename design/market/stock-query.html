@@ -1,58 +1,11 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>标的查询 · TheWolf</title>
-  <link rel="stylesheet" href="../shared/shared.css">
-  <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script><script defer src="../shared/nav.js"></script>
-  <script defer src="../shared/research-ui.js"></script><script defer src="../shared/vendor/echarts.min.js"></script><script defer src="../shared/moving-averages.js"></script><script defer src="stock-query.js"></script>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>标的查询 · TheWolf</title>
+  <script defer src="../shared/nav.js"></script>
 </head>
-<body data-page="stock-query">
-  <a class="skip-link" href="#main">跳到页面内容</a><aside class="sidebar" id="site-nav" aria-label="全站导航"></aside><button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
-  <main class="main r-main" id="main" tabindex="-1">
-    <div class="topbar"><div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>市场研究</span><span>/</span><strong>标的查询</strong></div><div class="top-actions"><span class="sample-label">全部为虚构示例</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">显示数据说明</label></div></div>
-    <header class="page-heading"><div><p class="r-eyebrow">COMPANY & MARKET RESEARCH</p><h1>标的查询</h1><p class="subtitle">先理解业务，再看价格、财务与证据。</p></div><p class="r-heading-note">股票深度优先<br>盘后研究 · 当前资料</p></header>
-    <section class="sq-search-section" data-module="stock-query.01" data-status="草稿" aria-label="查找与身份">
-      <div id="stock-identity"></div>
-      <aside class="data-notes" hidden><h3>stock-query.01 · 分类查询与身份 · 草稿</h3><dl><dt>数据</dt><dd>stockQuery.stocks、profiles、aliases；indices与registeredIndices。股票为DEMO虚构身份；指数名称真实，所有行情仍为合成示例。</dd><dt>公式与边界</dt><dd>按名称、代码、拼音或首字母筛选；结果标明类型、市场、币种或点位单位，歧义需明确选择。支持股票与指数；ETF、黄金、石油、债券详情未开发，不出现假查询入口。四指数有图，另外两个只有身份。概况卡保留指标期间、适用性与资料不足。</dd><dt>更新方式</dt><dd>固定假数据，只在页面内切换，不请求网络、不触发采集。切页或刷新恢复示例；日期不代表真实盘后已完成。</dd></dl></aside>
-    </section>
-    <nav class="sq-tabs" role="tablist" aria-label="标的资料栏目" id="query-tabs"></nav>
-    <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="r-section sq-panel" data-module="stock-query.05" data-status="草稿" >
-      <header class="r-section-head"><div class="r-section-title"><span class="module-number">05</span><h2>公司概况与主营</h2></div><span class="r-draft">草稿 · 虚构示例</span></header>
-      <div id="stock-business"></div>
-      <aside class="data-notes" hidden><h3>stock-query.05 · 公司概况与主营 · 草稿</h3><dl><dt>数据</dt><dd>stockQuery.profiles及stocks.business；产品/地区/净收入分别使用独立维度；公司概况各字段带报告期。</dd><dt>公式与边界</dt><dd>占比=该项收入/明确标注的收入分母；披露未覆盖全部收入不补足100%。分部内部抵销单列，禁止作为普通占比。银行显示净收入构成，不套用制造业毛利率。概念只描述关联，不推断收入。</dd><dt>更新方式</dt><dd>统一只读shared/mock-data.js，全部虚构；本页筛选与计算不联网、不持久保存。正式版本由可信服务计算、保留原件和来源时间，来源缺口不能用模型补值。</dd></dl></aside>
-    </section>
-    <section id="panel-chart" role="tabpanel" aria-labelledby="tab-chart" class="r-section sq-panel" data-module="stock-query.02" data-status="草稿" hidden>
-      <header class="r-section-head"><div class="r-section-title"><span class="module-number">02</span><h2>价格走势</h2></div><span class="r-draft">草稿 · 虚构示例</span></header>
-      <div id="stock-history"></div>
-      <aside class="data-notes" hidden><h3>stock-query.02 · 价格走势 · 草稿</h3><dl><dt>数据</dt><dd>所选股票或指数bars：OHLC（元或点）、volume（股）、amount（元）；模拟工作日日历。</dd><dt>公式与边界</dt><dd>日/周/月K：首开末收、最高最低、量额分别合计；完整历史先聚合再算MA。MA5/10/20/30/60/120/180/250取N周期平均，样本不足不显示。周/月末周期提示未结束；量额独立勾选均线。默认3年，1年按自然年；年内用上年末基准。仅不复权示例，不宣称含分红收益；未经核验复权不展示假值。图内日期不回放公司财务。</dd><dt>更新方式</dt><dd>统一只读shared/mock-data.js，全部虚构；本页筛选与计算不联网、不持久保存。正式版本由可信服务计算、保留原件和来源时间，来源缺口不能用模型补值。</dd></dl></aside>
-    </section>
-    <section id="panel-finance" role="tabpanel" aria-labelledby="tab-finance" class="r-section sq-panel" data-module="stock-query.03" data-status="草稿" hidden>
-      <header class="r-section-head"><div class="r-section-title"><span class="module-number">03</span><h2>财务与当前估值</h2></div><span class="r-draft">草稿 · 虚构示例</span></header>
-      <div id="stock-financials"></div>
-      <aside class="data-notes" hidden><h3>stock-query.03 · 财务与当前估值 · 草稿</h3><dl><dt>数据</dt><dd>financials的收入、归母利润、合并经营现金流；valuation独立TTM每股收益、最新每股净资产；profiles.ROE。</dd><dt>公式与边界</dt><dd>年度和半年分组；同比仅同长报告期。PE=当前原价/TTM EPS，PB=原价/BPS；分母非正不适用。银行普通股/年化标签保留。合并现金流与归母利润并排观察，不暗示二者范围完全一致。历史分位缺少当时可知版本，不计算。</dd><dt>更新方式</dt><dd>统一只读shared/mock-data.js，全部虚构；本页筛选与计算不联网、不持久保存。正式版本由可信服务计算、保留原件和来源时间，来源缺口不能用模型补值。</dd></dl></aside>
-    </section>
-    <section id="panel-capital" role="tabpanel" aria-labelledby="tab-capital" class="r-section sq-panel" data-module="stock-query.06" data-status="草稿" hidden>
-      <header class="r-section-head"><div class="r-section-title"><span class="module-number">06</span><h2>分红、回购与融资</h2></div><span class="r-draft">草稿 · 虚构示例</span></header>
-      <div id="stock-capital"></div>
-      <aside class="data-notes" hidden><h3>stock-query.06 · 分红、回购与融资 · 草稿</h3><dl><dt>数据</dt><dd>profiles.dividendState、repurchaseState；当前示例均无已核验实施原件。</dd><dt>公式与边界</dt><dd>方案、实施、完成分别标识；公告、登记、除息、支付日期不同。缺失不计零，不计算未经确认事件纳入日的股息率。融资实际到账与募资计划分开；无证据保留未知。</dd><dt>更新方式</dt><dd>统一只读shared/mock-data.js，全部虚构；本页筛选与计算不联网、不持久保存。正式版本由可信服务计算、保留原件和来源时间，来源缺口不能用模型补值。</dd></dl></aside>
-    </section>
-    <section id="panel-holders" role="tabpanel" aria-labelledby="tab-holders" class="r-section sq-panel" data-module="stock-query.07" data-status="草稿" hidden>
-      <header class="r-section-head"><div class="r-section-title"><span class="module-number">07</span><h2>股本、股东与题材</h2></div><span class="r-draft">草稿 · 虚构示例</span></header>
-      <div id="stock-holders"></div>
-      <aside class="data-notes" hidden><h3>stock-query.07 · 股本、股东与题材 · 草稿</h3><dl><dt>数据</dt><dd>profiles.totalShares/floatShares为2026-06-30期末股本；holders为已披露前十大范围内的虚构节选；holderCount及上期户数。</dd><dt>公式与边界</dt><dd>机构比例只在明确披露子集按主体去重后求和/同日总股本，不代表全机构；未提供完整十大表不声称覆盖全部。期末股本不等于交易日生效股本，不计算历史换手。题材标签有独立证据状态，不自动归因收入。</dd><dt>更新方式</dt><dd>统一只读shared/mock-data.js，全部虚构；本页筛选与计算不联网、不持久保存。正式版本由可信服务计算、保留原件和来源时间，来源缺口不能用模型补值。</dd></dl></aside>
-    </section>
-    <section id="panel-research" role="tabpanel" aria-labelledby="tab-research" class="r-section sq-panel" data-module="stock-query.04" data-status="草稿" hidden>
-      <header class="r-section-head"><div class="r-section-title"><span class="module-number">04</span><h2>公告与我的研究</h2></div><span class="r-draft">草稿 · 虚构示例</span></header>
-      <div id="stock-research"></div>
-      <aside class="data-notes" hidden><h3>stock-query.04 · 公告与我的研究 · 草稿</h3><dl><dt>数据</dt><dd>stockQuery.events及既有theses/reviews/documents明确ID关联；公告日与事件发生日独立。</dd><dt>公式与边界</dt><dd>公告筛选只在本页示例；有明确发生日才定位事件。证据保留期间、发布时间、获取时间、版本及位置。研究入口复用既有论点原型，原话保留；本页不新增另一个保存模型，不冒称正式持久保存。</dd><dt>更新方式</dt><dd>统一只读shared/mock-data.js，全部虚构；本页筛选与计算不联网、不持久保存。正式版本由可信服务计算、保留原件和来源时间，来源缺口不能用模型补值。</dd></dl></aside>
-    </section>
-    <section id="panel-risk" role="tabpanel" aria-labelledby="tab-risk" class="r-section sq-panel" data-module="stock-query.08" data-status="草稿" hidden>
-      <header class="r-section-head"><div class="r-section-title"><span class="module-number">08</span><h2>核对事项</h2></div><span class="r-draft">草稿 · 虚构示例</span></header>
-      <div id="stock-risk"></div>
-      <aside class="data-notes" hidden><h3>stock-query.08 · 核对事项 · 草稿</h3><dl><dt>数据</dt><dd>profiles.riskState、财务缺值和来源覆盖状态。</dd><dt>公式与边界</dt><dd>尚未确认阈值的财务预警不自动判风险；资料不足、阈值待确认与未触发分开，未触发不表示安全。相对强弱需同日历基准；历史分位需PIT版本。只列实际尚缺条件。</dd><dt>更新方式</dt><dd>统一只读shared/mock-data.js，全部虚构；本页筛选与计算不联网、不持久保存。正式版本由可信服务计算、保留原件和来源时间，来源缺口不能用模型补值。</dd></dl></aside>
-    </section>
-    <footer class="page-footer"><span>仅供设计确认 · 表单切页或刷新恢复示例</span><span>THE WOLF / RESEARCH WORKSPACE</span></footer>
-  </main>
-  <dialog class="r-dialog" id="evidence-dialog" aria-labelledby="evidence-title"><header><h2 id="evidence-title">示例原始材料</h2><button class="outline-button" id="evidence-close" autofocus>关闭 ×</button></header><div id="evidence-content"></div></dialog>
+<body data-page="stock-query" data-redirect-page="stock-query">
+  <p>正在打开统一的股票设计稿。<a id="stock-query-entry" href="stock-query-sketch.html">打开股票页</a></p>
 </body>
 </html>

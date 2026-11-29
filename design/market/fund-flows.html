@@ -48,13 +48,13 @@
         <div id="aggregate-chart" class="flow-chart" tabindex="0" role="region" aria-label="每日净申赎及区间累计。左右键逐日查看，Home和End跳到首尾。" aria-describedby="aggregate-readout"></div>
         <div id="aggregate-readout" class="flow-readout" aria-live="off"></div>
         <p id="trend-footnote" class="flow-chart-note"></p>
-        <aside class="data-notes" hidden><h3>fund-flows.07 · 资金趋势 · 定稿</h3><dl><dt>数据</dt><dd>当前观察池版本、所选分组和日期窗口中逐日的有效成员金额和覆盖；以当前启用且达标名单回算，明确标记事后结果，不冒充当时已入池或已发出信号。</dd><dt>公式</dt><dd>柱为逐日F合计；区间累计从窗口第一日开始求和，不是持仓或净资产。遇缺失或部分小计，完整累计从缺口起断开，不补零。每日柱可悬停或键盘查看实际成员和版本。范围20/60/120/260个模拟交易日。</dd><dt>更新方式</dt><dd>切换范围只裁切当前观察池的重算序列，累计从窗口首日开始；回看旧配置生效前的日期也固定当前名单及版本，历史日缺输入仍断开。日期、分组和场景变化继续保持当前观察池回算，不切回旧名单。</dd></dl></aside>
+        <aside class="data-notes" hidden><h3>fund-flows.07 · 资金趋势 · 定稿</h3><dl><dt>数据</dt><dd>当前观察池版本、所选分组和日期窗口中逐日的有效成员金额和覆盖；以当前启用且达标名单回算，明确标记事后结果，不冒充当时已入池或已发出信号。</dd><dt>公式</dt><dd>柱为逐日F合计；区间累计从窗口第一日开始求和，不是持仓或净资产。遇缺失或部分小计，完整累计从缺口起断开，不补零。金额与纵轴刻度保留两位小数，底层精度不变。每日柱可悬停或键盘查看实际成员和版本。范围20/60/120/260个模拟交易日。</dd><dt>更新方式</dt><dd>切换范围只裁切当前观察池的重算序列，累计从窗口首日开始；回看旧配置生效前的日期也固定当前名单及版本，历史日缺输入仍断开。日期、分组和场景变化继续保持当前观察池回算，不切回旧名单。</dd></dl></aside>
       </section>
       <section class="flow-panel flow-condition-panel" data-module="fund-flows.08" data-status="定稿" aria-labelledby="conditions-title">
         <header class="flow-panel-head"><h2 id="conditions-title">当日观察</h2><span class="flow-tag">规则演示</span></header>
         <div id="signal-summary" aria-live="polite"></div><div id="condition-content"></div>
         <p class="flow-rule-note">阈值仅为演示，未经回看校准或正式启用。收盘低溢价不能排除盘中套利。</p>
-        <aside class="data-notes" hidden><h3>fund-flows.08 · 条件解释 · 定稿</h3><dl><dt>数据</dt><dd>规则独立配置：窗口w、标准差倍数k、正值绝对下限、同步比例q、连续日数N、参数版本。示例参数不代表用户确认。</dd><dt>公式</dt><dd>C1用相同成员此前w日（不含当日）金额的均值及样本标准差，分母w−1；上界max(μ+kσ,L入)，下界min(μ−kσ,−L出)，σ=0暂不判定。C2为同方向份额变化只数/有效只数，零变化仅进分母；有效不足2只必须“数据不足”。只有同方向C1及C2成立且无关键缺口才显示异常；待确认、历史不足、未触发须分开。连续同号说明在零、缺失及版本/名单变化时中断。</dd><dt>更新方式</dt><dd>正式异常需确认参数；本稿固定当前观察池及所选分组回算，解释绑定历史评估日、实际有效成员、当前池版本和输入版本。C1/C2与同日趋势及摘要一致，属于事后结果；市场背景只作解释，不判断主体身份。本稿计算仅演示。</dd></dl></aside>
+        <aside class="data-notes" hidden><h3>fund-flows.08 · 条件解释 · 定稿</h3><dl><dt>数据</dt><dd>规则独立配置：窗口w、标准差倍数k、正值绝对下限、同步比例q、连续日数N、参数版本。示例参数不代表用户确认；比例显示两位小数，日数和只数保留整数。</dd><dt>公式</dt><dd>C1用相同成员此前w日（不含当日）金额的均值及样本标准差，分母w−1；上界max(μ+kσ,L入)，下界min(μ−kσ,−L出)，σ=0暂不判定。C2为同方向份额变化只数/有效只数，零变化仅进分母；有效不足2只必须“数据不足”。只有同方向C1及C2成立且无关键缺口才显示异常；待确认、历史不足、未触发须分开。连续同号说明在零、缺失及版本/名单变化时中断。</dd><dt>更新方式</dt><dd>正式异常需确认参数；本稿固定当前观察池及所选分组回算，解释绑定历史评估日、实际有效成员、当前池版本和输入版本。C1/C2与同日趋势及摘要一致，属于事后结果；市场背景只作解释，不判断主体身份。本稿计算仅演示。</dd></dl></aside>
       </section>
     </div>
 
@@ -63,20 +63,24 @@
       <section class="flow-panel" data-module="fund-flows.10" data-status="定稿" aria-labelledby="single-title">
         <header class="flow-panel-head"><div><p class="flow-eyebrow">单只明细</p><h2 id="single-title"></h2><p class="flow-muted" id="single-subtitle"></p></div><div class="segmented" id="single-view" role="group" aria-label="单只图表副图"><button data-view="shares" aria-pressed="true">份额增减</button><button data-view="turnover" aria-pressed="false">成交额</button></div></header>
         <div id="single-metrics" class="flow-single-metrics"></div>
+        <div class="flow-single-plot">
         <div id="single-chart" class="flow-single-chart" tabindex="0" role="region" aria-label="所选ETF总份额、收盘价和副图。左右键逐日查看。" aria-describedby="single-readout"></div>
+          <div class="flow-single-subhead"><span id="single-subchart-title">份额增减</span><div id="single-flow-totals" class="flow-single-flow-totals"></div></div>
+        </div>
         <div class="flow-readout flow-single-readout">
           <div id="single-readout" class="flow-readout-values" aria-live="off"></div>
           <button id="holders-open" class="outline-button flow-holders-open" type="button" aria-haspopup="dialog" disabled>股东持股明细</button>
         </div>
         <div id="market-context" class="flow-context"></div>
-        <aside class="data-notes" hidden><h3>fund-flows.10 · 单只份额及背景 · 定稿</h3><dl><dt>数据</dt><dd>按当前所选成员提供总份额、成交额、收盘价、NAV、所属指数涨跌与同范围市场成交额。历史不足也显示已有单只数据。日期、单位、折算事件和来源版本须可查。</dd><dt>公式</dt><dd>主图蓝线在左轴显示总份额（亿份），金线在右轴显示同日收盘价（元）。收盘价为正值且日期与交易日相同时显示，否则断开并在读数处显示破折号。副图可切ΔS或成交额。净资产估算＝S×NAV；成交额占基金净资产比例＝成交额/(S×NAV)，不是交易所换手率。指数当日/5日涨跌和市场成交额/此前20日均值仅背景（本稿背景原始值为统一假数据），无共同基准时不编造分组指数。</dd><dt>更新方式</dt><dd>点击右侧成员行或键盘激活名称按钮时，单只标题、总份额曲线、副图、收盘价、行情读数及事件切到该成员；日期和范围联动。读数栏右侧按钮打开当前ETF的股东持股明细，观察日暂无已公开报告时禁用。缺口留空，不跨日相减；拆并事件换算前日单位并标注。历史回看不展示未来的行情或披露。</dd></dl></aside>
+        <aside class="data-notes" hidden><h3>fund-flows.10 · 单只份额及背景 · 定稿</h3><dl><dt>数据</dt><dd>按当前所选成员提供总份额、成交额、收盘价、NAV、所属指数涨跌与同范围市场成交额。历史不足也显示已有单只数据。日期、单位、折算事件和来源版本须可查。</dd><dt>公式</dt><dd>主图蓝线在左轴显示总份额（亿份），金线在右轴显示同日收盘价（元）。收盘价为正值且日期与交易日相同时显示，否则断开并在读数处显示破折号。副图可切ΔS或成交额。顶部新增资金净流入＝当日ΔS×同日NAV的净申赎估算；两图间在副图标题同一行显示5/20/60日净流入，均按截至所选观察日（含当日）的最近N个交易日逐日估算求和，任何一日缺输入或不足N日则显示破折号，不补零。累计使用完整序列，不受20/60/120/260日绘图窗口裁切影响，也不随悬停日期改变；切换ETF、观察日联动。金额按原始绝对值达到1亿元显示亿元、不足显示万元，两位小数，红增绿减零中性；单位随数值显示，不另加单位声明。副图标题仅“份额增减”或“成交额”，累计与标题字号一致，适当增加上下图间距。份额增减按原始绝对值达到1亿份显示亿份、不足1亿份显示万份（含负值和零），用于卡片、读数、提示及副图刻度；刻度换单位不改变柱高比例。悬浮框按同一日期显示一次总份额、份额增减、申购净流入（估算）、收盘价和成交额，不重复日期/系列或插入裸数值；申购净流入沿用ΔS×同日NAV估算，负值为净赎回，缺失显示破折号。所有金融数值及刻度统一两位小数，原始数据和计算精度保持；代码、日期、计数不补小数。净资产估算＝S×NAV；成交额占基金净资产比例＝成交额/(S×NAV)，不是交易所换手率。指数当日/5日涨跌和市场成交额/此前20日均值仅背景（本稿背景原始值为统一假数据），无共同基准时不编造分组指数。</dd><dt>更新方式</dt><dd>点击右侧成员行或键盘激活名称按钮时，单只标题、总份额曲线、副图、收盘价、行情读数及事件切到该成员；日期和范围联动。读数栏右侧按钮打开当前ETF的股东持股明细，观察日暂无已公开报告时禁用。缺口留空，不跨日相减；拆并事件换算前日单位并标注。历史回看不展示未来的行情或披露。</dd></dl></aside>
       </section>
       <!-- fund-flows.11 已按本人要求移除，编号作废；披露明细继续由.15提供。 -->
-    <section class="flow-panel flow-member-panel" data-module="fund-flows.09" data-status="定稿" aria-labelledby="members-title">
+    <section class="flow-panel flow-member-panel" data-module="fund-flows.09" data-status="已开发" aria-labelledby="members-title">
       <header class="flow-panel-head"><div><h2 id="members-title">观察池成员</h2><p class="flow-muted" id="members-subtitle"></p></div><button id="config-open" class="outline-button">查看配置与版本 ↗</button></header>
-      <div class="flow-table-scroll"><table class="flow-table"><thead><tr><th scope="col">ETF / 跟踪指数</th><th scope="col" class="flow-holding-heading">国家队持仓占比</th><th scope="col">份额日变化（份）</th></tr></thead><tbody id="member-rows"></tbody></table></div>
+      <div class="flow-table-scroll" role="region" tabindex="0" aria-label="观察池成员表，窄窗口可横向滚动"><table class="flow-table"><thead><tr><th scope="col">ETF / 跟踪指数</th><th scope="col" class="flow-holding-heading">机构持仓占比</th><th scope="col">机构份额变化（较上期）</th></tr></thead><tbody id="member-rows"></tbody></table></div>
+      <p id="members-holding-note" class="flow-table-note"></p>
       <p id="exclusions" class="flow-table-note"></p>
-      <aside class="data-notes" hidden><h3>fund-flows.09 · 成员明细 · 定稿</h3><dl><dt>数据</dt><dd>按观察分组筛选配置，表内展示名称、代码和跟踪指数；新增三个代码标记为草稿。点击成员行联动左侧单只明细（窄窗为上方），停用成员不删除。标题下显示当前配置数及示例数据集asOf（日度数据截至日，不是报告期或浏览器日期）。模块移至单只明细右侧（原.11位置），显示ETF、国家队持仓占比、份额日变化三列；未参与合计的原因仍在表下注明。报告快照和机构归类均为虚构示例。</dd><dt>公式</dt><dd>ΔS见.06，份额变化率＝ΔS/可比前日份额；本表不展示净申购估算，其他模块仍使用原F。表头标份，数值除以一亿显示带正负号的亿单位，正红负绿、零中性；关键缺失显示破折号，不补零。单只数据仍可显示，但只有“有效”进入当次合计。圆环显示同一报告前十名中已确认主体份额合计/该报告总份额，单色弧长与中心百分比一致，其余灰色；统计口径见.15。</dd><dt>更新方式</dt><dd>当前配置用于完整成员目录；参与状态按当前启用/准入名单与历史评估日输入判断，当前停用成员不参与回算但仍可查看资料。配置详情可核对九字段和版本记录，已有数据与旧版本保留。数据集截至日不随历史回看冒充当日更新时间，持仓列显示占比圆环。报告期通过左图读数栏右侧入口打开弹窗查看。持仓默认取观察日已公开的最近报告；弹窗切期同步对应成员圆环，改变观察日后重新校验公开时间。</dd></dl></aside>
+      <aside class="data-notes" hidden><h3>fund-flows.09 · 成员明细 · 已开发</h3><dl><dt>数据</dt><dd>配置生成ETF名称、代码和跟踪指数，点击行联动左图。mock-data.js提供各期全部机构持有份额、同期基金总份额、报告期/公开日和上一可比报告。机构汇总独立于具名前十，均为虚构示例。右列只显示本期和比较期的年份＋报告类型短名（如“2026年中期报告 / 对比 2025年年度报告”），不带基金全称；悬停保留两期日期。标题不以日度数据日期冒充机构报告更新时间。卡片外框位置、尺寸及边线保持，内部内容向四周展开形成微边框；窄窗保留局部滚动。本模块正式功能已由本人确认，原型仍只用假数据；股东明细.15继续暂缓。</dd><dt>公式</dt><dd>圆环＝全部机构持有份额/同期基金总份额；右侧小字＝（本期占比−上期占比）×100，单位为百分点。机构份额变化＝（本期机构持有份额/上期机构持有份额−1）×100%，红增绿减零中性。圆环中心百分比四舍五入为整数，不显示小数；弧长及计算保留原始比例。百分点变化及份额变化率仍固定两位小数，仅展示时舍入。无上期、份额分母为零或两期不可比显示无法比较；占比分母必须大于零，缺失不补零。占比与份额方向可以不同，不表示机构自身资产配置仓位或实时买卖。原日度份额变化移出本表，左侧行情及池级净申赎计算保持。</dd><dt>更新方式</dt><dd>默认观察日已公开的最近报告，弹窗切期同步该成员圆环、百分点变化、机构份额变化及比较期；观察日变化重新核对公开日，不取未来披露。份额折算、类别或分类口径变化须先确认可比性。机构汇总与前十完整性独立；配置、旧报告及受保护记录保留。</dd></dl></aside>
     </section>
     </div>
 
@@ -91,14 +95,15 @@
     <footer class="page-footer"><span>离线设计稿 · 全部行情、主体与披露均为示例 · 未接入真实数据</span><span>THE WOLF / MARKET RESEARCH</span></footer>
   </main>
   <dialog id="detail-dialog" class="flow-dialog" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button id="dialog-close" class="outline-button" aria-label="关闭详情">关闭 ×</button></header><div id="dialog-content"></div></dialog>
-  <dialog id="holders-dialog" class="flow-dialog flow-holders-dialog" data-module="fund-flows.15" data-status="定稿" aria-labelledby="holders-dialog-title" aria-describedby="holders-demo-note">
+  <dialog id="holders-dialog" class="flow-dialog flow-holders-dialog" data-module="fund-flows.15" data-status="草稿" aria-labelledby="holders-dialog-title" aria-describedby="holders-demo-note">
     <header><div><p class="flow-eyebrow">持有人披露</p><h2 id="holders-dialog-title">股东持股明细</h2><p id="holders-fund" class="flow-muted"></p></div><button id="holders-close" class="outline-button" aria-label="关闭股东持股明细">关闭 ×</button></header>
     <div class="flow-holder-toolbar"><label class="flow-field">报告期<select id="holders-period"></select></label><span id="holders-publication" class="flow-muted"></span><span id="holders-demo-note" class="sample-label">虚构示例 · 非真实持仓</span></div>
+    <div id="holders-institution" class="flow-institution-summary"></div>
     <div id="holders-summary" class="flow-holders-summary" aria-live="polite"></div>
     <div class="flow-table-scroll"><table class="flow-holders-table"><thead><tr><th scope="col">股东名称</th><th scope="col">持仓份额（份）</th><th scope="col">占比</th><th scope="col">环比增减</th></tr></thead><tbody id="holders-rows"></tbody></table></div>
     <div id="holders-footnote" class="flow-holders-footnote"></div>
-    <details class="flow-holders-source"><summary>来源与统计说明</summary><p id="holders-source"></p><p>国家队标记仅演示已确认名单，不是正式机构分类。未进入前十名不代表持仓为零；灰色圆环表示未计入该合计的份额，不直接等同非国家队持仓。全部主体、份额和公告均为虚构。</p></details>
-    <aside class="data-notes" hidden><h3>fund-flows.15 · 股东持股明细 · 定稿</h3><dl><dt>数据</dt><dd>shared/mock-data.js提供独立报告快照：报告期/期末、公开日、版本、总份额及分母说明、完整前十名、主体ID/原名/原始份额/确认归类、上一可比报告ID、可比及完整状态、来源说明。四只草稿按各自假份额和持有人权重生成。全部为假数据，未核实真实名单/公告；不发真实原文请求。</dd><dt>公式</dt><dd>逐行占比=原始份额/同期同口径总份额；国家队占比=前十名中已确认主体份额合计/总份额；十大合计=当期十行原始份额之和。环比=(本期份额/上期份额−1)×100%，合计环比比较两期各自前十名，可能有成员变化。上期完整且无该主体才显示新进（仅新入前十）；相同原始值为不变，增红减绿；缺上期、零分母或不可比为无法比较，不补零。显示万/亿并保留完整值，统一最后舍入。</dd><dt>更新方式</dt><dd>正式应随半年报/年报及更正追加版本、核实折算可比性和来源原件定位；本原型只切换本地示例，报告公开日晚于观察日则不可选。切换同步对应ETF圆环，不改日度观察范围；刷新恢复默认，无持久写入。弹窗由左图读数栏右侧按钮打开，关闭或按Esc后焦点回该按钮，明暗主题沿用变量。</dd></dl></aside>
+    <details class="flow-holders-source"><summary>来源与统计说明</summary><p id="holders-source"></p><p>国家队标记仅演示已确认名单，不是正式机构分类。未进入前十名不代表持仓为零；机构圆环来自全部机构汇总，灰色仅表示占比剩余部分，不作主体身份判断。全部主体、份额和公告均为虚构。</p></details>
+    <aside class="data-notes" hidden><h3>fund-flows.15 · 股东持股明细 · 草稿</h3><dl><dt>数据</dt><dd>本模块需求待定、暂不开发；以下保留既有设计内容供后续讨论，不作为本轮新增交付依据。shared/mock-data.js提供独立报告快照：报告期/期末、公开日、版本、总份额及分母说明、全部机构持有份额及独立汇总来源、完整前十名、主体ID/原名/原始份额/确认归类、上一可比报告ID、可比及完整状态、来源说明。四只草稿按各自假份额和持有人权重生成。全部为假数据，未核实真实名单/公告；不发真实原文请求。</dd><dt>公式</dt><dd>逐行占比=原始份额/同期同口径总份额；机构占比=全部机构持有份额/同期总份额；占比变化及机构份额变化见.09，独立于前十明细完整性；十大合计=当期十行原始份额之和。环比=(本期份额/上期份额−1)×100%，合计环比比较两期各自前十名，可能有成员变化。上期完整且无该主体才显示新进（仅新入前十）；相同原始值为不变，增红减绿；缺上期、零分母或不可比为无法比较，不补零。显示万/亿，份额、占比、环比及原单位提示均固定两位小数；原始值精度保持，统一最后舍入。</dd><dt>更新方式</dt><dd>正式应随半年报/年报及更正追加版本、核实折算可比性和来源原件定位；本原型只切换本地示例，报告公开日晚于观察日则不可选。切换同步对应ETF圆环、百分点变化、机构份额变化和比较期，不改日度观察范围；刷新恢复默认，无持久写入。弹窗由左图读数栏右侧按钮打开，关闭或按Esc后焦点回该按钮，明暗主题沿用变量。</dd></dl></aside>
   </dialog>
 </body>
 </html>

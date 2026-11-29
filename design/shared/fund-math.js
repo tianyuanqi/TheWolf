@@ -138,5 +138,15 @@
     }
     return Object.freeze({ evaluate, series, cumulative, streak, rows, readyAt, originalSignals, currentIds, versionAt, historyMinimum });
   }
-  window.WolfFundMath = Object.freeze({ dailyChanges, c1, c2, createModel });
+  // 机构报告比较与日度份额计算分离；不依赖前十名明细完整性。
+  function institutionComparison(report, previous) {
+    const valid = value => Number.isFinite(value) && value >= 0;
+    const ratioOf = value => valid(value?.institutionShares) && Number.isFinite(value?.totalShares) && value.totalShares > 0 && value.institutionShares <= value.totalShares ? value.institutionShares / value.totalShares : null;
+    const ratio = ratioOf(report), previousRatio = ratioOf(previous);
+    const comparable = report?.comparable && previous?.comparable;
+    const points = comparable && Number.isFinite(ratio) && Number.isFinite(previousRatio) ? (ratio - previousRatio) * 100 : null;
+    const change = comparable && valid(report?.institutionShares) && Number.isFinite(previous?.institutionShares) && previous.institutionShares > 0 ? report.institutionShares / previous.institutionShares - 1 : null;
+    return { ratio, points, change };
+  }
+  window.WolfFundMath = Object.freeze({ dailyChanges, c1, c2, createModel, institutionComparison });
 }());

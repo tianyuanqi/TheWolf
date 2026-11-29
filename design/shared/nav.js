@@ -18,10 +18,20 @@
   function pageUrl(page, params = {}) {
     const folder = decisions.some(item => item[0] === page) ? 'decision' : 'market';
     const search = new URLSearchParams(params);
+    const filename = page === 'stock-query' ? 'stock-query-sketch' : page;
     if (document.documentElement.dataset.theme === 'dark') search.set('theme', 'dark');
-    return '../' + folder + '/' + page + '.html' + (search.size ? '?' + search.toString() : '');
+    return '../' + folder + '/' + filename + '.html' + (search.size ? '?' + search.toString() : '');
   }
   window.WolfNav = Object.freeze({ url: pageUrl });
+  // 旧文件入口只负责转到同一股票页，保留对象、主题与页内定位参数。
+  if (document.body.dataset.redirectPage === 'stock-query') {
+    const target = new URL(pageUrl('stock-query'), location.href);
+    target.search = location.search;
+    target.hash = location.hash;
+    document.getElementById('stock-query-entry').href = target.href;
+    location.replace(target.href);
+    return;
+  }
   const nav = document.getElementById('site-nav');
   // 所有页面共用此模块；数据说明见 shared/navigation.md。
   nav.dataset.module = 'shared.navigation';
@@ -53,6 +63,7 @@
     themeButton.textContent = dark ? '浅色模式' : '深色模式';
     themeButton.title = dark ? '切换到默认浅色主题' : '切换到深色备选主题';
     document.querySelectorAll('a[href]').forEach(link => {
+      if (link.getAttribute('href').startsWith('#')) return;
       const url = new URL(link.getAttribute('href'), location.href);
       if (url.protocol !== location.protocol || !url.pathname.endsWith('.html')) return;
       if (dark) url.searchParams.set('theme', 'dark'); else url.searchParams.delete('theme');
