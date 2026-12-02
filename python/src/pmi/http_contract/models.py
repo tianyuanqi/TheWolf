@@ -3708,6 +3708,16 @@ class StockRevenueLine(BaseModel):
     page: StrictInt | None = None
 
 
+class StockBusinessSourceTotals(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    product: StrictStr | None = None
+    industry: StrictStr | None = None
+    region: StrictStr | None = None
+    business_segment: StrictStr | None = None
+
+
 class Notes(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3721,6 +3731,7 @@ class StockBusinessReport(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    source_totals: StockBusinessSourceTotals | None = None
     net_income_breakdown: StrictBool | None = None
     kind: StrictStr
     period: StrictStr
@@ -3732,21 +3743,6 @@ class StockBusinessReport(BaseModel):
     total: StrictStr | None
     lines: list[StockRevenueLine]
     notes: Notes
-
-
-class StockFinancialValue(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    key: StrictStr
-    value: StrictStr | None
-    reason: StrictStr
-    proof: StrictStr
-    quarter: StrictStr | None
-    quarter_reason: StrictStr
-    quarter_proof: StrictStr
-    yoy: StrictStr | None
-    yoy_reason: StrictStr
 
 
 class StockPeerRow(BaseModel):
@@ -3807,21 +3803,6 @@ class StockMultiple(BaseModel):
     peer_note: StrictStr
 
 
-class StockValuation(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    a_share_cap: StrictStr | None = None
-    a_share_note: StrictStr | None = None
-    date: StrictStr | None
-    close: StrictStr | None
-    shares: StrictStr | None
-    share_note: StrictStr
-    cap: StrictStr | None
-    cap_note: StrictStr
-    items: list[StockMultiple]
-
-
 class StockFilingLink(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3851,10 +3832,15 @@ class FinanceGap(BaseModel):
     reason: StrictStr
 
 
+class StockQuarterMethod(RootModel[Literal['披露', '复算', '估算']]):
+    root: Literal['披露', '复算', '估算']
+
+
 class StockQuarterPoint(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    method: StockQuarterMethod | None = None
     key: StrictStr
     quarter: StrictInt
     value: StrictStr | None
@@ -3900,6 +3886,17 @@ class StockPeerDownload(BaseModel):
     enabled: StrictBool
     note: StrictStr
     request_id: RequestId | None
+
+
+class StockDividendYield(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    value: StrictStr | None
+    start: StrictStr | None
+    end: StrictStr | None
+    reason: StrictStr
+    proof: StrictStr
 
 
 class Ready(BaseModel):
@@ -4169,6 +4166,22 @@ class EtfInstitutionSummary(BaseModel):
     previous: EtfInstitutionBasis | None
 
 
+class StockFinancialValue(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    key: StrictStr
+    value: StrictStr | None
+    reason: StrictStr
+    proof: StrictStr
+    quarter: StrictStr | None
+    quarter_reason: StrictStr
+    quarter_proof: StrictStr
+    quarter_method: StockQuarterMethod | None = None
+    yoy: StrictStr | None
+    yoy_reason: StrictStr
+
+
 class StockFinancialReport(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -4179,6 +4192,25 @@ class StockFinancialReport(BaseModel):
     metrics: list[StockFinancialValue]
     quarter_series: StockQuarterSeries | None = None
     reported_quarters: list[StockReportedQuarter]
+    ttm_parent: StrictStr | None = None
+    ttm_sales: StrictStr | None = None
+    disclosure: StrictStr | None = None
+
+
+class StockValuation(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    a_share_cap: StrictStr | None = None
+    a_share_note: StrictStr | None = None
+    date: StrictStr | None
+    close: StrictStr | None
+    shares: StrictStr | None
+    share_note: StrictStr
+    cap: StrictStr | None
+    cap_note: StrictStr
+    items: list[StockMultiple]
+    dividend: StockDividendYield | None = None
 
 
 class StockResearch(BaseModel):

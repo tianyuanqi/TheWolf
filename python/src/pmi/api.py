@@ -217,7 +217,24 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
             value = stock.store.set_favorite(paths["stock_id"], paths["stock_body"]["selected"], paths["request_id"])
         elif operation == "stockResearch":
             boundary.config.check_write_paths()
-            value = stock.research(paths["stock_id"], quarter_series=paths.get("quarter_series", False))
+            options = {"as_of":query["as_of"]} if "as_of" in query else {}
+            value = stock.research(paths["stock_id"], quarter_series=paths.get("quarter_series", False), **options)
+            if not paths.get("business_profile"):
+                for report in value.get("business", []):
+                    report.pop("source_totals", None)
+            if not paths.get("roe_profile"):
+                for report in value.get("finance", []):
+                    for metric in report["metrics"]:
+                        if metric.pop("quarter_method", None) == "估算":
+                            metric.update(quarter=None, quarter_reason="新版财务趋势可查看本项单季估算", quarter_proof="")
+                    for point in report.get("quarter_series", []):
+                        if point.pop("method", None) == "估算":
+                            point.update(value=None, reason="新版财务趋势可查看本项单季估算", proof="")
+            if not paths.get("finance_profile"):
+                value["valuation"].pop("dividend", None)
+                for r in value.get("finance", []):
+                    for field in ("ttm_parent", "ttm_sales", "disclosure"):
+                        r.pop(field, None)
             if not paths.get("a_share_profile"):
                 value["valuation"].pop("a_share_cap", None)
                 value["valuation"].pop("a_share_note", None)
@@ -326,7 +343,7 @@ def create_app(config: ServiceConfig) -> FastAPI:
             response.headers["Access-Control-Allow-Origin"] = origins[0]
             response.headers["Access-Control-Expose-Headers"] = "X-Wolf-Instance, X-Wolf-Config"
         if request.method != "OPTIONS" or "Vary" not in response.headers:
-            response.headers["Vary"] = "Origin"
+            response.headers.add_vary_header("Origin")
         if request.method == "HEAD":
             response = Response(status_code=response.status_code, headers=dict(response.headers))
         return response

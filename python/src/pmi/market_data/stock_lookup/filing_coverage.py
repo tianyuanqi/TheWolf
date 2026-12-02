@@ -75,7 +75,8 @@ def pending_fields(fields: dict) -> list[str]:
     return [LABELS[key] for key, item in fields.items() if item["state"] == "pending"]
 
 
-def period_checks(known: dict, excused: dict, cutoff: date, listed: date | None = None) -> dict:
+def period_checks(known: dict, excused: dict, cutoff: date, listed: date | None = None, *,
+                  missing_reason="公告索引待核，尚无该期全文或明确未披露的依据") -> dict:
     """完整年度逐季核对。本年用已见较晚期次或上一年该期实际披露日作复核线索。"""
     checks = {}
     for year in range(cutoff.year - 5, cutoff.year + 1):
@@ -88,5 +89,5 @@ def period_checks(known: dict, excused: dict, cutoff: date, listed: date | None 
                 published = previous.get("published_at", "")
                 if not published or published[:4] != str(year-1) or published[5:] > cutoff.isoformat()[5:]:
                     continue
-            checks[end] = "公告索引待核，尚无该期全文或明确未披露的依据"
+            checks[end] = missing_reason
     return checks

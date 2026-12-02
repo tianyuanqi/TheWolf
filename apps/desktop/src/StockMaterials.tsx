@@ -113,12 +113,22 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
     posting.current = true;
     ++generation.current;
     if (!pending.current || pending.current.kind !== kind) pending.current = {id: crypto.randomUUID(), kind};
+    const requestId = pending.current.id;
     setSending(true); setError("");
+    const submit = async () => {
+      const current = kind ? detail : await client.details(id, signal);
+      signal.throwIfAborted();
+      const plan = kind && kind !== "finance_index" ? current?.local_plan_id : current?.plan_id;
+      return client.details(id, signal, requestId, plan, kind);
+    };
     try {
-      const plan = kind && kind !== "finance_index" ? detail?.local_plan_id : detail?.plan_id;
-      const data = await client.details(id, signal, pending.current.id, plan, kind);
+      const data = await submit().catch(e => {
+        if (!kind && !signal.aborted && e instanceof StockApiError && e.code === "stock_plan_changed") return submit();
+        throw e;
+      });
       if (signal.aborted) return;
       pending.current = undefined;
+      refreshedIndustry.current = true;
       setDetail(data); setRefresh(x => x + 1);
     } catch (e) { if (!signal.aborted) setError(errorText(e)); }
     finally { posting.current = false; if (!signal.aborted) setSending(false); }
@@ -139,7 +149,8 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
   const state = busy ? (parts.some(p => p.state === "checking") ? "整理与校验中" : "下载中")
     : detail.page_complete && loadedVersion === version && cached ? "下载成功"
     : cached ? "部分资料已就绪" : failed.length ? "下载未完成" : allReady ? "正在读取本地数据" : "尚未下载数据";
-  const action = failed.length === parts.length ? "重试下载" : failed.length === 1 ? "重试" + titles[failed[0].kind] : failed.length ? "重试未完成项" : partial.length ? "补查未完成项" : "下载数据";
+  const action = parts.some(p => p.kind === "prices" && p.state === "missing") ? "下载数据"
+    : failed.length === parts.length ? "重试下载" : failed.length === 1 ? "重试" + titles[failed[0].kind] : failed.length ? "重试未完成项" : partial.length ? "补查未完成项" : "下载数据";
   const previous = favorites && index > 0 ? favorites[index - 1] : undefined;
   const next = favorites?.length && index >= 0 && index < favorites.length-1 ? favorites[index+1] : undefined;
   return <>
@@ -155,6 +166,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
     {problem}
     {readError && <div className="sq-error" role="alert">详情读取失败。{readError} <button onClick={()=>setRefresh(x=>x+1)}>重新读取详情</button></div>}
     {!research && !readError && <p role="status">正在读取本地详情…</p>}
+    {research && !research.finance.length && <p className="sq-warning">尚无本地财务数据。可在本页「单只股票按需下载」中下载。</p>}
     {cached && research && <StockResearch detail={detail} data={research} theme={theme}
       peerAction={peerAction} peerNote={peerNote}
       visit={(stock, context) => visit(stock, context, detail.stock)}
@@ -182,8 +194,9 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
             onClick={()=>void download("finance_index")}>补查缺失报告期</button>}
       </li>)}</ul></details>}
       <div className="sq-action"><p>{detail.reason || (ready.length ? "已取得的资料可直接查看。" : "只下载当前股票的上述资料。")}</p>
-        <button className="sq-primary" disabled={!detail.enabled || busy} onClick={()=>void download()}>{busy ? state : detail.page_complete ? "检查数据更新" : action}</button></div>
+        <button className="sq-primary" disabled={!detail.enabled || busy} onClick={()=>void download()}>{busy ? state : detail.request_id ? "更新数据" : action}</button></div>
     </section>}
-    {research && !cached && peerAction && <section className="sd-panel"><h2>行业对比</h2>{peerAction}<p role="status">{peerNote}</p></section>}
+    {research && !cached && peerAction && <section className="sd-panel" aria-label="行业对比"><h2>行业对比</h2>{peerAction}<p role="status">{peerNote}</p>
+      <footer className="sd-source">数据来源：—</footer></section>}
   </>;
 }

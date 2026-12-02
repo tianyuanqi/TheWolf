@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FinanceChart, num, PriceChart, Quote, Segments } from "./StockDetailCharts";
+import { FinanceChart, num, PriceChart, Quote, Segments, ValuationMultiple } from "./StockDetailCharts";
 import { type Detail, type Research, type Stock } from "./stockLookupClient";
 import "./stockResearch.css";
 
@@ -88,24 +88,17 @@ function PeerPanel({peers,issue,stock,metric:key,selectMetric,visit,action,note}
   </section>;
 }
 
-function Valuation({value,sourcePE,showSourcePE}: {
-  value:Research["valuation"]; sourcePE?:string|null; showSourcePE:()=>void;
-}) {
-  const labels: Record<string,string>={pe:"市盈率 PE-TTM（归母净利润）",pb:"市净率 PB",ps:"市销率 PS-TTM"};
+function Valuation({value}: {value:Research["valuation"]}) {
+  const labels: Record<string,string>={pe:"市盈率 PE-TTM（归母净利润）",pb:"市净率 PB",ps:"市销率 PS-TTM（营业收入）"};
   if(!value.date) return <section className="sd-panel" id="sd-valuation" aria-label="估值参考"><h2>估值参考</h2>
     <p className="sd-empty">缺少估值日的 A 股收盘价，暂无法计算总市值、PE、PB 和 PS。</p></section>;
-  return <section className="sd-panel" id="sd-valuation" aria-label="估值参考"><div className="sd-heading"><h2>估值参考</h2><small>按 A 股价格估值 · {value.date??"价格日待补"}</small></div>
-    <div className="sd-values">{value.items.map(item=><article key={item.key}><h3 title={item.period}>{labels[item.key]}</h3>
-      <div><strong>{num(item.value)}</strong> {item.value!==null?"倍":item.reason.startsWith("不适用")?"不适用":item.reason.includes("为零")||item.reason.includes("为负")?"分母非正":"资料待补"}</div>
-      {item.reason && <p>{item.reason}</p>}
-      {item.base!=null && <details><summary>{item.key==="pb"?"普通股净资产":item.key==="pe"?"滚动归母净利润":"滚动营业收入"}　{num(item.base,1e8)} 亿元</summary>
-        <small>{item.period} · {item.published} 披露</small><p style={{whiteSpace:"pre-line"}}>{item.proof}</p></details>}
-      {item.key==="pe" && !item.reason.startsWith("不适用") && sourcePE!=null &&
-        <button type="button" className="sd-link" onClick={showSourcePE}>查看 F10 本股 PE-TTM {num(sourcePE)} 倍 ↗</button>}
-      <p>行业中位值　{item.peer!=null && num(item.peer)+" 倍 · "}{item.peer_note}</p>
-    </article>)}</div>{value.shares!=null && <details className="sd-evidence"><summary>估值股本依据</summary>
-      <p>{value.date} 收盘 {num(value.close)} 元 × {Number(value.shares).toLocaleString("zh-CN")} 股</p>
-      <p>{value.share_note}</p></details>}</section>;
+  return <section className="sd-panel" id="sd-valuation" aria-label="估值参考"><div className="sd-heading"><h2>估值参考</h2><small>估值日 {value.date}</small></div>
+    <div className="sd-values">{value.items.map(item=><article key={item.key}>
+      <h3 title={item.period}>{labels[item.key]}</h3>
+      <div><ValuationMultiple item={item}/></div>
+      {item.key !== "pe" && item.base != null &&
+        <p>{item.key === "pb" ? "普通股净资产" : "滚动营业收入"}　{num(item.base,1e8)} 亿元</p>}
+    </article>)}</div></section>;
 }
 
 /** 搜索、本地缓存及下载完成共用相同的五个栏目。 */
@@ -133,9 +126,7 @@ export function StockResearch({detail,data,theme,restored,visit,peerAction,peerN
     metric => metric.key === key && (metric.valid > 0 || metric.median != null)
   ));
   const peerMetric = selectedPeerMetric ?? firstPeerMetric?.[0] ?? peers?.metrics[0]?.key ?? f10[0][0];
-  const sourceId = peers?.members.find(member=>member.stock.id===detail.stock.id)?.source_id;
-  const peBatch = peers?.metrics.find(metric=>metric.key==="pe_ttm" && metric.date===data.valuation.date);
-  const sourcePE = peBatch?.rows.find(row=>row.id===sourceId)?.value;
+  const bank = !!detail.stock.name?.endsWith("银行") || !!peers?.path.split("/").some(level=>level.trim()==="银行");
   function goToSection(id:string) {
     setSection(id);
     document.getElementById("sd-"+id)?.scrollIntoView({block:"start"});
@@ -144,9 +135,6 @@ export function StockResearch({detail,data,theme,restored,visit,peerAction,peerN
     onClick={()=>goToSection(id)}>{name}</button>)}</nav>
     <PriceChart prices={data.prices} theme={theme}/><div className="sd-grid"><Business data={data}/>
       <PeerPanel peers={peers} issue={data.issues.peers} stock={detail.stock} metric={peerMetric} selectMetric={setPeerMetric} visit={visit} action={peerAction} note={peerNote}/></div>
-    <FinanceChart bankIndustry={data.peers?.path.split("/")[0].trim() === "银行"} reports={data.finance} theme={theme} issue={data.issues.finance} gaps={data.finance_gaps}/>
-    <Valuation value={data.valuation} sourcePE={sourcePE} showSourcePE={()=>{
-      setPeerMetric("pe_ttm");
-      goToSection("peers");
-    }}/></div>;
+    <FinanceChart bankIndustry={bank} reports={data.finance} theme={theme} issue={data.issues.finance} gaps={data.finance_gaps}/>
+    <Valuation value={data.valuation}/></div>;
 }

@@ -30,8 +30,12 @@ export class StockClient {
     };
     if (check === validate.StockDetail && "StockFilingCoverage" in validate)
       headers.Accept = "application/json;profile=stock-structured-v1";
-    if (check === validate.StockResearch && "StockFilingLink" in validate)
-      headers.Accept = "application/json;profile=stock-structured-v2";
+    if (check === validate.StockResearch && "StockBusinessSourceTotals" in validate)
+      headers.Accept = "application/json;profile=stock-business-v1";
+    else if (check === validate.StockResearch && "StockQuarterMethod" in validate)
+      headers.Accept = "application/json;profile=stock-finance-v2";
+    else if (check === validate.StockResearch && "StockFilingLink" in validate)
+      headers.Accept = "StockDividendYield" in validate ? "application/json;profile=stock-finance-v1" : "application/json;profile=stock-structured-v2";
     if (write) Object.assign(headers, { "Content-Type": "application/json", "X-Wolf-Request-Id": write.id });
     const response = await fetch(expected.endpoint + "/api/stocks/" + path, {
       method: write ? "POST" : "GET", headers, body: write && JSON.stringify(write.body),

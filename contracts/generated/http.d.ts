@@ -2996,7 +2996,15 @@ export interface components {
             pct: string | null;
             page?: number;
         };
+        /** @description F10 各自分组报告的收入合计，单位元。stock-business-v1 客户端可读取。 */
+        StockBusinessSourceTotals: {
+            product?: string;
+            industry?: string;
+            region?: string;
+            business_segment?: string;
+        };
         StockBusinessReport: {
+            source_totals?: components["schemas"]["StockBusinessSourceTotals"];
             net_income_breakdown?: boolean;
             kind: string;
             period: string;
@@ -3021,6 +3029,7 @@ export interface components {
             quarter: string | null;
             quarter_reason: string;
             quarter_proof: string;
+            quarter_method?: components["schemas"]["StockQuarterMethod"];
             yoy: string | null;
             yoy_reason: string;
         };
@@ -3031,6 +3040,9 @@ export interface components {
             metrics: components["schemas"]["StockFinancialValue"][];
             quarter_series?: components["schemas"]["StockQuarterSeries"];
             reported_quarters: components["schemas"]["StockReportedQuarter"][];
+            ttm_parent?: string | null;
+            ttm_sales?: string | null;
+            disclosure?: string;
         };
         StockPeerRow: {
             id: components["schemas"]["StockLookupId"];
@@ -3080,6 +3092,7 @@ export interface components {
             cap: string | null;
             cap_note: string;
             items: components["schemas"]["StockMultiple"][];
+            dividend?: components["schemas"]["StockDividendYield"];
         };
         StockFilingLink: {
             period: string;
@@ -3107,7 +3120,10 @@ export interface components {
                 reason: string;
             }[];
         };
+        /** @enum {string} */
+        StockQuarterMethod: "披露" | "复算" | "估算";
         StockQuarterPoint: {
+            method?: components["schemas"]["StockQuarterMethod"];
             key: string;
             quarter: number;
             value: string | null;
@@ -3134,6 +3150,13 @@ export interface components {
             enabled: boolean;
             note: string;
             request_id: components["schemas"]["RequestId"] | null;
+        };
+        StockDividendYield: {
+            value: string | null;
+            start: string | null;
+            end: string | null;
+            reason: string;
+            proof: string;
         };
     };
     responses: never;
@@ -9291,7 +9314,10 @@ export interface operations {
     };
     stockResearch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description 按本地不复权行情的实际交易日收盘回看财务和估值。省略时使用最新已发布财报。 */
+                as_of?: string;
+            };
             header: {
                 "X-Wolf-Client": components["parameters"]["ClientMarker"];
                 "X-Wolf-Expected-Instance": components["parameters"]["ExpectedInstance"];

@@ -11841,6 +11841,16 @@
           },
           {
             "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "name": "as_of",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "description": "按本地不复权行情的实际交易日收盘回看财务和估值。省略时使用最新已发布财报。"
           }
         ],
         "responses": {
@@ -25566,9 +25576,23 @@
         ],
         "additionalProperties": false
       },
+      "StockBusinessSourceTotals": {
+        "type": "object",
+        "description": "F10 各自分组报告的收入合计，单位元。stock-business-v1 客户端可读取。",
+        "properties": {
+          "product": { "type": "string" },
+          "industry": { "type": "string" },
+          "region": { "type": "string" },
+          "business_segment": { "type": "string" }
+        },
+        "additionalProperties": false
+      },
       "StockBusinessReport": {
         "type": "object",
         "properties": {
+          "source_totals": {
+            "$ref": "#/components/schemas/StockBusinessSourceTotals"
+          },
           "net_income_breakdown": {
             "type": "boolean"
           },
@@ -25673,6 +25697,9 @@
           "quarter_proof": {
             "type": "string"
           },
+          "quarter_method": {
+            "$ref": "#/components/schemas/StockQuarterMethod"
+          },
           "yoy": {
             "type": [
               "string",
@@ -25725,6 +25752,21 @@
             "items": {
               "$ref": "#/components/schemas/StockReportedQuarter"
             }
+          },
+          "ttm_parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ttm_sales": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disclosure": {
+            "type": "string"
           }
         },
         "required": [
@@ -25963,6 +26005,9 @@
             "items": {
               "$ref": "#/components/schemas/StockMultiple"
             }
+          },
+          "dividend": {
+            "$ref": "#/components/schemas/StockDividendYield"
           }
         },
         "required": [
@@ -26084,9 +26129,16 @@
         ],
         "additionalProperties": false
       },
+      "StockQuarterMethod": {
+        "type": "string",
+        "enum": ["披露", "复算", "估算"]
+      },
       "StockQuarterPoint": {
         "type": "object",
         "properties": {
+          "method": {
+            "$ref": "#/components/schemas/StockQuarterMethod"
+          },
           "key": {
             "type": "string"
           },
@@ -26220,6 +26272,43 @@
           "active",
           "note",
           "request_id"
+        ],
+        "additionalProperties": false
+      },
+      "StockDividendYield": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "start",
+          "end",
+          "reason",
+          "proof"
         ],
         "additionalProperties": false
       }

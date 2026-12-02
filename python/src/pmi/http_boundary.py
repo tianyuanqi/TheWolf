@@ -172,7 +172,10 @@ class Boundary:
         operation = item[method]["operationId"]
         if operation == "stockResearch":
             profile = request.headers.get("accept")
-            paths["a_share_profile"] = profile == "application/json;profile=stock-structured-v2"
+            paths["business_profile"] = profile == "application/json;profile=stock-business-v1"
+            paths["roe_profile"] = paths["business_profile"] or profile == "application/json;profile=stock-finance-v2"
+            paths["finance_profile"] = paths["roe_profile"] or profile == "application/json;profile=stock-finance-v1"
+            paths["a_share_profile"] = paths["finance_profile"] or profile == "application/json;profile=stock-structured-v2"
             paths["structured_profile"] = paths["a_share_profile"] or profile == "application/json;profile=stock-structured-v1"
             paths["quarter_series"] = paths["structured_profile"] or profile == "application/json;profile=stock-quarters-v1"
         if operation in {"stockDetails", "startStockDownload"}:

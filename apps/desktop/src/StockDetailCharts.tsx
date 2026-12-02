@@ -56,16 +56,32 @@ function chartTip(text: string) {
 function candleText(r: Candle) {
   return r.end + "　开 " + num(r.open) + "　高 " + num(r.high) + "　低 " + num(r.low) + "　收 " + num(r.close);
 }
+/** 页头和估值卡共用服务端给出的倍数或缺项状态。 */
+export function ValuationMultiple({item}: {item?: Research["valuation"]["items"][number]}) {
+  if (item?.value != null) return <><strong>{num(item.value)}</strong> 倍</>;
+  const reason = item?.reason ?? "";
+  if (reason === "本阶段暂不覆盖") return <>{reason}</>;
+  if (reason.startsWith("不适用")) return <>不适用</>;
+  if (item?.key === "pe") {
+    if (reason === "归母净利润为负") return <strong className="sd-pe-loss">亏损</strong>;
+    if (reason === "归母净利润为零") return <>利润为零</>;
+  } else if (reason.includes("为零") || reason.includes("为负")) {
+    return <>分母非正</>;
+  }
+  return <>资料待补</>;
+}
+
 export function Quote({data}: {data: Research}) {
   const r = data.prices.daily.at(-1);
   if (!r) return null;
   const val = data.valuation;
+  const pe = val.items.find(item => item.key === "pe");
   const tone = Number(r.change) > 0 ? "m-up" : Number(r.change) < 0 ? "m-down" : "";
   return <div className="sd-quote"><div><div className={"sd-last "+tone}><strong>{num(r.close)}</strong><span>{signed(r.change)}<br/>{signed(r.change_pct)}%</span></div>
     <p className="sd-quote-date">{r.end} · 收盘价变动</p></div><dl>
-    <div><dt>A 股总市值</dt><dd title={val.a_share_note}>{val.a_share_cap != null ? num(val.a_share_cap,1e8)+" 亿元" : "资料待补"}</dd><small>{val.a_share_note}</small></div>
-    <div><dt>成交额</dt><dd>{num(r.amount,1e8)} 亿</dd>{data.prices.note && <small>{data.prices.note}</small>}</div><div><dt>最高 / 最低</dt><dd>{num(r.high)} / {num(r.low)}</dd></div>
-    <div><dt>市盈率 TTM</dt><dd>{val.items[0]?.value != null ? num(val.items[0].value)+" 倍" : "资料待补"}</dd>{val.items[0]?.reason && <small>{val.items[0].reason}</small>}</div>
+    <div><dt>A 股总市值</dt><dd>{val.a_share_cap != null ? num(val.a_share_cap,1e8)+" 亿元" : "资料待补"}</dd></div>
+    <div><dt>成交额</dt><dd>{num(r.amount,1e8)} 亿</dd></div><div><dt>最高 / 最低</dt><dd>{num(r.high)} / {num(r.low)}</dd></div>
+    <div><dt>市盈率 TTM</dt><dd><ValuationMultiple item={pe}/></dd></div>
   </dl></div>;
 }
 
@@ -135,6 +151,7 @@ const metrics = [
 const quarterNames=["一季度","二季度","三季度","四季度"];
 const qNumber=(r:FinancialReport)=>Number(r.period.slice(5,7))/3;
 const reportName=(r:FinancialReport)=>r.period.slice(0,4)+" "+["一季报","半年报","三季报","年报"][qNumber(r)-1];
+const grossMarginNotice = "该行业不适用";
 
 export function FinanceChart({reports, theme, issue, gaps=[], bankIndustry}: {
   reports: FinancialReport[]; theme:string; issue:string; bankIndustry:boolean; gaps?: {period:string;reason:string}[];
@@ -153,26 +170,26 @@ export function FinanceChart({reports, theme, issue, gaps=[], bankIndustry}: {
   const key=selected ?? latest?.metrics.find(m=>m.value!=null)?.key ??
     metrics.find(([k])=>rows.some(r=>r.metrics.some(m=>m.key===k && m.value!=null)))?.[0] ?? "revenue";
   const [,name,unit]=metrics.find(m=>m[0]===key)!;
-  const bankGrossMargin = bankIndustry || reports.some(report => report.metrics.some(metric =>
-    metric.key === "gross_margin" && metric.reason.startsWith("不适用") && metric.reason.includes("银行")
-  ));
-  const grossMarginNotice = "该指标暂无数据";
-  const hideGrossTrend = bankGrossMargin && key === "gross_margin";
+  const grossMetric = latest?.metrics.find(metric=>metric.key==="gross_margin");
+  const grossMarginInapplicable = (metric?: FinancialReport["metrics"][number]) =>
+    bankIndustry || !!metric?.reason.startsWith("不适用");
+  const hideGrossTrend = key === "gross_margin" && grossMarginInapplicable(grossMetric);
   const scale=unit==="亿元"?1e8:1;
   const digits=unit==="元/股"?4:2;
   const formatted=(value:string|null|undefined) => num(value,scale,digits);
   const columns=useMemo(()=>rows.map(r=>{
     const v=r.metrics.find(v=>v.key===key)!;
     const qs=quarterNames.map((_,i)=>{
-      if (i>=qNumber(r)) return {value:null,reason:"该报告尚未覆盖",proof:""};
+      if (i>=qNumber(r)) return {value:null,reason:"该报告尚未覆盖"};
       if (r.quarter_series) {
-        if (i+1===qNumber(r)) return {value:v.quarter,reason:v.quarter_reason,proof:v.quarter_proof};
+        if (i+1===qNumber(r)) return {value:v.quarter,reason:v.quarter_reason,method:v.quarter_method};
         const q=r.quarter_series.find(f=>f.quarter===i+1&&f.key===key);
-        return {value:q?.value??null,reason:q?.reason??"资料待补",proof:q?.proof??""};
+        return {value:q?.value??null,reason:q?.reason??"资料待补",method:q?.method};
       }
       const fromReport=key === "cash_ps" ? undefined : r.reported_quarters.find(f=>f.quarter===i+1&&f.key===key);
       const q=reports.find(other=>other.period.slice(0,4)===r.period.slice(0,4)&&qNumber(other)===i+1 && other.published<=r.published)?.metrics.find(v=>v.key===key);
-      return fromReport ? {value:fromReport.value,reason:"",proof:fromReport.proof} : {value:q?.quarter??null,reason:q?.quarter_reason??"资料待补",proof:q?.quarter_proof??""};
+      return fromReport ? {value:fromReport.value,reason:"",method:(key==="roe" || key==="eps")?"披露":undefined}
+        : {value:q?.quarter??null,reason:q?.quarter_reason??"资料待补",method:q?.quarter_method};
     });
     return {label:reportName(r),v,qs};
   }),[key,rows,reports]);
@@ -180,7 +197,7 @@ export function FinanceChart({reports, theme, issue, gaps=[], bankIndustry}: {
     const c=columns[i]; if (!c) return "";
     const y=c.v.yoy==null?"— · "+c.v.yoy_reason:signed(c.v.yoy)+(unit==="%"?" 个百分点":"%");
     return [c.label, (quarters?"年度 / 当期累计":name)+"　"+(c.v.value==null?c.v.reason:formatted(c.v.value)+" "+unit),
-      ...(quarters?c.qs.map((q,i)=>quarterNames[i]+"　"+(q.value==null?"— · "+q.reason:formatted(q.value)+" "+unit)):[]),"同比　"+y].join("\n");
+      ...(quarters?c.qs.map((q,i)=>quarterNames[i]+"　"+(q.value==null?"— · "+q.reason:formatted(q.value)+" "+unit+(q.method?" · "+q.method:""))):[]),"同比　"+y].join("\n");
   };
   const option=(color:(name:string)=>string)=>{
     const axis={axisTick:{show:false},axisLine:{show:false},axisLabel:{color:color("--m-muted"),fontSize:10},splitLine:{lineStyle:{type:"dashed",color:color("--m-line")}}};
@@ -189,37 +206,51 @@ export function FinanceChart({reports, theme, issue, gaps=[], bankIndustry}: {
       xAxis:[x,{...x,show:false}],yAxis:[{...axis,type:"value",name:unit},{...axis,type:"value",name:unit==="%"?"百分点":"%",splitLine:{show:false}}],
       series:[{type:"bar",name:"年度 / 当期累计",data:columns.map(c=>seriesNumber(c.v.value,scale)),barWidth:quarters?"76%":"54%",barMaxWidth:quarters?90:54,
         itemStyle:{color:color(quarters?"--m-soft":"--m-accent"),borderColor:color("--m-accent"),borderWidth:quarters?1:0,opacity:quarters?.9:.75}},
-        ...(quarters?quarterNames.map((n,i)=>({type:"bar",name:n,xAxisIndex:1,barWidth:"13%",barMaxWidth:16,data:columns.map(c=>seriesNumber(c.qs[i].value,scale)),
+        ...(quarters?quarterNames.map((n,i)=>({type:"bar",name:n,xAxisIndex:1,barWidth:"13%",barMaxWidth:16,data:columns.map(c=>{
+          const q=c.qs[i], value=seriesNumber(q.value,scale);
+          return q.method==="估算" ? {value,itemStyle:{color:color("--m-surface"),borderType:"dashed",borderWidth:1.5,borderColor:color("--m-accent")}} : value;
+        }),
           itemStyle:{color:color("--m-accent"),opacity:1-i*.2},z:3})):[]),
         {type:"line",name:"同比",yAxisIndex:1,data:columns.map(c=>seriesNumber(c.v.yoy)),lineStyle:{color:color("--ma5")},itemStyle:{color:color("--ma5")},symbolSize:6}]};
   };
   // 悬浮只改变游标；不重新初始化图表或丢失提示框。
   const stableOption=useMemo(()=>option,[columns,quarters,unit,name,scale]);
   return <section className="sd-panel" id="sd-finance" aria-label="财务趋势"><div className="sd-heading"><div><h2>财务趋势</h2>
-    <small>{latest && reportName(latest)+" · 按年度排列"}</small></div><div className="sd-tools"><label><input type="checkbox" checked={quarters} onChange={e=>setQuarters(e.target.checked)}/> 单季度</label>
+    {latest && <small><time dateTime={latest.period}>{reportName(latest)}</time></small>}</div><div className="sd-tools"><label><input type="checkbox" checked={quarters} onChange={e=>setQuarters(e.target.checked)}/> 单季度</label>
       <select aria-label="财务报告周期" value={filter} onChange={e=>{setFilter(e.target.value);setCursor(-1);}}><option value="latest">最新</option><option value="annual">年度</option><option value="interim">半年</option></select></div></div>
-    {(issue || gaps.length > 0) && <details className="sd-evidence"><summary>{gaps.length
-      ? `已读取 ${reports.length}/${covered} 期财报，${gaps.length} 期待核` : "财务资料核对说明"}</summary>
-      {Array.from(grouped,([reason,periods])=><p key={reason}>{reason}（{periods.join("、")}）</p>)}
-      {issue && !gaps.length && <p>{issue}</p>}</details>}
     {latest ? <><div className="sd-finance-body"><div className="sd-metrics">{metrics.map(([k,label,u])=>{
       const v=latest.metrics.find(r=>r.key===k)!;
-      if (bankGrossMargin && k === "gross_margin") return <button key={k} aria-pressed={key===k} onClick={()=>setKey(k)}>
+      if (k === "gross_margin" && grossMarginInapplicable(v)) return <button key={k} aria-pressed={key===k} onClick={()=>setKey(k)}>
         <span>{label}</span><small>{grossMarginNotice}</small></button>;
       return <button key={k} aria-pressed={key===k} onClick={()=>setKey(k)}><span>{label}</span><strong>{num(v.value,u==="亿元"?1e8:1,u==="元/股"?4:2)}<small> {u}</small></strong>
         <small title={v.value==null?v.reason:v.yoy_reason}>{v.value==null?"待核，见财务明细":v.yoy==null?"同比待核":"同比 "+signed(v.yoy)+(u==="%"?" 个百分点":"%")}</small></button>;
     })}</div><div className="sd-fin-chart"><div className="sd-heading"><h3>{name}{!hideGrossTrend && " · "+unit}</h3>
+      {key === "parent" && latest.ttm_parent != null &&
+        <span className="sd-ttm">滚动归母净利润　<strong>{num(latest.ttm_parent,1e8)} 亿元</strong></span>}
       {!hideGrossTrend && <div className="sd-fin-legend"><span><i className={quarters?"sd-cumulative":""}/>年度 / 当期累计</span>
         {quarters && quarterNames.map((n,i)=><span key={n}><i style={{opacity:1-i*.2}}/>{n}</span>)}
+        {quarters && columns.some(c=>c.qs.some(q=>q.method==="估算")) && <span><i className="sd-roe-estimate"/>估算</span>}
         <span><i className="sd-yoy"/>同比</span></div>}</div>
       {hideGrossTrend ? <p className="sd-empty">{grossMarginNotice}</p> : columns.some(c=>c.v.value!=null || c.v.yoy!=null || (quarters && c.qs.some(q=>q.value!=null)))
         ? <Chart option={stableOption} label={name+"年度趋势与同比，方向键查看报告明细"} height={270} theme={theme} onIndex={setCursor} index={cursor<0?columns.length-1:cursor}/>
         : <p className="sd-empty">{name}在所选报告期内暂无可绘制的数值。{columns.at(-1)?.v.reason}</p>}
       </div></div>
       <details className="sd-evidence"><summary>查看财务明细 <small>{rows[0].period} — {latest.period}</small></summary><div className="sd-table-wrap"><table><thead><tr><th>报告期</th>{rows.map(r=><th key={r.period}>{reportName(r)}</th>)}</tr></thead>
-        <tbody>{metrics.map(([k,label,u])=><tr key={k}><th>{label}（{u}）</th>{rows.map(r=>{const v=r.metrics.find(v=>v.key===k)!;return <td key={r.period} title={v.proof}>{bankGrossMargin && k==="gross_margin" ? grossMarginNotice : v.value==null?v.reason:num(v.value,u==="亿元"?1e8:1,u==="元/股"?4:2)}</td>;})}</tr>)}
-        <tr><th>披露日期</th>{rows.map(r=><td key={r.period}>{r.published}</td>)}</tr></tbody></table></div>
-        {!hideGrossTrend && <div className="sd-proofs">{columns.map((c,i)=><details key={c.label}><summary>{c.label} · {name}来源</summary><p>{c.v.value??"—"} {unit==="亿元"?"元":unit} · {c.v.proof||c.v.reason}</p>
-          <p>数据版本 {rows[i].version?.slice(0,16)??"见已存财务资料"}</p>{quarters && c.qs.map((q,i)=><p key={i}>{quarterNames[i]} · {q.value==null?"—":formatted(q.value)+" "+unit} · {q.proof||q.reason}</p>)}</details>)}</div>}</details></> : <p className="sd-empty">此筛选尚无已核验的报告期</p>}
+        <tbody>{metrics.map(([k,label,u])=><tr key={k}><th>{label}（{u}）</th>{rows.map(r=>{
+          const v = r.metrics.find(metric=>metric.key===k)!;
+          const value = v.value == null ? v.reason : num(v.value,u==="亿元"?1e8:1,u==="元/股"?4:2);
+          return <td key={r.period}>{k === "gross_margin" && grossMarginInapplicable(v) ? grossMarginNotice : value}</td>;
+        })}</tr>)}
+        {quarters && !hideGrossTrend && quarterNames.map((quarter,i)=><tr key={quarter}>
+          <th>{name} · {quarter}（{unit}）</th>{columns.map(column=>{
+            const q = column.qs[i];
+            return <td key={column.label}>{formatted(q.value)}{q.value != null && q.method && " · "+q.method}</td>;
+          })}</tr>)}
+        <tr><th>披露日期</th>{rows.map(r=><td key={r.period}>{r.published || "日期待核"}{r.disclosure==="未核对" && " · 未核对"}</td>)}</tr></tbody></table></div>
+      </details></> : <p className="sd-empty">此筛选尚无已核验的报告期</p>}
+    {(issue || gaps.length > 0) && <details className="sd-evidence"><summary>{gaps.length
+      ? `已读取 ${reports.length}/${covered} 期财报，${gaps.length} 期待核` : "财务资料核对说明"}</summary>
+      {Array.from(grouped,([reason,periods])=><p key={reason}>{reason}（{periods.join("、")}）</p>)}
+      {issue && !gaps.length && <p>{issue}</p>}</details>}
   </section>;
 }

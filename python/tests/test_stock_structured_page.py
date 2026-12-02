@@ -1,14 +1,17 @@
 """隔离验证结构化下载的额度、披露时点、空值与更正版本。"""
 
+from contextlib import closing
 from datetime import datetime
 from decimal import Decimal
 from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 from pmi.market_data.stock_lookup import StockSource
 from pmi.market_data.stock_lookup.exchange_capital import (
@@ -16,14 +19,16 @@ from pmi.market_data.stock_lookup.exchange_capital import (
     issued_figure, shanghai, shenzhen,
 )
 from pmi.market_data.stock_lookup.exchange_inputs import ExchangeInputs
-from pmi.market_data.stock_lookup.mairui_finance import bank_income_lines, combine_editions, finance_editions
+from pmi.market_data.stock_lookup.mairui_finance import TABLES, bank_income_lines, combine_editions, finance_editions
 from pmi.market_data.stock_lookup.research import peer_finance_known
-from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError
+from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError, day, exchange_sessions
 from pmi.market_data.stock_lookup.sse_reports import latest_editions, PAY_SUPPLEMENT_URLS
-from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup, resumable
+from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
 from pmi.market_data.stock_lookup.structured_view import report_set
-from pmi.market_data.storage.database import digest
 from sqlite_fixture import initialize
+from stock_market_fixture import put, seed
+from test_stock_exchange_reports import announcement, page_of
+from test_stock_lookup import settled, states
 
 
 def filing(day, url, **other):
@@ -107,6 +112,66 @@ class StockStructuredPageTest(unittest.TestCase):
                        dict(covered, date="2026-11-26"), dict(covered, stock_id="000124.SZ")):
             self.assertFalse(checked_capital(record, sid, date))
             self.assertIsNone(issued_figure(record, sid, date).value)
+
+    def test_structured_pe_uses_a_share_subtotal_and_distinguishes_profit_states(self):
+        sid, date = "000123.SZ", "2026-04-24"
+        annual = dict(filing("2026-04-20", "https://www.szse.cn/annual.pdf"),
+                      stock_id=sid, period_end="2025-12-31", kind="annual")
+        price = dict(date=date, open="10", close="10", high="10", low="10", volume="100", amount="1000")
+        capital = dict(method=METHOD, stock_id=sid, date=date, a_shares=200000000,
+                       sources=[{"object_id": "receipt"}], issue="缺公司普通股合计")
+        by_quarter = [dict(key="parent", quarter=q, value=amount, proof="合成年报")
+                      for q, amount in enumerate(("40000000", "40000000", "30000000", "-10000000"), 1)]
+        with TemporaryDirectory(dir="/private/tmp") as tmp, closing(
+            StructuredStockLookup(initialize(Path(tmp), activity=False), None)
+        ) as app:
+            with app.store.transaction() as c:
+                app.store.ensure_domain(c)
+                app.store.write(c, "catalog", dict(app.store.catalog_data(c), stocks=[
+                    dict(id=sid, code="000123", market="SZ", name="测试公司", pinyin=None)
+                ]))
+                app.store.write(c, "api-prices:" + sid, {"data": {"price_type": "不复权", "rows": [price]}})
+                app.store.write(c, "api-links:" + sid, [annual])
+            for profit, record, expected, reason in (
+                ("100000000", capital, "20", ""),
+                ("100000000", dict(capital, date="2026-04-23"), None, "缺少收盘日有效的交易所 A 股总股本"),
+                ("-100000000", None, None, "归母净利润为负"),
+                ("0", capital, None, "归母净利润为零"),
+                ("100000000", dict(capital, other_ordinary=True), None, "本阶段暂不覆盖"),
+                (None, capital, None, "归母净利润"),
+            ):
+                with self.subTest(profit=profit, record=record):
+                    values = [] if profit is None else [dict(label="归母净利润", unit="元", value=profit)]
+                    edition = dict(row=dict(date=annual["period_end"], published_at=annual["published_at"], values=values),
+                                   supplement=dict(source_url=annual["evidence"],
+                                                   reported_quarters=by_quarter if profit == "100000000" else []))
+                    with app.store.transaction() as c:
+                        app.store.write(c, f"api-total-shares:{sid}:{date}", record)
+                        app.store.write(c, "api-finance:" + sid, [edition])
+                    valuation = app.research(sid)["valuation"]
+                    pe = valuation["items"][0]
+                    self.assertEqual((pe["key"], pe["base"], pe["value"]), ("pe", profit, expected))
+                    if profit is None:
+                        self.assertIn(reason, pe["reason"])
+                    else:
+                        self.assertEqual(pe["reason"], reason)
+                    self.assertEqual(valuation["cap"], valuation["a_share_cap"])
+                    if expected is not None:
+                        self.assertEqual(valuation["a_share_cap"], "2000000000")
+                        self.assertIn("200,000,000 股 A 股", pe["proof"])
+                        self.assertIn("-10,000,000 元", pe["proof"])
+            legacy = {
+                "effective": "2026-04-20", "verified_through": date, "known_by": "2026-04-20",
+                "equal_rights": True, "proof": "同日 A/H 股分类依据", "classes": [
+                    {"class": "A", "market": "A", "outstanding": "200000000"},
+                    {"class": "H", "market": "H", "outstanding": "100000000"},
+                ],
+            }
+            with app.store.transaction() as c:
+                app.store.write(c, "valuation-shares:" + sid, [legacy])
+            view = app.research(sid)["valuation"]
+            self.assertEqual(view["items"][0]["reason"], "本阶段暂不覆盖")
+            self.assertEqual(view["a_share_cap"], "2000000000")
 
     def test_market_cap_names_the_missing_shenzhen_share_date(self):
         shares = a_share_figure(None, "001234.SZ", "2026-11-27", SZ_CURRENT_SNAPSHOT_ONLY)
@@ -192,7 +257,7 @@ class StockStructuredPageTest(unittest.TestCase):
         self.assertFalse(report_set(reports, [competing, original]))
         early = dict(original, published_time="2026-04-20T14:00:00+08:00")
         self.assertFalse(finance_editions(original["stock_id"], [early, competing], {"income": raw}, "2026-04-26"))
-        self.assertFalse(report_set(reports, [early, competing], "2026-04-20"))
+        self.assertIn(original["period_end"], report_set(reports, [early, competing], "2026-04-20"))  # 另一份缺时分，不能提前影响 15:00 版本
 
     def test_bank_shows_components_only_when_independent_subtotals_match(self):
         row = dict(lxzc="-", sxfjyjzc="-", yysr=50, yyzsr=50, yyzcb=30, yylr=20, lxsr=30,
@@ -207,6 +272,15 @@ class StockStructuredPageTest(unittest.TestCase):
         self.assertFalse(bank_income_lines(dict(row, tzsy=4), proof, link))
         self.assertFalse(bank_income_lines(dict(row, hdsy="-"), proof, link))
         self.assertFalse(bank_income_lines(dict(row, lxzc=5), proof, link))
+
+    def test_finance_keeps_provider_periods_alongside_linked_periods(self):
+        link = filing("2026-04-20", "https://www.sse.com.cn/report.pdf")
+        raw = json.dumps([dict(jzrq="2021-03-31", plrq="2021-04-20", yyzsr=30),
+                          dict(jzrq="2026-03-31", plrq="2026-04-20", yyzsr=50)])
+        editions = finance_editions(link["stock_id"], [link], {"income": raw}, "2026-04-21", issuer="测试公司")
+        self.assertEqual([e["row"]["date"] for e in editions], ["2021-03-31", "2026-03-31"])
+        self.assertEqual([e["supplement"]["source_url"] for e in editions], ["", link["evidence"]])
+        self.assertEqual(list(report_set(editions, [link], "2026-04-21")), ["2026-03-31"])
 
     def test_partial_retry_keeps_verified_facts_of_the_same_filing(self):
         link = filing("2026-04-20", "https://www.sse.com.cn/original.pdf")
@@ -243,7 +317,7 @@ class StockStructuredPageTest(unittest.TestCase):
             with patch("pmi.market_data.stock_lookup.mairui_finance.build_opener") as make:
                 call = make.return_value.open
                 call.side_effect = [BytesIO(b"[]"), OSError("offline")]
-                plan = {"as_of": "2026-11-27", "finance_links": [filing("2026-04-20", "https://www.sse.com.cn/report.pdf")]}
+                plan = {"as_of": "2026-11-27"}
                 tables, issue = lookup._financial_tables("600123.SH", plan)
                 self.assertIn("连接失败", issue)
                 self.assertIn("income", tables)
@@ -256,10 +330,8 @@ class StockStructuredPageTest(unittest.TestCase):
             with lookup.store.db.read() as c:
                 self.assertEqual(lookup.store.read(c, meter), 500)
 
-    def test_same_disclosures_reuse_all_four_tables_on_later_date_and_interrupted_job_keeps_its_window(self):
-        from pmi.market_data.stock_lookup.mairui_finance import TABLES
-        link = filing("2026-04-20", "https://www.sse.com.cn/report.pdf")
-        stamp = digest([link["period_end"], link["published_at"], link["evidence"]])
+    def test_same_day_and_range_reuses_provider_receipts(self):
+        billing_day = datetime.now(SHANGHAI).date().isoformat()
         with TemporaryDirectory(prefix="wolf-stock-reuse-") as name:
             root = Path(name).resolve()
             app = StructuredStockLookup(initialize(root, activity=False), StockSource(root))
@@ -267,15 +339,94 @@ class StockStructuredPageTest(unittest.TestCase):
             with app.store.transaction() as c:
                 app.store.ensure_domain(c)
                 for k in TABLES:
+                    first = "2020-12-31" if k == "capital" else "2021-01-01"
                     app.store.write(c, "api-mairui:600123.SH:"+k,
-                                    dict(windows=["[]"], covered={link["period_end"]: stamp}, checked="2026-04-21"))
+                                    dict(windows=["[]"], requested=[first, "2026-04-22"], checked=billing_day))
             with patch("pmi.market_data.stock_lookup.mairui_finance.build_opener", side_effect=AssertionError):
-                tables, issue = app._financial_tables("600123.SH", dict(as_of="2026-04-22", finance_links=[link]))
+                tables, issue = app._financial_tables("600123.SH", dict(as_of="2026-04-22"))
             self.assertEqual(set(tables), set(TABLES))
             self.assertIsNone(issue)
-        old = dict(lease=1, as_of="2026-04-20", first_click_at="2026-04-20T09:00:00+08:00")
-        self.assertIs(resumable(old, "2026-04-22"), old)
-        self.assertIsNone(resumable(dict(old, lease=0), "2026-04-22"))
+
+            # 升级前保存的股本窗口差一个年初基数；只补这一表，成功后同日重试复用。
+            key = "api-mairui:600123.SH:capital"
+            with app.store.transaction() as c:
+                old = app.store.read(c, key)
+                app.store.write(c, key, dict(old, requested=["2021-01-01", "2026-04-22"]))
+            certificate = root / "mairui.licence"
+            certificate.write_text("isolated-test-credential")
+            certificate.chmod(0o600)
+            with patch("pmi.market_data.stock_lookup.mairui_finance.MairuiClient.fetch", return_value=b"[]") as fetch:
+                for _ in range(2):
+                    _, issue = app._financial_tables("600123.SH", dict(as_of="2026-04-22"))
+                    self.assertIsNone(issue)
+                fetch.assert_called_once_with("600123.SH", "capital", "2020-12-31", "2026-04-22")
+                fetch.reset_mock()
+                _, issue = app._financial_tables("600123.SH", dict(as_of="2026-04-22", refresh_sources=True))
+                self.assertIsNone(issue)
+                self.assertEqual([call.args[1] for call in fetch.call_args_list], list(TABLES))
+
+    def test_download_shows_provider_history_when_exchange_index_fails(self):
+        sid = "601232.SH"
+        with TemporaryDirectory(prefix="wolf-stock-provider-history-") as name:
+            root = Path(name).resolve()
+            fixture = seed(root)
+            fixture.close()
+            source = root / "manual"
+            source.mkdir()
+            put(source / "markets" / "manual.json", {"markets": ["SH"]})
+            certificate = source / "mairui.licence"
+            certificate.write_text("isolated-test-credential")
+            certificate.chmod(0o600)
+            app = StructuredStockLookup(fixture.store.db, StockSource(source, hosts=(
+                "query.sse.com.cn", "www.sse.com.cn", "yunhq.sse.com.cn")))
+            row = dict(jzrq="2021-03-31", plrq="2021-04-20", yyzsr=30, gsmgsyzzdjlr=5, jbmgsy=".05")
+            revision = dict(row, plrq="2021-05-05", yyzsr=33)
+            future = dict(row, plrq="2026-12-02", yyzsr=100)
+            half = dict(jzrq="2021-06-30", plrq="2021-08-18", yyzsr=75, gsmgsyzzdjlr=13, jbmgsy=".13")
+            financial = dict(income=[row, revision, future, half],
+                             balance=[dict(jzrq=r["jzrq"],plrq=r["plrq"],j_kcg=20) for r in (row,revision,half)],
+                             capital=[dict(bdrq=d,plrq=d,zgb=100,xsltgf=10,ysltag=90)
+                                      for d in ("2020-12-31","2021-03-31","2021-06-30")])
+
+            def response(request, **kwargs):
+                if "/hscp/jnfh/" in request.full_url:
+                    return BytesIO(b"[]")
+                table = urlsplit(request.full_url).path.split("/")[3]
+                self.assertEqual(parse_qs(urlsplit(request.full_url).query),
+                                 {"st": ["20201231" if table == "capital" else "20210101"], "et": ["20261201"]})
+                return BytesIO(json.dumps(financial.get(table, [])).encode())
+
+            with (closing(app), patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as clock,
+                  patch.object(StockSource, "read_url", side_effect=StockError("offline", "行情暂缺")),
+                  patch("pmi.market_data.stock_lookup.structured_service.SseReports.disclosures",
+                        side_effect=StockError("offline", "公告索引缺页")) as index,
+                  patch("pmi.market_data.stock_lookup.mairui_finance.build_opener") as make):
+                clock.now.return_value = datetime(2026, 12, 1, 16, tzinfo=SHANGHAI)
+                make.return_value.open.side_effect = response
+                app.start(sid, str(uuid4()), app.details(sid)["plan_id"])
+                self.assertEqual(states(settled(app, sid))["finance"], "ready")
+                index.assert_called_once()
+                self.assertEqual(make.return_value.open.call_count, len(TABLES))
+                make.return_value.open.side_effect = AssertionError("打开详情只读本地")
+                view = app.research(sid)
+                report, half_report = view["finance"]
+                self.assertEqual((report["period"], report["published"]), ("2021-03-31", "2021-05-05"))
+                value = next(m for m in report["metrics"] if m["key"] == "revenue")
+                self.assertEqual(value["value"], "33")
+                self.assertIn("麦蕊", value["proof"])
+                eps = next(m for m in half_report["metrics"] if m["key"] == "eps")
+                self.assertEqual((eps["value"],eps["quarter"],eps["quarter_method"]), ("0.13","0.08","估算"))
+                self.assertIn("0.05", eps["quarter_proof"])
+                self.assertFalse(view["filings"])
+                self.assertTrue(view["finance_gaps"])
+                self.assertTrue(all("公告" not in r["reason"] for r in view["finance_gaps"]))
+                self.assertEqual(view["issues"]["annual"], "公告索引缺页")
+                with app.store.db.read() as c:
+                    editions = app.store.read(c, "api-finance:" + sid)
+                saved = next(e["supplement"] for e in editions if e["row"]["date"] == half["jzrq"])
+                self.assertEqual(saved["facts"]["eps"]["value"], "0.13")
+                self.assertNotIn("eps", saved.get("quarter", {}))
+                self.assertFalse(report_set(editions, [], "2026-12-01", keep_missing=True))
 
     def test_exchange_failure_keeps_metadata_without_writing_an_unexpected_document(self):
         with TemporaryDirectory(prefix="wolf-stock-links-") as name:

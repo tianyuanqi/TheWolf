@@ -65,7 +65,7 @@ class ExchangeInputs:
 
     def historical(self, locator, through):
         """仅复用较早订单已完整核过、查询参数完全相同的历史行情窗口。"""
-        if not self.plan.get("structured"):
+        if not self.plan.get("structured") or self.plan.get("refresh_sources"):
             return None
         with self.store.db.read() as c:
             if not hasattr(self, "_previous_days"):
@@ -82,6 +82,8 @@ class ExchangeInputs:
         return None
 
     def stored(self, locator: str, *, include_unresolved=False) -> list[dict] | None:
+        if self.plan.get("refresh_sources") and not include_unresolved:
+            return None
         with self.store.db.read() as c:
             saved = self.store.read(c, self.key(locator))
         return saved["files"] if saved and (saved["reusable"] or include_unresolved or self.plan.get("local_report_kind")) else None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+import re
 from typing import Mapping
 
 METRICS = ("revenue", "parent", "adjusted", "roe", "net_margin", "gross_margin", "cash_ps", "eps")
@@ -27,6 +28,9 @@ class Figure:
     value: Decimal | None
     proof: str = ""
     reason: str = ""
+    formula: str = ""
+    inputs: tuple = ()
+    method: str = ""
 
     def text(self):
         return None if self.value is None else format(self.value, "f")
@@ -44,6 +48,8 @@ def verified_quarter_table(entries: list) -> tuple[list[dict], set[tuple]]:
             continue
         key = item.get("key")
         if not isinstance(key,str) or not key:
+            continue
+        if not suitable_ratio_cell(key, item, ENDS[item["quarter"] - 1], single=True):
             continue
         slot = (item["quarter"], key)
         try:
@@ -64,7 +70,76 @@ def excluded_roe_label(label: str) -> bool:
     """识别年化和扣非后指标，保留原表明确写出的未年化、扣非前指标。"""
     for accepted in ("未年化", "非年化", "扣非前", "扣除非经常性损益前", "扣除非经常性损益之前"):
         label = label.replace(accepted, "")
-    return any(word in label for word in ("年化", "扣非", "扣除非经常"))
+    return any(word in label for word in ("年化", "扣非", "扣除非经常", "摊薄"))
+
+
+def suitable_roe_cell(item, period, *, single=False):
+    label = " ".join(str(item.get(k) or "") for k in ("source_label", "column", "proof"))
+    if excluded_roe_label(label):
+        return False
+    if not single or period.endswith("03-31"):
+        return True
+    if any(s in label for s in ("年初至", "累计", "上半年", "全年")):
+        return False
+    column = (item.get("column") or "").strip()
+    return not (period.endswith(("06-30", "12-31")) and column in ("本报告期", "本期", "本期数"))
+
+
+def suitable_ratio_cell(key, item, period, *, single=False):
+    if key == "roe":
+        return suitable_roe_cell(item, period, single=single)
+    if key not in ("eps", "weighted_shares"):
+        return True
+    if "unit" in item and item["unit"] != ("股" if key == "weighted_shares" else "元/股"):
+        return False
+    label = " ".join(str(item[k]) for k in ("source_label", "column") if item.get(k)) or str(item.get("proof") or "")
+    label = re.sub(r"第[一二三四1-4]季度报(?:告)?", "", label)
+    label = label.replace("扣非前", "").replace("扣除非经常性损益前", "")
+    if any(s in label for s in ("稀释", "摊薄", "扣非", "扣除非经常")):
+        return False
+    if key == "weighted_shares" and any(s in label for s in ("期末总股本", "期末普通股数")):
+        return False
+    q = ENDS.index(period[-5:]) + 1
+    for start_month, start_day, end_month, end_day in re.findall(
+        r"(?:\d{4}[年/-])?(\d{1,2})[月/-](\d{1,2})日?\s*(?:至|到|—|~|～)\s*(?:\d{4}[年/-])?(\d{1,2})[月/-](\d{1,2})日?", label
+    ):
+        if (int(start_month), int(start_day), int(end_month), int(end_day)) != (
+            3*q-2 if single else 1, 1, 3*q, int(period[-2:])
+        ):
+            return False
+    explicit = [int(n) if n.isdigit() else "一二三四".index(n) + 1
+                for n in re.findall(r"第([一二三四1-4])季(?:度)?", label)]
+    for start, end in re.findall(r"(?<!\d)(\d{1,2})\s*月?\s*[-－—–~至到]\s*(\d{1,2})\s*月", label):
+        a, b = int(start), int(end)
+        if (a,b) in ((1,3),(4,6),(7,9),(10,12)):
+            explicit.append(b//3)
+        elif single or (a,b) != (1, 3*q):
+            return False
+    if single and ("上年同期" in label or any(n != q for n in explicit)):
+        return False
+    if q > 1 and single:
+        if any(s in label for s in ("年初至", "累计", "上半年", "全年")):
+            return False
+        if not explicit and q in (2,4) and item.get("column") in ("本报告期", "本期", "本期数"):
+            return False
+    if q > 1 and not single and (explicit or "本报告期单季" in label):
+        return False
+    return True
+
+
+def merge_annual_ratios(target, rows, conflicts=()):
+    """合入同一版年报的分季披露，冲突只影响对应的单元。"""
+    added = [r for r in rows if isinstance(r, dict) and r.get("key") in ("roe", "eps")]
+    blocked = {tuple(s) for s in conflicts if len(s) == 2 and s[1] in ("roe", "eps")}
+    if not added and not blocked:
+        return
+    previous = target.get("reported_quarters", [])
+    clean, disputed = verified_quarter_table([*previous, *added])
+    blocked.update(tuple(s) for s in target.get("quarter_conflicts", []))
+    blocked.update(disputed)
+    target["reported_quarters"] = [r for r in clean if (r["quarter"], r["key"]) not in blocked]
+    if blocked:
+        target["quarter_conflicts"] = [list(s) for s in sorted(blocked)]
 
 
 def period_key(period: str, offset: int) -> str:
@@ -83,7 +158,10 @@ def calculate(a: Figure, b: Figure, operation: str) -> Figure:
         return missing("计算分母为零")
     else:
         value = a.value / b.value * (100 if operation == "占比" else 1)
-    return Figure(value, f"{a.proof}、{b.proof}（{operation}）")
+    op = {"差":"−", "每股":"÷", "占比":"÷"}[operation]
+    formula = f"({a.formula} {op} {b.formula})" + (" × 100" if operation == "占比" else "")
+    return Figure(value, f"{a.proof}、{b.proof}（{operation}）", formula=formula,
+                  inputs=tuple(dict.fromkeys(a.inputs + b.inputs)))
 
 
 class Report:
@@ -103,21 +181,26 @@ class Report:
                 if match[0] == "roe" and excluded_roe_label(label):
                     self.quarter_limits["roe"] = "原表仅列年化或扣非后 ROE"
                     continue
+                if match[0] == "eps" and not suitable_ratio_cell("eps", field, self.period):
+                    continue
                 page = f" p.{field['source_page']}" if field.get("source_page") else ""
                 self.facts[match[0]] = Figure(
-                    Decimal(field["value"]), self.period + page + " " + field["label"]
+                    Decimal(field["value"]), self.period + page + " " + field["label"],
+                    formula=match[0], inputs=((self.period, self.version, match[0]),)
                 )
                 if match[0] == "sales" and label == "营业收入合计" and self.reasons.get("revenue"):
                     amount = Decimal(field["value"]) / 100000000
                     self.reasons["revenue"] = f"原表营业收入合计 {amount:,.2f} 亿元（{page.strip()}），营业总收入口径待核"
         self.facts.update(self.parse_fields(supplement.get("facts", {})))
-        self.direct = self.parse_fields(supplement.get("quarter", {}))
+        self.direct = self.parse_fields(supplement.get("quarter", {}), "单季")
         self.basis = supplement.get("basis")
 
-    def parse_fields(self, fields: Mapping) -> dict[str, Figure]:
+    def parse_fields(self, fields: Mapping, kind="披露") -> dict[str, Figure]:
         return {
-            key: Figure(Decimal(item["value"]), self.period + " " + item["proof"])
+            key: Figure(Decimal(item["value"]), self.period + " " + item["proof"],
+                        formula=f"{kind}[{item.get('target_period', self.period)}].{key}", inputs=((self.period,self.version,key),))
             for key, item in fields.items()
+            if suitable_ratio_cell(key, item, self.period, single=kind == "单季")
         }
 
     def field(self, key: str) -> Figure:
@@ -137,6 +220,24 @@ class Report:
         }
         return self.facts.get(key, missing(self.reasons.get(key) or "资料待补 · " + labels.get(key, key)))
 
+    def field_basis(self, key):
+        return self.data.get("basis_by_field", {}).get(key, self.basis)
+
+    def field_published(self, key):
+        return self.data.get("field_published", {}).get(key, self.published)
+
+    def prior_published(self, key):
+        return self.data.get("prior_published", {}).get(key, self.published)
+
+    def effective_prior(self, earlier):
+        columns = self.parse_fields(self.data.get("prior", {}), "比较列")
+        if earlier:
+            for k in columns:
+                if earlier.field_published(k) > self.prior_published(k):
+                    columns[k] = (earlier.field(k) if self.field_basis(k) and earlier.field_basis(k) == self.field_basis(k)
+                                  else missing("后来更正的上年同期口径待核"))
+        return columns
+
     def amount(self, key: str, previous: Report | None) -> Figure:
         if key in self.direct:
             return self.direct[key]
@@ -147,7 +248,7 @@ class Report:
             return self.field(key)
         if previous is None:
             return missing("缺少同口径的相邻累计报告")
-        if not self.basis or self.basis != previous.basis:
+        if not self.field_basis(key) or self.field_basis(key) != previous.field_basis(key):
             if key not in {"revenue","cost","net"} or not self.bse_interim_matches(previous):
                 return missing("缺少同口径的相邻累计报告")
         return calculate(self.field(key), previous.field(key), "差")
@@ -168,7 +269,7 @@ class Report:
     def metric(self, key: str, previous: Report | None, quarterly: bool) -> Figure:
         if key in self.data.get("inapplicable", {}):
             return missing("不适用 · " + self.data["inapplicable"][key])
-        if quarterly and key == "cash_ps":
+        if quarterly and key in ("cash_ps", "roe", "eps"):
             from .quarter_trend import QuarterTrend
 
             reports = {r.period: r for r in (previous, self) if r}
@@ -177,14 +278,8 @@ class Report:
             return self.direct[key]
         if quarterly and key in self.quarter_limits:
             return missing(self.quarter_limits[key])
-        if not quarterly and key in self.facts:
+        if not quarterly and key in self.facts and key not in ("cash_ps", "net_margin", "gross_margin"):
             return self.facts[key]
-        if quarterly and key in ("roe", "eps"):
-            if self.period.endswith("03-31"):
-                return self.field(key)
-            label = "扣非前未年化加权 ROE" if key == "roe" else "基本每股收益"
-            return missing("尚无经核对的单季" + label)
-
         def amount(name):
             return self.amount(name, previous) if quarterly else self.field(name)
 
@@ -196,6 +291,8 @@ class Report:
             return calculate(numerator, sales, "占比")
         if key == "cash_ps":
             cash, shares = amount("cash"), self.field("shares")
+            if (cash.value is None or shares.value is None) and "cash_ps" in self.facts:
+                return self.facts["cash_ps"]
             if (cash.value is None or shares.value is None) and (direct := self.data.get("trend", {}).get("cumulative_cash_ps")):
                 return Figure(Decimal(direct["value"]), f"{self.period} {direct['proof']}")
             if cash.value is not None and shares.value is None:
@@ -222,29 +319,33 @@ def yoy(value: Figure, previous: Figure | None, ratio: bool, comparable: bool) -
     return calculate(calculate(value, previous, "差"), previous, "占比")
 
 
-def financial_history(reports: dict[str, Report], *, quarter_series=False) -> list[dict]:
+def financial_history(reports: dict[str, Report], *, quarter_series=False, revisited=False, calculations=None) -> list[dict]:
     """逐年按季度保留原报告，筛选只改变取哪期，不改变同比基期。"""
     from .quarter_trend import QuarterTrend
 
     result = []
     for end, report in sorted(reports.items()):
-        trend = QuarterTrend(reports, report)
+        frame = max((r for p,r in reports.items() if p[:4] == end[:4]), key=lambda r:r.period) if revisited else report
+        trend = QuarterTrend(reports, frame, known_through=max(r.published for r in reports.values()) if revisited else None)
         last_year = reports.get(period_key(end, -4))
         metrics = []
+        prior = report.effective_prior(last_year)
         for key in METRICS:
             value = report.metric(key, None, False)
             quarter = trend.metric(end, key)
+            if calculations is not None and quarter.value is not None:
+                calculations.setdefault(end, {})[key] = dict(value=quarter.text(), formula=quarter.formula or quarter.proof,
+                                                             inputs=[list(ref) for ref in quarter.inputs],
+                                                             **({"method": quarter.method} if quarter.method else {}))
             base = last_year.metric(key, None, False) if last_year else None
             comparable = bool(last_year and report.basis and report.basis == last_year.basis)
-            if key in report.data.get("prior", {}):
-                base = report.parse_fields(report.data["prior"])[key]
+            if key in prior:
+                base = prior[key]
                 comparable = True
-            elif key == "net_margin" and {"net", "sales"} <= report.data.get("prior", {}).keys():
-                prior = report.parse_fields(report.data["prior"])
+            elif key == "net_margin" and {"net", "sales"} <= prior.keys():
                 base = calculate(prior["net"], prior["sales"], "占比")
                 comparable = True
-            elif key == "gross_margin" and {"cost", "sales"} <= report.data.get("prior", {}).keys():
-                prior = report.parse_fields(report.data["prior"])
+            elif key == "gross_margin" and {"cost", "sales"} <= prior.keys():
                 base = calculate(calculate(prior["sales"], prior["cost"], "差"), prior["sales"], "占比")
                 comparable = True
             change = yoy(value, base, key in RATIOS, comparable)
@@ -257,6 +358,7 @@ def financial_history(reports: dict[str, Report], *, quarter_series=False) -> li
                     quarter=quarter.text(),
                     quarter_reason=quarter.reason,
                     quarter_proof=quarter.proof,
+                    **({"quarter_method": quarter.method} if quarter.method else {}),
                     yoy=change.text(),
                     yoy_reason=change.reason,
                 )
@@ -267,7 +369,8 @@ def financial_history(reports: dict[str, Report], *, quarter_series=False) -> li
                 for key in METRICS:
                     historical = trend.metric(end[:5] + suffix, key)
                     series.append(dict(quarter=n, key=key, value=historical.text(),
-                                       proof=historical.proof, reason=historical.reason))
+                                       proof=historical.proof, reason=historical.reason,
+                                       **({"method": historical.method} if historical.method else {})))
         result.append(
             dict(
                 **({"quarter_series": series} if quarter_series else {}),

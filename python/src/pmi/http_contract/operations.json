@@ -3501,6 +3501,15 @@
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1peer-status/parameters/0/schema",
       "validator": "Boundary_69181706907916b7"
     },
+    "#/paths/~1api~1stocks~1{stock_id}~1research/get/parameters/3/schema": {
+      "content_sha256": "69643485a57361c8d27000bb89e1b89497713741d5ad3a3f9bf6e58e857610a6",
+      "schema": {
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1research/get/parameters/3/schema",
+      "validator": "Boundary_4b333ae5fc2e3a25"
+    },
     "#/paths/~1api~1stocks~1{stock_id}~1research/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
       "schema": {
@@ -16819,6 +16828,16 @@
           },
           {
             "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "description": "按本地不复权行情的实际交易日收盘回看财务和估值。省略时使用最新已发布财报。",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29724,6 +29743,14 @@
           "required": true,
           "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1research/parameters/0",
           "validator": "Boundary_58eddb26df66c163"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1research/get/parameters/3",
+          "in": "query",
+          "name": "as_of",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1research/get/parameters/3",
+          "validator": "Boundary_4b333ae5fc2e3a25"
         }
       ],
       "response_headers": {
@@ -31731,6 +31758,6 @@
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1peer-download/options"
     }
   ],
-  "source_sha256": "e45476cee0f8709ead0e81f955756be2c5b8e3e55b054a3ea65a966b87563229",
+  "source_sha256": "542416948fe47f181aa5204de854aac9353b8d55702463560ece58be8434baac",
   "source_version": "4.0.0"
 }

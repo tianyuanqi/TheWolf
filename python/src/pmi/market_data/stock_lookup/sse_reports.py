@@ -216,7 +216,8 @@ class SseReports:
     def _window(self, kind: str, begin: str, end: str, cached_pages=None, *, allow_empty=False) -> list[dict]:
         locator = self.index_url(self.sid, begin, end, 1)
         refs = cached_pages if cached_pages is not None else self.inputs.stored(locator)
-        if cached_pages is None and self.review_periods and end >= min(self.review_periods):
+        refresh_current = end == str(self.cutoff) and self.inputs.plan.get("refresh_current_disclosures")
+        if cached_pages is None and (refresh_current or self.review_periods and end >= min(self.review_periods)):
             refs = None
         page, total, files, reports, seen = 1, None, [], [], set()
         while total is None or (page - 1) * self.page_size < total:

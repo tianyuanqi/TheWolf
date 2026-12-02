@@ -704,6 +704,10 @@
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
+    "Boundary_4b333ae5fc2e3a25": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "type": "string"
+    },
     "Boundary_4bbd90e867efbdce": {
       "const": "0",
       "type": "string"
@@ -11574,6 +11578,9 @@
         "source": {
           "type": "string"
         },
+        "source_totals": {
+          "$ref": "#/$defs/StockBusinessSourceTotals"
+        },
         "total": {
           "type": [
             "string",
@@ -11596,6 +11603,25 @@
         "lines",
         "notes"
       ],
+      "type": "object"
+    },
+    "StockBusinessSourceTotals": {
+      "additionalProperties": false,
+      "description": "F10 各自分组报告的收入合计，单位元。stock-business-v1 客户端可读取。",
+      "properties": {
+        "business_segment": {
+          "type": "string"
+        },
+        "industry": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "StockCandle": {
@@ -11840,6 +11866,43 @@
       ],
       "type": "object"
     },
+    "StockDividendYield": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "proof": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "start",
+        "end",
+        "reason",
+        "proof"
+      ],
+      "type": "object"
+    },
     "StockDownloadBody": {
       "additionalProperties": false,
       "properties": {
@@ -11957,6 +12020,9 @@
     "StockFinancialReport": {
       "additionalProperties": false,
       "properties": {
+        "disclosure": {
+          "type": "string"
+        },
         "metrics": {
           "items": {
             "$ref": "#/$defs/StockFinancialValue"
@@ -11977,6 +12043,18 @@
             "$ref": "#/$defs/StockReportedQuarter"
           },
           "type": "array"
+        },
+        "ttm_parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ttm_sales": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "version": {
           "type": [
@@ -12008,6 +12086,9 @@
             "string",
             "null"
           ]
+        },
+        "quarter_method": {
+          "$ref": "#/$defs/StockQuarterMethod"
         },
         "quarter_proof": {
           "type": "string"
@@ -12457,11 +12538,22 @@
       ],
       "type": "object"
     },
+    "StockQuarterMethod": {
+      "enum": [
+        "披露",
+        "复算",
+        "估算"
+      ],
+      "type": "string"
+    },
     "StockQuarterPoint": {
       "additionalProperties": false,
       "properties": {
         "key": {
           "type": "string"
+        },
+        "method": {
+          "$ref": "#/$defs/StockQuarterMethod"
         },
         "proof": {
           "type": "string"
@@ -12699,6 +12791,9 @@
             "string",
             "null"
           ]
+        },
+        "dividend": {
+          "$ref": "#/$defs/StockDividendYield"
         },
         "items": {
           "items": {

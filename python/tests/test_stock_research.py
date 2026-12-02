@@ -80,7 +80,7 @@ class StockResearchTest(TestCase):
         self.assertTrue(bank.metric("gross_margin", None, False).reason.startswith("不适用"))
         self.assertEqual(bank.metric("eps", None, True).value, Decimal(".25"))
 
-    def test_quarter_midpoint_and_disclosure_time(self):
+    def test_ambiguous_share_interval_and_disclosure_time(self):
         first = report("2024-03-31", "2024-04-20", dict(cash=0))
         half = report("2024-06-30", "2024-08-20", dict(cash=-100))
         annual = report("2024-12-31", "2025-03-20", {})
@@ -92,7 +92,8 @@ class StockResearchTest(TestCase):
         self.assertIsNone(before.value)
         history = financial_history(reports, quarter_series=True)
         point = next(p for p in history[-1]["quarter_series"] if (p["quarter"],p["key"]) == (2,"cash_ps"))
-        self.assertEqual(point["value"], "-17.5")
+        self.assertIsNone(point["value"])
+        self.assertIn("期末普通股", point["reason"])
         self.assertEqual(set(point), {"key","quarter","value","proof","reason"})
         self.assertNotRegex(point["proof"], "上限|下限|估算")
         annual.data["trend"]["share_periods"] += [
@@ -100,7 +101,7 @@ class StockResearchTest(TestCase):
         ]
         self.assertIsNone(QuarterTrend(reports,annual).metric(half.period,"cash_ps").value)
 
-    def test_cash_uses_each_cumulative_denominator_before_rounding(self):
+    def test_cash_splits_amount_before_dividing_by_closing_shares(self):
         for sid in ("600001.SH", "000001.SZ", "920001.BJ"):
             first = report("2024-03-31", "2024-04-20", dict(cash=100, shares=31, cash_ps="3.23"))
             half = report("2024-06-30", "2024-08-20", dict(cash=140, shares=47, cash_ps="2.98"),
@@ -113,11 +114,11 @@ class StockResearchTest(TestCase):
             reports = {r.period: r for r in (first, half, third, annual)}
             trend = QuarterTrend(reports, annual)
             self.assertFalse(financial_history(reports)[-1]["reported_quarters"])
-            q1, h1 = Decimal(100)/31, Decimal(140)/47
-            expected = (q1, h1-q1, Decimal("3.710")-h1, Decimal("-3.710"))
+            q1, q2 = Decimal(100)/31, Decimal(40)/47
+            expected = (q1, q2, None, None)
             for r, want in zip((first, half, third, annual), expected):
                 self.assertEqual(trend.metric(r.period, "cash_ps").value, want)
-            self.assertEqual(half.metric("cash_ps", first, True).value, h1-q1)
+            self.assertEqual(half.metric("cash_ps", first, True).value, q2)
             self.assertIn(first.period, trend.metric(half.period, "cash_ps").proof)
             self.assertIsNone(annual.metric("cash_ps", half, True).value)
             self.assertIsNone(half.metric("cash_ps", annual, True).value)
@@ -140,7 +141,7 @@ class StockResearchTest(TestCase):
                       proof="股份变动表", discrete=True)
         annual.data["trend"] = {"share_periods": [change]}
         trend = QuarterTrend({r.period: r for r in (first, half, annual)}, annual)
-        want = Decimal(130)/900 - Decimal("0.1")
+        want = Decimal(30)/900
         self.assertEqual(trend.metric(half.period, "cash_ps").value, want)
         self.assertIn("股东表", trend.metric(half.period, "cash_ps").proof)
         holding["step"] = "1"
@@ -150,31 +151,31 @@ class StockResearchTest(TestCase):
         holding["pct"] = "48.0"
         self.assertIn("冲突", trend.metric(half.period, "cash_ps").reason)
         half.data["trend"] = {"cumulative_cash_ps": dict(value="9.0", proof="累计原表")}
-        self.assertIn("不符", trend.metric(half.period, "cash_ps").reason)
+        self.assertIsNone(trend.metric(half.period, "cash_ps").value)
         half.data["trend"] = {}
         half.facts.update(half.parse_fields({"shares": dict(value="0", proof="原表冲突")}))
         self.assertIsNone(trend.metric(half.period, "cash_ps").value)
 
-    def test_cash_difference_only_uses_jointly_possible_share_histories(self):
+    def test_ambiguous_share_histories_do_not_supply_a_point_estimate(self):
         first = report("2024-03-31", "2024-04-20", dict(cash=100))
         half = report("2024-06-30", "2024-08-20", dict(cash=200))
         change = dict(start="2024-01-01", end=half.period, values=["200", "100"], proof="单批注销", discrete=True)
         half.data["trend"] = {"share_periods": [change]}
         trend = QuarterTrend({r.period: r for r in (first, half)}, half)
-        self.assertEqual(trend.metric(half.period, "cash_ps").value, 1)
+        self.assertIsNone(trend.metric(half.period, "cash_ps").value)
         first.data["trend"] = {"cumulative_cash_ps": dict(value="0.75", proof="本期累计")}
-        self.assertIn("不符", trend.metric(first.period, "cash_ps").reason)
+        self.assertIsNone(trend.metric(first.period, "cash_ps").value)
         first.data["trend"]["cumulative_cash_ps"]["value"] = "0.50"
-        self.assertEqual(trend.metric(first.period, "cash_ps").value, Decimal("0.5"))
+        self.assertIsNone(trend.metric(first.period, "cash_ps").value)
         first.data["trend"] = {}
         change["discrete"] = False
-        self.assertEqual(trend.metric(half.period, "cash_ps").value, 1)
+        self.assertIsNone(trend.metric(half.period, "cash_ps").value)
 
     def test_cumulative_printed_ratio_requires_a_possible_positive_share_count(self):
         for cash, printed, expected in [(0, "1.00", None), (-100, "2.00", None), (100, "-2.00", None),
                                         (100, "0.00", Decimal(0)), (0, "0.00", Decimal(0))]:
             first = report("2024-03-31", "2024-04-20", dict(cash=cash, cash_ps=printed))
-            self.assertEqual(first.metric("cash_ps", None, True).value, expected)
+            self.assertIsNone(first.metric("cash_ps", None, True).value)
 
     def test_quarter_weighted_ratios_are_company_independent(self):
         for sid in ("600001.SH","000001.SZ","920001.BJ"):
@@ -183,9 +184,10 @@ class StockResearchTest(TestCase):
             first.data["stock_id"] = half.data["stock_id"] = sid
             reports = {r.period:r for r in (first,half)}
             trend = QuarterTrend(reports,half)
-            self.assertEqual(trend.metric(half.period,"eps").value,Decimal("1.5"))
-            # D1=1000，D2=1250，单季加权分母=1475。
-            self.assertEqual(trend.metric(half.period,"roe").value, Decimal(15000)/1475)
+            self.assertIsNone(trend.metric(half.period,"eps").value)
+            roe = trend.metric(half.period,"roe")
+            self.assertEqual((roe.value, roe.method), (Decimal(15000) / 1475, "估算"))
+            self.assertIn("利润半期权重", roe.proof)
             half.quarter_limits["roe"] = "仅披露年化 ROE"
             self.assertIsNone(trend.metric(half.period,"roe").value)
             half.data["inapplicable"] = {"gross_margin":"银行表无配对营业成本"}
@@ -195,6 +197,42 @@ class StockResearchTest(TestCase):
             half.data["trend"].clear()
             first.data["stock_id"] = "OTHER"
             self.assertIsNone(QuarterTrend(reports,half).metric(half.period,"eps").value)
+
+    def test_roe_uses_reported_cumulative_bases_zero_or_loss_and_known_rights(self):
+        first = report("2024-03-31", "2024-04-22", dict(parent=15, weighted_equity=100, roe=0))
+        half = report("2024-06-30", "2024-08-22", dict(parent=15, weighted_equity=130, roe=0))
+        reports = {r.period:r for r in (first, half)}
+        def roe():
+            return QuarterTrend(reports, half).metric(half.period, "roe")
+        self.assertEqual((roe().value, roe().method), (0, "估算"))
+        self.assertIn("归母净利润近似普通股股东利润", roe().proof)
+        half.facts.update(half.parse_fields({"parent":{"value":"12","proof":"归母"}}))
+        self.assertLess(roe().value, 0)
+        half.facts.update(half.parse_fields({"perpetual_equity":{"value":"8","proof":"权益"}}))
+        self.assertIsNone(roe().value)
+        half.facts.update(half.parse_fields({k:{"value":"1","proof":"分配"} for k in ("preferred_distribution","perpetual_distribution")}))
+        self.assertLess(roe().value, 0)
+        half.data["basis_by_field"] = {"weighted_equity":"重述后"}
+        self.assertIsNone(roe().value)
+        half.data.pop("basis_by_field")
+        half.data["conflicts"] = {"quarter.roe":["两份来源不一致"]}
+        self.assertIsNone(roe().value)
+
+    def test_roe_uses_disclosed_quarter_profit_before_subtracting_cumulative_proxies(self):
+        first = report("2025-03-31", "2025-04-20", dict(ordinary=10, weighted_equity=1000))
+        half = report("2025-06-30", "2025-08-20", dict(weighted_equity=1100), quarter=dict(ordinary=25))
+        trend = QuarterTrend({r.period:r for r in (first, half)}, half)
+        result = trend.metric(half.period, "roe")
+        self.assertEqual((result.value, result.method), (Decimal(2500) / Decimal("1192.5"), "估算"))
+
+    def test_roe_later_quarter_correction_supersedes_annual_breakdown(self):
+        annual = report("2025-12-31", "2026-03-20", {})
+        annual.data["reported_quarters"] = [dict(quarter=2,key="roe",value="4.25",proof="年报分季加权值")]
+        half = report("2025-06-30","2026-05-20",{},quarter=dict(roe=5))
+        def metric(known):
+            return QuarterTrend({r.period:r for r in (annual,half)}, annual, known_through=known).metric(half.period,"roe")
+        self.assertEqual(metric("2026-03-20").value,Decimal("4.25"))
+        self.assertEqual(metric("2026-05-20").value,5)
 
     def test_quarter_unique_residual_and_conflict(self):
         first = report("2024-03-31","2024-04-20",dict(parent=20))
@@ -215,6 +253,7 @@ class StockResearchTest(TestCase):
         trend = QuarterTrend({first.period:first},first)
         self.assertEqual(trend.metric(first.period,"eps").value,2)
         self.assertEqual(trend.metric(first.period,"roe").value,20)
+        self.assertEqual(trend.metric(first.period,"roe").method,"复算")
         first.quarter_limits["roe"] = "直接披露的比率均为年化"
         self.assertEqual(trend.metric(first.period,"roe").value,20)
 
@@ -251,6 +290,7 @@ class StockResearchTest(TestCase):
             ("扣非前、未年化", "4.1"),
             ("非年化", "4.1"),
             ("年化", None),
+            ("摊薄", None),
             ("扣非后", None),
         ):
             row = dict(

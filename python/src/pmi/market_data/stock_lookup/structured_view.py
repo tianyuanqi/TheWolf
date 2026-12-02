@@ -1,37 +1,36 @@
 """只从一个 SQLite 读事务投影个股页面。财报来源保存为披露链接。"""
 
 from .research import read_peers
-from .mairui_finance import before_close, unambiguous_filings
-from .sse_reports import latest_editions
-from .research_finance import Report, financial_history
-from .sources import day
+from .filing_coverage import period_checks
+from .mairui_finance import before_close
+from .finance_results import RULE, apply_comparatives, at_close, current_reports, projection, report_set
+from .dividends import dividend_yield
+from .sources import StockError, day
 from .research_prices import price_history
-from .research_valuation import valuation
-from .exchange_capital import a_share_figure, issued_figure
-from decimal import Decimal
+from .research_valuation import shares_at, valuation
+from .exchange_capital import a_share_figure, checked_capital, issued_figure
+from .share_capital import saved_check
 
 
-def report_set(editions, links, cutoff=None, *, keep_missing=False):
-    """按观察时间选择每期最后一次可知的披露，包括没有对应接口字段的更正。"""
-    eligible = [link for link in links if not cutoff or link["published_at"] < cutoff
-                or link["published_at"] == cutoff and before_close(link)]
-    supported = {(r["period_end"], r["published_at"], r["evidence"]) for r in unambiguous_filings(links)}
-    by_link = {(e["row"]["date"], e["row"]["published_at"], e["supplement"]["source_url"]): e for e in editions}
-    result = {}
-    for link in latest_editions(eligible):
-        period = link["period_end"]
-        edition = by_link.get((period, link["published_at"], link["evidence"]))
-        if edition and not link.get("issue") and (period, link["published_at"], link["evidence"]) in supported:
-            result[period] = Report(edition["row"], edition["supplement"])
-        elif keep_missing:
-            reason = link.get("issue") or "该报告期已披露，尚缺对应版本的结构化字段"
-            result[period] = Report(dict(date=period, published_at=link["published_at"], values=[]),
-                                    dict(public_by_close=before_close(link), stock_id=link["stock_id"],
-                                         reasons={k: reason for k in ("parent", "sales", "equity", "parent_equity", "other_equity")}))
-    return result
+def known_non_a_shares(store, c, sid, close, record, a_shares, issued):
+    if checked_capital(record, sid, close) and record.get("other_ordinary") is True:
+        return True
+    if a_shares.value is not None and issued.value is not None and a_shares.value < issued.value:
+        return True
+    if not close:
+        return False
+    try:
+        checked = saved_check(store.read(c, "share-verification:" + sid) or [], close)
+    except StockError:
+        return False
+    classes = [checked["record"]] if checked else store.read(c, "valuation-shares:" + sid) or []
+    total, only_a = shares_at(classes, close)
+    return total.value is not None and not only_a
 
 
-def read_page(store, c, sid, *, quarter_series=False):
+def read_page(store, c, sid, *, quarter_series=False, as_of=None):
+    if as_of:
+        day(as_of)
     current, saved = store.stock_keys(c, sid)
     if current != saved and not store.read(c, "api-job:" + current) and store.read(c, "api-job:" + saved):
         current = saved
@@ -40,34 +39,65 @@ def read_page(store, c, sid, *, quarter_series=False):
     issues.update({p["kind"]: p["note"] for p in job.get("materials", [])
                    if p["kind"] in issues and p.get("note") and (p["state"] == "failed" or p.get("coverage") == "partial")})
     quote = store.read(c, "api-prices:" + current) or {}
-    prices = price_history(quote.get("data", {}), quote.get("version"), quote.get("source", ""), issues["prices"])
+    raw_prices = quote.get("data", {})
+    if as_of and raw_prices:
+        raw_prices = dict(raw_prices, as_of=as_of, rows=[r for r in raw_prices["rows"] if r["date"] <= as_of])
+    prices = price_history(raw_prices, quote.get("version"), quote.get("source", ""), issues["prices"])
     links = store.read(c, "api-links:" + current) or []
     editions = store.read(c, "api-finance:" + current) or []
-    reports = report_set(editions, links)
-    peers = read_peers(store, c, current)
     close = prices["daily"][-1]["end"] if prices["daily"] else None
-    target = job.get("price_day") or close
+    cutoff = (close or as_of) if as_of else job.get("as_of")
+    if as_of:
+        links = [r for r in links if r["published_at"] < cutoff or r["published_at"] == cutoff and before_close(r)]
+        log = store.read(c,"api-finance-observations:"+current)
+        if log:
+            editions = at_close(log, cutoff)
+    reports = report_set(editions, links)
+    trend = (apply_comparatives(report_set(editions, links, cutoff, keep_missing=True)) if as_of else
+             current_reports(editions, links, cutoff or "9999-12-31"))
+    manifest = store.read(c,"api-finance-results:"+current) or {}
+    slot = None
+    if manifest.get("rule") in (RULE, "stock-finance-2026-12-01.1", "stock-finance-2026-12-01.2",
+                                "stock-finance-2026-12-01.3", "stock-finance-2026-12-01.4"):
+        if as_of:
+            boundary = max((d for d in manifest["closes"] if d <= cutoff), default=None)
+            slot = manifest["closes"].get(boundary)
+        else:
+            slot = manifest["current"]
+    result = store.read(c, slot) if slot else None
+    if result is None:
+        result = projection(trend)  # 旧库尚未同步，只读本地旧披露值；下次手动同步发布测算。
+    peers = read_peers(store, c, current) if not as_of else None
+    target = close if as_of else job.get("price_day") or close
     peer_day = next((item["date"] for item in peers["metrics"] if item["key"] == "market_value"), "") if peers else ""
     if not peers or len(peers["metrics"]) != 6 or target and peer_day < target:
         issues["peers"] = job.get("peer_note") or "同花顺三级行业名单和六项来源数据尚未核齐" + (f"（行情目标日 {target}）" if target else "")
     aligned_peers = read_peers(store, c, current, close) if close and close == target and peers else None
     share_record = store.read(c, f"api-total-shares:{current}:{close}") if close else None
     share_issue = next((p["note"] for p in job.get("materials", []) if p["kind"] == "capital" and p.get("note")), "")
-    valuations = valuation(prices, report_set(editions, links, close, keep_missing=True) if close else {},
-                           [], aligned_peers if close == target else None,
-                           issued=issued_figure(share_record, current, close, share_issue))
+    issued = issued_figure(share_record, current, close, share_issue)
     a_shares = a_share_figure(share_record, current, close, share_issue)
-    price = valuations["close"]
-    cap = Decimal(price) * a_shares.value if price is not None and a_shares.value is not None else None
-    valuations["a_share_cap"] = str(cap) if cap is not None else None
-    valuations["a_share_note"] = (f"{close} · 收盘价 × {a_shares.value:,} 股 A 股" if cap is not None else
-                                  a_shares.reason if price is not None else "缺少交易所未复权 A 股收盘价")
+    valuations = valuation(prices, trend, [], aligned_peers, issued=issued, a_shares=a_shares, current=True,
+                           bases=result["bases"].get(max(trend)) if trend else None,
+                           pe_out_of_scope=known_non_a_shares(store, c, current, close, share_record, a_shares, issued))
+    valuations["dividend"] = dividend_yield(store.read(c,"api-dividends:"+current) or {}, close, valuations["close"], cutoff=cutoff if as_of else None)
     latest = {k: max((r["period_end"] for r in links if r["kind"] == k), default=None) for k in ("annual", "interim")}
     business = [r for r in (store.read(c, "api-business:" + current) or [])
                 if latest.get(r["kind"]) == r["period"] and r["period"] in reports and reports[r["period"]].version == r["version"]]
-    first = f"{day(job['as_of']).year-5}-01-01" if job.get("as_of") else ""
-    return {"requested_id": sid, "prices": prices, "finance": [r for r in financial_history(reports, quarter_series=quarter_series) if r["period"] >= first],
+    if as_of:
+        business = []
+    first = f"{day(cutoff).year-5}-01-01" if cutoff else ""
+    gaps = {}
+    if cutoff and (trend or job.get("finance_gaps")):
+        listed = quote.get("data", {}).get("listed_on")
+        known = {period: {"published_at": report.published} for period, report in trend.items()}
+        gaps = period_checks(known, {}, day(cutoff), day(listed) if listed else None,
+                             missing_reason="本地暂无该报告期的麦蕊财务数据")
+    history = [r for r in result["history"] if r["period"] >= first]
+    if not quarter_series:
+        history = [{k:v for k,v in r.items() if k != "quarter_series"} for r in history]
+    return {"requested_id": sid, "prices": prices, "finance": history,
             "business": business, "peers": peers, "valuation": valuations, "issues": issues,
-            "finance_gaps": job.get("finance_gaps", []),
+            "finance_gaps": [{"period": p, "reason": reason} for p, reason in gaps.items()],
             "filings": [{"period": r["period_end"], "published": r["published_at"], "title": r["title"], "url": r["evidence"]}
                         for r in reversed(links)]}

@@ -63,6 +63,64 @@ class ShenzhenClosingCapitalTest(TestCase):
             return json.dumps(self.index).encode()
         self.fail(f"未登记的隔离请求 {endpoint}")
 
+    def test_retry_publishes_new_close_and_shares_and_keeps_yesterdays_valuation(self):
+        annual = dict(stock_id=SID, issuer=NAME, period_end="2025-12-31", published_at="2026-04-20",
+                      title=NAME + "2025年年度报告", kind="annual", evidence="https://www.szse.cn/synthetic.pdf")
+        income = json.dumps([dict(jzrq=annual["period_end"], plrq=annual["published_at"], gsmgsyzzdjlr=100000000)])
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            put(root / "sources" / "markets" / "manual.json", {"markets": ["SZ"]})
+            database = root / "store"
+            database.mkdir()
+            source = StockSource(root / "sources", hosts=("www.szse.cn", "disc.static.szse.cn"))
+            with (closing(StructuredStockLookup(initialize(database, activity=False), source)) as app,
+                  patch.object(StockSource, "read_url", side_effect=self.exchange),
+                  patch.object(SzseReports, "disclosures", return_value=([annual], {})),
+                  patch.object(app, "_financial_tables", return_value=({"income": income}, None)),
+                  patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as order_clock,
+                  patch("pmi.market_data.stock_lookup.exchange_capital.datetime", wraps=datetime) as share_clock):
+                with app.store.transaction() as c:
+                    app.store.ensure_domain(c)
+                    app.store.write(c, "catalog", {"stocks": [dict(id=SID, name=NAME, code=CODE, market="SZ", pinyin=None)]})
+
+                def download(moment):
+                    order_clock.now.return_value = share_clock.now.return_value = moment
+                    token = str(uuid4())
+                    app.start(SID, token, app.details(SID)["plan_id"])
+                    job = settled(app, SID)
+                    deadline = monotonic() + 2
+                    while token in app.running and monotonic() < deadline:
+                        sleep(0.01)
+                    self.assertNotIn(token, app.running)
+                    self.assertEqual(job["request_id"], token)
+                    return states(job)["capital"]
+
+                def valuation(as_of=None):
+                    view = app.research(SID, as_of=as_of)["valuation"]
+                    return view["date"], view["a_share_cap"], view["items"][0]["value"]
+
+                self.assertEqual(download(datetime(2026, 12, 1, 0, 22, 10, tzinfo=SHANGHAI)), "ready")
+                self.assertEqual(valuation(), (PREVIOUS, "2000000000", "20"))
+                self.bars.append([TODAY, "11", "11", "11", "11", None, None, 100, 110000])
+                self.stock_rows = [(CODE, NAME, "300,000,000")]
+                afternoon = datetime(2026, 12, 1, 15, 4, tzinfo=SHANGHAI)
+                self.assertEqual(download(afternoon), "failed")  # 个股行情仍明确属于上一交易日。
+                self.assertEqual(valuation(), (TODAY, None, None))
+                self.tick.update(marketTime=TODAY + " 15:00:00", now="11")
+                self.export_override = b"<html>service unavailable</html>"
+                self.assertEqual(download(afternoon), "failed")
+                self.assertEqual(states(app.details(SID))["finance"], "ready")
+                self.assertEqual(valuation(), (TODAY, None, None))
+                self.export_override = None
+                self.assertEqual(download(afternoon), "ready")  # 辅助指标仍为 11-30。
+                self.assertEqual(valuation(), (TODAY, "3300000000", "33"))
+                self.assertEqual(valuation(PREVIOUS), (PREVIOUS, "2000000000", "20"))
+                self.assertEqual(self.requests.count("stockKeyIndexGeneralization"), 1)
+                with app.store.db.read() as c:
+                    previous, current = [app.store.read(c, f"api-total-shares:{SID}:{d}") for d in (PREVIOUS, TODAY)]
+                    self.assertEqual([r["a_shares"] for r in (previous, current)], [200000000, 300000000])
+                    self.assertEqual([len(r["sources"]) for r in (previous, current)], [3, 2])
+
     def test_close_boundary_and_conflicting_primary_inputs(self):
         with patch("pmi.market_data.stock_lookup.exchange_capital.datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime(2026, 12, 1, 0, 22, tzinfo=SHANGHAI)
