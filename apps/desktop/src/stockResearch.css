@@ -4,7 +4,8 @@
 .sd-heading { justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
 .stock-app .sd-heading h2 { color: var(--m-text); font-size: 14px; font-weight: 650; line-height: 1.6; }
 .stock-app .sd-panel h3 { margin: 0; font-size: 13px; font-weight: 550; }
-.sd-heading small, .sd-caption, .sd-evidence { font-size: 11px; color: var(--m-muted); }
+.sd-heading small, .sd-caption, .sd-evidence, .sd-source { font-size: 11px; color: var(--m-muted); }
+.sd-source { margin-top: auto; padding-top: 8px; }
 .sd-tools { flex-wrap: wrap; }
 .sd-tools label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; white-space: nowrap; font-size: 12px; color: var(--m-muted); }
 .stock-app input[type=checkbox] { accent-color: var(--m-accent); }
@@ -45,6 +46,7 @@
 .stock-app .sd-price-source p { margin-top: 8px; }
 
 .sd-grid { display: grid; grid-template-columns: minmax(0,1.07fr) minmax(0,1fr); gap: 12px; margin-top: 12px; }
+.sd-grid > .sd-panel { display: flex; flex-direction: column; }
 .sd-empty { padding: 20px 8px; color: var(--m-muted); font-size: 12px; }
 .sd-profile { font-size: 13px; line-height: 1.6; }
 .sd-profile summary { cursor: pointer; }

@@ -47,9 +47,10 @@ def read_page(store, c, sid, *, quarter_series=False):
     peers = read_peers(store, c, current)
     close = prices["daily"][-1]["end"] if prices["daily"] else None
     target = job.get("price_day") or close
-    aligned_peers = read_peers(store, c, current, target) if target and peers else None
-    if not aligned_peers or len(aligned_peers["metrics"]) != 6:
+    peer_day = next((item["date"] for item in peers["metrics"] if item["key"] == "market_value"), "") if peers else ""
+    if not peers or len(peers["metrics"]) != 6 or target and peer_day < target:
         issues["peers"] = job.get("peer_note") or "同花顺三级行业名单和六项来源数据尚未核齐" + (f"（行情目标日 {target}）" if target else "")
+    aligned_peers = read_peers(store, c, current, close) if close and close == target and peers else None
     share_record = store.read(c, f"api-total-shares:{current}:{close}") if close else None
     share_issue = next((p["note"] for p in job.get("materials", []) if p["kind"] == "capital" and p.get("note")), "")
     valuations = valuation(prices, report_set(editions, links, close, keep_missing=True) if close else {},

@@ -67,8 +67,8 @@ class StructuredStockLookup(StockLookup):
             if "capital" in plan["parts"]:
                 plan["parts"]["capital"]["close_day"] = through
                 plan["parts"]["capital"]["source"] = "所属交易所 A 股总股本"
-            if plan.get("manual") and F10_HOST in self.source.hosts:
-                plan["peer_enabled"] = True
+            if plan.get("manual"):
+                plan["peer_enabled"] = F10_HOST in self.source.hosts
             for kind in ("finance", "annual", "interim"):
                 if kind in plan["parts"]:
                     plan["parts"][kind]["source"] = "交易所披露索引、麦蕊财务接口"

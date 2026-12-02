@@ -18,7 +18,7 @@ from pmi.market_data.stock_lookup.bse_prices import price_rows, price_url
 from pmi.market_data.stock_lookup.bse_valuation import ordinary_equity
 from pmi.market_data.stock_lookup.reports import _has_quarter_columns
 from pmi.market_data.stock_lookup.research_finance import Figure
-from pmi.market_data.stock_lookup.f10_source import HOST, UNITS
+from pmi.market_data.stock_lookup.f10_source import HOST, UNITS, metric_batch
 from pmi.market_data.stock_lookup.peer_quotes import current_quote, latest_closed, post_close, publish_quote
 from pmi.market_data.storage.database import canonical, digest
 from pmi.market_data.storage.documents import Documents
@@ -27,6 +27,7 @@ from pmi.market_data.stock_lookup.sources import SHANGHAI, invalid
 from pmi.market_data.stock_lookup.research import read_peers
 from pmi.market_data.stock_lookup.research_valuation import quarter_amounts, valuation
 from pmi.market_data.stock_lookup.sources import StockError, StockSource
+from pmi.market_data.stock_lookup.structured_view import read_page
 from stock_market_fixture import seed, CUTOFF
 
 
@@ -137,6 +138,29 @@ class BseSupplementTests(TestCase):
             valuation({"daily": []}, {}, [], None)["items"][0]["reason"], "缺少已核实的 A 股收盘价和交易日"
         )
 
+    def test_f10_market_19_retains_only_out_of_catalog_empty_rows(self):
+        stock = dict(id="601232.SH", code="601232", market="SH", name="明河")
+        owner = dict(code=stock["code"], name=stock["name"], market_id="17", rank=1, value="10")
+        extra = dict(code="600123", name="*ST样本", market_id="19", rank=None, value=None)
+        key = "operating_income_total"
+        membership = dict(levels=["制造", "设备", "测试"], table_period="2026-09-30", members=[stock["id"]])
+        catalog = {stock["code"]: stock}
+
+        def parse(row, stocks=catalog):
+            rank = dict(index=dict(key=key, unit=UNITS[key]), that=owner, detail=[owner, row],
+                        industry=dict(name="测试", code="884000", market_id="49", total=2, median_value="10"),
+                        version=dict(that=dict(id="2026-09-30")))
+            raw = json.dumps(dict(status_code=0, data=dict(rank=rank))).encode()
+            return metric_batch(raw, key, stock, membership, stocks, "2026-11-30")
+
+        self.assertEqual(parse(extra)["rows"][1], dict(id="600123.SH", rank=None, value=None))
+        for row in (dict(extra, value="1"), dict(extra, rank=2), dict(extra, market_id="999"),
+                    dict(extra, code="000123"), dict(extra, name="普通名称")):
+            with self.subTest(row=row), self.assertRaisesRegex(StockError, "市场代码待核"):
+                parse(row)
+        with self.assertRaisesRegex(StockError, "市场代码待核"):
+            parse(extra, {**catalog, "600123": dict(id="600123.SH", name=extra["name"])})
+
     def test_manual_peer_groups_retry_and_idempotence(self):
         with TemporaryDirectory(dir="/private/tmp") as temp:
             app = seed(Path(temp))
@@ -147,22 +171,20 @@ class BseSupplementTests(TestCase):
             registry = json.loads(path.read_bytes())
             path.write_text(json.dumps(dict(registry, peer_downloads=[sid])))
             trade_day = "2026-11-26"
-            moment = datetime(2026, 11, 26, 17, tzinfo=SHANGHAI)
+            moment = [datetime(2026, 11, 26, 17, tzinfo=SHANGHAI)]
             reject_pe = [True]
+            reduced = [False]
+            expanded = [False]
+            truncated_finance = [False]
+            finance_period = ["2026-06-30"]
+            field_industry = ["测试"]
+            refuse_metrics = [False]
             url_log = []
             entered, release = Event(), Event()
-            days = ["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", trade_day]
-            bars = [dict(jsrq=d.replace("-", ""), jrkp=10, drzd=11, drzx=9, jrsp=10, cjl=100, cjje=1000) for d in days]
-            body = b"wolfBars(" + canonical(dict(status=0,data=bars)) + b");"
+            new_member = dict(id="600208.SH", code="600208", market="SH", name="样本208", pinyin=None)
             with app.store.transaction() as c:
-                obj = Originals(app.store.db).put(body)
-                url = price_url(sid)
-                receipt = Documents(c).put(dict(stock_id=sid,kind="prices",as_of=str(CUTOFF),
-                    retrieved_at=moment.isoformat(),source_objects=[obj],evidence=dict(sha256=obj,source_url=url)))
-                app.store.write(c,"report-input:"+digest([sid,str(CUTOFF),"bse-periodic",url]),
-                                dict(files=[dict(url=url,object_id=obj)]))
-                app.store.write(c,"download:"+sid,dict(stock=app.store.identity(c,sid),as_of=str(CUTOFF),
-                                source_mode="market",receipts=dict(prices=receipt),materials=[]))
+                catalog = app.store.catalog_data(c)
+                app.store.write(c, "catalog", dict(catalog, stocks=[*catalog["stocks"], new_member]))
 
             def fetch(reader, provider, url, limit):
                 url_log.append(url)
@@ -171,36 +193,44 @@ class BseSupplementTests(TestCase):
                     if not release.wait(4):
                         raise AssertionError("missing test release")
                     return (
-                        '<title>北地研究(920234)</title><p class="threecate">三级行业分类：制造 -- 电池 -- 测试</p>'.replace(
-                            "测试</p>", "测试 （共3家）</p>"
-                        )
+                        '<title>北地研究(920234)</title><p class="threecate">三级行业分类：制造 -- 电池 -- '
+                        + field_industry[0] + ' （共3家）</p>'
                         + '<a targ="hy3_1">2026-09-30</a><table id="hy3_table_1"><tr><td>920234</td><td>北地研究</td></tr>'
-                        "<tr><td>601232</td><td>明河</td></tr></table>"
+                        "<tr><td>601232</td><td>明河</td></tr><tr><td>600200</td><td>样本200</td></tr></table>"
                     ).encode()
-                if url.endswith("/event.html"):
-                    title = "北地研究(920234)" if "920234" in url else "明河(601232)"
-                    return (
-                        f"<title>{title}</title>"
-                        + "<table><tr><td>2026-10-28</td><td>业绩披露 2026年三季报</td></tr></table>"
-                    ).encode()
+                self.assertIn("/basicapi/index/industry/detail?", url)
                 q = parse_qs(urlsplit(url).query)
                 key = q["index"][0]
                 finance = q["source"] == ["finance"]
                 if key == "pe_ttm" and reject_pe[0]:
                     raise invalid("本次 PE 响应缺失")
+                if refuse_metrics[0]:
+                    raise invalid("本次完整列表尚未返回")
                 rows = [
                     dict(code=c, name=n, market_id=m, rank=i, value=v)
                     for c, n, m, i, v in (
                         ("920234", "北地研究", "151", 1, "0" if key == "change_rate_5_days" else "10"),
                         ("601232", "明河", "17", 2, "8"),
+                        ("600123", "*ST样本", "19", None, None),
                     )
                 ]
+                rows.extend(dict(code=f"600{code}", name=f"样本{code}", market_id="17", rank=i, value=str(code))
+                            for i, code in enumerate(range(200, 209 if expanded[0] else 207), start=3))
+                if reduced[0]:
+                    rows = [row for row in rows if row["code"] not in ("601232", "600206")]
+                    for row in rows:
+                        if row["value"] is not None:
+                            row["value"] = str(int(row["value"]) + 5)
+                total = len(rows)
+                if truncated_finance[0] and key == "parent_holder_net_profit":
+                    rows.pop()
                 rank = dict(
                     index=dict(key=key, unit="" if key=="pe_ttm" else UNITS[key], standard="VALUATION_NEGATIVE_NORMAL"),
                     that=rows[0],
                     detail=rows,
-                    industry=dict(name="测试", code="884000", market_id="49", total=2, median_value="9"),
-                    version=dict(that=dict(name=trade_day, id="2026-09-30" if finance else "")),
+                    industry=dict(name=field_industry[0], code="884000", market_id="49", total=total,
+                                  median_value="16" if expanded[0] else "14" if reduced[0] else "9"),
+                    version=dict(that=dict(name=trade_day, id=finance_period[0] if finance else "")),
                 )
                 return json.dumps(dict(status_code=0, data=dict(rank=rank))).encode()
 
@@ -212,7 +242,7 @@ class BseSupplementTests(TestCase):
                 self.fail("同行任务没有完成")
 
             with patch.object(StockSource, "read_browser_document", side_effect=fetch), patch(
-                "pmi.market_data.stock_lookup.peer_download.clock",return_value=moment
+                "pmi.market_data.stock_lookup.peer_download.clock", side_effect=lambda: moment[0]
             ):
                 self.assertFalse(app.peers.status(sid)["active"])
                 self.assertFalse(url_log)
@@ -223,11 +253,11 @@ class BseSupplementTests(TestCase):
                 release.set()
                 settle()
                 with app.store.db.read() as c:
-                    view = read_peers(app.store, c, sid, str(CUTOFF))
+                    view = read_peers(app.store, c, sid)
                     self.assertEqual(
-                        (view["headline_count"], len(view["members"]), len(view["metrics"])), (3, 2, 3)
+                        (view["headline_count"], len(view["members"]), len(view["metrics"])), (3, 10, 3)
                     )
-                    self.assertEqual(read_peers(app.store, c, sid, "2026-10-20")["metrics"], [])
+                    self.assertIsNone(read_peers(app.store, c, sid, "2026-10-20"))
                 before = list(url_log)
                 reject_pe[0] = False
                 app.peers.start(sid, "retry")
@@ -237,7 +267,7 @@ class BseSupplementTests(TestCase):
                     view = read_peers(app.store, c, "601232.SH")
                     self.assertEqual(len(view["metrics"]), 6)
                     self.assertEqual(view["metrics"][0]["date"], trade_day)
-                    self.assertEqual(len(read_peers(app.store,c,sid,str(CUTOFF))["metrics"]), 3)
+                    self.assertIsNone(read_peers(app.store, c, sid, str(CUTOFF)))
                     self.assertIsNone(app.store.read(c,"f10-quote:"+app.store.read(c,"f10-industry:"+sid)+":"+trade_day))
                 app.peers.start(sid, "retry")
                 self.assertEqual(len(url_log) - len(before), 1)
@@ -260,6 +290,92 @@ class BseSupplementTests(TestCase):
                 settle()
                 self.assertEqual(len(url_log) - before, 1)
                 self.assertEqual(app.peers.status(sid)["note"], "")
+
+                with patch.object(app, "order_prefix", "api-job:"):
+                    with app.store.transaction() as c:
+                        app.store.write(c, "api-job:" + sid, dict(request_id="stock-update", as_of=str(CUTOFF),
+                            source_mode="market", materials=[], refresh_sources=True, price_day=trade_day))
+                    before = len(url_log)
+                    app.peers.start(sid, "stock-update", inline=True)
+                    self.assertEqual(len(url_log[before:]), 7)
+                    self.assertEqual(len(set(url_log[before:])), 7)
+
+                reduced[0] = True
+                truncated_finance[0] = True
+                finance_period[0] = "2026-03-31"
+                before = len(url_log)
+                app.peers.start(sid, "new-coverage")
+                settle()
+                self.assertEqual(sum(url.endswith("/field.html") for url in url_log[before:]), 1)
+                with app.store.db.read() as c:
+                    view = read_peers(app.store, c, sid)
+                    metrics = {item["key"]: item for item in view["metrics"]}
+                    self.assertEqual(len(metrics["market_value"]["rows"]), 8)
+                    self.assertEqual(metrics["market_value"]["median"], "14")
+                    self.assertNotIn("601232.SH", {row["id"] for row in metrics["market_value"]["rows"]})
+                    self.assertEqual(len(metrics["operating_income_total"]["rows"]), 10)
+                    departed = read_peers(app.store, c, "601232.SH")
+                    self.assertEqual({item["key"] for item in departed["metrics"]},
+                                     {"operating_income_total", "parent_holder_net_profit", "index_weighted_avg_roe"})
+                self.assertIn("覆盖", app.peers.status(sid)["note"])
+
+                truncated_finance[0] = False
+                app.peers.start(sid, "finance-retry")
+                settle()
+                self.assertIn("报告期早于", app.peers.status(sid)["note"])
+
+                finance_period[0] = "2026-09-30"
+                moment[0] = datetime(2026, 11, 27, 14, tzinfo=SHANGHAI)
+                app.peers.start(sid, "finance-current")
+                settle()
+                self.assertEqual(app.peers.status(sid)["note"], "")
+                with app.store.transaction() as c:
+                    app.store.write(c, "api-job:" + sid, dict(as_of="2026-11-27", price_day=trade_day, materials=[]))
+                with app.store.db.read() as c:
+                    view = read_peers(app.store, c, sid)
+                    self.assertEqual(len(view["members"]), 8)
+                    self.assertEqual(len(view["metrics"]), 6)
+                    self.assertTrue(all(len(metric["rows"]) == 8 and metric["median"] == "14"
+                                        for metric in view["metrics"]))
+                    self.assertTrue(all(metric["rows"][0]["value"] == ("5" if metric["key"] == "change_rate_5_days" else "15")
+                                        for metric in view["metrics"]))
+                    extra = next(member for member in view["members"] if member["source_id"] == "600123.SH")
+                    self.assertEqual((extra["stock"]["code"], extra["stock"]["name"]), ("600123", None))
+                    self.assertEqual(read_page(app.store, c, sid)["issues"]["peers"], "")
+                    self.assertEqual(len(read_peers(app.store, c, sid, trade_day)["metrics"]), 3)
+
+                reduced[0] = False
+                app.peers.start(sid, "reset-to-ten")
+                settle()
+                with app.store.db.read() as c:
+                    self.assertEqual(len(read_peers(app.store, c, sid)["members"]), 10)
+                expanded[0] = True
+                app.peers.start(sid, "expanded-coverage")
+                settle()
+                with app.store.db.read() as c:
+                    view = read_peers(app.store, c, sid)
+                    self.assertEqual(len(view["members"]), 12)
+                    self.assertTrue(all(len(metric["rows"]) == 12 and metric["median"] == "16"
+                                        for metric in view["metrics"]))
+                    self.assertEqual(read_peers(app.store, c, new_member["id"])["metrics"], view["metrics"])
+
+                field_industry[0] = "另一组"
+                refuse_metrics[0] = True
+                app.peers.start(sid, "move-incomplete")
+                settle()
+                with app.store.db.read() as c:
+                    view = read_peers(app.store, c, sid)
+                    self.assertTrue(view["path"].endswith("测试"))
+                    self.assertEqual(len(view["metrics"]), 6)
+
+                refuse_metrics[0] = False
+                app.peers.start(sid, "move-complete")
+                settle()
+                with app.store.db.read() as c:
+                    view = read_peers(app.store, c, sid)
+                    self.assertTrue(view["path"].endswith("另一组"))
+                    self.assertEqual(len(view["metrics"]), 6)
+                    self.assertTrue(read_peers(app.store, c, "601232.SH")["path"].endswith("测试"))
 
     def test_last_close_and_source_time(self):
         when = datetime(2026, 11, 26, 14, 59, tzinfo=SHANGHAI)
@@ -288,7 +404,7 @@ class BseSupplementTests(TestCase):
                         raw[key] = canonical([key, date, amount])
                         refs[key] = dict(object_id=sha256(raw[key]).hexdigest(), url="https://example.test/" + key,
                                          retrieved_at=f"{date}T{hour}:00:00+08:00")
-                        metrics[key] = dict(median=amount, rows=[dict(id=sid, rank=1, value=amount)])
+                        metrics[key] = dict(date=date, median=amount, rows=[dict(id=sid, rank=1, value=amount)])
                     proof = dict(stock_id=sid, object_id=checked_prices, end=date)
                     publish_quote(store, c, member, metrics, refs, raw, proof)
                     return current_quote(c, industry)

@@ -12,7 +12,6 @@ from unittest.mock import patch
 from pmi.market_data.stock_lookup import StockSource
 from pmi.market_data.stock_lookup.exchange_capital import METHOD, a_share_figure, beijing, checked_capital, issued_figure, shanghai
 from pmi.market_data.stock_lookup.exchange_inputs import ExchangeInputs
-from pmi.market_data.stock_lookup.f10_source import disclosed
 from pmi.market_data.stock_lookup.mairui_finance import bank_income_lines, combine_editions, finance_editions
 from pmi.market_data.stock_lookup.research import peer_finance_known
 from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError
@@ -63,18 +62,12 @@ class StockStructuredPageTest(unittest.TestCase):
         tables["capital"] = [json.dumps([capital]), json.dumps([dict(capital, zgb=100, xsltgf=0)])]
         self.assertIsNone(shares([valid]))
 
-    def test_peer_finance_cutoff_includes_later_revisions_and_unknown_legacy_dates(self):
-        stock = dict(code="600123", name="测试公司")
-        raw = """<title>测试公司(600123)</title><table>
-          <tr><td>2026-10-31</td><td>2026年三季报 业绩披露</td></tr>
-          <tr><td>2026-11-30</td><td>2026年三季报 更正</td></tr></table>""".encode()
-        with self.assertRaises(StockError):
-            disclosed(raw, "2026-09-30", "2026-11-29", stock)
-        facts = disclosed(raw, "2026-09-30", "2026-11-30", stock, include_revisions=True)
-        self.assertEqual(facts, dict(published="2026-10-31", effective="2026-11-30"))
-        group = dict(latest_effective=facts["effective"], latest_disclosure=facts["published"], as_of="2026-12-01")
-        self.assertTrue(peer_finance_known(group, "2026-11-30"))
-        for cached in (group, {"as_of": "2026-11-30", "latest_disclosure": facts["published"]}, {}, {"latest_disclosure": facts["published"]}):
+    def test_peer_finance_cutoff_uses_observation_or_fixed_legacy_disclosure(self):
+        legacy = dict(latest_effective="2026-11-30", latest_disclosure="2026-10-31", as_of="2026-12-01")
+        self.assertTrue(peer_finance_known(legacy, "2026-11-30"))
+        observed = {"as_of": "2026-11-30"}
+        self.assertTrue(peer_finance_known(observed, "2026-11-30"))
+        for cached in (legacy, observed, {}, {"latest_disclosure": "2026-10-31"}):
             self.assertFalse(peer_finance_known(cached, "2026-11-29"))
 
     def test_beijing_uses_dated_issued_count_even_with_treasury_and_trailing_code_metadata(self):

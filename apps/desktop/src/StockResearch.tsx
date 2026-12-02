@@ -40,7 +40,7 @@ type Peers = NonNullable<Research["peers"]>;
 type PeerContext={key:string; industry:Peers|null; returning?:boolean};
 export type PeerVisit={stock:Stock; context:PeerContext};
 
-/** 名单与来源批次分别计数，展示原名次及原中值；返回时恢复所选指标与名单版本。 */
+/** 按所选来源批次显示公司、名次及中值。 */
 function PeerPanel({peers,issue,stock,metric:key,selectMetric,visit,action,note}: {
   peers:Peers|null; issue:string; stock:Stock; metric:string; selectMetric:(metric:string)=>void;
   visit:(stock:Stock,context:PeerContext)=>void;
@@ -53,34 +53,38 @@ function PeerPanel({peers,issue,stock,metric:key,selectMetric,visit,action,note}
   const [,label,unit]=f10.find(m=>m[0]===key)!;
   const source = key==="market_value" ? "同花顺 F10 来源市值" : "同花顺 F10";
   const sourceRows=new Map(batch?.rows.map(r=>[r.id,r]));
-  const ranked=(peers?.members??[]).map(({stock,source_id})=>({stock,row:sourceRows.get(source_id)})).sort((a,b)=>(a.row?.rank??Infinity)-(b.row?.rank??Infinity));
+  const ranked=(peers?.members??[]).filter(({source_id})=>batch?sourceRows.has(source_id):!peers?.metrics.length)
+    .map(({stock,source_id})=>({stock,source_id,row:sourceRows.get(source_id)}))
+    .sort((a,b)=>(a.row?.rank??Infinity)-(b.row?.rank??Infinity));
   const top=ranked.slice(0,3), current=ranked.find(r=>r.stock.id===stock.id);
   if(current && !top.includes(current)) top.unshift(current);
   const max=Math.max(1,...ranked.map(r=>Math.abs(Number(r.row?.value??0))),Math.abs(Number(batch?.median??0)));
-  function row(name:string,value:string|null|undefined,rank:number|null|undefined,member?:Stock) {
+  function row(name:string,value:string|null|undefined,rank:number|null|undefined,member?:typeof ranked[number]) {
     const text=value==null?"—":num(value,unit==="亿元"?1e8:1)+" "+unit;
     const signed=key==="change_rate_5_days";
     const width=Math.abs(Number(value??0))/max*(signed?50:100)+"%";
     const body=<><small>{rank??"—"}</small><span>{name}</span><span className="sd-peer-track" data-signed={signed} aria-hidden="true">
       {value!=null && <i data-negative={Number(value)<0} style={{width}}/>}</span><b>{text}</b></>;
-    return member ? <button className="sd-peer-row" data-current={member.id===stock.id} key={member.id} disabled={member.id===stock.id} onClick={()=>{
-      dialog.current?.close();visit(member,{key,industry:peers});}}>{body}</button> : <div className="sd-peer-row sd-median">{body}</div>;
+    if(!member) return <div className="sd-peer-row sd-median">{body}</div>;
+    if(!member.stock.name) return <div className="sd-peer-row" key={member.source_id}>{body}</div>;
+    return <button className="sd-peer-row" data-current={member.stock.id===stock.id} key={member.source_id} disabled={member.stock.id===stock.id} onClick={()=>{
+      dialog.current?.close();visit(member.stock,{key,industry:peers});}}>{body}</button>;
   }
   return <section className="sd-panel" id="sd-peers" aria-label="行业对比"><div className="sd-heading"><h2>行业对比</h2>
-    <div className="sd-tools">{action}{peers && <button className="sd-link" onClick={()=>dialog.current?.showModal()}>全部同行 ↗</button>}</div></div>
-    <p className="sd-caption">{peers ? <>{peers.path} · {peers.members.length} 家</> : issue || "本地暂无同花顺 F10 三级行业名单"}</p>
+    <div className="sd-tools">{action}{ranked.length>0 && <button className="sd-link" onClick={()=>dialog.current?.showModal()}>全部同行 ↗</button>}</div></div>
+    <p className="sd-caption">{peers ? <>{peers.path}{ranked.length>0 && <> · {ranked.length} 家</>}</> : issue || "本地暂无同花顺 F10 三级行业名单"}</p>
     {peers && <p className="sd-caption">同行行情 {quoteDay??"待补"} · 同行财务报告期 {financePeriod??"待补"}{issue && " · "+issue}</p>}
     {note && (batch && note.startsWith("行情 · ") ? <details className="sd-caption"><summary>{quoteDay?"同行行情更新未完成":"同行行情待补"}</summary>{note}</details> :
       <p className="sd-caption" role="status">{note}</p>)}
     {peers && <div className="sd-peer-tabs" role="group" aria-label="行业比较指标">{f10.map(([k,n])=><button key={k} aria-pressed={key===k} onClick={()=>selectMetric(k)}>{n}</button>)}</div>}
-    {batch ? <>{row("行业中位值",batch.median,null)}{top.map(({stock:s,row:r})=>row(s.name??s.id,r?.value,r?.rank,s))}
-      <p className="sd-caption">{source} · 来源 {batch.rows.length} 家，有值 {batch.valid} 家</p></> :
+    {batch ? <>{row("行业中位值",batch.median,null)}{top.map(member=>row(member.stock.name??member.stock.id,member.row?.value,member.row?.rank,member))}</> :
       peers && !note && <p className="sd-empty">{label}尚缺可核对的来源批次</p>}
     <dialog ref={dialog} className="sd-dialog" aria-label="全部同行"><div className="sd-heading"><h2>全部同行</h2><button onClick={()=>dialog.current?.close()}>关闭 ×</button></div>
-      <p>{peers?.path} · {source} · {label} · {batch?.date??"指标日期待补"}
-        {peers && <> · 名单观察日 {peers.observed}</>}{peers?.table_period && <> · 来源表期 {peers.table_period}</>}
-        {peers?.headline_count != null && <> · 页面标题 {peers.headline_count} 家，表内 {peers.members.length} 家</>}
-        {batch && <> · 版本 {batch.version.slice(0,12)}</>}</p>{ranked.map(({stock:s,row:r})=>row(s.name??s.id,r?.value,r?.rank,s))}</dialog>
+      <p>{peers?.path} · {source} · {label} · {batch?.date??"指标日期待补"} · {ranked.length} 家
+        {!batch && peers && <> · 名单观察日 {peers.observed}</>}
+        {batch && <> · 版本 {batch.version.slice(0,12)}</>}</p>
+      {ranked.map(member=>row(member.stock.name??member.stock.id,member.row?.value,member.row?.rank,member))}</dialog>
+    <footer className="sd-source">数据来源：{peers ? "同花顺F10" : "—"}</footer>
   </section>;
 }
 
@@ -124,11 +128,11 @@ export function StockResearch({detail,data,theme,restored,visit,peerAction,peerN
     if(data && returnTo.current){returnTo.current=false;document.getElementById("sd-peers")?.scrollIntoView({block:"start"});}
   },[data]);
   const priorIndustry = restored?.returning ? restored.industry : null;
-  const peers = priorIndustry?.members.some(member=>member.stock.id===detail.stock.id) ? priorIndustry : data.peers;
+  const peers = data.peers ?? (priorIndustry?.members.some(member=>member.stock.id===detail.stock.id) ? priorIndustry : null);
   const firstPeerMetric = f10.find(([key]) => peers?.metrics.some(
     metric => metric.key === key && (metric.valid > 0 || metric.median != null)
   ));
-  const peerMetric = selectedPeerMetric ?? firstPeerMetric?.[0] ?? f10[0][0];
+  const peerMetric = selectedPeerMetric ?? firstPeerMetric?.[0] ?? peers?.metrics[0]?.key ?? f10[0][0];
   const sourceId = peers?.members.find(member=>member.stock.id===detail.stock.id)?.source_id;
   const peBatch = peers?.metrics.find(metric=>metric.key==="pe_ttm" && metric.date===data.valuation.date);
   const sourcePE = peBatch?.rows.find(row=>row.id===sourceId)?.value;

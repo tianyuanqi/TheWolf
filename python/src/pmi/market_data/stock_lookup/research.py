@@ -23,7 +23,7 @@ F10_GROUPS = (
 
 
 def peer_finance_known(batch, cutoff):
-    # 老批次只知采集时点，新批次还核对了所有成员的首次披露和更正日期。
+    # 既有逐股核验版本保留披露依据。F10 当前版本从实际观察日开始可知。
     known = batch.get("latest_effective") or batch.get("as_of")
     return not cutoff or bool(known and day(known) <= day(cutoff))
 
@@ -103,25 +103,15 @@ def read_peers(store, c, sid: str, cutoff: str | None = None) -> dict | None:
     """在相同 SQLite 读事务内固定归属、名单和两组已保存 F10 批次。"""
     aliases = store.catalog_data(c).get("aliases", {})
     canonical = aliases.get(sid, sid)
-    keys = [canonical, *(old for old, current in aliases.items() if current == canonical)]
-    industry = next((value for k in keys if (value := store.read(c, "f10-industry:" + k))), None)
+    target_ids = [canonical, *(old for old, current in aliases.items() if current == canonical)]
+    industry = next((value for k in target_ids if (value := store.read(c, "f10-industry:" + k))), None)
     if not industry:
         return None
     membership = store.read(c, "f10-members:" + industry)
-    if not membership or not any(m in keys for m in membership["members"]):
+    if not membership:
         return None
-    members = []
-    for member in membership["members"]:
-        if not STOCK_ID.fullmatch(member):
-            raise invalid("F10 名单内的证券身份待核")
-        try:
-            stock = store.identity(c, member)
-        except StockError as error:
-            if error.code != "stock_not_found":
-                raise
-            stock = dict(id=member, code=member[:6], market=member[-2:], name=None, pinyin=None)
-        members.append(dict(source_id=member, stock=stock))
     metrics = []
+    source_members = {}
     comparable = None
     for name, keys in zip(("quote", "finance"), F10_GROUPS):
         try:
@@ -135,9 +125,8 @@ def read_peers(store, c, sid: str, cutoff: str | None = None) -> dict | None:
             if not batch:
                 continue
             if batch["membership"] != membership["version"]:
-                # 名单更新与指标发布独立。未成功换组时保留原组及其真实覆盖。
                 fixed = Documents(c).get(batch["membership"])
-                if fixed.get("industry") != industry or (cutoff and not any(m in fixed["members"] for m in (canonical, sid))):
+                if fixed.get("industry") != industry:
                     continue
             if set(batch["metrics"]) != set(keys):
                 continue
@@ -155,6 +144,8 @@ def read_peers(store, c, sid: str, cutoff: str | None = None) -> dict | None:
                 ids = {r["id"] for r in rows}
                 if not rows or len(ids) != len(rows) or not all(STOCK_ID.fullmatch(s) for s in ids):
                     raise invalid("同行来源批次的身份或覆盖无效")
+                if not ids.intersection(target_ids):
+                    break
                 for val in [item["median"], *(r["value"] for r in rows)]:
                     if val is not None and (not isinstance(val, str) or not Decimal(val).is_finite()):
                         raise invalid("同行来源原值无效")
@@ -172,12 +163,35 @@ def read_peers(store, c, sid: str, cutoff: str | None = None) -> dict | None:
                         version=item["version"],
                     )
                 )
-            metrics.extend(group)
-            if name == "quote":
-                comparable = batch.get("comparable_parent_pe_ttm_period")
+            else:
+                metrics.extend(group)
+                names = batch.get("names", {})
+                for item in group:
+                    for row in item["rows"]:
+                        member = row["id"]
+                        source_members[member] = source_members.get(member) or names.get(member)
+                if name == "quote":
+                    comparable = batch.get("comparable_parent_pe_ttm_period")
         except (StockError, StorageError, TypeError, AttributeError, ValueError, KeyError, InvalidOperation):
             # 同一次读取保留名单和另一完整组，失败组不取旧日期补项。
             continue
+    if not metrics:
+        if not any(member in target_ids for member in membership["members"]):
+            return None
+        source_members = dict.fromkeys(membership["members"])
+    members = []
+    for member, name in source_members.items():
+        if not STOCK_ID.fullmatch(member):
+            raise invalid("F10 名单内的证券身份待核")
+        try:
+            stock = store.identity(c, member)
+            if name:
+                stock = dict(stock, name=name)
+        except StockError as error:
+            if error.code != "stock_not_found":
+                raise
+            stock = dict(id=member, code=member[:6], market=member[-2:], name=None, pinyin=None)
+        members.append(dict(source_id=member, stock=stock))
     return dict(
         path=membership["path"],
         version=membership["version"],
