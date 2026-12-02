@@ -5,6 +5,8 @@ import { type Detail, type Kind, type PeerDownload, type ReportAction, type Rese
 const titles: Record<Kind,string> = { prices: "日行情", finance: "财务资料", annual: "年报", interim: "半年报", capital: "股本核实" };
 const states = { missing: "尚未下载", downloading: "下载中", checking: "整理与校验中", ready: "已就绪", failed: "未完成" };
 const active = (detail: Detail) => detail.job_active || detail.materials.some(p => p.state === "downloading" || p.state === "checking");
+const storeUnavailable = (e: unknown) => e instanceof StockApiError && e.code === "stock_store_unavailable";
+const readRetryMs = 2000;
 export const stockName = (s: Stock) => s.name ?? s.code;
 export const errorText = (e: unknown) => e instanceof Error ? e.message : "读取失败，请重试";
 
@@ -73,13 +75,25 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
   useEffect(() => {
     if (version === undefined) return;
     const controller = new AbortController();
+    let timer: number | undefined;
     setReadError("");
-    client.research(id, controller.signal).then(data => {
-      if (!controller.signal.aborted) { setResearch(data); setLoadedVersion(version); }
-    }).catch(e => {
-      if (!controller.signal.aborted) { setResearch(undefined); setReadError(errorText(e)); }
-    });
-    return () => controller.abort();
+    async function read() {
+      try {
+        const data = await client.research(id, controller.signal);
+        if (controller.signal.aborted) return;
+        setResearch(data); setLoadedVersion(version); setReadError("");
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        if (storeUnavailable(e)) {
+          setReadError("本地资料库暂不可用，正在自动重新读取详情。");
+          timer = window.setTimeout(read, readRetryMs);
+        } else {
+          setResearch(undefined); setReadError(errorText(e));
+        }
+      }
+    }
+    void read();
+    return () => { controller.abort(); clearTimeout(timer); };
   }, [client, id, version, refresh]);
   useEffect(() => {
     const controller = new AbortController();
@@ -91,6 +105,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
     const readGeneration = ++generation.current;
     let timer: number | undefined;
     const read = async () => {
+      if (readGeneration !== generation.current) return;
       try {
         const data = await client.details(id, controller.signal);
         if (controller.signal.aborted || readGeneration !== generation.current) return;
@@ -98,8 +113,12 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
         if (active(data)) timer = window.setTimeout(read, 500);
       } catch (e) {
         if (!controller.signal.aborted && readGeneration === generation.current) {
-          if (e instanceof StockApiError && e.code === "stock_store_unavailable") setDetail(undefined);
-          setError(errorText(e));
+          if (storeUnavailable(e)) {
+            setError("本地资料库暂不可用，正在自动重新读取下载状态。");
+            timer = window.setTimeout(read, readRetryMs);
+          } else {
+            setError(errorText(e));
+          }
         }
       }
     };
@@ -147,7 +166,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
     onClick={fetchPeers}>{peerSending||peerJob.active?"正在获取同行资料":research?.peers?.metrics.length===6?"更新同行资料":peerJob.request_id?"补取同行资料":"获取同行资料"}</button>;
   const peerNote=peerError||peerJob?.note||"";
   const state = busy ? (parts.some(p => p.state === "checking") ? "整理与校验中" : "下载中")
-    : detail.page_complete && loadedVersion === version && cached ? "下载成功"
+    : detail.page_complete && !readError && loadedVersion === version && cached ? "下载成功"
     : cached ? "部分资料已就绪" : failed.length ? "下载未完成" : allReady ? "正在读取本地数据" : "尚未下载数据";
   const action = parts.some(p => p.kind === "prices" && p.state === "missing") ? "下载数据"
     : failed.length === parts.length ? "重试下载" : failed.length === 1 ? "重试" + titles[failed[0].kind] : failed.length ? "重试未完成项" : partial.length ? "补查未完成项" : "下载数据";
