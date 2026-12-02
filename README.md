@@ -96,15 +96,15 @@ npm --prefix apps/desktop start -- --no-open
 
 ### 标的查询
 
-在 5173 的“市场研究 → 标的查询”中按代码、名称或已有拼音缩写点选公司。已校验且可展示的任一项资料即可打开五模块详情。首次下载前可查看公司、市场和资料期间。点击后逐项校验与保存，重试沿用原截至日并补未完成项。打开“我的自选”时先按添加倒序找有缓存的公司，再查最近浏览。主动点选的最近十家公司保存在同一套本地系统中。[股票目录来源规则](docs/Data-Sources-V0.1.md#stock-query-catalog-sources) · [自选与浏览](docs/PRD-V0.1.md#stock-query-favorites-requirements)
+在 5173 的“市场研究 → 标的查询”中按代码、名称或已有拼音缩写点选公司。有任一项可展示的本地资料即可打开五模块详情。点击「下载数据」「重试」或「更新数据」会请求当前股票的数据并在保存后刷新页面。经营分析在首单及每次更新时直接保存 F10 收入明细，普通打开读取本地。每次点击按北京时间确定最近已收盘交易日。当天且目标收盘日相同的未完成任务继续补缺。打开“我的自选”时先按添加倒序找有缓存的公司，再查最近浏览。主动点选的最近十家公司保存在同一套本地系统中。[股票目录来源规则](docs/Data-Sources-V0.1.md#stock-query-catalog-sources) · [自选与浏览](docs/PRD-V0.1.md#stock-query-favorites-requirements)
 
 正式项目通过私有配置 `stock_catalog_daily_root` 指定与工作库分开的已有目录，用于保存每日来源文件和核对结果。启动 5173/8000 时，后台调用 [update_stock_catalog](python/src/pmi/market_data/stock_lookup/daily.py)；同一北京时间自然日不会重复联网。项目一直开启时跨日检查，关闭时随服务停止；不需要 Codex 自动化或系统定时任务。北市读取使用本机已有的 Node、Chrome 和 Playwright，逐页读取官网股票列表。三市全部通过后才更新正式搜索。停用方法：移除该配置项并重启项目，已存数据仍可查。
 
 单股资料的可选配置 `stock_query.source_root` 与上述目录日更分开。旧的 `stock_query.daily_at` 只检查预先准备的同日三市文件，不能和正式项目的取数方法同时启用。
 
-在 `stock_query.source_root/markets/manual.json` 登记 `{"markets":["SH","SZ","BJ"]}` 后，当前目录内的普通 A 股可共用所属交易所的按需下载入口。服务沿用 `stock_query.hosts` 中对应的官网主机。搜索和预览读取本地，点击「下载数据」才查询这只股票。新任务分别固定最近收盘日和财报披露截止时间。已有任务按原日期补缺。要关闭某个市场的通用入口，从该文件移除对应市场即可，既有单股登记仍可独立使用。[单股手动下载来源](docs/Data-Sources-V0.1.md#stock-query-manual-catalog-sources)
+在 `stock_query.source_root/markets/manual.json` 登记 `{"markets":["SH","SZ","BJ"]}` 后，当前目录内的普通 A 股可共用所属交易所的按需下载入口。服务沿用 `stock_query.hosts` 中对应的官网主机。搜索和预览读取本地，用户点击下载相关按钮后才查询这只股票。新任务分别固定最近收盘日和财报披露截止时间。要关闭某个市场的通用入口，从该文件移除对应市场即可，既有单股登记仍可独立使用。[单股手动下载来源](docs/Data-Sources-V0.1.md#stock-query-manual-catalog-sources)
 
-个股详情使用交易所日行情及正式披露链接。已核准正式保存的麦蕊证书可配置于私有来源根目录的 `mairui.licence`，仅属主可读写。每家公司分别查询利润表、每股指标、现金流和期末股本。同一证券已核全的报表按披露版本复用，缺项后续补查。财务请求直接访问对应报表接口。服务在发送前按北京时间自然日在本地记账，每天最多 500 次，失败和重试也计数。五模块读取同一工作库，估值使用本地未复权收盘和该日核准股数。下载明细可打开各版本的正式公告链接。[可用字段与正式使用条件](docs/Data-Sources-V0.1.md#stock-query-free-supplement) · [当前实测](docs/status.md#stock-query-open-decisions)
+个股详情使用交易所日行情及正式披露链接。已核准正式保存的麦蕊证书可配置于私有来源根目录的 `mairui.licence`，仅属主可读写。个股下载按财务窗口选取利润、每股、现金流、期末股本和资产负债表所需列；沪深分红实施事件另存。当前及收盘回看的财务测算在同步时发布。同一证券同一天、同一范围的成功响应按表复用。服务在发送前按北京时间自然日在本地记账，每天最多 500 次，失败和重试也计数。五模块读取同一工作库，估值使用本地未复权收盘和该日核准股数。下载明细可打开已取得的正式公告链接。[可用字段与正式使用条件](docs/Data-Sources-V0.1.md#stock-query-free-supplement) · [当前实测](docs/status.md#stock-query-open-decisions)
 
 首次仅导入沪深两市时，使用[本地导入工具](tools/migrations/seed_sh_sz_catalog.py)，不启用日更。按同一资料日期提供前两份文件，`--sh-count`、`--sz-count` 分别填写经交易所统计核对的普通A股数。参数说明：`PYTHONPATH=python/src python/.venv/bin/python tools/migrations/seed_sh_sz_catalog.py --help`。已有其他目录批次时工具拒绝覆盖。
 

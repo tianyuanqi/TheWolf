@@ -103,7 +103,7 @@
 
 ### 4.3 市值、股本与来源估值
 
-沪深北详情接口的 `valuation.cap` 以人民币元返回。按[11-29 总市值要求](PRD-V0.1.md#stock-query-a-price-cap)，新下载应保存交易所未复权收盘价与同日有效的公司普通股总股本，由本地服务计算同一笔总市值供页头和本股估值使用。`cap_note` 记录计算口径或缺项。历史扣回购股数按原定义识别。行业表的市值、排名和中值读同花顺 F10 批次。
+沪深北个股的结构化详情中，`valuation.shares` 为交易所核实的收盘日有效 A 股股数（股）。`valuation.cap` 和 `valuation.a_share_cap` 均为该股数乘同日交易所 A 股未复权收盘价所得的 A 股总市值（人民币元），页头读取 `valuation.a_share_cap`。`share_note`、`cap_note` 和 `a_share_note` 记录依据或缺项。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
 
 下列四项为 2026-11-05 的来源样本，保存于 `groups[capital].fields[]`，粒度为股票、来源观察日与资料包版本，标记为 `source_only`。来源依据为 R5。
 
@@ -133,7 +133,7 @@
 
 `stock.business`保存于`business[]`：`name`原分类名、`revenue`收入、`denominator`同口径分母、`scope`范围说明、`period`期间、`source_id`来源。收入和分母样本已换算元，币种关联股票资料；按股票＋报告期间＋分类项目＋资料版本解释。三个样本均为2026上半年，分别有4／3／6条已列项目；不把项目数或合计当作完整三维度披露证明。来源R7a。
 
-**样本与已确认要求的差距：** 样本`scope`文字不是已经独立实现的产品／行业／地区维度模型；现有`description`也不等于已按报告段落核对的主业概括。正式概括及引用、三维度拆分、披露原值／币种／单位、逐项核对状态等要求见[经营分析](PRD-V0.1.md#stock-query-business-requirements)，属于已确认要求、待实现。是否报告未披露、尚未提取或尚未核对须有依据分别判断。
+**结构化个股页（12-02）。** `api-f10-business:<证券>` 按报告类型保存当前可展示的接口版本，关联返回的报告期、来源和原始响应指纹。收入明细中 `amount` 为人民币元，接口原始占比小数在展示数据中换算成百分数。可选的 `source_totals` 按维度提供接口合计。旧样本与对应财报版本继续可读。[经营分析规则](PRD-V0.1.md#stock-query-business-requirements)
 
 ### 4.6 股东与持股
 
@@ -144,6 +144,10 @@
 | `stock.institution_holding` | 保留计算模型中`not_adapted`缺失说明 | 机构分类、去重及分母未适配，不输出机构比例；来源R7a不因此扩围 |
 
 ### 4.7 分红与资本事件
+
+现行单股下载使用 `api-finance:<证券>` 保存版本化披露值，`api-finance-observations:<证券>` 追加同版回执变化和观察时刻。测算指针 `api-finance-results:<证券>` 分别引用当前与历史收盘结果。测算内容保留规则、公式、输入版本、单季、TTM 和计算时间。分红事件与现金及股数折算覆盖分别存于 `api-dividends:<证券>`。本地已核实的来源补列沿用 `verified-finance/<证券>.json`。其中 `statement_columns` 的每项指定证券、报告期、实际所属期、披露日、正式链接、表名、列名、合并范围、币种、科目、单位和数值，区分当期、比较列和直接单季。分红凭据 `distribution_coverage` 分现金（`cash`）和股数折算（`adjustments`），每类注明证券、A 股、人民币、起止日期、公开日、来源及明确的 `complete: true`；有时分的用 `published_time`。完整清单的每项保存事件 ID、除息／生效日、实施来源及每十股税前现金或股数折算因子。清单也可按报告期与除息日定位本地麦蕊实施金额。只有日期范围或空列表仍属覆盖待补。
+
+以下为原有固定样本的模型。
 
 `stock.dividends`位于`groups[dividend-inputs]`：`dividend-cash-除息日`保存已实施普通股税前每股现金（元/股），`share-factor-日期`保存样本股数折算（股/原股）；`dividend-coverage`及`adjustment-coverage`是有范围的覆盖依据，不是金额。宝钢另有`distribution-eligible-shares`。`events[]`含`id/title/kind/state/published_at/occurred_at/description/source_id`，在样本中承载分红公告／实施事件；详细登记、除息、发放信息可能在原文或描述中，不宣称均已成为独立数据库列。
 
