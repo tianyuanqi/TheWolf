@@ -27,7 +27,8 @@ from .szse import HOST as SZSE_HOST, PDF_HOST as SZSE_PDF_HOST, SzseReports, rea
 SMALL_FILE = 2 * 1024 * 1024
 
 
-def market_scope(root: Path, sid: str, today: date, pinned: str | None, *, hosts=(), catalog_member=False) -> dict:
+def market_scope(root: Path, sid: str, today: date, pinned: str | None, *, hosts=(), catalog_member=False,
+                 business_source="") -> dict:
     """预览仅打开市场的日期及来源登记。重试始终固定首次点击时的资料日期。"""
     market = sid[-2:]
     base = root / "markets" / market
@@ -130,6 +131,11 @@ def market_scope(root: Path, sid: str, today: date, pinned: str | None, *, hosts
             else:
                 parts[kind] = dict(source=label + "公司公告及定期报告全文", provider=prefix + "-periodic")
                 del scope["issues"][kind]
+    if business_source and reports and not reason:
+        scope["business_enabled"] = True
+        for kind in ("annual", "interim"):
+            parts.setdefault(kind, {"provider": "f10-business"})["source"] = business_source
+            scope["issues"].pop(kind, None)
     if market in ("SH", "SZ") and not legacy and grant.get("daily_prices") is True and "prices" not in parts:
         price_host = PRICE_HOST if market == "SH" else SZSE_HOST
         if reason or price_host not in hosts:

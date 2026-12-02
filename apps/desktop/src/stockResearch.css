@@ -50,7 +50,7 @@
 .sd-profile { font-size: 13px; line-height: 1.6; }
 .sd-profile summary { cursor: pointer; }
 .stock-app .sd-profile p { margin-top: 4px; }
-.sd-report-date { display: block; padding: 8px 0; border-bottom: 1px solid var(--m-line); font-size: 10px; color: var(--m-muted); }
+.sd-report-date { display: block; margin-bottom: 8px; font-size: 11px; color: var(--m-muted); }
 .sd-subheading { gap: 8px; margin: 8px 0; }
 .sd-total { align-items: baseline; gap: 8px; margin: 0 0 8px; font-size: 11px; color: var(--m-muted); }
 .sd-total strong { color: var(--m-text); font-size: 17px; font-weight: 600; }

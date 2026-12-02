@@ -4,35 +4,66 @@ import { type Detail, type Research, type Stock } from "./stockLookupClient";
 import "./stockResearch.css";
 
 const dimensions = [["product","产品"],["industry","行业"],["region","地区"]] as const;
+type RevenueDimension = typeof dimensions[number][0] | "business_segment" | "net_income";
+const businessReportNames: Record<string,string>={q1:"一季报",interim:"半年报",q3:"三季报",annual:"年报"};
 const f10 = [
   ["market_value","总市值","亿元"],["operating_income_total","营业总收入","亿元"],["parent_holder_net_profit","归母净利润","亿元"],
   ["change_rate_5_days","近5日涨幅","%"],["index_weighted_avg_roe","净资产收益率","%"],["pe_ttm","市盈率 TTM","倍"],
 ] as const;
 const sections = [["overview","走势概览"],["business","经营分析"],["peers","行业对比"],["finance","财务趋势"],["valuation","估值参考"]] as const;
 
-function Business({data}: {data:Research}) {
-  const [kind,setKind]=useState("interim"), [dim,setDim]=useState<"product"|"industry"|"region">("product");
-  const report=data.business.find(r=>r.kind===kind)??data.business.at(-1);
-  const rows=report?.lines.filter(r=>r.dimension===dim)??[];
-  const labels=report?.net_income_breakdown
-    ? dimensions.map(([key,title])=>[key, key==="product" ? "净收入" : title] as const) : dimensions;
-  const profile=report?.profile?.trim() || "尚缺本报告期的主业介绍";
+function Business({data, bank}: {data:Research;bank:boolean}) {
+  const [dim,setDim]=useState<RevenueDimension>();
+  const reports=[...data.business].sort((a,b)=>b.period.localeCompare(a.period));
+  const latest=reports[0];
+  const labels: (readonly [RevenueDimension,string])[]=[...dimensions];
+  if(bank || reports.some(r=>r.lines.some(row=>row.dimension==="business_segment"))) labels.push(["business_segment","业务分部"]);
+  if(reports.some(r=>r.net_income_breakdown || r.lines.some(row=>row.dimension==="net_income"))) labels.push(["net_income","净收入"]);
+  const rowDimension=(report: Research["business"][number], dimension: string)=>
+    report.net_income_breakdown && dimension==="product" ? "net_income" : dimension;
+  const newestWithRows=reports.find(report=>report.lines.length);
+  const initialDim=labels.find(([key])=>newestWithRows?.lines.some(row=>rowDimension(newestWithRows,row.dimension)===key))?.[0];
+  const initialTotal=labels.find(([key])=>key!=="net_income" && latest?.source_totals?.[key]!=null)?.[0];
+  const preferredDim=dim??initialDim??initialTotal??"product";
+  const activeDim=labels.some(([key])=>key===preferredDim)?preferredDim:"product";
+  const chart=reports.map(report=>({
+    report,
+    rows:report.lines.filter(row=>rowDimension(report,row.dimension)===activeDim),
+  })).find(({rows})=>rows.length);
+  const report=chart?.report ?? latest;
+  const rows=chart?.rows??[];
+  const groupTotal=activeDim==="net_income" ? undefined : report?.source_totals?.[activeDim];
+  const totalLabel=groupTotal == null ? "营业收入" : (labels.find(([key])=>key===activeDim)?.[1] ?? "")+"收入合计";
+  const source=activeDim==="net_income" ? (chart ? "合并利润表" : undefined) :
+    activeDim==="business_segment" ? report?.source :
+    report?.notes[activeDim] || (report?.source==="麦蕊利润表" ? report.source : undefined);
+  const profileReport=reports.find(r=>r.profile?.trim());
+  const profile=profileReport?.profile.trim() || "";
   const lead=profile.match(/^[^。！？]*[。！？](?=\s*\S)/)?.[0];
   return <section className="sd-panel" id="sd-business" aria-label="经营分析"><div className="sd-heading"><h2>经营分析</h2>
-    {report && <select aria-label="经营分析报告" value={report.kind} onChange={e=>setKind(e.target.value)}>{["annual","interim"].map(k=>{
-      const item=data.business.find(r=>r.kind===k);
-      return <option key={k} value={k} disabled={!item}>{item?.period.slice(0,4)}{k==="annual"?"年报":"中报"}{!item&&" · 待补"}</option>;
-    })}</select>}</div>
-    {["annual","interim"].map(k=>data.issues[k as "annual"|"interim"] && <p key={k} className="sq-warning">{k==="annual"?"年报":"中报"} · {data.issues[k as "annual"|"interim"]}</p>)}
-    {report && <>{lead ? <details className="sd-profile" key={report.version}><summary title="展开主业介绍">{lead}</summary>
-      <p>{profile.slice(lead.length).trim()}</p></details> : <p className="sd-profile">{profile}</p>}
-      <small className="sd-report-date">报告期 {report.period} · {report.published} 披露</small>
-      <div className="sd-heading sd-subheading"><h3>营业收入构成</h3><Segments label="收入构成维度" options={labels} value={dim} change={setDim}/></div>
-      <div className="sd-total"><span>营业收入</span><strong>{num(report.total,1e8)}</strong><small>亿元</small></div>
-      {!!rows.length && <div className="sd-composition" aria-hidden="true">{rows.map((r,i)=>r.pct!=null && Number(r.pct)>0 &&
-        <i key={r.name} className={"sd-swatch s"+i%6} style={{width:r.pct+"%"}}/>)}</div>}
-      {rows.map((r,i)=><div className="sd-revenue-row" key={r.name}><span><i className={"sd-swatch s"+i%6}/>{r.name}</span><span>{num(r.amount,1e8)} 亿</span><b>{r.pct!==null?num(r.pct)+"%":"—"}</b></div>)}
-      {(report.notes[dim] || !rows.length) && <p className="sd-caption">{report.notes[dim] || "尚缺该维度的收入明细"}</p>}</>}
+    <button type="button" disabled title="详细信息暂未开放">更多</button></div>
+    {(["annual","interim"] as const).map(k=>data.issues[k] &&
+      !(data.issues[k]==="尚缺与本期对应的主业介绍和完整收入构成接口" && reports.some(r=>r.kind===k)) &&
+      <p key={k} className="sq-warning">{businessReportNames[k]} · {data.issues[k]}</p>)}
+    {profile && profileReport && <>
+      {lead ? <details className="sd-profile" key={profileReport.version}><summary title="展开主业介绍">{lead}</summary>
+        <p>{profile.slice(lead.length).trim()}</p></details> : <p className="sd-profile">{profile}</p>}
+      <small className="sd-caption">主业资料 {profileReport.period}{profileReport.published && ` · ${profileReport.published} 披露`}</small>
+    </>}
+    {!!reports.length &&
+      <div className="sd-heading sd-subheading"><h3>营业收入构成</h3><Segments label="收入构成维度" options={labels} value={activeDim} change={setDim}/></div>
+    }
+    {report && <>
+      <small className="sd-report-date">{chart ? "图表使用" : "营业收入取自"} {report.period.slice(0,4)} {businessReportNames[report.kind]??"财报"} · {report.period}{report.published && ` · ${report.published} 披露`}</small>
+      <div className="sd-total"><span>{totalLabel}</span><strong>{num(groupTotal ?? report.total,1e8)}</strong><small>亿元</small></div>
+    </>}
+    {chart ? <>
+      <div className="sd-composition" aria-hidden="true">{rows.map((r,i)=>r.pct!=null && Number(r.pct)>0 &&
+        <i key={r.name+i} className={"sd-swatch s"+i%6} style={{width:r.pct+"%"}}/>)}</div>
+      {rows.map((r,i)=><div className="sd-revenue-row" key={r.name+i}><span><i className={"sd-swatch s"+i%6}/>{r.name}</span><span>{num(r.amount,1e8)} 亿</span><b>{r.pct!==null?num(r.pct)+"%":"—"}</b></div>)}
+      </> :
+      <p className="sd-caption">{report ? `本地${labels.find(([key])=>key===activeDim)?.[1]}收入分项暂无数据` : "暂无数据"}</p>}
+    <footer className="sd-source">数据来源：{source || chart?.report.source || "—"}</footer>
   </section>;
 }
 
@@ -133,7 +164,7 @@ export function StockResearch({detail,data,theme,restored,visit,peerAction,peerN
   }
   return <div className="sd-research"><Quote data={data}/><nav className="sd-nav" aria-label="股票详情栏目">{sections.map(([id,name])=><button key={id} aria-current={id===section?"location":undefined}
     onClick={()=>goToSection(id)}>{name}</button>)}</nav>
-    <PriceChart prices={data.prices} theme={theme}/><div className="sd-grid"><Business data={data}/>
+    <PriceChart prices={data.prices} theme={theme}/><div className="sd-grid"><Business data={data} bank={bank}/>
       <PeerPanel peers={peers} issue={data.issues.peers} stock={detail.stock} metric={peerMetric} selectMetric={setPeerMetric} visit={visit} action={peerAction} note={peerNote}/></div>
     <FinanceChart bankIndustry={bank} reports={data.finance} theme={theme} issue={data.issues.finance} gaps={data.finance_gaps}/>
     <Valuation value={data.valuation}/></div>;

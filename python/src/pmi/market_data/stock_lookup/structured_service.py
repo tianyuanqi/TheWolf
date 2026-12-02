@@ -9,6 +9,7 @@ from pmi.market_data.storage.database import digest, location
 from pmi.market_data.storage.originals import Originals
 from .archived_ratios import with_archived_ratios
 from .bse_reports import BseReports
+from .business_f10 import EM, EM_HOST, THS, collect, response as business_response
 from .dividends import combine_dividends, dividend_records
 from .finance_results import observation_log, publish_results, released_inputs
 from .exchange_inputs import ExchangeInputs, count_request
@@ -47,7 +48,10 @@ class StructuredStockLookup(StockLookup):
             return None, "股票不在当前上市目录内"
         try:
             cutoff = (record or {}).get("as_of") or today.isoformat()
-            plan = market_scope(self.source.root, sid, today, cutoff, hosts=self.source.hosts, catalog_member=True)
+            business_source = "、".join(label for host, label in ((F10_HOST, THS), (EM_HOST, EM))
+                                       if host in self.source.hosts)
+            plan = market_scope(self.source.root, sid, today, cutoff, hosts=self.source.hosts,
+                                catalog_member=True, business_source=business_source)
             if not plan["registered"]:
                 return None, plan.get("reason") or "尚未配置本市场的公开数据接口"
             through = latest_closed(plan["market"], now)
@@ -67,7 +71,7 @@ class StructuredStockLookup(StockLookup):
             if plan.get("manual"):
                 plan["peer_enabled"] = F10_HOST in self.source.hosts
             for kind in ("finance", "annual", "interim"):
-                if kind in plan["parts"]:
+                if kind in plan["parts"] and (kind == "finance" or not plan.get("business_enabled")):
                     plan["parts"][kind]["source"] = "麦蕊财务接口" if kind == "finance" else "交易所披露索引、麦蕊财务接口"
             return plan, None
         except (OSError, ValueError, KeyError, StopIteration, StockError):
@@ -349,6 +353,14 @@ class StructuredStockLookup(StockLookup):
                 for kind in ("finance", "annual", "interim"):
                     failed(kind, message)
 
+            if plan.get("business_enabled"):
+                try:
+                    self._refresh_business(sid, token, plan)
+                except (ValueError, OSError, KeyError, StockError) as exc:
+                    message = exc.message if isinstance(exc, StockError) else "经营分项更新未完成"
+                    for kind in ("annual", "interim"):
+                        failed(kind, message)
+
             if plan.get("peer_enabled"):
                 try:
                     peer = self.peers.start(sid, token, inline=True)
@@ -366,13 +378,57 @@ class StructuredStockLookup(StockLookup):
                                    or v["reason"].startswith("不适用") or v["reason"] == PE_OUT_OF_SCOPE
                                    for v in view["valuation"]["items"])
                 complete = bool(view["prices"]["daily"] and view["finance"] and view["business"]
-                                and view["peers"] and not job["peer_note"] and valuation_ok
+                                and view["peers"] and not job["peer_note"] and not job.get("business_issue") and valuation_ok
                                 and all(p["state"] == "ready" and p.get("coverage") != "partial" for p in job["materials"]))
                 job.update(lease=0, page_complete=complete,
                            summary="五个模块均已从本地数据库读取" if complete else
-                           "部分资料尚未齐备。" + (job["peer_note"]
+                           "部分资料尚未齐备。" + ("。".join(filter(None, (job.get("business_issue"), job["peer_note"])))
                                           or "查看下载明细可见缺项原因。"))
             update(None, finish)
+
+    def _refresh_business(self, sid, token, plan):
+        key = "api-f10-business:" + sid
+        with self.store.db.read() as c:
+            cached = self.store.read(c, key) or {}
+            links = self.store.read(c, "api-links:" + sid) or []
+
+        def fetch(url):
+            self.source.check_url(url)
+            self._update(sid, token, None, lambda c, job, part: count_request(job, plan))
+            data, body, fingerprint = business_response(self.source, url)
+            raw_key = f"api-f10-response:{sid}:{digest(url)}:{fingerprint}"
+            self._update(sid, token, None, lambda c, job, part: self.store.write(
+                c, raw_key, dict(url=url, sha256=fingerprint, body=body)))
+            return data, fingerprint
+
+        issues = []
+        records = dict(collect(self.source, sid, plan["issuer"], links, cached, plan["as_of"],
+                               fetch=fetch, issues=issues))
+        if not records and not issues:
+            issues.append("本次接口未返回收入分项")
+
+        def publish(c, job, _):
+            job["business_updated"] = list(records)
+            if records:
+                self.store.write(c, key, {**cached, **records})
+            if issues:
+                job["business_issue"] = "经营分析更新 · " + "；".join(dict.fromkeys(issues))
+            for part in job["materials"]:
+                kind = part["kind"]
+                if kind not in ("annual", "interim"):
+                    continue
+                record = records.get(kind)
+                if record and record["report"]["lines"]:
+                    part.update(state="ready", count=1, period=record["report"]["period"],
+                                note="已保存 F10 收入分项")
+                elif record:
+                    part.update(state="ready", coverage="partial", count=1, period=record["report"]["period"],
+                                note="已保存 F10 分组合计，本期接口未返回收入分项")
+                elif cached.get(kind, {}).get("report", {}).get("lines"):
+                    part.update(state="ready", coverage="partial", count=1, note="本次未取得新分项，显示上次下载的数据")
+                else:
+                    part["note"] = "本次接口未返回该类报告的收入分项"
+        self._update(sid, token, None, publish)
 
     def _publish_finance(self, sid, token, editions, links, source_issue, index_issue, *, partial, distributions=None):
         def publish(c, job, part):

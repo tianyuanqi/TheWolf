@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { StockResearch, type PeerVisit } from "./StockResearch";
 import { type Detail, type Kind, type PeerDownload, type ReportAction, type Research, type Stock, StockApiError, StockClient } from "./stockLookupClient";
 
-const titles: Record<Kind,string> = { prices: "日行情", finance: "财务资料", annual: "年报", interim: "中报", capital: "股本核实" };
+const titles: Record<Kind,string> = { prices: "日行情", finance: "财务资料", annual: "年报", interim: "半年报", capital: "股本核实" };
 const states = { missing: "尚未下载", downloading: "下载中", checking: "整理与校验中", ready: "已就绪", failed: "未完成" };
 const active = (detail: Detail) => detail.job_active || detail.materials.some(p => p.state === "downloading" || p.state === "checking");
 export const stockName = (s: Stock) => s.name ?? s.code;
@@ -177,7 +177,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
         <div><dt>日 K</dt><dd>{detail.stock.market === "SZ" ? "官网实际覆盖" : "近 3 年"}，含成交量、成交额</dd><dd>{parts.find(p => p.kind === "prices")?.period.split("（")[0]}</dd></div>
         {parts.some(p => p.kind === "capital") && <div><dt>股本核实</dt><dd>{parts.find(p => p.kind === "capital")?.period}</dd></div>}
         <div><dt>财务资料</dt><dd>近 5 个完整年度及本年已披露各期</dd><dd>{parts.find(p => p.kind === "finance")?.period}</dd></div>
-        <div><dt>经营分析</dt><dd>最新一份年报和最新一份中报</dd>{parts.filter(p => p.kind === "annual" || p.kind === "interim").map(p => <dd key={p.kind}>{titles[p.kind]} · {p.period}</dd>)}</div>
+        <div><dt>经营分析</dt><dd>一季报、半年报、三季报和年报</dd><dd>各维度显示最新有数据的报告</dd></div>
       </dl>
       {!!research.filings?.length && <details><summary>财报披露链接（{research.filings.length}）</summary>
         <ul>{research.filings.map(filing=><li key={filing.url+filing.period}>

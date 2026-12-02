@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from pmi.market_data.stock_lookup import StockSource
+from pmi.market_data.stock_lookup.business_f10 import EM_HOST, THS_HOST, em_url, ths_url
 from pmi.market_data.stock_lookup.exchange_capital import (
     METHOD, SZ_CURRENT_SNAPSHOT_ONLY, a_share_figure, beijing, checked_capital,
     issued_figure, shanghai, shenzhen,
@@ -427,6 +428,214 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertEqual(saved["facts"]["eps"]["value"], "0.13")
                 self.assertNotIn("eps", saved.get("quarter", {}))
                 self.assertFalse(report_set(editions, [], "2026-12-01", keep_missing=True))
+
+    def test_retry_advances_after_close_and_preserves_the_last_verified_data_when_the_source_is_late(self):
+        sid = "601232.SH"
+        with TemporaryDirectory(prefix="wolf-stock-update-") as name:
+            root = Path(name).resolve()
+            fixture = seed(root)
+            fixture.close()
+            source = root / "manual"
+            source.mkdir()
+            put(source / "markets" / "manual.json", {"markets": ["SH"]})
+            app = StructuredStockLookup(fixture.store.db, StockSource(source, hosts=(
+                "query.sse.com.cn", "www.sse.com.cn", "yunhq.sse.com.cn", THS_HOST, EM_HOST)))
+            reports = [announcement(y, "年度", f"{y+1}-04-01") for y in range(2021, 2026)]
+            reports.append(announcement(2026, "半年度", "2026-08-01"))
+            new_filing = announcement(2026, "三季度", "2026-11-26")
+            price_requests, share_requests = [], []
+            delayed = False
+            profile_available = True
+
+            annual = "2025-12-31"
+            business_requests, index_requests = [], []
+            income = json.dumps([dict(jzrq=annual, plrq="2026-04-01", yysr="100")])
+            def transport(url, limit, **options):
+                address = urlsplit(url)
+                query = parse_qs(address.query)
+                if address.hostname in (THS_HOST, EM_HOST):
+                    business_requests.append(url)
+                    if address.hostname == THS_HOST:
+                        return b'{"status_code":0,"data":[]}'
+                    if delayed:
+                        raise StockError("offline", "测试来源暂缺")
+                    return json.dumps({"zygcfx": [dict(SECUCODE=sid, SECURITY_CODE=sid[:6], REPORT_DATE=annual,
+                        MAINOP_TYPE="2", ITEM_NAME="合成业务", MAIN_BUSINESS_INCOME=100, MBI_RATIO=1)]}).encode()
+                if address.hostname == "query.sse.com.cn":
+                    sql = query.get("sqlId", [""])[0]
+                    if sql.endswith("GPGK_GBJG_C"):
+                        target = price_requests[-1]
+                        share_requests.append(target)
+                        row = dict(TRADE_DATE=target.replace("-", ""), TOTAL_DOMESTIC_VOL=f"0.{day(target).day}",
+                                   B_VOL="0.00", CDR_VOL="0.00")
+                        return json.dumps({"result": [row]}).encode()
+                    if sql.endswith("GPGK_GSGK_C"):
+                        row = dict(COMPANY_CODE=sid[:6], A_STOCK_CODE=sid[:6], B_STOCK_CODE="-",
+                                   FOREIGN_LISTING_DESC="否", FOREIGN_LISTING_ADDRESS="香港")
+                        return json.dumps({"result": [row] if profile_available else []}).encode()
+                    index_requests.append(url)
+                    rows = [r for r in reports if query["beginDate"][0] <= r["SSEDATE"] <= query["endDate"][0]]
+                    return page_of(rows, int(query["pageHelp.pageNo"][0]))
+                self.assertEqual(address.hostname, "yunhq.sse.com.cn")
+                first, last = [datetime.strptime(query[k][0], "%Y%m%d").date() for k in ("begin", "end")]
+                price_requests.append(str(last))
+                dates = exchange_sessions("SH", first, last)
+                if delayed:
+                    dates = dates[:-1]
+                rows = [[int(d.replace("-", "")), 10, 20, 9, day(d).day - 10 if d in (
+                    "2026-11-25", "2026-11-26", "2026-11-27") else 10, 100, 1000] for d in dates]
+                return json.dumps(dict(code=sid[:6], begin=0, end=len(rows), total=len(rows), kline=rows)).encode()
+
+            def download(plan_id=None):
+                token = str(uuid4())
+                app.start(sid, token, plan_id or app.details(sid)["plan_id"])
+                result = settled(app, sid)
+                deadline = monotonic() + 2
+                while (app.details(sid)["job_active"] or token in app.running) and monotonic() < deadline:
+                    sleep(0.01)
+                self.assertFalse(app.details(sid)["job_active"])
+                self.assertNotIn(token, app.running)
+                self.assertEqual(result["request_id"], token)
+                return result
+
+            with (closing(app), patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as clock,
+                  patch.object(StockSource, "read_url", side_effect=transport),
+                  patch.object(StockSource, "read_browser_document", side_effect=StockError("offline", "测试同行缺项")),
+                  patch.object(app, "_financial_tables", return_value=({"income": income}, None)),
+                  patch("pmi.market_data.stock_lookup.exchange_capital.latest_closed", side_effect=lambda *_: price_requests[-1])):
+                clock.now.return_value = datetime(2026, 11, 26, 14, tzinfo=SHANGHAI)
+                first = download()
+                self.assertFalse(first["page_complete"])
+                self.assertEqual(app.research(sid)["valuation"]["date"], "2026-11-25")
+                first_business = list(business_requests)
+                self.assertIn(ths_url(sid, annual), first_business)
+                self.assertEqual(first_business.count(em_url(sid)), 1)
+                self.assertEqual(next(r for r in app.research(sid)["business"]
+                                      if r["kind"] == "annual")["lines"][0]["name"], "合成业务")
+                before_index = len(index_requests)
+                second = download()
+                self.assertEqual(second["plan_id"], first["plan_id"])
+                self.assertGreater(len(index_requests), before_index)
+                self.assertEqual(business_requests, first_business * 2)
+                annual_view = next(r for r in app.research(sid)["business"] if r["kind"] == "annual")
+                self.assertEqual(annual_view["lines"][0]["name"], "合成业务")
+                app.start(sid, second["request_id"], second["plan_id"])
+                self.assertEqual(business_requests, first_business * 2)
+
+                key = "api-total-shares:" + sid + ":2026-11-25"
+                with app.store.transaction() as c:
+                    older = app.store.read(c, key)
+                    del older["a_reported_wan"]
+                    older.update(a_shares=2499, a_proof="合成的旧版限售及无限售合计")
+                    app.store.write(c, key, older)
+                profile_available = False
+                self.assertEqual(states(download())["capital"], "ready")
+                valuation = app.research(sid)["valuation"]
+                self.assertEqual(valuation["shares"], "2500")
+                self.assertTrue(all(card["reason"] == "本阶段暂不覆盖" for card in valuation["items"]))
+                profile_available = True
+
+                clock.now.return_value = datetime(2026, 11, 26, 16, tzinfo=SHANGHAI)
+                reports.append(new_filing)
+                with self.assertRaisesRegex(StockError, "范围已变化"):
+                    app.start(sid, str(uuid4()), first["plan_id"])
+                self.assertEqual(states(download())["prices"], "ready")
+                view = app.research(sid)
+                for period in ("daily", "weekly", "monthly"):
+                    self.assertEqual(view["prices"][period][-1]["end"], "2026-11-26")
+                    self.assertEqual(view["prices"][period][-1]["close"], "16")
+                latest = view["prices"]["daily"][-1]
+                self.assertEqual((latest["high"], latest["low"]), ("20", "9"))
+                self.assertEqual(view["valuation"]["shares"], "2600")
+                self.assertEqual(view["valuation"]["a_share_cap"], "41600")
+                self.assertTrue(all(card["reason"] == "本阶段暂不覆盖" for card in view["valuation"]["items"]))
+                with app.store.db.read() as c:
+                    capital = app.store.read(c, "api-total-shares:" + sid + ":2026-11-26")
+                self.assertEqual(capital["a_reported_wan"], "0.26")
+                self.assertEqual(len(capital["sources"]), 2)
+                self.assertIn("2026-11-26", [r["published"] for r in view["filings"]])
+
+                clock.now.return_value = datetime(2026, 11, 27, 16, tzinfo=SHANGHAI)
+                delayed = True
+                self.assertEqual(states(download())["prices"], "failed")
+                stale = app.research(sid)
+                self.assertEqual(stale["prices"]["daily"][-1], latest)
+                self.assertEqual(stale["valuation"]["shares"], "2600")
+                self.assertIn("目标收盘日 2026-11-27", stale["prices"]["note"])
+                self.assertEqual(next(r for r in stale["business"] if r["kind"] == "annual")["lines"], annual_view["lines"])
+                delayed = False
+                self.assertEqual(states(download())["prices"], "ready")
+                self.assertEqual(app.research(sid)["valuation"]["shares"], "2700")
+            self.assertEqual(business_requests.count(ths_url(sid, annual)), 6)
+            self.assertEqual(business_requests.count(em_url(sid)), 6)
+            self.assertEqual(price_requests, ["2026-11-25"] * 3 + ["2026-11-26", "2026-11-27", "2026-11-27"])
+            self.assertEqual(share_requests, ["2026-11-25"] * 3 + ["2026-11-26", "2026-11-27"])
+
+    def test_first_f10_download_retries_and_reopens_offline_without_other_sources(self):
+        from test_stock_business_f10 import primary
+
+        sid, period = "601232.SH", "2026-06-30"
+        with TemporaryDirectory(prefix="wolf-stock-f10-") as name:
+            root = Path(name).resolve()
+            fixture = seed(root)
+            fixture.close()
+            source = root / "manual"
+            source.mkdir()
+            put(source / "markets" / "manual.json", {"markets": ["SH"]})
+            app = StructuredStockLookup(fixture.store.db, StockSource(source, hosts=(THS_HOST,)))
+            values, calls = ["65.23", "71.45"], []
+            target = ths_url(sid, period)
+            def transport(url, limit, **kwargs):
+                calls.append(url)
+                requested = parse_qs(urlsplit(url).query)["date"][0]
+                if url != target:
+                    return json.dumps(primary(requested, {})).encode()
+                if not values:
+                    raise StockError("offline", "模拟接口超时")
+                payload = primary(requested, {"product": ("61.00", [("接口原项", values.pop(0), "0.77")])})
+                payload["status_msg"] = "success"
+                return json.dumps(payload).encode()
+
+            with (closing(app), patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as clock,
+                  patch.object(StockSource, "read_url", side_effect=transport),
+                  patch.object(app.peers, "start", return_value={"note": "同行资料待补"}),
+                  patch.object(app, "_financial_tables", side_effect=AssertionError("无财报也要能展示经营分析"))):
+                clock.now.return_value = datetime(2026, 8, 17, 16, tzinfo=SHANGHAI)
+                for click, expected in enumerate(("65.23", "71.45", "71.45"), 1):
+                    token = str(uuid4())
+                    app.start(sid, token, app.details(sid)["plan_id"])
+                    deadline = monotonic() + 5
+                    while app.details(sid)["job_active"] and monotonic() < deadline:
+                        sleep(0.01)
+                    self.assertFalse(app.details(sid)["job_active"])
+                    self.assertEqual(calls.count(target), click)
+                    r, = app.research(sid)["business"]
+                    self.assertEqual((r["period"], r["published"], r["source_totals"]["product"]), (period, "", "61.00"))
+                    self.assertEqual((r["lines"][0]["amount"], r["lines"][0]["pct"]), (expected, "77"))
+                    app.start(sid, token)
+                    self.assertEqual(calls.count(target), click)
+                with app.store.db.read() as c:
+                    originals = [app.store.read(c, row[0]) for row in c.execute(
+                        "SELECT key FROM state WHERE key LIKE ?", ("api-f10-response:" + sid + ":%",))]
+                bodies = [json.loads(raw["body"]) for raw in originals if raw["url"] == target]
+                self.assertEqual(len(bodies), 2)
+                self.assertTrue(all(payload["status_msg"] == "success" for payload in bodies))
+                self.assertIn("模拟接口超时", app.details(sid)["reason"])
+                self.assertIn("上次下载", app.research(sid)["issues"]["interim"])
+            with closing(StructuredStockLookup(fixture.store.db, None)) as offline:
+                self.assertEqual(offline.research(sid)["business"], [r])
+            from http_test_support import ReadClient
+            client = ReadClient(root / "store")
+            with closing(client.config.market_data.stock_lookup):
+                for profile, supports_totals in (("stock-business-v1", True), ("stock-finance-v2", False),
+                                                ("stock-structured-v1", False)):
+                    reply = client.request("/api/stocks/" + sid + "/research",
+                                           headers={"Accept": "application/json;profile=" + profile})
+                    self.assertEqual(reply.status, 200, reply.body)
+                    self.assertIn("accept", reply.headers["vary"].lower())
+                    loaded, = reply.json()["business"]
+                    self.assertEqual("source_totals" in loaded, supports_totals)
+                    self.assertEqual(loaded["lines"], r["lines"])
 
     def test_exchange_failure_keeps_metadata_without_writing_an_unexpected_document(self):
         with TemporaryDirectory(prefix="wolf-stock-links-") as name:

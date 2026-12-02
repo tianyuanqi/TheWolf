@@ -1,6 +1,7 @@
 """只从一个 SQLite 读事务投影个股页面。财报来源保存为披露链接。"""
 
 from .research import read_peers
+from .business_f10 import read_business
 from .filing_coverage import period_checks
 from .mairui_finance import before_close
 from .finance_results import RULE, apply_comparatives, at_close, current_reports, projection, report_set
@@ -81,11 +82,16 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None):
                            bases=result["bases"].get(max(trend)) if trend else None,
                            pe_out_of_scope=known_non_a_shares(store, c, current, close, share_record, a_shares, issued))
     valuations["dividend"] = dividend_yield(store.read(c,"api-dividends:"+current) or {}, close, valuations["close"], cutoff=cutoff if as_of else None)
-    latest = {k: max((r["period_end"] for r in links if r["kind"] == k), default=None) for k in ("annual", "interim")}
-    business = [r for r in (store.read(c, "api-business:" + current) or [])
-                if latest.get(r["kind"]) == r["period"] and r["period"] in reports and reports[r["period"]].version == r["version"]]
+    f10_business = store.read(c, "api-f10-business:" + current) or {}
+    business = read_business(f10_business,
+                             store.read(c, "api-business:" + current) or [], links, reports)
     if as_of:
-        business = []
+        business = []  # 当前经营资料及行业名单未建立收盘历史版本。
+    for report in business:
+        if (report["kind"] in issues and report["lines"]
+                and ("business_updated" not in job or report["kind"] in job["business_updated"])
+                and report["version"] == f10_business.get(report["kind"], {}).get("report", {}).get("version")):
+            issues[report["kind"]] = ""
     first = f"{day(cutoff).year-5}-01-01" if cutoff else ""
     gaps = {}
     if cutoff and (trend or job.get("finance_gaps")):

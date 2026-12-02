@@ -367,6 +367,8 @@ class StockSource:
         target = urlsplit(url)
         host = target.hostname
         headers = {"Accept-Encoding": "identity"}
+        if host == "basic.10jqka.com.cn" and target.path == "/basicapi/operate/index/v1/product_index_query/":
+            headers["User-Agent"] = "Mozilla/5.0"
         if host in {"query.sse.com.cn", "www.sse.com.cn", "static.sse.com.cn", "yunhq.sse.com.cn"}:
             headers["Referer"] = "https://www.sse.com.cn/"
         if host in {"www.szse.cn", "disc.static.szse.cn"}:
