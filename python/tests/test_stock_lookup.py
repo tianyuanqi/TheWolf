@@ -232,6 +232,27 @@ class StockTests(TestCase):
         finally:
             again.close()
 
+    def test_search_ignores_spacing_in_stock_names(self):
+        next_day = DAY + timedelta(days=1)
+        display_name = "明 河\u3000能源"
+        exchange_pages(self.inputs, next_day, renamed=display_name)
+        self.app.store.refresh(self.source.catalog(next_day), next_day.isoformat())
+        store = self.app.store
+
+        for query in ("明河能源", "明河能", "河能", " 明\u3000河 能源 "):
+            with self.subTest(query=query):
+                items = store.search(query, 0)["items"]
+                self.assertEqual([(row["id"], row["name"]) for row in items], [(SID, display_name)])
+
+        for query in ("明河", "明 河"):
+            with self.subTest(query=query):
+                items = store.search(query, 0)["items"]
+                self.assertEqual([row["id"] for row in items], [SECOND, SID, "300040.SZ"])
+
+        for query in ("明能", "00 1234", "mh ny"):
+            with self.subTest(query=query):
+                self.assertEqual(store.search(query, 0)["total"], 0)
+
     def test_daily_atomic_catalog_and_bse_favorite_mapping(self):
         self.app.store.set_favorite("830234.BJ", True, str(uuid4()))
         first = self.app.store.search("", 0)

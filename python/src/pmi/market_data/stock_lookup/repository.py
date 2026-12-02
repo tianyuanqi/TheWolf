@@ -113,19 +113,21 @@ class StockRepository:
         raise StockError("stock_not_found", "当前本地目录中没有该股票", 404)
 
     def search(self, query: str, offset: int) -> dict:
-        """同一证券在最佳匹配等级中只出现一次，并以稳定顺序分页。"""
+        """名称匹配忽略排版空白，按最佳匹配等级稳定分页并返回目录原名。"""
         with self.db.read() as c:
             batch = self.catalog_data(c)
             issue = self.read(c, "catalog-issue")
         term = query.strip().casefold()
+        name_term = "".join(term.split())
         hits = []
         for row in batch["stocks"]:
-            fields = [value.casefold() for value in (row["code"], row["name"], row["pinyin"]) if value]
-            if not term or term in fields:
+            name = "".join((row["name"] or "").split()).casefold()
+            fields = ((row["code"], term), (name, name_term), ((row["pinyin"] or "").casefold(), term))
+            if not term or any(value == needle for value, needle in fields):
                 rank = 0
-            elif any(value.startswith(term) for value in fields):
+            elif any(value.startswith(needle) for value, needle in fields):
                 rank = 1
-            elif any(term in value for value in fields):
+            elif any(needle in value for value, needle in fields):
                 rank = 2
             else:
                 continue
