@@ -43,7 +43,10 @@ def price_history(raw: dict, version: str | None, source: str, issue: str) -> di
         history["note"] = "已保存的价格口径为“" + raw["price_type"] + "”，缺少已核验的不复权行情"
         return history
     if raw.get("turnover_basis") == "sse_day_k":
-        history["note"] = "量额按上交所日 K 口径，全日成交合计待核"
+        history["note"] = "。".join(filter(None, (issue, "量额按上交所日 K 口径，全日成交合计待核")))
+    if raw.get("turnover_basis") == "szse_day_k" and raw["rows"]:
+        first, last = raw["rows"][0]["date"], raw["rows"][-1]["date"]
+        history["note"] = "。".join(filter(None, (issue, f"深交所日 K 覆盖 {first} 至 {last}，量额按日 K 口径")))
     rows = [r for r in raw["rows"] if Decimal(r["volume"]) > 0]
     for frequency in ("daily", "weekly", "monthly"):
         closes = []

@@ -51,7 +51,8 @@ def parts_for(as_of: date, plan: dict | None) -> list[dict]:
         spec = (plan or {}).get("parts", {}).get(kind, {})
         if kind == "prices" and spec.get("price_as_of"):
             end = day(spec["price_as_of"])
-            period = f"{price_start(end)} 至 {end}（含成交量、成交额）"
+            coverage = "按接口实际覆盖" if spec.get("provider") == "szse-prices" else str(price_start(end))
+            period = f"{coverage} 至 {end}（含成交量、成交额）"
         if kind in ("annual", "interim") and "period_end" in spec:
             period = spec["period_end"] + " 期末，" + spec["published_at"] + " 披露"
         parts.append(

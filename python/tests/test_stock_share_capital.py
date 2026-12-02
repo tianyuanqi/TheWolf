@@ -15,11 +15,11 @@ from pmi.market_data.stock_lookup.exchange_inputs import ExchangeInputs
 from pmi.market_data.stock_lookup.research import read_research
 from pmi.market_data.stock_lookup.research_valuation import shares_at
 from pmi.market_data.stock_lookup.sources import SHANGHAI, decode
-from pmi.market_data.stock_lookup.szse import ANNOUNCEMENTS
+from pmi.market_data.stock_lookup.szse import ANNOUNCEMENTS, DAY_K
 from pmi.market_data.storage.database import canonical
 from pmi.market_data.storage.documents import Documents
 from stock_market_fixture import SAMPLES, put, report_pdf, seed
-from test_stock_catalog_manual import quote_table
+from test_stock_catalog_manual import quote_chart
 from test_stock_lookup import settled, states
 
 
@@ -412,9 +412,8 @@ class ShareCapitalTests(TestCase):
         def read(url, limit, *, json_body=None):
             if url == ANNOUNCEMENTS and json_body["pageSize"] == 100:
                 raise StockError("stock_material_unavailable", "隔离财报下载失败")
-            if "ShowReport" in url:
-                q = parse_qs(urlsplit(url).query)
-                return canonical(quote_table(sid[:6], q["txtBeginDate"][0], q["txtEndDate"][0]))
+            if url.partition("?")[0] == DAY_K:
+                return canonical(quote_chart(sid[:6], "2026-11-23", "2026-11-26"))
             return exchange.fetch(url, limit, json_body=json_body)
 
         self.app.catalog_root = self.root

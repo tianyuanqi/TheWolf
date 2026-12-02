@@ -19,7 +19,7 @@ from .service import ACTIVE, StockLookup, parts_for
 from .sources import SHANGHAI, StockError, day, invalid, decode, local_bytes, verify_material
 from .sse_reports import SseReports, latest_editions
 from .structured_view import read_page
-from .szse import SzseReports
+from .szse import DAY_K_BASIS as SZSE_DAY_K_BASIS, SzseReports
 
 
 def merge_versions(old, incoming, key):
@@ -57,7 +57,13 @@ class StructuredStockLookup(StockLookup):
             plan.update(structured=True, issuer=next(r["name"] for r in catalog["stocks"] if r["id"] == sid),
                         listing_catalog_date=catalog.get("as_of"), price_day=through)
             if "prices" in plan["parts"]:
-                plan["parts"]["prices"]["price_as_of"] = through
+                prices = plan["parts"]["prices"]
+                provider = {"SH": "sse-prices", "SZ": "szse-prices", "BJ": "bse-prices"}[plan["market"]]
+                if prices.get("provider") == provider:
+                    prices["price_as_of"] = through
+                else:
+                    del plan["parts"]["prices"]
+                    plan["issues"]["prices"] = "尚未配置所属交易所的官方日 K 接口"
             if "capital" in plan["parts"]:
                 plan["parts"]["capital"]["close_day"] = through
                 plan["parts"]["capital"]["source"] = "所属交易所 A 股总股本"
@@ -241,9 +247,11 @@ class StructuredStockLookup(StockLookup):
                     raise invalid(plan["issues"].get("prices") or "交易所日行情尚未配置")
                 with self.store.db.read() as c:
                     quote = self.store.read(c, "api-prices:" + sid)
-                if quote and quote.get("through") == plan["price_day"]:
+                if (quote and quote.get("through") == plan["price_day"] and
+                        (sid[-2:] != "SZ" or quote["data"].get("turnover_basis") == SZSE_DAY_K_BASIS)):
                     update("prices", lambda c, job, part: part.update(state="ready", coverage="complete",
-                           count=len(quote["data"]["rows"]), object_id=quote["version"], values=quote["values"], note=None))
+                           count=len(quote["data"]["rows"]), object_id=quote["version"], values=quote["values"], note=None,
+                           period=f"{quote['data']['rows'][0]['date']} 至 {quote['through']}（含成交量、成交额）"))
                 else:
                     material = market.read("prices")
                     count, values = verify_material(material.raw, sid, "prices", material.spec, day(plan["as_of"]))
@@ -253,10 +261,12 @@ class StructuredStockLookup(StockLookup):
                         obj = Originals(self.store.db).put(material.raw, "application/json")
                         revision = self.store.write(c, "api-prices:" + sid, quote)
                         c.execute("INSERT OR IGNORE INTO document_original VALUES (?,?)", (revision, obj))
-                        part.update(state="ready", coverage="complete", count=count, object_id=obj, values=values, note=None)
+                        part.update(state="ready", coverage="complete", count=count, object_id=obj, values=values, note=None,
+                                    period=f"{quote['data']['rows'][0]['date']} 至 {quote['through']}（含成交量、成交额）")
                     update("prices", publish_prices)
             except (ValueError, OSError, KeyError, StockError) as exc:
-                failed("prices", exc.message if isinstance(exc, StockError) else "交易所日行情未通过校验")
+                note = exc.message if isinstance(exc, StockError) else "交易所日行情未通过校验"
+                failed("prices", f"目标收盘日 {plan['price_day']} · {note}")
 
             if "capital" in plan["parts"]:
                 try:

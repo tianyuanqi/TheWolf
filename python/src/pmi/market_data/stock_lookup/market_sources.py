@@ -135,7 +135,8 @@ def market_scope(root: Path, sid: str, today: date, pinned: str | None, *, hosts
         if reason or price_host not in hosts:
             scope["issues"]["prices"] = reason or "本机尚未配置" + label + "日行情域名"
         else:
-            parts["prices"] = dict(source=label + "官网个股日行情", provider=prefix + "-prices")
+            parts["prices"] = dict(source=label + "官网个股" + ("日 K" if market == "SZ" else "日行情"),
+                                   provider=prefix + "-prices")
             del scope["issues"]["prices"]
     if market == "BJ" and "prices" not in parts:
         if not legacy and grant.get("daily_prices") is True and not reason and BSE_HOST in hosts:

@@ -39,7 +39,7 @@ def invalid(message: str = "资料格式或期间无法核对") -> StockError:
     return StockError("stock_input_invalid", message)
 
 
-def decode(raw: bytes) -> dict:
+def decode(raw: bytes, *, parse_float=float) -> dict:
     def unique(pairs):
         result = dict(pairs)
         if len(result) != len(pairs):
@@ -47,7 +47,7 @@ def decode(raw: bytes) -> dict:
         return result
 
     try:
-        result = json.loads(raw, object_pairs_hook=unique)
+        result = json.loads(raw, object_pairs_hook=unique, parse_float=parse_float)
     except (UnicodeError, ValueError, RecursionError) as exc:
         raise invalid() from exc
     if not isinstance(result, dict):
@@ -305,6 +305,8 @@ class StockSource:
                     raise invalid("行情截至日晚于单股任务的资料日期")
                 as_of = closed
             first = price_start(as_of) if kind == "prices" else date(as_of.year - 5, 1, 1)
+            if kind == "prices" and spec.get("provider") == "szse-prices":
+                first = max(first, day(dates[0]))
             ends = {date(year, 12, 31).isoformat() for year in range(as_of.year - 5, as_of.year)}
             if kind == "finance":
                 if index is None:
@@ -323,7 +325,7 @@ class StockSource:
                 spec.get("coverage_start") != first.isoformat()
                 or spec.get("coverage_end") != as_of.isoformat()
             ):
-                raise invalid("日行情需提供本次三年窗口及窗口内该股应有的交易日清单")
+                raise invalid("日行情窗口与本次下载范围或目标收盘日不符")
             if kind == "prices":
                 self.check_price_dates(sid, first, as_of, dates, spec)
             if any(not first <= day(value) <= as_of for value in dates):
@@ -362,12 +364,15 @@ class StockSource:
                  total_timeout_seconds: float | None = TRANSFER_TIMEOUT_SECONDS) -> bytes:
         """按字节和空闲时限读取 HTTPS 原件；隔离调试可单独关闭累计传输时限。"""
         self.check_url(url)
-        host = urlsplit(url).hostname
+        target = urlsplit(url)
+        host = target.hostname
         headers = {"Accept-Encoding": "identity"}
         if host in {"query.sse.com.cn", "www.sse.com.cn", "static.sse.com.cn", "yunhq.sse.com.cn"}:
             headers["Referer"] = "https://www.sse.com.cn/"
         if host in {"www.szse.cn", "disc.static.szse.cn"}:
             headers["Referer"] = "https://www.szse.cn/"
+        if host == "www.szse.cn" and target.path == "/api/market/ssjjhq/getHistoryData":
+            headers.update(Referer="https://www.szse.cn/market/trend/index.html", **{"User-Agent": "Mozilla/5.0"})
         body = None
         if json_body is not None:
             if url != "https://www.szse.cn/api/disc/announcement/annList":

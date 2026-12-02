@@ -162,7 +162,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
     {research && <section className="sq-panel" aria-label="单只股票按需下载">
       <div className="sq-section-title"><h2 aria-live="polite">{state}</h2><small>截至 {detail.as_of}</small></div>
       <dl className="sq-scope">
-        <div><dt>日行情</dt><dd>近 3 年，含成交量、成交额</dd><dd>{parts.find(p => p.kind === "prices")?.period.split("（")[0]}</dd></div>
+        <div><dt>日 K</dt><dd>{detail.stock.market === "SZ" ? "官网实际覆盖" : "近 3 年"}，含成交量、成交额</dd><dd>{parts.find(p => p.kind === "prices")?.period.split("（")[0]}</dd></div>
         {parts.some(p => p.kind === "capital") && <div><dt>股本核实</dt><dd>{parts.find(p => p.kind === "capital")?.period}</dd></div>}
         <div><dt>财务资料</dt><dd>近 5 个完整年度及本年已披露各期</dd><dd>{parts.find(p => p.kind === "finance")?.period}</dd></div>
         <div><dt>经营分析</dt><dd>最新一份年报和最新一份中报</dd>{parts.filter(p => p.kind === "annual" || p.kind === "interim").map(p => <dd key={p.kind}>{titles[p.kind]} · {p.period}</dd>)}</div>
