@@ -8,9 +8,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from pmi.market_data.stock_lookup import StockSource
-from pmi.market_data.stock_lookup.exchange_capital import METHOD, a_share_figure, beijing, checked_capital, issued_figure, shanghai
+from pmi.market_data.stock_lookup.exchange_capital import (
+    METHOD, SZ_CURRENT_SNAPSHOT_ONLY, a_share_figure, beijing, checked_capital,
+    issued_figure, shanghai, shenzhen,
+)
 from pmi.market_data.stock_lookup.exchange_inputs import ExchangeInputs
 from pmi.market_data.stock_lookup.mairui_finance import bank_income_lines, combine_editions, finance_editions
 from pmi.market_data.stock_lookup.research import peer_finance_known
@@ -104,33 +108,71 @@ class StockStructuredPageTest(unittest.TestCase):
             self.assertFalse(checked_capital(record, sid, date))
             self.assertIsNone(issued_figure(record, sid, date).value)
 
-    def test_shanghai_requires_unambiguous_integer_and_issuer_scope_on_the_close_day(self):
-        code, date, close = "600123", "2026-11-27", Decimal("1000")
-        capital = dict(TRADE_DATE="20261127", A_LIMIT_VOL="0.2500", A_UNLIMIT_VOL="0.7501", B_VOL="0", CDR_VOL="0", SPECIAL_VOL="-", TOTAL_DOMESTIC_VOL="1.00")
-        profile = dict(COMPANY_CODE=code, A_STOCK_CODE=code, FOREIGN_LISTING_DESC="否", B_STOCK_CODE="-")
-        daily = dict(SEC_CODE=code, TX_DATE="20261127", CLOSE_PRICE=str(close), TOTAL_VALUE="1000.10")
-        dividend = dict(COMPANY_CODE=code, A_STOCK_CODE=code, A_REG_DATE="20260630", ISSUE_VOL="1.0001")
+    def test_market_cap_names_the_missing_shenzhen_share_date(self):
+        shares = a_share_figure(None, "001234.SZ", "2026-11-27", SZ_CURRENT_SNAPSHOT_ONLY)
+        self.assertIsNone(shares.value)
+        self.assertEqual(shares.reason,
+                         "缺少 2026-11-27 收盘日的 A 股股本，当前深交所接口只提供最新股本快照")
+
+    def test_shanghai_uses_reported_total_without_restricted_share_breakdown(self):
+        code, date = "600123", "2026-11-27"
+        capital = dict(TRADE_DATE="20261127", B_VOL="0.00", CDR_VOL="0.00", TOTAL_DOMESTIC_VOL="30.12")
+        profile = dict(COMPANY_CODE=code, A_STOCK_CODE=code, B_STOCK_CODE="-",
+                       FOREIGN_LISTING_DESC="否", FOREIGN_LISTING_ADDRESS="香港")
+
         def get(url):
-            for marker, row in (("GBJG_C", capital), ("GSGK_C", profile), ("MRGK_C", daily), ("LRFP_FH_L", dividend)):
+            self.assertEqual(parse_qs(urlsplit(url).query)["COMPANY_CODE"], [code])
+            for marker, row in (("GBJG_C", capital), ("GSGK_C", profile)):
                 if marker in url:
                     return json.dumps({"result": [row]}).encode()
             self.fail("未识别的上交所查询")
+
         with patch("pmi.market_data.stock_lookup.exchange_capital.latest_closed", return_value=date):
-            self.assertEqual(shanghai(get, code, date, close)[0], 10001)
-            with patch.dict(profile, FOREIGN_LISTING_DESC="是", B_STOCK_CODE="900123"):
-                self.assertEqual(shanghai(get, code, date, close, a_only=True)[0], 10001)
-            with patch.dict(capital, A_UNLIMIT_VOL="0.40"), self.assertRaises(StockError):
-                shanghai(get, code, date, close, a_only=True)
-            with patch.dict(capital, A_LIMIT_VOL="0.25001", A_UNLIMIT_VOL="0.75009"), self.assertRaises(StockError):
-                shanghai(get, code, date, close, a_only=True)
-            for obj, key, value in ((capital, "TRADE_DATE", "20261126"), (profile, "FOREIGN_LISTING_DESC", "是"),
-                                    (profile, "B_STOCK_CODE", "900123"), (daily, "TOTAL_VALUE", "1000"),
-                                    (dividend, "ISSUE_VOL", "1.0000")):
-                with self.subTest(key=key), patch.dict(obj, {key:value}), self.assertRaises(StockError):
-                    shanghai(get, code, date, close)
+            result = shanghai(get, code, date)
+            self.assertEqual((result["a_shares"], result["a_reported_wan"], result["other_ordinary"]),
+                             (301200, "30.12", True))
+            with patch.dict(profile, FOREIGN_LISTING_ADDRESS="-"), patch.dict(capital, TOTAL_DOMESTIC_VOL="30.1234"):
+                result = shanghai(get, code, date)
+                self.assertEqual((result["a_shares"], result["other_ordinary"]), (301234, False))
+            with patch.dict(profile, A_STOCK_CODE="600124"):
+                result = shanghai(get, code, date)
+                self.assertEqual(result["a_shares"], 301200)
+                self.assertTrue(result["retry_company"])
+            with patch.dict(profile, B_STOCK_CODE="900123"), self.assertRaisesRegex(StockError, "单列"):
+                shanghai(get, code, date)
+            for key, value in (("TRADE_DATE", "20261126"), ("A_STOCK_CODE", "600124"),
+                               ("B_VOL", "2"), ("CDR_VOL", "1"), ("B_VOL", None),
+                               ("TOTAL_DOMESTIC_VOL", "0"), ("TOTAL_DOMESTIC_VOL", "0.00001"),
+                               ("TOTAL_DOMESTIC_VOL", "-")):
+                with self.subTest(key=key, value=value), patch.dict(capital, {key: value}), self.assertRaises(StockError):
+                    shanghai(get, code, date)
         with patch("pmi.market_data.stock_lookup.exchange_capital.latest_closed", return_value="2026-11-30"):
-            with self.assertRaises(StockError):
-                shanghai(get, code, date, close)
+            result = shanghai(get, code, date)
+            self.assertEqual(result["a_shares"], 301200)
+            self.assertNotIn("other_ordinary", result)
+
+    def test_shenzhen_a_share_export_identifies_an_explicit_b_share_code(self):
+        code, name, date = "000123", "测试公司", "2026-11-27"
+
+        def get(url):
+            if "getTimeData" in url:
+                return json.dumps({"data": dict(code=code, name=name, now=10, isCDR=False,
+                                                marketTime=f"{date}T15:00:00+08:00")}).encode()
+            if "stockKeyIndexGeneralization" in url:
+                return json.dumps({"lastDate": date, "data": [{"now_zgb": 2, "now_sjzz": 20}]}).encode()
+            return b"exchange spreadsheet"
+
+        def rows(b_code):
+            yield {k: (v,) for k, v in zip("ABCD", ("A股代码", "A股简称", "A股总股本", "B股代码"))}
+            yield {k: (v,) for k, v in zip("ABCD", (code, name, "200000000", b_code))}
+
+        source = "pmi.market_data.stock_lookup.exchange_capital"
+        with patch(f"{source}.datetime", wraps=datetime) as clock, patch(f"{source}.excel_rows") as sheet:
+            clock.now.return_value = datetime(2026, 11, 27, 16, tzinfo=SHANGHAI)
+            for b_code, other in (("200123", True), ("-", False)):
+                sheet.return_value = rows(b_code)
+                capital = shenzhen(get, code, name, date, Decimal(10))
+                self.assertEqual((capital["a_shares"], capital["other_ordinary"]), (200000000, other))
 
     def test_finance_binds_to_one_edition_and_only_enters_valuation_after_publication(self):
         original = filing("2026-04-20", "https://www.sse.com.cn/original.pdf",
