@@ -6,7 +6,6 @@ from .research_finance import ENDS, Figure, Report, missing, period_key
 from .sources import StockError, day
 
 
-PE_OUT_OF_SCOPE = "本阶段暂不覆盖"
 
 
 def shares_at(records: list, close_day: str) -> tuple[Figure, bool]:
@@ -262,19 +261,18 @@ def trailing(reports: dict[str, Report], latest: Report, key: str) -> Figure:
 
 def valuation(prices: dict, reports: dict[str, Report], shares: list, peers: dict | None,
               *, issued: Figure | None = None, a_shares: Figure | None = None,
-              pe_out_of_scope: bool = False, current=False, bases=None) -> dict:
+              current=False, bases=None) -> dict:
+    """个股页按交易所总股数计算市值和倍数，旧接口的 A 股市值另列。"""
     latest_bar = next(iter(prices["daily"][-1:]), None)
     close = latest_bar["close"] if latest_bar else None
     date = latest_bar["end"] if latest_bar else None
     price_issue = "" if date and close is not None else "缺少已核实的 A 股收盘价和交易日"
-    if a_shares is not None:
-        share, share_scope = a_shares, "同日有效的 A 股总股本"
-    elif issued is None:
+    if issued is None:
         share, only_a = shares_at(shares, date) if date else (missing(price_issue), False)
         share_scope = "全部 A 股同权在外普通股" if only_a else "各市场同权在外普通股合计"
     else:
         share = issued
-        share_scope = "同日有效的普通股总股本"
+        share_scope = "交易所当日总股数"
     market_cap = Decimal(close) * share.value if close is not None and share.value is not None else None
     a_share_cap = (Decimal(close) * a_shares.value
                    if close is not None and a_shares is not None and a_shares.value is not None else None)
@@ -316,22 +314,18 @@ def valuation(prices: dict, reports: dict[str, Report], shares: list, peers: dic
             reason = label + ("为零" if base.value == 0 else "为负")
         if price_issue:
             reason = price_issue
-        cap = market_cap
         proof = base.proof
-        if a_shares is not None:
-            cap = a_share_cap
+        if issued is not None:
             if not price_issue and base.value is not None and base.value > 0:
-                reason = a_shares.reason
-                if cap is not None:
-                    share_proof = f"{date} · A 股不复权收盘价 {close} 元 × {a_shares.value:,} 股 A 股（{a_shares.proof}）"
+                reason = issued.reason
+                if market_cap is not None:
+                    share_proof = f"{date} · 不复权收盘价 {close} 元 × 交易所总股数 {issued.value:,} 股（{issued.proof}）"
                     proof = "\n".join(filter(None, (share_proof, proof)))
             elif not price_issue and base.value is None:
                 reason = base.reason or "最新已公开报告的估值分母待补"
-            if pe_out_of_scope:
-                cap, reason = None, PE_OUT_OF_SCOPE
-        value = str(cap / base.value) if cap is not None and base.value is not None and base.value > 0 else None
+        value = str(market_cap / base.value) if market_cap is not None and base.value is not None and base.value > 0 else None
         peer, peer_note = None, "暂无可比资料"
-        if key == "pe" and not pe_out_of_scope and peers and latest and peers.get("comparable_pe_period") == latest.period:
+        if key == "pe" and peers and latest and peers.get("comparable_pe_period") == latest.period:
             batch = next((b for b in peers["metrics"] if b["key"] == "pe_ttm" and b["date"] == date), None)
             if batch and batch["median"] is not None:
                 peer = batch["median"]

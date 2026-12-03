@@ -45,7 +45,7 @@ def parts_for(as_of: date, plan: dict | None) -> list[dict]:
     ranges = periods(as_of)
     capital = (plan or {}).get("parts", {}).get("capital")
     if capital:
-        subject = "A 股总股本" if plan.get("structured") else "同权在外普通股数"
+        subject = "交易所总股数" if plan.get("structured") else "同权在外普通股数"
         ranges["capital"] = f"{capital['close_day']} 收盘的{subject}"
     for kind, period in ranges.items():
         spec = (plan or {}).get("parts", {}).get(kind, {})

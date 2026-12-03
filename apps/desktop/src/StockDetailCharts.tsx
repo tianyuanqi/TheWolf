@@ -79,7 +79,7 @@ export function Quote({data}: {data: Research}) {
   const tone = Number(r.change) > 0 ? "m-up" : Number(r.change) < 0 ? "m-down" : "";
   return <div className="sd-quote"><div><div className={"sd-last "+tone}><strong>{num(r.close)}</strong><span>{signed(r.change)}<br/>{signed(r.change_pct)}%</span></div>
     <p className="sd-quote-date">{r.end} · 收盘价变动</p></div><dl>
-    <div><dt>A 股总市值</dt><dd>{val.a_share_cap != null ? num(val.a_share_cap,1e8)+" 亿元" : "资料待补"}</dd></div>
+    <div><dt>总市值</dt><dd title={val.share_note}>{val.cap != null ? num(val.cap,1e8)+" 亿元" : "资料待补"}</dd></div>
     <div><dt>成交额</dt><dd>{num(r.amount,1e8)} 亿</dd></div><div><dt>最高 / 最低</dt><dd>{num(r.high)} / {num(r.low)}</dd></div>
     <div><dt>市盈率 TTM</dt><dd><ValuationMultiple item={pe}/></dd></div>
   </dl></div>;

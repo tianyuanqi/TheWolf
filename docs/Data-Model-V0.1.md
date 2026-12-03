@@ -103,7 +103,7 @@
 
 ### 4.3 市值、股本与来源估值
 
-沪深北个股的结构化详情中，`valuation.shares` 为交易所核实的收盘日有效 A 股股数（股）。`valuation.cap` 和 `valuation.a_share_cap` 均为该股数乘同日交易所 A 股未复权收盘价所得的 A 股总市值（人民币元），页头读取 `valuation.a_share_cap`。`share_note`、`cap_note` 和 `a_share_note` 记录依据或缺项。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
+沪深北个股的结构化详情中，`valuation.shares` 为交易所公布的该证券当日总股数（股）。页头 `valuation.cap` 为该股数乘同日未复权收盘价（元），PE、PB、PS 共用这个未舍入金额。`share_note` 和 `cap_note` 记录来源或缺项。原接口的可选 `a_share_cap` 和 `a_share_note` 仍只表达有独立 A 股数量依据的市值。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
 
 下列四项为 2026-11-05 的来源样本，保存于 `groups[capital].fields[]`，粒度为股票、来源观察日与资料包版本，标记为 `source_only`。来源依据为 R5。
 

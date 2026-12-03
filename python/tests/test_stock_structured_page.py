@@ -16,8 +16,8 @@ from uuid import uuid4
 from pmi.market_data.stock_lookup import StockSource
 from pmi.market_data.stock_lookup.business_f10 import EM_HOST, THS_HOST, em_url, ths_url
 from pmi.market_data.stock_lookup.exchange_capital import (
-    METHOD, SZ_CURRENT_SNAPSHOT_ONLY, a_share_figure, beijing, checked_capital,
-    issued_figure, shanghai, shenzhen,
+    LEGACY_METHOD, METHOD, SZ_CURRENT_SNAPSHOT_ONLY, a_share_figure, beijing, checked_capital,
+    issued_figure, shanghai, shanghai_url, shenzhen, shenzhen_url,
 )
 from pmi.market_data.stock_lookup.exchange_inputs import ExchangeInputs
 from pmi.market_data.stock_lookup.mairui_finance import TABLES, bank_income_lines, combine_editions, finance_editions
@@ -84,14 +84,15 @@ class StockStructuredPageTest(unittest.TestCase):
         code, date = "920123", "2026-11-27"
         row = dict(xxzqdm=code, xxjsrq="20261127", xxzgb=10200, xxfxsgb=10000)
         def response(rows):
-            return lambda url: ("wolfInfo(" + json.dumps(rows) + ")").encode()
-        shares, proof = beijing(response([row, {"isExistOldCode": True}]), code, date)
+            return ("wolfInfo(" + json.dumps(rows) + ")").encode()
+        result = beijing(response([row, {"isExistOldCode": True}]), code, date)
+        shares, proof = result["shares"], result["proof"]
         self.assertEqual(shares, 10200)
         for rows in ([dict(row, xxjsrq="20261126")], [dict(row, xxzqdm="920124")],
                      [row, row], [row, {"isExistOldCode": True, "xxzgb": 100}]):
             with self.assertRaises(StockError):
                 beijing(response(rows), code, date)
-        saved = dict(method=METHOD, stock_id=code+".BJ", date=date, shares=shares, proof=proof, sources=[{"object_id": "receipt"}])
+        saved = dict(method=LEGACY_METHOD, stock_id=code+".BJ", date=date, shares=shares, proof=proof, sources=[{"object_id": "receipt"}])
         self.assertEqual(issued_figure(dict(saved, treasury=200), code+".BJ", date).value, shares)
         self.assertEqual(issued_figure(saved, code+".BJ", date).value, shares)
         self.assertIsNone(a_share_figure(saved, code+".BJ", date).value)
@@ -101,26 +102,52 @@ class StockStructuredPageTest(unittest.TestCase):
 
     def test_verified_a_share_subtotal_reuses_the_receipt_and_leaves_issuer_market_cap_missing(self):
         sid, date = "000123.SZ", "2026-11-27"
-        covered = dict(method=METHOD, stock_id=sid, date=date, a_shares=50000, sources=[{"object_id": "receipt"}],
+        covered = dict(method=LEGACY_METHOD, stock_id=sid, date=date, a_shares=50000, sources=[{"object_id": "receipt"}],
                        issue="已核 A 股小计，缺公司普通股合计")
         self.assertTrue(checked_capital(covered, sid, date))
         self.assertEqual(a_share_figure(covered, sid, date).value, 50000)
         self.assertIsNone(a_share_figure(covered, sid, "2026-11-26").value)
         figure = issued_figure(covered, sid, date)
         self.assertIsNone(figure.value)
-        self.assertEqual(figure.reason, covered["issue"])
+        self.assertIn("旧回执缺少", figure.reason)
         for record in (dict(covered, method="earlier"), dict(covered, sources=[]),
                        dict(covered, date="2026-11-26"), dict(covered, stock_id="000124.SZ")):
             self.assertFalse(checked_capital(record, sid, date))
             self.assertIsNone(issued_figure(record, sid, date).value)
 
-    def test_structured_pe_uses_a_share_subtotal_and_distinguishes_profit_states(self):
+    def test_saved_beijing_total_immediately_supplies_headline_and_old_failed_order(self):
+        sid, date = "920123.BJ", "2026-11-27"
+        stock = dict(id=sid, code=sid[:6], market="BJ", name="隔离公司", pinyin=None)
+        bar = dict(date=date, open="10", close="10", high="10", low="10", volume="100", amount="1000")
+        part = dict(kind="capital", state="failed", source="所属交易所 A 股总股本", count=0, coverage="partial",
+                    note="北交所证券信息仅列总股本，缺少该收盘日的 A 股分类股数", object_id=None, period=date, values=[])
+        with TemporaryDirectory() as tmp, closing(StructuredStockLookup(initialize(Path(tmp).resolve(), activity=False), None)) as app:
+            with app.store.transaction() as c:
+                app.store.ensure_domain(c)
+                app.store.write(c, "catalog", dict(stocks=[stock]))
+                app.store.write(c, "api-job:" + sid, dict(stock=stock, as_of=date, price_day=date, materials=[part],
+                                                          request_id="previous", lease=0, page_complete=False))
+                app.store.write(c, "api-prices:" + sid, dict(data=dict(price_type="不复权", rows=[bar])))
+            absent = app.details(sid)["materials"][0]
+            self.assertEqual((absent["state"], absent["object_id"], absent["note"]),
+                             ("failed", None, f"缺少 {date} 收盘日的交易所总股数"))
+            with app.store.transaction() as c:
+                revision = app.store.write(c, f"api-total-shares:{sid}:{date}", dict(method=LEGACY_METHOD, stock_id=sid, date=date,
+                                shares=10200, proof="北交所 xxzgb", sources=[dict(object_id="previous")]))
+            revised = app.details(sid)["materials"][0]
+            self.assertEqual((revised["state"], revised["object_id"], revised["count"], revised["note"]),
+                             ("ready", revision, 1, None))
+            self.assertEqual(app.research(sid)["valuation"]["cap"], "102000")
+            with app.store.db.read() as c:
+                self.assertEqual(app.store.read(c, "api-job:" + sid)["materials"], [part])
+
+    def test_structured_multiples_use_exchange_total_even_with_other_share_classes(self):
         sid, date = "000123.SZ", "2026-04-24"
         annual = dict(filing("2026-04-20", "https://www.szse.cn/annual.pdf"),
                       stock_id=sid, period_end="2025-12-31", kind="annual")
         price = dict(date=date, open="10", close="10", high="10", low="10", volume="100", amount="1000")
-        capital = dict(method=METHOD, stock_id=sid, date=date, a_shares=200000000,
-                       sources=[{"object_id": "receipt"}], issue="缺公司普通股合计")
+        capital = dict(method=METHOD, stock_id=sid, date=date, shares=200000000, proof="交易所总股数",
+                       a_shares=150000000, a_proof="已保存的 A 股分类", sources=[{"object_id": "receipt"}])
         by_quarter = [dict(key="parent", quarter=q, value=amount, proof="合成年报")
                       for q, amount in enumerate(("40000000", "40000000", "30000000", "-10000000"), 1)]
         with TemporaryDirectory(dir="/private/tmp") as tmp, closing(
@@ -135,16 +162,17 @@ class StockStructuredPageTest(unittest.TestCase):
                 app.store.write(c, "api-links:" + sid, [annual])
             for profit, record, expected, reason in (
                 ("100000000", capital, "20", ""),
-                ("100000000", dict(capital, date="2026-04-23"), None, "缺少收盘日有效的交易所 A 股总股本"),
+                ("100000000", dict(capital, date="2026-04-23"), None, "缺少收盘日的交易所总股数"),
                 ("-100000000", None, None, "归母净利润为负"),
                 ("0", capital, None, "归母净利润为零"),
-                ("100000000", dict(capital, other_ordinary=True), None, "本阶段暂不覆盖"),
+                ("100000000", dict(capital, other_ordinary=True), "20", ""),
                 (None, capital, None, "归母净利润"),
             ):
                 with self.subTest(profit=profit, record=record):
                     values = [] if profit is None else [dict(label="归母净利润", unit="元", value=profit)]
+                    values.append(dict(label="营业收入", unit="元", value="400000000"))
                     edition = dict(row=dict(date=annual["period_end"], published_at=annual["published_at"], values=values),
-                                   supplement=dict(source_url=annual["evidence"],
+                                   supplement=dict(source_url=annual["evidence"], facts={"equity": dict(value="500000000", proof="合成普通股权益")},
                                                    reported_quarters=by_quarter if profit == "100000000" else []))
                     with app.store.transaction() as c:
                         app.store.write(c, f"api-total-shares:{sid}:{date}", record)
@@ -156,10 +184,11 @@ class StockStructuredPageTest(unittest.TestCase):
                         self.assertIn(reason, pe["reason"])
                     else:
                         self.assertEqual(pe["reason"], reason)
-                    self.assertEqual(valuation["cap"], valuation["a_share_cap"])
                     if expected is not None:
-                        self.assertEqual(valuation["a_share_cap"], "2000000000")
-                        self.assertIn("200,000,000 股 A 股", pe["proof"])
+                        self.assertEqual(valuation["cap"], "2000000000")
+                        self.assertEqual(valuation["a_share_cap"], "1500000000")
+                        self.assertEqual([v["value"] for v in valuation["items"]], ["20", "4", "5"])
+                        self.assertIn("200,000,000 股", pe["proof"])
                         self.assertIn("-10,000,000 元", pe["proof"])
             legacy = {
                 "effective": "2026-04-20", "verified_through": date, "known_by": "2026-04-20",
@@ -171,8 +200,9 @@ class StockStructuredPageTest(unittest.TestCase):
             with app.store.transaction() as c:
                 app.store.write(c, "valuation-shares:" + sid, [legacy])
             view = app.research(sid)["valuation"]
-            self.assertEqual(view["items"][0]["reason"], "本阶段暂不覆盖")
-            self.assertEqual(view["a_share_cap"], "2000000000")
+            self.assertIn("归母净利润", view["items"][0]["reason"])
+            self.assertEqual(view["cap"], "2000000000")
+            self.assertEqual(view["a_share_cap"], "1500000000")
 
     def test_market_cap_names_the_missing_shenzhen_share_date(self):
         shares = a_share_figure(None, "001234.SZ", "2026-11-27", SZ_CURRENT_SNAPSHOT_ONLY)
@@ -180,65 +210,34 @@ class StockStructuredPageTest(unittest.TestCase):
         self.assertEqual(shares.reason,
                          "缺少 2026-11-27 收盘日的 A 股股本，当前深交所接口只提供最新股本快照")
 
-    def test_shanghai_uses_reported_total_without_restricted_share_breakdown(self):
+    def test_shanghai_uses_reported_total_with_or_without_share_classes(self):
         code, date = "600123", "2026-11-27"
-        capital = dict(TRADE_DATE="20261127", B_VOL="0.00", CDR_VOL="0.00", TOTAL_DOMESTIC_VOL="30.12")
-        profile = dict(COMPANY_CODE=code, A_STOCK_CODE=code, B_STOCK_CODE="-",
-                       FOREIGN_LISTING_DESC="否", FOREIGN_LISTING_ADDRESS="香港")
+        row = dict(TRADE_DATE="20261127", TOTAL_DOMESTIC_VOL="30.1234")
+        def parse(**change):
+            return shanghai(json.dumps({"result": [dict(row, **change)]}).encode(), code, date)
+        for fields in ({}, dict(B_VOL="2.00", CDR_VOL="1"), dict(B_VOL="-"), dict(B_VOL="0", CDR_VOL="0.00")):
+            self.assertEqual(parse(**fields)["shares"], 301234)
+        for key, value in (("TRADE_DATE", "20261126"), ("A_STOCK_CODE", "600124"),
+                           ("TOTAL_DOMESTIC_VOL", "0"), ("TOTAL_DOMESTIC_VOL", "0.00001"), ("TOTAL_DOMESTIC_VOL", "-")):
+            with self.subTest(key=key, value=value), self.assertRaises(StockError):
+                parse(**{key: value})
 
-        def get(url):
-            self.assertEqual(parse_qs(urlsplit(url).query)["COMPANY_CODE"], [code])
-            for marker, row in (("GBJG_C", capital), ("GSGK_C", profile)):
-                if marker in url:
-                    return json.dumps({"result": [row]}).encode()
-            self.fail("未识别的上交所查询")
-
-        with patch("pmi.market_data.stock_lookup.exchange_capital.latest_closed", return_value=date):
-            result = shanghai(get, code, date)
-            self.assertEqual((result["a_shares"], result["a_reported_wan"], result["other_ordinary"]),
-                             (301200, "30.12", True))
-            with patch.dict(profile, FOREIGN_LISTING_ADDRESS="-"), patch.dict(capital, TOTAL_DOMESTIC_VOL="30.1234"):
-                result = shanghai(get, code, date)
-                self.assertEqual((result["a_shares"], result["other_ordinary"]), (301234, False))
-            with patch.dict(profile, A_STOCK_CODE="600124"):
-                result = shanghai(get, code, date)
-                self.assertEqual(result["a_shares"], 301200)
-                self.assertTrue(result["retry_company"])
-            with patch.dict(profile, B_STOCK_CODE="900123"), self.assertRaisesRegex(StockError, "单列"):
-                shanghai(get, code, date)
-            for key, value in (("TRADE_DATE", "20261126"), ("A_STOCK_CODE", "600124"),
-                               ("B_VOL", "2"), ("CDR_VOL", "1"), ("B_VOL", None),
-                               ("TOTAL_DOMESTIC_VOL", "0"), ("TOTAL_DOMESTIC_VOL", "0.00001"),
-                               ("TOTAL_DOMESTIC_VOL", "-")):
-                with self.subTest(key=key, value=value), patch.dict(capital, {key: value}), self.assertRaises(StockError):
-                    shanghai(get, code, date)
-        with patch("pmi.market_data.stock_lookup.exchange_capital.latest_closed", return_value="2026-11-30"):
-            result = shanghai(get, code, date)
-            self.assertEqual(result["a_shares"], 301200)
-            self.assertNotIn("other_ordinary", result)
-
-    def test_shenzhen_a_share_export_identifies_an_explicit_b_share_code(self):
-        code, name, date = "000123", "测试公司", "2026-11-27"
-
-        def get(url):
-            if "getTimeData" in url:
-                return json.dumps({"data": dict(code=code, name=name, now=10, isCDR=False,
-                                                marketTime=f"{date}T15:00:00+08:00")}).encode()
-            if "stockKeyIndexGeneralization" in url:
-                return json.dumps({"lastDate": date, "data": [{"now_zgb": 2, "now_sjzz": 20}]}).encode()
-            return b"exchange spreadsheet"
-
-        def rows(b_code):
-            yield {k: (v,) for k, v in zip("ABCD", ("A股代码", "A股简称", "A股总股本", "B股代码"))}
-            yield {k: (v,) for k, v in zip("ABCD", (code, name, "200000000", b_code))}
-
-        source = "pmi.market_data.stock_lookup.exchange_capital"
-        with patch(f"{source}.datetime", wraps=datetime) as clock, patch(f"{source}.excel_rows") as sheet:
-            clock.now.return_value = datetime(2026, 11, 27, 16, tzinfo=SHANGHAI)
-            for b_code, other in (("200123", True), ("-", False)):
-                sheet.return_value = rows(b_code)
-                capital = shenzhen(get, code, name, date, Decimal(10))
-                self.assertEqual((capital["a_shares"], capital["other_ordinary"]), (200000000, other))
+    def test_replays_only_the_legacy_total_source_for_its_stock_and_date(self):
+        date = "2026-11-27"
+        shared = dict(method=LEGACY_METHOD, date=date, a_shares=100, a_proof="旧分类股数")
+        for sid, url, response, expected in (
+            ("600123.SH", shanghai_url("600123"), {"result": [dict(TRADE_DATE="20261127", TOTAL_DOMESTIC_VOL="0.01")]}, 100),
+            ("000123.SZ", shenzhen_url("000123"), dict(lastDate=date, data=[dict(now_zgb="0.000004")]), 400),
+        ):
+            def read_original(ref):
+                self.assertEqual(ref, "receipt")
+                return json.dumps(response).encode()
+            cap = dict(shared, stock_id=sid, shares=99, proof="旧反推股数", sources=[dict(url=url, object_id="receipt")])
+            self.assertEqual(issued_figure(cap, sid, date, read_original=read_original).value, expected)
+            self.assertIsNone(issued_figure(cap, sid, "2026-11-26", read_original=read_original).value)
+            other = dict(cap, sources=[dict(url=url.replace(sid[:6], "000999"), object_id="receipt")])
+            self.assertIsNone(issued_figure(other, sid, date, read_original=read_original).value)
+            self.assertIsNone(issued_figure(cap, sid, date, read_original=lambda _: b"{}").value)
 
     def test_finance_binds_to_one_edition_and_only_enters_valuation_after_publication(self):
         original = filing("2026-04-20", "https://www.sse.com.cn/original.pdf",
@@ -445,7 +444,6 @@ class StockStructuredPageTest(unittest.TestCase):
             new_filing = announcement(2026, "三季度", "2026-11-26")
             price_requests, share_requests = [], []
             delayed = False
-            profile_available = True
 
             annual = "2025-12-31"
             business_requests, index_requests = [], []
@@ -470,9 +468,7 @@ class StockStructuredPageTest(unittest.TestCase):
                                    B_VOL="0.00", CDR_VOL="0.00")
                         return json.dumps({"result": [row]}).encode()
                     if sql.endswith("GPGK_GSGK_C"):
-                        row = dict(COMPANY_CODE=sid[:6], A_STOCK_CODE=sid[:6], B_STOCK_CODE="-",
-                                   FOREIGN_LISTING_DESC="否", FOREIGN_LISTING_ADDRESS="香港")
-                        return json.dumps({"result": [row] if profile_available else []}).encode()
+                        self.fail("不应额外查询公司上市地来核验股本")
                     index_requests.append(url)
                     rows = [r for r in reports if query["beginDate"][0] <= r["SSEDATE"] <= query["endDate"][0]]
                     return page_of(rows, int(query["pageHelp.pageNo"][0]))
@@ -501,8 +497,7 @@ class StockStructuredPageTest(unittest.TestCase):
             with (closing(app), patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as clock,
                   patch.object(StockSource, "read_url", side_effect=transport),
                   patch.object(StockSource, "read_browser_document", side_effect=StockError("offline", "测试同行缺项")),
-                  patch.object(app, "_financial_tables", return_value=({"income": income}, None)),
-                  patch("pmi.market_data.stock_lookup.exchange_capital.latest_closed", side_effect=lambda *_: price_requests[-1])):
+                  patch.object(app, "_financial_tables", return_value=({"income": income}, None))):
                 clock.now.return_value = datetime(2026, 11, 26, 14, tzinfo=SHANGHAI)
                 first = download()
                 self.assertFalse(first["page_complete"])
@@ -525,15 +520,13 @@ class StockStructuredPageTest(unittest.TestCase):
                 key = "api-total-shares:" + sid + ":2026-11-25"
                 with app.store.transaction() as c:
                     older = app.store.read(c, key)
-                    del older["a_reported_wan"]
-                    older.update(a_shares=2499, a_proof="合成的旧版限售及无限售合计")
+                    older.update(method=LEGACY_METHOD, shares=2499, proof="旧版推算", a_shares=2499, a_proof="旧分类")
                     app.store.write(c, key, older)
-                profile_available = False
                 self.assertEqual(states(download())["capital"], "ready")
                 valuation = app.research(sid)["valuation"]
                 self.assertEqual(valuation["shares"], "2500")
-                self.assertTrue(all(card["reason"] == "本阶段暂不覆盖" for card in valuation["items"]))
-                profile_available = True
+                self.assertEqual(valuation["cap"], "37500")
+                self.assertTrue(all(v["value"] is None and v["reason"] for v in valuation["items"]))
 
                 clock.now.return_value = datetime(2026, 11, 26, 16, tzinfo=SHANGHAI)
                 reports.append(new_filing)
@@ -548,11 +541,12 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertEqual((latest["high"], latest["low"]), ("20", "9"))
                 self.assertEqual(view["valuation"]["shares"], "2600")
                 self.assertEqual(view["valuation"]["a_share_cap"], "41600")
-                self.assertTrue(all(card["reason"] == "本阶段暂不覆盖" for card in view["valuation"]["items"]))
+                self.assertEqual(view["valuation"]["cap"], "41600")
+                self.assertTrue(all(v["base"] is None for v in view["valuation"]["items"]))
                 with app.store.db.read() as c:
                     capital = app.store.read(c, "api-total-shares:" + sid + ":2026-11-26")
-                self.assertEqual(capital["a_reported_wan"], "0.26")
-                self.assertEqual(len(capital["sources"]), 2)
+                self.assertIn("0.26 万股", capital["proof"])
+                self.assertEqual(len(capital["sources"]), 1)
                 self.assertIn("2026-11-26", [r["published"] for r in view["filings"]])
 
                 clock.now.return_value = datetime(2026, 11, 27, 16, tzinfo=SHANGHAI)

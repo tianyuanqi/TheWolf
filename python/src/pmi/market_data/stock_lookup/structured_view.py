@@ -1,4 +1,6 @@
-"""只从一个 SQLite 读事务投影个股页面。财报来源保存为披露链接。"""
+"""在同一 SQLite 读事务投影个股页面，早期股本可按版本读取已存回执。"""
+
+from pmi.market_data.storage.originals import Originals
 
 from .research import read_peers
 from .business_f10 import read_business
@@ -6,27 +8,10 @@ from .filing_coverage import period_checks
 from .mairui_finance import before_close
 from .finance_results import RULE, apply_comparatives, at_close, current_reports, projection, report_set
 from .dividends import dividend_yield
-from .sources import StockError, day
+from .sources import day
 from .research_prices import price_history
-from .research_valuation import shares_at, valuation
-from .exchange_capital import a_share_figure, checked_capital, issued_figure
-from .share_capital import saved_check
-
-
-def known_non_a_shares(store, c, sid, close, record, a_shares, issued):
-    if checked_capital(record, sid, close) and record.get("other_ordinary") is True:
-        return True
-    if a_shares.value is not None and issued.value is not None and a_shares.value < issued.value:
-        return True
-    if not close:
-        return False
-    try:
-        checked = saved_check(store.read(c, "share-verification:" + sid) or [], close)
-    except StockError:
-        return False
-    classes = [checked["record"]] if checked else store.read(c, "valuation-shares:" + sid) or []
-    total, only_a = shares_at(classes, close)
-    return total.value is not None and not only_a
+from .research_valuation import valuation
+from .exchange_capital import a_share_figure, issued_figure
 
 
 def read_page(store, c, sid, *, quarter_series=False, as_of=None):
@@ -75,12 +60,13 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None):
         issues["peers"] = job.get("peer_note") or "同花顺三级行业名单和六项来源数据尚未核齐" + (f"（行情目标日 {target}）" if target else "")
     aligned_peers = read_peers(store, c, current, close) if close and close == target and peers else None
     share_record = store.read(c, f"api-total-shares:{current}:{close}") if close else None
-    share_issue = next((p["note"] for p in job.get("materials", []) if p["kind"] == "capital" and p.get("note")), "")
-    issued = issued_figure(share_record, current, close, share_issue)
+    share_issue = next((p["note"] for p in job.get("materials", [])
+                        if p["kind"] == "capital" and p.get("source") == "所属交易所总股数"
+                        and job.get("price_day") == close and p.get("note")), "")
+    issued = issued_figure(share_record, current, close, share_issue, read_original=Originals(store.db).get)
     a_shares = a_share_figure(share_record, current, close, share_issue)
     valuations = valuation(prices, trend, [], aligned_peers, issued=issued, a_shares=a_shares, current=True,
-                           bases=result["bases"].get(max(trend)) if trend else None,
-                           pe_out_of_scope=known_non_a_shares(store, c, current, close, share_record, a_shares, issued))
+                           bases=result["bases"].get(max(trend)) if trend else None)
     valuations["dividend"] = dividend_yield(store.read(c,"api-dividends:"+current) or {}, close, valuations["close"], cutoff=cutoff if as_of else None)
     f10_business = store.read(c, "api-f10-business:" + current) or {}
     business = read_business(f10_business,
