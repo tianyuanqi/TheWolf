@@ -10,7 +10,7 @@ from typing import Callable
 from pmi.market_data import SnapshotError
 from pmi.market_data.index_catalog import IndexDefinition, get_index
 from pmi.market_data.index_history_calendar import FrozenWindow
-from pmi.market_data.index_series_contract import Original, SeriesManifest, build_manifest, canonical, digest, parse_evidence
+from pmi.market_data.index_series_contract import Original, SeriesManifest, build_manifest, canonical, digest, extend_manifest, parse_evidence
 from .database import Database, StorageError, now
 from .documents import Documents
 from .observations import observation, provenance
@@ -121,10 +121,24 @@ def read_snapshot_locked(parent: Path, index: IndexDefinition, snapshot_id: str 
     return read_snapshot(parent, index, snapshot_id)
 
 
-def latest_success_at_locked(parent: Path, index: IndexDefinition) -> str | None:
+def published_dates(parent: Path, index: IndexDefinition) -> tuple[str, ...]:
+    """只读当前正式版的日期，用于补缺计划，不装配价格或来源原件。"""
+    with Database(parent).read() as connection:
+        rows = connection.execute("""SELECT trade_date FROM current_row WHERE domain_id='price-v2'
+            AND subject=? AND binding='' AND row_kind='price' AND instrument_id=? AND metric='' ORDER BY trade_date""",
+                                  (index.index_id, index.index_id))
+        return tuple(row[0] for row in rows)
+
+
+def current_update_basis(parent: Path, index: IndexDefinition) -> tuple[str | None, dict | None, str | None]:
+    """准备用于更新的现行版本、日期范围和观察时间，无需装配旧价格。"""
+    from .ranges import Ranges
     with Database(parent).read() as connection:
         current = Publications(connection).head('price-v2', index.index_id)
-        return Documents(connection).get(current[1])['observed_at'] if current else None
+        if current is None:
+            return None, None, None
+        header = Ranges(connection).header(current[0], 'price-v2', index.index_id)
+        return current[0], header['window'], Documents(connection).get(current[1])['observed_at']
 
 
 def raw_status(parent: Path, index: IndexDefinition) -> UpdateState:
@@ -179,10 +193,15 @@ def committed_job_locked(parent: Path, index: IndexDefinition, job_id: str | Non
 
 
 def publish(parent: Path, index: IndexDefinition, window: FrozenWindow, manifest: SeriesManifest,
-            originals: tuple[Original, ...], state: UpdateState, checkpoint: Callable[[str], None] | None = None) -> UpdateState:
+            originals: tuple[Original, ...], state: UpdateState, checkpoint: Callable[[str], None] | None = None, *,
+            incremental: bool = False, record: bool = False) -> UpdateState:
     """原规则验证后单事务追加变化行、观察与提交任务；旧版本不复制或覆盖。"""
     _validate_state(state, index)
-    if build_manifest(index, window, originals) != manifest or state['target_start'] != window.start or state['target_end'] != window.end:
+    base = read_snapshot_locked(parent, index) if incremental else None
+    if incremental and (base['snapshot_id'] if base else None) != state['previous_snapshot_id']:
+        raise SnapshotError('stale_window')
+    checked = extend_manifest(index, window, base, originals) if incremental else build_manifest(index, window, originals)
+    if checked != manifest or state['target_start'] != window.start or state['target_end'] != window.end:
         raise SnapshotError('publish_identity_mismatch')
     snapshot_id = digest(canonical(manifest))
     previous = committed_job_locked(parent, index, state['job_id'])
@@ -197,6 +216,12 @@ def publish(parent: Path, index: IndexDefinition, window: FrozenWindow, manifest
     if checkpoint:
         checkpoint('objects_written')
     receipt = _receipt(index, snapshot_id, originals)
+    retained = {}
+    if base:
+        retained = {s['object_id']: s for s in base['retrieval']['sources']}
+        all_sources = {**retained, **{s['object_id']: s for s in receipt['sources']}}
+        receipt['sources'] = [all_sources[s['object_id']] for s in manifest['evidence']]
+        receipt['observed_at'] = max((s['completed_at'] for s in receipt['sources']), key=_instant)
     observation_id = digest(canonical(receipt))
     completed = {**state, 'stage': 'completed', 'snapshot_id': snapshot_id, 'observation_id': observation_id,
                  'finished_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'), 'last_success_at': receipt['observed_at']}
@@ -206,7 +231,8 @@ def publish(parent: Path, index: IndexDefinition, window: FrozenWindow, manifest
             checkpoint('candidate_started')
         publications, docs = Publications(connection), Documents(connection)
         current = publications.head('price-v2', index.index_id)
-        _, rows = Snapshots(connection).price(manifest)
+        old_rows = publications.rows(base['snapshot_id']) if base else {}
+        _, rows = Snapshots(connection).price(manifest, retained_rows=old_rows, retained_objects=frozenset(retained))
         proof = ValidationProof('index-publish-sql-v1', snapshot_id, now(), {'observation': observation_id})
         publications.add(snapshot_id, domain='price-v2', subject=index.index_id, rows=rows, proof=proof,
             base=current[0] if current else None, coverage_start=manifest['calendar_dates'][0], coverage_end=manifest['calendar_dates'][-1])
@@ -215,20 +241,48 @@ def publish(parent: Path, index: IndexDefinition, window: FrozenWindow, manifest
         publications.observe(snapshot_id, observation_id, first=first)
         source_ids = {}
         for source in receipt['sources']:
-            source_ids.setdefault(source['object_id'], []).append(observation(connection, 'price-v2', observation_id, source))
+            if source['object_id'] not in retained:
+                source_ids.setdefault(source['object_id'], []).append(observation(connection, 'price-v2', observation_id, source))
         for bar in manifest['bars']:
-            provenance(connection, 'price', rows['price', index.index_id, bar['trade_date'], ''], source_ids, bar['evidence_refs'])
-        old = docs.get(current[0]) if current else None
+            key = ('price', index.index_id, bar['trade_date'], '')
+            if key not in old_rows:
+                provenance(connection, 'price', rows[key], source_ids, bar['evidence_refs'])
+        old = base or (docs.get(current[0]) if current else None)
         old_receipt = docs.get(current[1]) if current else None
         if current is None or (window.end >= old['window']['end'] and window.anchor_date >= old['window']['anchor_date']
                                and _instant(receipt['observed_at']) >= _instant(old_receipt['observed_at'])):
             publications.select(snapshot_id, domain='price-v2', subject=index.index_id, observation=observation_id,
                                 expected=current[0] if current else None)
+        elif incremental:
+            raise SnapshotError('stale_window')
         connection.execute('INSERT INTO operation VALUES(?,?,?,?,?)', ('price-v2', state['job_id'], docs.put(completed), 'completed', snapshot_id))
+        if record:
+            from ..close_results import record_update, update_result
+            record_update(connection, state['job_id'], 'index_daily', [index.index_id], update_result(completed['added_dates']))
         if checkpoint:
             checkpoint('before_commit')
     if checkpoint:
         checkpoint('after_commit')
+    return completed
+
+
+def finish_covered(parent: Path, index: IndexDefinition, state: UpdateState) -> UpdateState:
+    """只登记本次手动检查，行情和原件沿用原有的发布时间及版本。"""
+    from ..close_results import record_update, update_result
+    with Database(parent).transaction() as connection:
+        current = Publications(connection).head('price-v2', index.index_id)
+        if not current or current[0] != state['previous_snapshot_id']:
+            raise SnapshotError('stale_window')
+        docs = Documents(connection)
+        receipt = docs.get(current[1])
+        completed = {**state, 'stage': 'completed', 'result': 'unchanged', 'message': '已到最近收盘日，没有新数据',
+                     'snapshot_id': current[0], 'observation_id': current[1],
+                     'last_success_at': receipt['observed_at'], 'finished_at': now()}
+        _validate_job_state(completed, index, state['job_id'], current[0], receipt)
+        record_update(connection, state['job_id'], 'index_daily', [index.index_id], update_result())
+        connection.execute('INSERT INTO operation VALUES(?,?,?,?,?)',
+                           ('price-v2', state['job_id'], docs.put(completed), 'completed', current[0]))
+        save_status(parent, index, completed)
     return completed
 
 

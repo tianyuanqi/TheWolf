@@ -58,6 +58,248 @@
       "source_pointer": "#/components/parameters/RequestId/schema",
       "validator": "Boundary_a7c8b363de83a286"
     },
+    "#/paths/~1api~1data-console/options/parameters/0/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/parameters/0/schema",
+      "validator": "Boundary_64c44271b3ae7d66"
+    },
+    "#/paths/~1api~1data-console/options/parameters/1/schema": {
+      "content_sha256": "a9459511ebd68276d1852a5f520f5b748f71b44c99f5293a7e095eebb82ae813",
+      "schema": {
+        "enum": [
+          "GET"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/parameters/1/schema",
+      "validator": "Boundary_39799c1ddc2cfa38"
+    },
+    "#/paths/~1api~1data-console/options/parameters/2/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/parameters/2/schema",
+      "validator": "Boundary_47a70c8b86a71255"
+    },
+    "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Headers/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Headers/schema",
+      "validator": "Boundary_6530f0671158724c"
+    },
+    "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Methods/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Methods/schema",
+      "validator": "Boundary_df36663c2a313c02"
+    },
+    "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Origin/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Origin/schema",
+      "validator": "Boundary_76f0b9fa485eb1e1"
+    },
+    "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Max-Age/schema": {
+      "content_sha256": "b8bf0ecca3d0ed1a4ac055c66dff7a97ad7fd74d13ec153ccec3733de8431e4d",
+      "schema": {
+        "const": "0",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Max-Age/schema",
+      "validator": "Boundary_523b469f291e6953"
+    },
+    "#/paths/~1api~1data-console/options/responses/204/headers/Vary/schema": {
+      "content_sha256": "070e239450c4e41f16cc7b3bce56de9d924adb522b5c50427ccb61043ec99dc9",
+      "schema": {
+        "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Vary/schema",
+      "validator": "Boundary_64b5212ea17626d0"
+    },
+    "#/paths/~1api~1data-console~1preview/get/parameters/3/schema": {
+      "content_sha256": "d04361f163d338e58b5221e4fc164d9b11f1cef9c04fadc4c027934b20d1d70e",
+      "schema": {
+        "$ref": "#/$defs/StockLookupId"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/3/schema",
+      "validator": "Boundary_add7ffe5872908d2"
+    },
+    "#/paths/~1api~1data-console~1preview/get/parameters/4/schema": {
+      "content_sha256": "f64bd7a3abf8cb984ce0c2ce70d8bc5b6db2c547d10b82e15c72641b320203a4",
+      "schema": {
+        "enum": [
+          "daily",
+          "history"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/4/schema",
+      "validator": "Boundary_a33ce0e9af1acbf0"
+    },
+    "#/paths/~1api~1data-console~1preview/get/parameters/5/schema": {
+      "content_sha256": "cb34c834419b5ee8525c42f0b754bf884a3b0b5e039eb437283853a824d2c06a",
+      "schema": {
+        "pattern": "^((price|shares|finance|nav|holdings)(,(price|shares|finance|nav|holdings)){0,4})?$",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/5/schema",
+      "validator": "Boundary_2d3f2a8a219196fe"
+    },
+    "#/paths/~1api~1data-console~1preview/options/parameters/0/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/0/schema",
+      "validator": "Boundary_b369ef469e99e42b"
+    },
+    "#/paths/~1api~1data-console~1preview/options/parameters/1/schema": {
+      "content_sha256": "a9459511ebd68276d1852a5f520f5b748f71b44c99f5293a7e095eebb82ae813",
+      "schema": {
+        "enum": [
+          "GET"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/1/schema",
+      "validator": "Boundary_7477109fce146916"
+    },
+    "#/paths/~1api~1data-console~1preview/options/parameters/2/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/2/schema",
+      "validator": "Boundary_ff7736661d893756"
+    },
+    "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Headers/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Headers/schema",
+      "validator": "Boundary_212c4ac7c9fd101e"
+    },
+    "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Methods/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Methods/schema",
+      "validator": "Boundary_347c2046fb209f8c"
+    },
+    "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Origin/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Origin/schema",
+      "validator": "Boundary_4d6da2a8c769542d"
+    },
+    "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Max-Age/schema": {
+      "content_sha256": "b8bf0ecca3d0ed1a4ac055c66dff7a97ad7fd74d13ec153ccec3733de8431e4d",
+      "schema": {
+        "const": "0",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Max-Age/schema",
+      "validator": "Boundary_f2dc462c77f4d4f2"
+    },
+    "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Vary/schema": {
+      "content_sha256": "070e239450c4e41f16cc7b3bce56de9d924adb522b5c50427ccb61043ec99dc9",
+      "schema": {
+        "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Vary/schema",
+      "validator": "Boundary_11a6348cadea8d1b"
+    },
+    "#/paths/~1api~1data-console~1update/options/parameters/0/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/parameters/0/schema",
+      "validator": "Boundary_2241a55871a6b08d"
+    },
+    "#/paths/~1api~1data-console~1update/options/parameters/1/schema": {
+      "content_sha256": "e2141f1690283cf7ec8bbdb4aba5a95104e5daefc353dab3c3e66272a7d5d295",
+      "schema": {
+        "enum": [
+          "POST"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/parameters/1/schema",
+      "validator": "Boundary_0866a35dc5a9dee9"
+    },
+    "#/paths/~1api~1data-console~1update/options/parameters/2/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/parameters/2/schema",
+      "validator": "Boundary_dc2fec2054811db2"
+    },
+    "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Headers/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Headers/schema",
+      "validator": "Boundary_401e7b7af691e745"
+    },
+    "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Methods/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Methods/schema",
+      "validator": "Boundary_036d631b6926a609"
+    },
+    "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Origin/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Origin/schema",
+      "validator": "Boundary_c47607cdef342c64"
+    },
+    "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Max-Age/schema": {
+      "content_sha256": "b8bf0ecca3d0ed1a4ac055c66dff7a97ad7fd74d13ec153ccec3733de8431e4d",
+      "schema": {
+        "const": "0",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Max-Age/schema",
+      "validator": "Boundary_f518ad8d8f69d0bd"
+    },
+    "#/paths/~1api~1data-console~1update/options/responses/204/headers/Vary/schema": {
+      "content_sha256": "070e239450c4e41f16cc7b3bce56de9d924adb522b5c50427ccb61043ec99dc9",
+      "schema": {
+        "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Vary/schema",
+      "validator": "Boundary_6b85636d624749d9"
+    },
     "#/paths/~1api~1etf-flow~1current/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
       "schema": {
@@ -2727,6 +2969,17 @@
       "source_pointer": "#/paths/~1api~1stocks~1catalog/get/parameters/4/schema",
       "validator": "Boundary_15b86ea82b0f1fc4"
     },
+    "#/paths/~1api~1stocks~1catalog/get/parameters/5/schema": {
+      "content_sha256": "498bd9427ced00fbe948636a1df77d2fd31bf8246adc2adcbeecbe39ee5845ea",
+      "schema": {
+        "enum": [
+          "1"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1catalog/get/parameters/5/schema",
+      "validator": "Boundary_6ec25fa6613499e9"
+    },
     "#/paths/~1api~1stocks~1catalog/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
       "schema": {
@@ -2797,6 +3050,17 @@
       },
       "source_pointer": "#/paths/~1api~1stocks~1catalog/options/responses/204/headers/Vary/schema",
       "validator": "Boundary_24dde67138d167b6"
+    },
+    "#/paths/~1api~1stocks~1default/get/parameters/3/schema": {
+      "content_sha256": "498bd9427ced00fbe948636a1df77d2fd31bf8246adc2adcbeecbe39ee5845ea",
+      "schema": {
+        "enum": [
+          "1"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1default/get/parameters/3/schema",
+      "validator": "Boundary_d34ddef736ef7b3f"
     },
     "#/paths/~1api~1stocks~1default/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
@@ -2869,6 +3133,17 @@
       "source_pointer": "#/paths/~1api~1stocks~1default/options/responses/204/headers/Vary/schema",
       "validator": "Boundary_261ead061a7ae16b"
     },
+    "#/paths/~1api~1stocks~1favorites/get/parameters/3/schema": {
+      "content_sha256": "498bd9427ced00fbe948636a1df77d2fd31bf8246adc2adcbeecbe39ee5845ea",
+      "schema": {
+        "enum": [
+          "1"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1favorites/get/parameters/3/schema",
+      "validator": "Boundary_d2ab5acec02b6525"
+    },
     "#/paths/~1api~1stocks~1favorites/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
       "schema": {
@@ -2939,6 +3214,17 @@
       },
       "source_pointer": "#/paths/~1api~1stocks~1favorites/options/responses/204/headers/Vary/schema",
       "validator": "Boundary_48d767f05a45213d"
+    },
+    "#/paths/~1api~1stocks~1recent/get/parameters/3/schema": {
+      "content_sha256": "498bd9427ced00fbe948636a1df77d2fd31bf8246adc2adcbeecbe39ee5845ea",
+      "schema": {
+        "enum": [
+          "1"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1recent/get/parameters/3/schema",
+      "validator": "Boundary_a1c1d4321cf9890d"
     },
     "#/paths/~1api~1stocks~1recent/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
@@ -3169,6 +3455,205 @@
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1download/parameters/0/schema",
       "validator": "Boundary_df1ce9db5afa2e6e"
     },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/0/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/0/schema",
+      "validator": "Boundary_fa6488c1384f2ed4"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/1/schema": {
+      "content_sha256": "a9459511ebd68276d1852a5f520f5b748f71b44c99f5293a7e095eebb82ae813",
+      "schema": {
+        "enum": [
+          "GET"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/1/schema",
+      "validator": "Boundary_cdc6ea85f8898283"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/2/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/2/schema",
+      "validator": "Boundary_d0eb60cf3a4b0ce4"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Headers/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Headers/schema",
+      "validator": "Boundary_8ae37eb26f9a74c9"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Methods/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Methods/schema",
+      "validator": "Boundary_33d3b6f2e48eaa51"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Origin/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Origin/schema",
+      "validator": "Boundary_2856415d2e10d1de"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Max-Age/schema": {
+      "content_sha256": "b8bf0ecca3d0ed1a4ac055c66dff7a97ad7fd74d13ec153ccec3733de8431e4d",
+      "schema": {
+        "const": "0",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Max-Age/schema",
+      "validator": "Boundary_46518c8bcb25cf51"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Vary/schema": {
+      "content_sha256": "070e239450c4e41f16cc7b3bce56de9d924adb522b5c50427ccb61043ec99dc9",
+      "schema": {
+        "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Vary/schema",
+      "validator": "Boundary_c9b0ea29152a0598"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-download/parameters/0/schema": {
+      "content_sha256": "d04361f163d338e58b5221e4fc164d9b11f1cef9c04fadc4c027934b20d1d70e",
+      "schema": {
+        "$ref": "#/$defs/StockLookupId"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/parameters/0/schema",
+      "validator": "Boundary_967f4595d75f2937"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/3/schema": {
+      "content_sha256": "69643485a57361c8d27000bb89e1b89497713741d5ad3a3f9bf6e58e857610a6",
+      "schema": {
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/3/schema",
+      "validator": "Boundary_0f3bcea4c016431c"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/4/schema": {
+      "content_sha256": "69643485a57361c8d27000bb89e1b89497713741d5ad3a3f9bf6e58e857610a6",
+      "schema": {
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/4/schema",
+      "validator": "Boundary_19cb3ddaf9f37338"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/5/schema": {
+      "content_sha256": "a7ceb339a3611bd3f084c0a36fbfce8b76f179b0aff59e9586843ccec36f374d",
+      "schema": {
+        "enum": [
+          "20",
+          "60",
+          "120",
+          "250"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/5/schema",
+      "validator": "Boundary_22a1ab10a967a025"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/6/schema": {
+      "content_sha256": "1298e8d440b43d1cb0a683f25377171b8c738eadff2ad50888ca61b812f1a119",
+      "schema": {
+        "pattern": "^[1-9][0-9]{0,3}$",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/6/schema",
+      "validator": "Boundary_967bf97f0e507a68"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/0/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/0/schema",
+      "validator": "Boundary_31a3672aac253de3"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/1/schema": {
+      "content_sha256": "a9459511ebd68276d1852a5f520f5b748f71b44c99f5293a7e095eebb82ae813",
+      "schema": {
+        "enum": [
+          "GET"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/1/schema",
+      "validator": "Boundary_0c64b6c19ba18b3d"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/2/schema": {
+      "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
+      "schema": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/2/schema",
+      "validator": "Boundary_6b63817d45f7ef63"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Headers/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Headers/schema",
+      "validator": "Boundary_f9af976d2b2fa930"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Methods/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Methods/schema",
+      "validator": "Boundary_dcdd73609d1e702e"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Origin/schema": {
+      "content_sha256": "00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96",
+      "schema": {
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Origin/schema",
+      "validator": "Boundary_db5a927615229b5f"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Max-Age/schema": {
+      "content_sha256": "b8bf0ecca3d0ed1a4ac055c66dff7a97ad7fd74d13ec153ccec3733de8431e4d",
+      "schema": {
+        "const": "0",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Max-Age/schema",
+      "validator": "Boundary_d30b4592e42ec736"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Vary/schema": {
+      "content_sha256": "070e239450c4e41f16cc7b3bce56de9d924adb522b5c50427ccb61043ec99dc9",
+      "schema": {
+        "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Vary/schema",
+      "validator": "Boundary_d70282062a889ee4"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1etf-query/parameters/0/schema": {
+      "content_sha256": "d04361f163d338e58b5221e4fc164d9b11f1cef9c04fadc4c027934b20d1d70e",
+      "schema": {
+        "$ref": "#/$defs/StockLookupId"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/parameters/0/schema",
+      "validator": "Boundary_b742c67ddd3b78a8"
+    },
     "#/paths/~1api~1stocks~1{stock_id}~1favorite/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
       "schema": {
@@ -3247,6 +3732,17 @@
       },
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1favorite/parameters/0/schema",
       "validator": "Boundary_3acdeceb16e69eda"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1favorite/post/parameters/4/schema": {
+      "content_sha256": "498bd9427ced00fbe948636a1df77d2fd31bf8246adc2adcbeecbe39ee5845ea",
+      "schema": {
+        "enum": [
+          "1"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1favorite/post/parameters/4/schema",
+      "validator": "Boundary_8a8065af27550996"
     },
     "#/paths/~1api~1stocks~1{stock_id}~1materials~1{kind}~1{object_id}/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
@@ -3667,6 +4163,17 @@
       },
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1visit/parameters/0/schema",
       "validator": "Boundary_9701a1d77c534a44"
+    },
+    "#/paths/~1api~1stocks~1{stock_id}~1visit/post/parameters/4/schema": {
+      "content_sha256": "498bd9427ced00fbe948636a1df77d2fd31bf8246adc2adcbeecbe39ee5845ea",
+      "schema": {
+        "enum": [
+          "1"
+        ],
+        "type": "string"
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1visit/post/parameters/4/schema",
+      "validator": "Boundary_715e5df7d3a74e17"
     },
     "#/paths/~1api~1storage~1status/options/parameters/0/schema": {
       "content_sha256": "9ac136edb99a2063b3091602181c8d2022fdccb5b514991319d58544c2e57e95",
@@ -4216,6 +4723,1065 @@
     }
   ],
   "paths": {
+    "/api/data-console": {
+      "get": {
+        "description": "从本地读取缓存、逐证书额度和任务记录。",
+        "operationId": "dataConsole",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/DataConsoleSnapshot"
+                }
+              }
+            },
+            "description": "当前绑定实例的数据控制台结果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/$defs/InternalError"
+                }
+              }
+            },
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
+      },
+      "options": {
+        "operationId": "preflightdataConsole",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Method",
+            "required": true,
+            "schema": {
+              "enum": [
+                "GET"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Headers",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "const": "0",
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "Malformed preflight."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError403"
+                }
+              }
+            },
+            "description": "Host, Origin or metadata denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError404"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError405"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/data-console/preview": {
+      "get": {
+        "description": "只读预览单只或全部已缓存标的的更新范围与用量。",
+        "operationId": "dataConsolePreview",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "in": "query",
+            "name": "asset",
+            "required": false,
+            "schema": {
+              "$ref": "#/$defs/StockLookupId"
+            }
+          },
+          {
+            "in": "query",
+            "name": "price_scope",
+            "required": false,
+            "schema": {
+              "enum": [
+                "daily",
+                "history"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kinds",
+            "required": true,
+            "schema": {
+              "pattern": "^((price|shares|finance|nav|holdings)(,(price|shares|finance|nav|holdings)){0,4})?$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/DataConsolePreview"
+                }
+              }
+            },
+            "description": "当前绑定实例的数据控制台结果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/$defs/InternalError"
+                }
+              }
+            },
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
+      },
+      "options": {
+        "operationId": "preflightdataConsolePreview",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Method",
+            "required": true,
+            "schema": {
+              "enum": [
+                "GET"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Headers",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "const": "0",
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "Malformed preflight."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError403"
+                }
+              }
+            },
+            "description": "Host, Origin or metadata denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError404"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError405"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      }
+    },
+    "/api/data-console/update": {
+      "options": {
+        "operationId": "preflightstartDataConsole",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Method",
+            "required": true,
+            "schema": {
+              "enum": [
+                "POST"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Headers",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "const": "0",
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "Malformed preflight."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError403"
+                }
+              }
+            },
+            "description": "Host, Origin or metadata denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError404"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError405"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      },
+      "post": {
+        "description": "手动开始数据控制台的更新或重试。",
+        "operationId": "startDataConsole",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/$defs/DataConsoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/DataConsoleAccepted"
+                }
+              }
+            },
+            "description": "当前绑定实例的数据控制台结果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError415"
+                }
+              }
+            },
+            "description": "新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/$defs/InternalError"
+                }
+              }
+            },
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "绑定本地服务实例及其当前配置，沿用标的查询身份。"
+      }
+    },
     "/api/etf-flow/current": {
       "get": {
         "operationId": "currentEtfFlow",
@@ -13334,6 +14900,17 @@
               "pattern": "^[0-9]{1,6}$",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_etf",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13666,6 +15243,17 @@
           },
           {
             "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "in": "query",
+            "name": "include_etf",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13997,6 +15585,17 @@
           },
           {
             "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "in": "query",
+            "name": "include_etf",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14329,6 +15928,17 @@
           },
           {
             "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "in": "query",
+            "name": "include_etf",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -15365,6 +16975,766 @@
         "x-wolf-response-context": "新特性身份格式wolf-index-config-v2；X-Wolf-Expected-Config与X-Wolf-Config使用新index_config_id。成功与已接受上下文的业务错误须有实际同instance及新config响应头；边界/未处理错误不作归属证明。session仅公开元数据，不作为调用者可信预期。"
       }
     },
+    "/api/stocks/{stock_id}/etf-download": {
+      "options": {
+        "operationId": "preflightstartStockEtfDownload",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Method",
+            "required": true,
+            "schema": {
+              "enum": [
+                "GET"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Headers",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "const": "0",
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "Malformed preflight."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError403"
+                }
+              }
+            },
+            "description": "Host, Origin or metadata denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError404"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError405"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "stock_id",
+          "required": true,
+          "schema": {
+            "$ref": "#/$defs/StockLookupId"
+          }
+        }
+      ],
+      "post": {
+        "description": "为所选 ETF 启动或续做下载。相同请求标识和相同操作返回该基金的任务状态。新任务可用 after_close 设置单只盘后更新登记。显式传入 after_close，或在 Accept 中使用 application/json 的 etf-history-v1、etf-shares-v1、etf-manager-v1 任一 profile 时，回执包含 after_close。",
+        "operationId": "startStockEtfDownload",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/$defs/EtfDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/EtfQueryJob"
+                }
+              }
+            },
+            "description": "所选 ETF 的下载任务回执，含当前进度。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "ETF 下载的请求格式或参数无效。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError415"
+                }
+              }
+            },
+            "description": "下载请求须使用受支持的 JSON 媒体类型。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/$defs/InternalError"
+                }
+              }
+            },
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "绑定本地服务实例及其当前配置，沿用标的查询身份。"
+      }
+    },
+    "/api/stocks/{stock_id}/etf-query": {
+      "get": {
+        "description": "只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。",
+        "operationId": "stockEtfQuery",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientMarker"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedInstance"
+          },
+          {
+            "$ref": "#/components/parameters/ExpectedConfig"
+          },
+          {
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "report",
+            "required": false,
+            "schema": {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "enum": [
+                "20",
+                "60",
+                "120",
+                "250"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "可选，从 1 到 9999，各种 Accept 版本均可使用。传入时返回 nav_history，每页最多 10 条，按观察日可见的净值归属日倒序，包含休市日披露的净值。页码超过末页时返回末页，无记录时返回第 1 页空列表。省略时不返回 nav_history。",
+            "in": "query",
+            "name": "nav_page",
+            "required": false,
+            "schema": {
+              "pattern": "^[1-9][0-9]{0,3}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/EtfQueryView"
+                }
+              }
+            },
+            "description": "当前绑定实例中所选 ETF 的本地查询结果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "ETF 查询的请求格式或参数无效。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError403"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError404"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError409"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError422"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/$defs/InternalError"
+                }
+              }
+            },
+            "description": "未处理异常不泄露内部资料；写入结果不能据此推定回滚。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/BusinessError"
+                    },
+                    {
+                      "$ref": "#/$defs/BoundaryError503"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "请求未完成，按错误原因和实例绑定处理。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "X-Wolf-Config": {
+                "$ref": "#/components/headers/ResponseConfig"
+              },
+              "X-Wolf-Instance": {
+                "$ref": "#/components/headers/ResponseInstance"
+              }
+            }
+          }
+        },
+        "x-wolf-response-context": "绑定本地服务实例及其当前配置，沿用标的查询身份。"
+      },
+      "options": {
+        "operationId": "preflightstockEtfQuery",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Origin",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Method",
+            "required": true,
+            "schema": {
+              "enum": [
+                "GET"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Access-Control-Request-Headers",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Valid metadata-only preflight. No body or business I/O.",
+            "headers": {
+              "Access-Control-Allow-Headers": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Methods": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Allow-Origin": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Access-Control-Max-Age": {
+                "schema": {
+                  "const": "0",
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError400"
+                }
+              }
+            },
+            "description": "Malformed preflight."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError403"
+                }
+              }
+            },
+            "description": "Host, Origin or metadata denied."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError404"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/$defs/BoundaryError405"
+                }
+              }
+            },
+            "description": "Preflight route/method fallback; no business I/O."
+          }
+        },
+        "x-wolf-response-context": "只校验新特性预检元数据，不读取业务、不核对实例/配置值；max-age为0。"
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "stock_id",
+          "required": true,
+          "schema": {
+            "$ref": "#/$defs/StockLookupId"
+          }
+        }
+      ]
+    },
     "/api/stocks/{stock_id}/favorite": {
       "options": {
         "operationId": "preflightsetStockFavorite",
@@ -15500,6 +17870,17 @@
           },
           {
             "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "in": "query",
+            "name": "include_etf",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17302,6 +19683,17 @@
           },
           {
             "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "in": "query",
+            "name": "include_etf",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -18139,6 +20531,1018 @@
     }
   },
   "routes": [
+    {
+      "operation": "GET /api/data-console",
+      "parameters": [
+        {
+          "declaration_pointer": "#/components/parameters/ClientMarker",
+          "in": "header",
+          "name": "X-Wolf-Client",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console/get/parameters/0",
+          "validator": "Boundary_79ff9719ebad8c6d"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedConfig",
+          "in": "header",
+          "name": "X-Wolf-Expected-Config",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console/get/parameters/2",
+          "validator": "Boundary_0c15899bea2aeb67"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedInstance",
+          "in": "header",
+          "name": "X-Wolf-Expected-Instance",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console/get/parameters/1",
+          "validator": "Boundary_55e88e21dc28850d"
+        }
+      ],
+      "response_headers": {
+        "200": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/200/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/200/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/200/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "400": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/400/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/400/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/400/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "403": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/403/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/403/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/403/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "404": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/404/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/404/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/404/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "409": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/409/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/409/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/409/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "422": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/422/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/422/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/422/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "500": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/500/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/500/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/500/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "503": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/503/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/503/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/get/responses/503/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        }
+      },
+      "source_pointer": "#/paths/~1api~1data-console/get"
+    },
+    {
+      "operation": "OPTIONS /api/data-console",
+      "parameters": [
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console/options/parameters/2",
+          "in": "header",
+          "name": "Access-Control-Request-Headers",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console/options/parameters/2",
+          "validator": "Boundary_47a70c8b86a71255"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console/options/parameters/1",
+          "in": "header",
+          "name": "Access-Control-Request-Method",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console/options/parameters/1",
+          "validator": "Boundary_39799c1ddc2cfa38"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console/options/parameters/0",
+          "in": "header",
+          "name": "Origin",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console/options/parameters/0",
+          "validator": "Boundary_64c44271b3ae7d66"
+        }
+      ],
+      "response_headers": {
+        "204": {
+          "Access-Control-Allow-Headers": {
+            "declaration_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Headers",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Headers",
+            "validator": "Boundary_6530f0671158724c"
+          },
+          "Access-Control-Allow-Methods": {
+            "declaration_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Methods",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Methods",
+            "validator": "Boundary_df36663c2a313c02"
+          },
+          "Access-Control-Allow-Origin": {
+            "declaration_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Origin",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Allow-Origin",
+            "validator": "Boundary_76f0b9fa485eb1e1"
+          },
+          "Access-Control-Max-Age": {
+            "declaration_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Max-Age",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Access-Control-Max-Age",
+            "validator": "Boundary_523b469f291e6953"
+          },
+          "Vary": {
+            "declaration_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Vary",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console/options/responses/204/headers/Vary",
+            "validator": "Boundary_64b5212ea17626d0"
+          }
+        },
+        "400": {},
+        "403": {},
+        "404": {},
+        "405": {}
+      },
+      "source_pointer": "#/paths/~1api~1data-console/options"
+    },
+    {
+      "operation": "GET /api/data-console/preview",
+      "parameters": [
+        {
+          "declaration_pointer": "#/components/parameters/ClientMarker",
+          "in": "header",
+          "name": "X-Wolf-Client",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/0",
+          "validator": "Boundary_79ff9719ebad8c6d"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedConfig",
+          "in": "header",
+          "name": "X-Wolf-Expected-Config",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/2",
+          "validator": "Boundary_0c15899bea2aeb67"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedInstance",
+          "in": "header",
+          "name": "X-Wolf-Expected-Instance",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/1",
+          "validator": "Boundary_55e88e21dc28850d"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/3",
+          "in": "query",
+          "name": "asset",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/3",
+          "validator": "Boundary_add7ffe5872908d2"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/5",
+          "in": "query",
+          "name": "kinds",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/5",
+          "validator": "Boundary_2d3f2a8a219196fe"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/4",
+          "in": "query",
+          "name": "price_scope",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/get/parameters/4",
+          "validator": "Boundary_a33ce0e9af1acbf0"
+        }
+      ],
+      "response_headers": {
+        "200": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/200/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/200/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/200/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "400": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/400/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/400/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/400/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "403": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/403/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/403/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/403/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "404": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/404/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/404/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/404/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "409": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/409/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/409/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/409/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "422": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/422/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/422/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/422/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "500": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/500/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/500/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/500/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "503": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/503/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/503/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/get/responses/503/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        }
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/get"
+    },
+    {
+      "operation": "OPTIONS /api/data-console/preview",
+      "parameters": [
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/2",
+          "in": "header",
+          "name": "Access-Control-Request-Headers",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/2",
+          "validator": "Boundary_ff7736661d893756"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/1",
+          "in": "header",
+          "name": "Access-Control-Request-Method",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/1",
+          "validator": "Boundary_7477109fce146916"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/0",
+          "in": "header",
+          "name": "Origin",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1preview/options/parameters/0",
+          "validator": "Boundary_b369ef469e99e42b"
+        }
+      ],
+      "response_headers": {
+        "204": {
+          "Access-Control-Allow-Headers": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Headers",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Headers",
+            "validator": "Boundary_212c4ac7c9fd101e"
+          },
+          "Access-Control-Allow-Methods": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Methods",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Methods",
+            "validator": "Boundary_347c2046fb209f8c"
+          },
+          "Access-Control-Allow-Origin": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Origin",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Allow-Origin",
+            "validator": "Boundary_4d6da2a8c769542d"
+          },
+          "Access-Control-Max-Age": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Max-Age",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Access-Control-Max-Age",
+            "validator": "Boundary_f2dc462c77f4d4f2"
+          },
+          "Vary": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Vary",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1preview/options/responses/204/headers/Vary",
+            "validator": "Boundary_11a6348cadea8d1b"
+          }
+        },
+        "400": {},
+        "403": {},
+        "404": {},
+        "405": {}
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1preview/options"
+    },
+    {
+      "operation": "POST /api/data-console/update",
+      "parameters": [
+        {
+          "declaration_pointer": "#/components/parameters/ClientMarker",
+          "in": "header",
+          "name": "X-Wolf-Client",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1update/post/parameters/0",
+          "validator": "Boundary_79ff9719ebad8c6d"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedConfig",
+          "in": "header",
+          "name": "X-Wolf-Expected-Config",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1update/post/parameters/2",
+          "validator": "Boundary_0c15899bea2aeb67"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedInstance",
+          "in": "header",
+          "name": "X-Wolf-Expected-Instance",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1update/post/parameters/1",
+          "validator": "Boundary_55e88e21dc28850d"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/RequestId",
+          "in": "header",
+          "name": "X-Wolf-Request-Id",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1update/post/parameters/3",
+          "validator": "Boundary_a7c8b363de83a286"
+        }
+      ],
+      "response_headers": {
+        "202": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/202/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/202/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/202/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "400": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/400/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/400/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/400/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "403": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/403/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/403/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/403/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "404": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/404/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/404/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/404/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "409": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/409/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/409/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/409/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "415": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/415/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/415/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/415/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "422": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/422/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/422/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/422/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "500": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/500/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/500/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/500/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "503": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/503/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/503/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/post/responses/503/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        }
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/post"
+    },
+    {
+      "operation": "OPTIONS /api/data-console/update",
+      "parameters": [
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1update/options/parameters/2",
+          "in": "header",
+          "name": "Access-Control-Request-Headers",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1update/options/parameters/2",
+          "validator": "Boundary_dc2fec2054811db2"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1update/options/parameters/1",
+          "in": "header",
+          "name": "Access-Control-Request-Method",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1update/options/parameters/1",
+          "validator": "Boundary_0866a35dc5a9dee9"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1data-console~1update/options/parameters/0",
+          "in": "header",
+          "name": "Origin",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1data-console~1update/options/parameters/0",
+          "validator": "Boundary_2241a55871a6b08d"
+        }
+      ],
+      "response_headers": {
+        "204": {
+          "Access-Control-Allow-Headers": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Headers",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Headers",
+            "validator": "Boundary_401e7b7af691e745"
+          },
+          "Access-Control-Allow-Methods": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Methods",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Methods",
+            "validator": "Boundary_036d631b6926a609"
+          },
+          "Access-Control-Allow-Origin": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Origin",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Allow-Origin",
+            "validator": "Boundary_c47607cdef342c64"
+          },
+          "Access-Control-Max-Age": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Max-Age",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Access-Control-Max-Age",
+            "validator": "Boundary_f518ad8d8f69d0bd"
+          },
+          "Vary": {
+            "declaration_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Vary",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1data-console~1update/options/responses/204/headers/Vary",
+            "validator": "Boundary_6b85636d624749d9"
+          }
+        },
+        "400": {},
+        "403": {},
+        "404": {},
+        "405": {}
+      },
+      "source_pointer": "#/paths/~1api~1data-console~1update/options"
+    },
     {
       "operation": "GET /api/health",
       "parameters": [
@@ -27649,6 +31053,14 @@
           "validator": "Boundary_55e88e21dc28850d"
         },
         {
+          "declaration_pointer": "#/paths/~1api~1stocks~1catalog/get/parameters/5",
+          "in": "query",
+          "name": "include_etf",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1catalog/get/parameters/5",
+          "validator": "Boundary_6ec25fa6613499e9"
+        },
+        {
           "declaration_pointer": "#/paths/~1api~1stocks~1catalog/get/parameters/4",
           "in": "query",
           "name": "offset",
@@ -27981,6 +31393,14 @@
           "required": true,
           "use_pointer": "#/paths/~1api~1stocks~1favorites/get/parameters/1",
           "validator": "Boundary_55e88e21dc28850d"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1favorites/get/parameters/3",
+          "in": "query",
+          "name": "include_etf",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1favorites/get/parameters/3",
+          "validator": "Boundary_d2ab5acec02b6525"
         }
       ],
       "response_headers": {
@@ -28315,6 +31735,14 @@
           "required": true,
           "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1favorite/parameters/0",
           "validator": "Boundary_3acdeceb16e69eda"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1favorite/post/parameters/4",
+          "in": "query",
+          "name": "include_etf",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1favorite/post/parameters/4",
+          "validator": "Boundary_8a8065af27550996"
         }
       ],
       "response_headers": {
@@ -30077,6 +33505,14 @@
           "required": true,
           "use_pointer": "#/paths/~1api~1stocks~1recent/get/parameters/1",
           "validator": "Boundary_55e88e21dc28850d"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1recent/get/parameters/3",
+          "in": "query",
+          "name": "include_etf",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1recent/get/parameters/3",
+          "validator": "Boundary_a1c1d4321cf9890d"
         }
       ],
       "response_headers": {
@@ -30395,6 +33831,14 @@
           "required": true,
           "use_pointer": "#/paths/~1api~1stocks~1default/get/parameters/1",
           "validator": "Boundary_55e88e21dc28850d"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1default/get/parameters/3",
+          "in": "query",
+          "name": "include_etf",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1default/get/parameters/3",
+          "validator": "Boundary_d34ddef736ef7b3f"
         }
       ],
       "response_headers": {
@@ -30729,6 +34173,14 @@
           "required": true,
           "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1visit/parameters/0",
           "validator": "Boundary_9701a1d77c534a44"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1visit/post/parameters/4",
+          "in": "query",
+          "name": "include_etf",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1visit/post/parameters/4",
+          "validator": "Boundary_715e5df7d3a74e17"
         }
       ],
       "response_headers": {
@@ -31756,8 +35208,742 @@
         "405": {}
       },
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1peer-download/options"
+    },
+    {
+      "operation": "GET /api/stocks/{stock_id}/etf-query",
+      "parameters": [
+        {
+          "declaration_pointer": "#/components/parameters/ClientMarker",
+          "in": "header",
+          "name": "X-Wolf-Client",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/0",
+          "validator": "Boundary_79ff9719ebad8c6d"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedConfig",
+          "in": "header",
+          "name": "X-Wolf-Expected-Config",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/2",
+          "validator": "Boundary_0c15899bea2aeb67"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedInstance",
+          "in": "header",
+          "name": "X-Wolf-Expected-Instance",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/1",
+          "validator": "Boundary_55e88e21dc28850d"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/parameters/0",
+          "in": "path",
+          "name": "stock_id",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/parameters/0",
+          "validator": "Boundary_b742c67ddd3b78a8"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/3",
+          "in": "query",
+          "name": "as_of",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/3",
+          "validator": "Boundary_0f3bcea4c016431c"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/5",
+          "in": "query",
+          "name": "days",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/5",
+          "validator": "Boundary_22a1ab10a967a025"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/6",
+          "in": "query",
+          "name": "nav_page",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/6",
+          "validator": "Boundary_967bf97f0e507a68"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/4",
+          "in": "query",
+          "name": "report",
+          "required": false,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/parameters/4",
+          "validator": "Boundary_19cb3ddaf9f37338"
+        }
+      ],
+      "response_headers": {
+        "200": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/200/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/200/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/200/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "400": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/400/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/400/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/400/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "403": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/403/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/403/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/403/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "404": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/404/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/404/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/404/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "409": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/409/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/409/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/409/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "422": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/422/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/422/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/422/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "500": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/500/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/500/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/500/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "503": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/503/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/503/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get/responses/503/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        }
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/get"
+    },
+    {
+      "operation": "OPTIONS /api/stocks/{stock_id}/etf-query",
+      "parameters": [
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/2",
+          "in": "header",
+          "name": "Access-Control-Request-Headers",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/2",
+          "validator": "Boundary_6b63817d45f7ef63"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/1",
+          "in": "header",
+          "name": "Access-Control-Request-Method",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/1",
+          "validator": "Boundary_0c64b6c19ba18b3d"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/0",
+          "in": "header",
+          "name": "Origin",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/parameters/0",
+          "validator": "Boundary_31a3672aac253de3"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/parameters/0",
+          "in": "path",
+          "name": "stock_id",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/parameters/0",
+          "validator": "Boundary_b742c67ddd3b78a8"
+        }
+      ],
+      "response_headers": {
+        "204": {
+          "Access-Control-Allow-Headers": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Headers",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Headers",
+            "validator": "Boundary_f9af976d2b2fa930"
+          },
+          "Access-Control-Allow-Methods": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Methods",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Methods",
+            "validator": "Boundary_dcdd73609d1e702e"
+          },
+          "Access-Control-Allow-Origin": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Origin",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Allow-Origin",
+            "validator": "Boundary_db5a927615229b5f"
+          },
+          "Access-Control-Max-Age": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Max-Age",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Access-Control-Max-Age",
+            "validator": "Boundary_d30b4592e42ec736"
+          },
+          "Vary": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Vary",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options/responses/204/headers/Vary",
+            "validator": "Boundary_d70282062a889ee4"
+          }
+        },
+        "400": {},
+        "403": {},
+        "404": {},
+        "405": {}
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-query/options"
+    },
+    {
+      "operation": "POST /api/stocks/{stock_id}/etf-download",
+      "parameters": [
+        {
+          "declaration_pointer": "#/components/parameters/ClientMarker",
+          "in": "header",
+          "name": "X-Wolf-Client",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/parameters/0",
+          "validator": "Boundary_79ff9719ebad8c6d"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedConfig",
+          "in": "header",
+          "name": "X-Wolf-Expected-Config",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/parameters/2",
+          "validator": "Boundary_0c15899bea2aeb67"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/ExpectedInstance",
+          "in": "header",
+          "name": "X-Wolf-Expected-Instance",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/parameters/1",
+          "validator": "Boundary_55e88e21dc28850d"
+        },
+        {
+          "declaration_pointer": "#/components/parameters/RequestId",
+          "in": "header",
+          "name": "X-Wolf-Request-Id",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/parameters/3",
+          "validator": "Boundary_a7c8b363de83a286"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/parameters/0",
+          "in": "path",
+          "name": "stock_id",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/parameters/0",
+          "validator": "Boundary_967f4595d75f2937"
+        }
+      ],
+      "response_headers": {
+        "202": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/202/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/202/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/202/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "400": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/400/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/400/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/400/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "403": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/403/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/403/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/403/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "404": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/404/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/404/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/404/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "409": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/409/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/409/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/409/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "415": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/415/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/415/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/415/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "422": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/422/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/422/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/422/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "500": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/500/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/500/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/500/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        },
+        "503": {
+          "Cache-Control": {
+            "declaration_pointer": "#/components/headers/NoStore",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/503/headers/Cache-Control",
+            "validator": "Boundary_f33aa24b10950df6"
+          },
+          "X-Wolf-Config": {
+            "declaration_pointer": "#/components/headers/ResponseConfig",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/503/headers/X-Wolf-Config",
+            "validator": "Boundary_0ffd1e97a29908b9"
+          },
+          "X-Wolf-Instance": {
+            "declaration_pointer": "#/components/headers/ResponseInstance",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post/responses/503/headers/X-Wolf-Instance",
+            "validator": "Boundary_e642d8cd59931ea6"
+          }
+        }
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/post"
+    },
+    {
+      "operation": "OPTIONS /api/stocks/{stock_id}/etf-download",
+      "parameters": [
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/2",
+          "in": "header",
+          "name": "Access-Control-Request-Headers",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/2",
+          "validator": "Boundary_d0eb60cf3a4b0ce4"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/1",
+          "in": "header",
+          "name": "Access-Control-Request-Method",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/1",
+          "validator": "Boundary_cdc6ea85f8898283"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/0",
+          "in": "header",
+          "name": "Origin",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/parameters/0",
+          "validator": "Boundary_fa6488c1384f2ed4"
+        },
+        {
+          "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/parameters/0",
+          "in": "path",
+          "name": "stock_id",
+          "required": true,
+          "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/parameters/0",
+          "validator": "Boundary_967f4595d75f2937"
+        }
+      ],
+      "response_headers": {
+        "204": {
+          "Access-Control-Allow-Headers": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Headers",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Headers",
+            "validator": "Boundary_8ae37eb26f9a74c9"
+          },
+          "Access-Control-Allow-Methods": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Methods",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Methods",
+            "validator": "Boundary_33d3b6f2e48eaa51"
+          },
+          "Access-Control-Allow-Origin": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Origin",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Allow-Origin",
+            "validator": "Boundary_2856415d2e10d1de"
+          },
+          "Access-Control-Max-Age": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Max-Age",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Access-Control-Max-Age",
+            "validator": "Boundary_46518c8bcb25cf51"
+          },
+          "Vary": {
+            "declaration_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Vary",
+            "in": null,
+            "name": null,
+            "required": false,
+            "use_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options/responses/204/headers/Vary",
+            "validator": "Boundary_c9b0ea29152a0598"
+          }
+        },
+        "400": {},
+        "403": {},
+        "404": {},
+        "405": {}
+      },
+      "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options"
     }
   ],
-  "source_sha256": "542416948fe47f181aa5204de854aac9353b8d55702463560ece58be8434baac",
+  "source_sha256": "b41252524ded488a449b802864ec4d542c1b7ebf2f2f6dbeb484ef3898de6d6f",
   "source_version": "4.0.0"
 }

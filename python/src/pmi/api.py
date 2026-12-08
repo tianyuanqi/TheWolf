@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from pmi.http_boundary import Boundary, Rejected, INDEX_SERIES_OPERATIONS, ACTIVITY_OPERATIONS, ETF_OPERATIONS, STOCK_OPERATIONS
+from pmi.http_boundary import Boundary, Rejected, INDEX_SERIES_OPERATIONS, ACTIVITY_OPERATIONS, ETF_OPERATIONS, STOCK_OPERATIONS, CONSOLE_OPERATIONS
 from pmi.http_contract import response_value, verify_resources
 from pmi.market_data import ReadUnavailable, SnapshotError, StorageError
 from pmi.service_config import ServiceConfig
@@ -25,7 +25,7 @@ def _dispatch(boundary: Boundary, operation: str, paths: dict, query: dict, upda
 
 
 def _dispatch_value(boundary: Boundary, operation: str, paths: dict, query: dict, updates: UpdateService) -> Response:
-    if operation in STOCK_OPERATIONS:
+    if operation in STOCK_OPERATIONS | CONSOLE_OPERATIONS:
         return _dispatch_stock(boundary, operation, paths, query)
     if operation in ETF_OPERATIONS:
         return _dispatch_etf(boundary, operation, paths, query)
@@ -199,8 +199,39 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
     try:
         boundary.config.check_location()
         status = 200
-        if operation == "stockCatalog":
-            value = stock.store.search(query.get("query", ""), int(query.get("offset", "0")))
+        mixed = query.get("include_etf") == "1"
+        if operation == "dataConsole":
+            value = stock.console.snapshot()
+        elif operation == "dataConsolePreview":
+            value = stock.console.preview(query.get("asset"), query["kinds"].split(","), query.get("price_scope", "daily"))
+        elif operation == "startDataConsole":
+            status, value = 202, stock.console.start(paths["request_id"], paths["stock_body"])
+        elif operation == "stockCatalog":
+            value = stock.store.search(query.get("query", ""), int(query.get("offset", "0")), include_etf=mixed)
+        elif operation == "stockEtfQuery":
+            from pmi.market_data.etf_query.view import read_view
+            value = read_view(stock, paths["stock_id"], manager_coverage=paths["etf_manager"], as_of=query.get("as_of"),
+                              report=query.get("report"), window=int(query.get("days", "60")),
+                              nav_page=int(query["nav_page"]) if "nav_page" in query else None)
+            if not paths["etf_shares"]:
+                for row in value["rows"]:
+                    for field in ("raw_change", "raw_issue", "change_issue", "flow_issue"):
+                        row.pop(field, None)
+                value["totals"] = [{k:t[k] for k in ("days", "value")} for t in value["totals"]]
+            if not paths["etf_history"]:
+                value["job"].pop("after_close", None)
+                for row in value["rows"]:
+                    for field in ("open", "high", "low", "cumulative_nav", "reported_size_cny"):
+                        row.pop(field, None)
+        elif operation == "startStockEtfDownload":
+            boundary.config.check_write_paths()
+            sid = paths["stock_id"]
+            with stock.store.db.read() as c:
+                if sid not in stock.store.etf_catalog(c)[1]:
+                    raise StockError("etf_not_found", "所选基金不在本地挂牌目录", 404)
+            status, value = 202, stock.etf_downloads.start(sid, paths["request_id"], after_close=paths["stock_body"].get("after_close"))
+            if not paths["etf_history"] and "after_close" not in paths["stock_body"]:
+                value.pop("after_close", None)
         elif operation == "stockFavorites":
             value = stock.favorites()
         elif operation == "stockRecent":
@@ -208,7 +239,7 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
                 value = {"items": stock.store.recent(c)}
         elif operation == "stockDefault":
             boundary.config.check_write_paths()
-            value = {"stock": stock.default_stock()}
+            value = {"stock": stock.default_stock(include_etf=mixed)}
         elif operation == "recordStockVisit":
             boundary.config.check_write_paths()
             value = stock.store.record_visit(paths["stock_id"], paths["request_id"])
@@ -258,6 +289,8 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
         else:
             boundary.config.check_write_paths()
             value = stock.file(paths["stock_id"], paths["kind"], paths["object_id"])
+        if not mixed and operation in {"stockFavorites", "stockRecent", "recordStockVisit", "setStockFavorite"}:
+            value = {"items": [r for r in value["items"] if r.get("kind") != "etf"]}
         if operation in {"stockDetails", "startStockDownload"}:
             value = dict(value, requested_id=paths["stock_id"])
             if not paths.get("structured_profile"):
@@ -268,11 +301,18 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
                 value["materials"] = [{k: v for k, v in part.items() if k not in ("coverage", "periods_to_check")}
                                       for part in value["materials"]]
         boundary.config.check_location()
-        return JSONResponse(value, status_code=status, headers={"Vary":"Accept"} if ("filing_coverage" in paths or "quarter_series" in paths) else None)
+        varies = any(key in paths for key in ("filing_coverage", "quarter_series", "etf_history"))
+        return JSONResponse(value, status_code=status, headers={"Vary":"Accept"} if varies else None)
     except StockError as error:
         return JSONResponse({"detail": {"code": error.code, "message": error.message}}, status_code=error.status)
-    except (StorageError, ReadUnavailable, sqlite3.Error):
-        return JSONResponse({"detail": {"code": "stock_store_unavailable", "message": "本地资料库暂不可用，请重试读取当前状态"}}, status_code=409)
+    except (StorageError, ReadUnavailable, sqlite3.Error) as error:
+        message = "本地资料库暂不可用，请重试读取当前状态"
+        if isinstance(error, StorageError):
+            if str(error) == "storage_writer_busy":
+                message = "本地资料库正忙，请稍后重试"
+            elif str(error) == "storage_maintenance_failed":
+                message = "本地资料库维护检查失败，请检查本地服务状态"
+        return JSONResponse({"detail": {"code": "stock_store_unavailable", "message": message}}, status_code=409)
 
 
 def create_app(config: ServiceConfig) -> FastAPI:
@@ -288,6 +328,7 @@ def create_app(config: ServiceConfig) -> FastAPI:
     app.add_event_handler("startup", config.market_data.start_maintenance)
     app.add_event_handler("startup", updates.start_startup)
     app.add_event_handler("startup", config.market_data.stock_lookup.start_schedule)
+    app.add_event_handler("startup", config.market_data.stock_lookup.console.start_inventory)
     app.add_event_handler("shutdown", config.market_data.stock_lookup.close)
 
     async def close_index_workers() -> None:

@@ -10,9 +10,55 @@ from pydantic import (
     Field,
     RootModel,
     StrictBool,
+    StrictFloat,
     StrictInt,
     StrictStr,
 )
+
+
+class DataConsoleKind(
+    RootModel[Literal['price', 'shares', 'finance', 'nav', 'holdings']]
+):
+    root: Literal['price', 'shares', 'finance', 'nav', 'holdings']
+
+
+class SavedAt(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^\\d{4}-\\d{2}-\\d{2}T')
+
+
+class DataConsoleCertificate(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    alias: StrictStr
+    account: StrictStr
+    limit: StrictInt
+    used: StrictInt
+    remaining: StrictInt
+    current: StrictBool
+
+
+class Certificate(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    alias: StrictStr
+    account: StrictStr
+
+
+class DiskAt(RootModel[StrictStr]):
+    root: StrictStr = Field(..., pattern='^\\d{4}-\\d{2}-\\d{2}T')
+
+
+class Certificate1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    alias: StrictStr
+    account: StrictStr
+    limit: StrictInt
+    used: StrictInt
+    remaining: StrictInt
 
 
 class Health(BaseModel):
@@ -588,7 +634,10 @@ class IndexSeriesWindow(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    version: Literal['three-natural-years-before-shanghai-day-v1']
+    version: Literal[
+        'three-natural-years-before-shanghai-day-v1',
+        'three-natural-years-through-shanghai-close-v1',
+    ]
     anchor_date: Day
     natural_start: Day
     start: Day
@@ -613,10 +662,11 @@ class IndexSeriesCompletionBasis(BaseModel):
         extra='forbid',
     )
     rule: Literal[
-        'exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today'
+        'exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today',
+        'exchange_sessions_through_shanghai_close',
     ]
     timezone: Literal['Asia/Shanghai']
-    exclude_anchor_day: Literal[True]
+    exclude_anchor_day: StrictBool
     supported_years: list[Literal[2023, 2024, 2025, 2026]] = Field(
         ..., max_length=4, min_length=4
     )
@@ -721,7 +771,7 @@ class IndexSeriesRetrieval(BaseModel):
     )
     index_id: IndexSeriesId
     snapshot_id: ObjectId
-    sources: list[IndexSeriesRetrievalSource] = Field(..., max_length=2, min_length=2)
+    sources: list[IndexSeriesRetrievalSource] = Field(..., min_length=2)
     observed_at: StrictStr
 
 
@@ -744,7 +794,7 @@ class IndexSeriesSnapshot(BaseModel):
     verification: IndexSeriesVerification
     bars: list[IndexSeriesBar] = Field(..., min_length=1)
     summary: IndexSeriesSummary
-    evidence: list[IndexSeriesEvidence] = Field(..., max_length=2, min_length=2)
+    evidence: list[IndexSeriesEvidence] = Field(..., min_length=2)
     snapshot_id: ObjectId
     observation_id: ObjectId
     retrieval: IndexSeriesRetrieval
@@ -1485,6 +1535,8 @@ class Row1(BaseModel):
         extra='forbid',
     )
     trade_date: StrictStr = Field(..., pattern='^\\d{4}-\\d{2}-\\d{2}$')
+    price_object_id: ObjectId | None = None
+    activity_object_id: ObjectId | None = None
     price_locator: StrictStr
     activity_locator: StrictStr
 
@@ -3566,6 +3618,7 @@ class StockIdentity(BaseModel):
     market: Literal['SH', 'SZ', 'BJ']
     name: StrictStr | None
     pinyin: StrictStr | None
+    kind: Literal['etf'] | None = None
 
 
 class StockCatalog(BaseModel):
@@ -3579,6 +3632,9 @@ class StockCatalog(BaseModel):
     complete: StrictBool
     updated_at: StrictStr | None
     issue: StrictStr | None
+    etf_count: StrictInt | None = Field(None, ge=0)
+    etf_complete: StrictBool | None = None
+    etf_as_of: StrictStr | None = None
 
 
 class StockFavorites(BaseModel):
@@ -3897,6 +3953,318 @@ class StockDividendYield(BaseModel):
     end: StrictStr | None
     reason: StrictStr
     proof: StrictStr
+
+
+class EtfDownloadRequest(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    after_close: StrictBool | None = None
+
+
+class EtfQueryJob(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    active: StrictBool
+    after_close: StrictBool | None = None
+    attempted: StrictBool
+    note: StrictStr
+
+
+class EtfQueryRow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    date: StrictStr
+    open: StrictFloat | None = None
+    high: StrictFloat | None = None
+    low: StrictFloat | None = None
+    reported_size_cny: StrictFloat | None = None
+    cumulative_nav: StrictFloat | None = None
+    close: StrictFloat | None
+    nav: StrictFloat | None
+    shares: StrictFloat | None
+    amount: StrictFloat | None
+    volume: StrictFloat | None
+    premium: StrictFloat | None
+    size: StrictFloat | None
+    change: StrictFloat | None
+    flow: StrictFloat | None
+    price_change: StrictFloat | None
+    fund_return: StrictFloat | None
+    benchmark_return: StrictFloat | None
+    trade_currency: StrictStr | None = None
+    nav_currency: StrictStr | None = None
+    raw_change: StrictFloat | None = None
+    raw_issue: StrictStr | None = None
+    change_issue: StrictStr | None = None
+    flow_issue: StrictStr | None = None
+
+
+class EtfQueryPerformance(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    fund: StrictFloat | None
+    benchmark: StrictFloat | None
+    difference: StrictFloat | None
+    drawdown: StrictFloat | None
+
+
+class EtfQueryTotal(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    days: StrictInt
+    value: StrictFloat | None
+    start: StrictStr | None = None
+    end: StrictStr | None = None
+    base_date: StrictStr | None = None
+    valid_days: StrictInt | None = None
+    gaps: list[StrictStr] | None = None
+
+
+class EtfQueryLabel(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: StrictStr
+    value: StrictStr
+
+
+class EtfQueryWeight(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: StrictStr
+    weight: StrictFloat | None
+
+
+class EtfQueryPosition(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: StrictStr
+    code: StrictStr
+    group: StrictStr
+    weight: StrictFloat | None
+    sector: StrictStr | None
+
+
+class EtfQueryPortfolio(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    period: StrictStr
+    public: StrictStr
+    source: StrictStr
+    note: StrictStr
+    positions: list[EtfQueryPosition]
+    assets: list[EtfQueryWeight]
+    industries: list[EtfQueryWeight]
+    top_weight: StrictFloat | None
+
+
+class EtfQueryHolders(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    period: StrictStr
+    public: StrictStr
+    source: StrictStr
+    institution: StrictFloat | None
+    personal: StrictFloat | None
+    shares: StrictFloat | None
+    points: StrictFloat | None
+    change: StrictFloat | None
+
+
+class EtfQueryNotice(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    date: StrictStr
+    public: StrictStr
+    title: StrictStr
+    source: StrictStr
+
+
+class EtfManagerCoverageReason(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    code: Literal[
+        'source_not_connected',
+        'mapping_missing',
+        'request_failed',
+        'not_published',
+        'history_incomplete',
+        'not_checked',
+        'covered',
+    ]
+    dates: list[StrictStr]
+
+
+class EtfNavHistoryRow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    date: StrictStr
+    source: StrictStr
+    nav: StrictFloat
+    cumulative_nav: StrictFloat | None
+    nav_currency: StrictStr | None
+    premium: StrictFloat | None
+    size: StrictFloat | None
+    shares: StrictFloat | None
+    raw_change: StrictFloat | None
+    change: StrictFloat | None
+    flow: StrictFloat | None
+    flow_issue: StrictStr | None
+
+
+class EtfNavHistory(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    total: StrictInt = Field(..., ge=0)
+    page: StrictInt = Field(..., ge=1)
+    pages: StrictInt = Field(..., ge=0)
+    latest: EtfNavHistoryRow | None
+    rows: list[EtfNavHistoryRow] = Field(..., max_length=10)
+
+
+class DataConsoleCoverage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    first: Day | None
+    last: Day | None
+    gaps: list[Day]
+    issue: StrictStr
+    count: StrictInt
+    paused: StrictBool
+
+
+class Materials(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    price: DataConsoleCoverage | None = None
+    shares: DataConsoleCoverage | None = None
+    finance: DataConsoleCoverage | None = None
+    nav: DataConsoleCoverage | None = None
+    holdings: DataConsoleCoverage | None = None
+
+
+class DataConsoleAsset(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StockLookupId
+    name: StrictStr
+    kind: Literal['stock', 'etf']
+    saved_at: SavedAt | None
+    cached: StrictBool
+    materials: Materials
+
+
+class DataConsoleItem(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    asset: StockLookupId
+    name: StrictStr
+    kind: DataConsoleKind
+    status: Literal['queued', 'running', 'updated', 'current', 'failed', 'paused']
+    note: StrictStr
+    dates: list[Day]
+    reused: StrictInt | None = None
+    used: StrictInt
+
+
+class DataConsoleRun(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: RequestId
+    title: StrictStr
+    started: StrictStr = Field(..., pattern='^\\d{4}-\\d{2}-\\d{2}T')
+    certificate: Certificate | None
+    items: list[DataConsoleItem]
+    used: StrictInt
+    active: StrictBool
+    retry: StrictBool
+    waiting: StrictBool
+
+
+class DataConsoleSnapshot(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    day: Day
+    disk_bytes: StrictInt | None
+    disk_at: DiskAt | None
+    certificates: list[DataConsoleCertificate]
+    certificate_notice: StrictStr
+    legacy_used: StrictInt
+    assets: list[DataConsoleAsset]
+    runs: list[DataConsoleRun]
+
+
+class DataConsolePriceWindow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    asset: StockLookupId
+    name: StrictStr
+    kind: Literal['price', 'shares']
+    first: Day
+    last: Day
+    missing: list[Day]
+    earlier: StrictInt
+
+
+class DataConsolePreview(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    price_windows: list[DataConsolePriceWindow] | None = None
+    assets: StrictInt
+    items: StrictInt
+    estimated: StrictInt
+    preview_id: ObjectId
+    certificate: Certificate1 | None
+    legacy_used: StrictInt
+
+
+class DataConsoleRequest1(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    retry: RequestId
+
+
+class DataConsoleRequest2(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    asset: StockLookupId | None
+    preview_id: ObjectId
+    price_scope: Literal['daily', 'history'] | None = None
+    kinds: list[DataConsoleKind] = Field(..., max_length=5, min_length=1)
+
+
+class DataConsoleRequest(RootModel[DataConsoleRequest1 | DataConsoleRequest2]):
+    root: DataConsoleRequest1 | DataConsoleRequest2
+
+
+class DataConsoleAccepted(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: RequestId
 
 
 class Ready(BaseModel):
@@ -4228,6 +4596,19 @@ class StockResearch(BaseModel):
     finance_gaps: list[FinanceGap] | None = None
 
 
+class EtfManagerDataTypeCoverage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    kind: Literal['nav', 'cumulative_nav', 'dividend', 'split', 'pcf']
+    label: StrictStr
+    summary: StrictStr
+    count: StrictInt = Field(..., ge=0)
+    first: StrictStr | None
+    last: StrictStr | None
+    reasons: list[EtfManagerCoverageReason]
+
+
 class MarketActivitySnapshot(
     RootModel[
         MarketActivityIndexSnapshot
@@ -4273,6 +4654,17 @@ class EtfHolderCatalog(BaseModel):
     reports: list[EtfHolderSummary]
     default_report_id: DefaultReportId | None
     reason: Literal['no_public_report'] | None
+
+
+class EtfManagerCoverage(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    company: StrictStr | None
+    source: StrictStr | None
+    start: StrictStr
+    end: StrictStr
+    fields: list[EtfManagerDataTypeCoverage]
 
 
 class EtfMemberView(BaseModel):
@@ -4343,3 +4735,28 @@ class EtfView(BaseModel):
     data_status: EtfDataStatus
     rule: EtfRule
     pool: EtfPool
+
+
+class EtfQueryView(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    stock: StockIdentity
+    as_of: StrictStr
+    latest: StrictStr
+    dates: list[StrictStr]
+    trade_date: StrictStr | None
+    job: EtfQueryJob
+    issues: list[StrictStr]
+    profile: list[EtfQueryLabel]
+    rows: list[EtfQueryRow]
+    totals: list[EtfQueryTotal]
+    performance: EtfQueryPerformance
+    benchmark_name: StrictStr | None
+    currency: StrictStr | None
+    periods: list[StrictStr]
+    portfolio: EtfQueryPortfolio | None
+    holders: EtfQueryHolders | None
+    notices: list[EtfQueryNotice]
+    manager_coverage: EtfManagerCoverage | None = None
+    nav_history: EtfNavHistory | None = None

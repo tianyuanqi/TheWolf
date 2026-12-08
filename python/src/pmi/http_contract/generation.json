@@ -10,15 +10,21 @@
     "requirements.lock": "a49693eaa30a0f925f2c3f258b8847bb13bad39e6afb9d63b7c6f862b60d1e10"
   },
   "outputs": {
-    "http.d.ts": "601dea28eef26bedb89f4e5ddaa82d73ce399b916e1ec8c8d126b00ea26bb0d4",
-    "http_dto.py": "86d5c388ed3d55ef43bb8ae909ad3dc568e9167dadfcd684cc2e702c37292e53",
-    "openapi.resource": "542416948fe47f181aa5204de854aac9353b8d55702463560ece58be8434baac",
-    "operations.json": "624a5ceb1deaf2f06ba0d1f66687df5235cffe0ae19dfb62668c98897174e74b",
-    "schemas.json": "bfcd282575b1a9ead627e9fb70c63d7225d0d758fa24725a3b72cdc6f50c93b1",
-    "validators.d.mts": "bfa90156e29f19045a1ac3e3d369eb629cea48c6b17bec8b3d8e4461bbf4e8d1",
-    "validators.mjs": "8feb588d6824a928f9264aefb0c5c69b9303f6ecd9fca2861ab0cf0f54ac7a85"
+    "http.d.ts": "37e1508c9505ee8bb1af5655d34950c96ebadfbc4999693e03caddbadde347a4",
+    "http_dto.py": "4ac6c74d254b59c6ef80748272dc74341ddbd2d0007fa71817a87d3acd71e6ac",
+    "openapi.resource": "b41252524ded488a449b802864ec4d542c1b7ebf2f2f6dbeb484ef3898de6d6f",
+    "operations.json": "a5a517c5a8f77f94d1962a9538d3feb2746fc3492b0d625217fb472c09c58d00",
+    "schemas.json": "decf14f57c1a07ef9a9ee68752ebd676e32a0aa924b47efa3aa55995b365ee9c",
+    "validators.d.mts": "1857490cad313569f1c3f588e981be940b13c88489be5420e30b3d836b67e75f",
+    "validators.mjs": "f10014b530cc6e804c07865bb2f2f9c2e3350f88337d5517d870e7ed52d0c5f1"
   },
   "product_runtime_integrated_operations": [
+    "GET /api/data-console",
+    "OPTIONS /api/data-console",
+    "GET /api/data-console/preview",
+    "OPTIONS /api/data-console/preview",
+    "POST /api/data-console/update",
+    "OPTIONS /api/data-console/update",
     "GET /api/health",
     "OPTIONS /api/health",
     "GET /api/session/ready",
@@ -103,7 +109,11 @@
     "GET /api/stocks/{stock_id}/peer-status",
     "OPTIONS /api/stocks/{stock_id}/peer-status",
     "POST /api/stocks/{stock_id}/peer-download",
-    "OPTIONS /api/stocks/{stock_id}/peer-download"
+    "OPTIONS /api/stocks/{stock_id}/peer-download",
+    "GET /api/stocks/{stock_id}/etf-query",
+    "OPTIONS /api/stocks/{stock_id}/etf-query",
+    "POST /api/stocks/{stock_id}/etf-download",
+    "OPTIONS /api/stocks/{stock_id}/etf-download"
   ],
   "product_runtime_profile": "RB-RO-1: read; POST disabled; no native host",
   "python": {
@@ -113,6 +123,6 @@
     "openapi-spec-validator": "0.8.5",
     "pydantic": "2.13.5"
   },
-  "source_sha256": "542416948fe47f181aa5204de854aac9353b8d55702463560ece58be8434baac",
+  "source_sha256": "b41252524ded488a449b802864ec4d542c1b7ebf2f2f6dbeb484ef3898de6d6f",
   "source_version": "4.0.0"
 }

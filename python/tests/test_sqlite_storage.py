@@ -165,6 +165,20 @@ class SQLiteStorageTests(unittest.TestCase):
                 pass
             self.assertEqual(list(root.iterdir()), [])
 
+    def test_reader_rechecks_journal_after_writer_finishes(self):
+        journal = self.database.path.with_name(self.database.path.name + '-journal')
+        journal.touch()
+        with self.assertRaisesRegex(StorageError, 'storage_recovery_required'), self.database.read():
+            pass
+        recheck = self.database._unowned_journal
+
+        def completed_before_lock(path):
+            journal.unlink()
+            return recheck(path)
+
+        with patch.object(self.database, '_unowned_journal', completed_before_lock), self.database.read() as db:
+            self.assertEqual(db.execute('PRAGMA query_only').fetchone()[0], 1)
+
     def test_outer_failure_rolls_back_inner_success(self):
         with self.assertRaisesRegex(RuntimeError, 'interrupt'), self.database.writer(), self.database.transaction():
             with self.database.transaction() as connection:

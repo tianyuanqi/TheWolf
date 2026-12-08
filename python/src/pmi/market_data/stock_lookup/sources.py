@@ -25,6 +25,7 @@ KINDS = ("prices", "finance", "annual", "interim")
 STOCK_ID = re.compile(r"[0-9]{6}\.(SH|SZ|BJ)")
 MAX_FILE = 32 * 1024 * 1024
 TRANSFER_TIMEOUT_SECONDS = 50
+RETIRED_SZSE_CHART_PATH = "/api/market/ssjjhq/getHistoryData"
 
 
 class StockError(Exception):
@@ -153,6 +154,8 @@ class StockSource:
 
     def check_url(self, url: str) -> None:
         u = urlsplit(url)
+        if u.hostname == "www.szse.cn" and u.path == RETIRED_SZSE_CHART_PATH:
+            raise invalid("深交所旧个股走势图接口已停用，日行情使用证券历史行情报表")
         if (
             u.scheme != "https"
             or u.hostname not in self.hosts
@@ -257,7 +260,7 @@ class StockSource:
             reports.append(row)
         return sorted(reports, key=lambda row: (row["period_end"], row["published_at"])), issues
 
-    def check_part(self, sid: str, as_of: date, kind: str, spec: dict, plan: dict, index) -> None:
+    def check_part(self, sid: str, as_of: date, kind: str, spec: dict, plan: dict, index, *, retained_from: date | None = None) -> None:
         if (
             not isinstance(spec, dict)
             or not isinstance(spec.get("source"), str)
@@ -305,8 +308,11 @@ class StockSource:
                     raise invalid("行情截至日晚于单股任务的资料日期")
                 as_of = closed
             first = price_start(as_of) if kind == "prices" else date(as_of.year - 5, 1, 1)
-            if kind == "prices" and spec.get("provider") == "szse-prices":
-                first = max(first, day(dates[0]))
+            if kind == "prices":
+                if "price_from" in plan["parts"][kind]:
+                    first = day(plan["parts"][kind]["price_from"])
+                if retained_from is not None:
+                    first = min(first, retained_from)
             ends = {date(year, 12, 31).isoformat() for year in range(as_of.year - 5, as_of.year)}
             if kind == "finance":
                 if index is None:
@@ -331,8 +337,14 @@ class StockSource:
             if any(not first <= day(value) <= as_of for value in dates):
                 raise invalid("日期超出首次下载的范围")
 
-    def check_price_dates(self, sid: str, first: date, last: date, dates: list, spec: dict) -> None:
-        """按该市场交易日历核对窗口。上市前和有来源说明的停牌分别处理。"""
+    def expected_price_dates(self, sid: str, first: date, last: date, spec: dict) -> tuple[str, ...]:
+        """按交易所日历、上市日期和有公告依据的停牌确定应有交易日。"""
+        if spec.get("listed_on"):
+            if not spec.get("listing_evidence"):
+                raise invalid("上市日期缺少依据")
+            first = max(first, day(spec["listed_on"]))
+            if first > last:
+                return ()
         market = sid[-2:]
         sessions = exchange_sessions(market, first, last) if market != "BJ" or spec.get("provider") == "bse-prices" else None
         if sessions is None:
@@ -348,19 +360,19 @@ class StockSource:
                 raise invalid("尚缺本市场已核对的完整交易日历")
             sessions = [d for d in calendar["dates"] if first <= day(d) <= last]
         expected = set(sessions)
-        if spec.get("listed_on"):
-            if not spec.get("listing_evidence"):
-                raise invalid("上市日期缺少依据")
-            listed = day(spec["listed_on"])
-            expected = {d for d in expected if day(d) >= listed}
         for row in spec.get("suspensions", []):
             if not row.get("evidence") or row["date"] not in expected:
                 raise invalid("停牌日缺少可核对的公告或与日历不符")
             expected.remove(row["date"])
-        if set(dates) != expected:
+        return tuple(sorted(expected))
+
+    def check_price_dates(self, sid: str, first: date, last: date, dates: list, spec: dict) -> None:
+        expected = self.expected_price_dates(sid, first, last, spec)
+        if len(dates) != len(expected) or set(dates) != set(expected):
             raise invalid("日行情交易日与上市日期、停牌记录和市场日历不符")
 
-    def read_url(self, url: str, limit: int, *, json_body: dict | None = None,
+    def read_url(self, url: str, limit: int, *, json_body: dict | None = None, form_body: dict | None = None,
+                 source_page: str | None = None,
                  total_timeout_seconds: float | None = TRANSFER_TIMEOUT_SECONDS) -> bytes:
         """按字节和空闲时限读取 HTTPS 原件；隔离调试可单独关闭累计传输时限。"""
         self.check_url(url)
@@ -373,14 +385,25 @@ class StockSource:
             headers["Referer"] = "https://www.sse.com.cn/"
         if host in {"www.szse.cn", "disc.static.szse.cn"}:
             headers["Referer"] = "https://www.szse.cn/"
-        if host == "www.szse.cn" and target.path == "/api/market/ssjjhq/getHistoryData":
-            headers.update(Referer="https://www.szse.cn/market/trend/index.html", **{"User-Agent": "Mozilla/5.0"})
         body = None
         if json_body is not None:
             if url != "https://www.szse.cn/api/disc/announcement/annList":
                 raise invalid("该来源未登记公告查询请求")
             headers["Content-Type"] = "application/json"
             body = json.dumps(json_body, ensure_ascii=False).encode()
+        if form_body is not None:
+            from urllib.parse import urlencode
+            from ..etf_query.manager import FORM_ENDPOINTS
+            if json_body is not None or url not in FORM_ENDPOINTS:
+                raise invalid("该来源未登记基金净值查询")
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            headers["Referer"] = "https://" + host + "/"
+            body = urlencode(form_body).encode()
+        if source_page is not None:
+            page = urlsplit(source_page)
+            if page.scheme != "https" or page.netloc != target.netloc:
+                raise invalid("净值请求与基金产品页来源不符")
+            headers.update({"User-Agent": "TheWolf/1.0", "Accept": "application/json", "Referer": source_page})
         request = Request(url, headers=headers, data=body)
         try:
             with build_opener(_NoRedirect).open(request, timeout=15) as response:
@@ -439,8 +462,32 @@ def _number(value) -> Decimal:
         raise invalid() from exc
 
 
+PRICE_FIELDS = [
+    ("open", "开盘", "元"),
+    ("high", "最高", "元"),
+    ("low", "最低", "元"),
+    ("close", "收盘", "元"),
+    ("volume", "成交量", "股"),
+    ("amount", "成交额", "元"),
+]
+
+
+def validate_price_row(row: dict) -> None:
+    vals = {key: _number(row[key]) for key, _, _ in PRICE_FIELDS}
+    if (
+        min(vals.values()) < 0
+        or vals["low"] <= 0
+        or not vals["low"]
+        <= min(vals["open"], vals["close"])
+        <= max(vals["open"], vals["close"])
+        <= vals["high"]
+        or vals["volume"] != vals["volume"].to_integral_value()
+    ):
+        raise invalid("行情高低价、成交量或金额无效")
+
+
 def verify_material(
-    raw: bytes, stock_id: str, kind: str, spec: dict, as_of: date
+    raw: bytes, stock_id: str, kind: str, spec: dict, as_of: date, *, verified_prices: dict | None = None
 ) -> tuple[int, list[dict]]:
     """核对原件身份、日期、披露时点与单位，返回可读取的条数和最近一期原值。"""
     if len(raw) != spec["bytes"] or hashlib.sha256(raw).hexdigest() != spec["sha256"]:
@@ -463,37 +510,21 @@ def verify_material(
         or [r["date"] for r in rows] != spec["dates"]
     ):
         raise invalid("股票、资料类型或实际日期与清单不一致")
+    if kind == "prices" and (
+        data.get("currency") != "CNY"
+        or data.get("volume_unit") != "股"
+        or data.get("amount_unit") != "元"
+        or not isinstance(data.get("price_type"), str)
+        or not data["price_type"].strip()
+    ):
+        raise invalid("行情单位或价格口径缺失")
     display = []
     for row in rows:
         if kind == "prices":
-            codes = [
-                ("open", "开盘", "元"),
-                ("high", "最高", "元"),
-                ("low", "最低", "元"),
-                ("close", "收盘", "元"),
-                ("volume", "成交量", "股"),
-                ("amount", "成交额", "元"),
-            ]
-            vals = {key: _number(row[key]) for key, _, _ in codes}
-            if (
-                data.get("currency") != "CNY"
-                or data.get("volume_unit") != "股"
-                or data.get("amount_unit") != "元"
-                or not isinstance(data.get("price_type"), str)
-                or not data["price_type"].strip()
-            ):
-                raise invalid("行情单位或价格口径缺失")
-            if (
-                min(vals.values()) < 0
-                or vals["low"] <= 0
-                or not vals["low"]
-                <= min(vals["open"], vals["close"])
-                <= max(vals["open"], vals["close"])
-                <= vals["high"]
-                or vals["volume"] != vals["volume"].to_integral_value()
-            ):
-                raise invalid("行情高低价、成交量或金额无效")
-            display = [{"label": label, "value": row[key], "unit": unit} for key, label, unit in codes]
+            if verified_prices is not None and row is not rows[-1] and row == verified_prices.get(row["date"]):
+                continue
+            validate_price_row(row)
+            display = [{"label": label, "value": row[key], "unit": unit} for key, label, unit in PRICE_FIELDS]
         else:
             if (
                 spec["disclosed"].get(row["date"]) != row["published_at"]

@@ -296,6 +296,9 @@
     "Boundary_026fea92db315524": {
       "type": "string"
     },
+    "Boundary_036d631b6926a609": {
+      "type": "string"
+    },
     "Boundary_0465233f5ed4d2a5": {
       "minLength": 1,
       "type": "string"
@@ -305,6 +308,12 @@
     },
     "Boundary_07cf60de2cb85c82": {
       "$ref": "#/$defs/Day"
+    },
+    "Boundary_0866a35dc5a9dee9": {
+      "enum": [
+        "POST"
+      ],
+      "type": "string"
     },
     "Boundary_0b8aaf42437fb7ef": {
       "type": "string"
@@ -317,6 +326,12 @@
     },
     "Boundary_0c3acda7c4bdccce": {
       "const": "0",
+      "type": "string"
+    },
+    "Boundary_0c64b6c19ba18b3d": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_0c920afe05b03279": {
@@ -337,6 +352,10 @@
     "Boundary_0e7602c3a7db12f0": {
       "type": "string"
     },
+    "Boundary_0f3bcea4c016431c": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "type": "string"
+    },
     "Boundary_0ffd1e97a29908b9": {
       "$ref": "#/$defs/PublicDigest"
     },
@@ -347,6 +366,10 @@
       "type": "string"
     },
     "Boundary_11737ee71fea4a4f": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_11a6348cadea8d1b": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
@@ -417,6 +440,10 @@
     "Boundary_183901b0fac14434": {
       "$ref": "#/$defs/Day"
     },
+    "Boundary_19cb3ddaf9f37338": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "type": "string"
+    },
     "Boundary_1a309878bfcf9502": {
       "type": "string"
     },
@@ -481,10 +508,26 @@
       ],
       "type": "string"
     },
+    "Boundary_212c4ac7c9fd101e": {
+      "type": "string"
+    },
+    "Boundary_2241a55871a6b08d": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_2262aef91b625e68": {
       "type": "string"
     },
     "Boundary_2271aceb51e8af5e": {
+      "type": "string"
+    },
+    "Boundary_22a1ab10a967a025": {
+      "enum": [
+        "20",
+        "60",
+        "120",
+        "250"
+      ],
       "type": "string"
     },
     "Boundary_2358982219272671": {
@@ -523,6 +566,9 @@
     "Boundary_27330a4dca0ba9fc": {
       "$ref": "#/$defs/PublicDigest"
     },
+    "Boundary_2856415d2e10d1de": {
+      "type": "string"
+    },
     "Boundary_28c272a897328847": {
       "pattern": "^(none|(?:5|10|20|30|60|120|180|250)(?:,(?:5|10|20|30|60|120|180|250))*)$",
       "type": "string"
@@ -540,6 +586,10 @@
         "cn-a-turnover",
         "cn-a-turnover-sse-szse"
       ],
+      "type": "string"
+    },
+    "Boundary_2d3f2a8a219196fe": {
+      "pattern": "^((price|shares|finance|nav|holdings)(,(price|shares|finance|nav|holdings)){0,4})?$",
       "type": "string"
     },
     "Boundary_2d49fc9809be8c6f": {
@@ -579,6 +629,10 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_31a3672aac253de3": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_31b0de94c897d82b": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
@@ -593,8 +647,14 @@
     "Boundary_3325a7c1a7fe9141": {
       "type": "string"
     },
+    "Boundary_33d3b6f2e48eaa51": {
+      "type": "string"
+    },
     "Boundary_34529de897c6c8e4": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_347c2046fb209f8c": {
       "type": "string"
     },
     "Boundary_34de94c80b1eaaa5": {
@@ -618,6 +678,12 @@
     },
     "Boundary_38ebe138b735e1cb": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_39799c1ddc2cfa38": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_39821a260bf20c90": {
@@ -649,6 +715,9 @@
       "enum": [
         "POST"
       ],
+      "type": "string"
+    },
+    "Boundary_401e7b7af691e745": {
       "type": "string"
     },
     "Boundary_402ef032da4eae58": {
@@ -685,6 +754,10 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_46518c8bcb25cf51": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_46525c7904389024": {
       "pattern": "^(none|(?:5|10|20|30|60|120|180|250)(?:,(?:5|10|20|30|60|120|180|250))*)$",
       "type": "string"
@@ -694,6 +767,10 @@
     },
     "Boundary_474418a9a7315521": {
       "const": "0",
+      "type": "string"
+    },
+    "Boundary_47a70c8b86a71255": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_48d767f05a45213d": {
@@ -725,6 +802,9 @@
     "Boundary_4d5190e3951a896e": {
       "$ref": "#/$defs/ObjectId"
     },
+    "Boundary_4d6da2a8c769542d": {
+      "type": "string"
+    },
     "Boundary_4dad30944c8a2235": {
       "$ref": "#/$defs/RequestId"
     },
@@ -747,6 +827,10 @@
       "type": "string"
     },
     "Boundary_510298dd1fc47ea0": {
+      "const": "0",
+      "type": "string"
+    },
+    "Boundary_523b469f291e6953": {
       "const": "0",
       "type": "string"
     },
@@ -851,8 +935,19 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_64b5212ea17626d0": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_64c44271b3ae7d66": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_64f6cac81d6a5f60": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_6530f0671158724c": {
       "type": "string"
     },
     "Boundary_668b7eb17c6c6508": {
@@ -883,6 +978,14 @@
       "pattern": "^(?:open|high|low|close)(?:,(?:open|high|low|close)){0,3}$(?![\\s\\S])",
       "type": "string"
     },
+    "Boundary_6b63817d45f7ef63": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_6b85636d624749d9": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_6be67a2616d23e0a": {
       "minLength": 1,
       "type": "string"
@@ -905,6 +1008,12 @@
     "Boundary_6e8466449840d186": {
       "$ref": "#/$defs/PublicDigest"
     },
+    "Boundary_6ec25fa6613499e9": {
+      "enum": [
+        "1"
+      ],
+      "type": "string"
+    },
     "Boundary_6fae800cebb4ec44": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
@@ -918,6 +1027,12 @@
     },
     "Boundary_6ffea7ea87cbfcec": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_715e5df7d3a74e17": {
+      "enum": [
+        "1"
+      ],
       "type": "string"
     },
     "Boundary_71ab1f9b50be791a": {
@@ -937,6 +1052,12 @@
     },
     "Boundary_73feff39e2bfceb2": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_7477109fce146916": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_74e197348f08a914": {
@@ -960,6 +1081,9 @@
       "type": "string"
     },
     "Boundary_76d5ba62815ef2b6": {
+      "type": "string"
+    },
+    "Boundary_76f0b9fa485eb1e1": {
       "type": "string"
     },
     "Boundary_77ab2aba8de414dd": {
@@ -1093,6 +1217,15 @@
       ],
       "type": "string"
     },
+    "Boundary_8a8065af27550996": {
+      "enum": [
+        "1"
+      ],
+      "type": "string"
+    },
+    "Boundary_8ae37eb26f9a74c9": {
+      "type": "string"
+    },
     "Boundary_8b2371b273cebdae": {
       "minLength": 1,
       "type": "string"
@@ -1201,6 +1334,13 @@
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
+    "Boundary_967bf97f0e507a68": {
+      "pattern": "^[1-9][0-9]{0,3}$",
+      "type": "string"
+    },
+    "Boundary_967f4595d75f2937": {
+      "$ref": "#/$defs/StockLookupId"
+    },
     "Boundary_96bd5e04f8e52efc": {
       "minLength": 1,
       "type": "string"
@@ -1268,11 +1408,24 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
       "type": "string"
     },
+    "Boundary_a1c1d4321cf9890d": {
+      "enum": [
+        "1"
+      ],
+      "type": "string"
+    },
     "Boundary_a301a3badd9fa63a": {
       "minLength": 1,
       "type": "string"
     },
     "Boundary_a32ed8bfb2e00530": {
+      "type": "string"
+    },
+    "Boundary_a33ce0e9af1acbf0": {
+      "enum": [
+        "daily",
+        "history"
+      ],
       "type": "string"
     },
     "Boundary_a395628783bd39a8": {
@@ -1333,6 +1486,9 @@
     "Boundary_ad38498ed0db827c": {
       "type": "string"
     },
+    "Boundary_add7ffe5872908d2": {
+      "$ref": "#/$defs/StockLookupId"
+    },
     "Boundary_ae36493c8e75bb78": {
       "minLength": 1,
       "type": "string"
@@ -1376,6 +1532,10 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_b369ef469e99e42b": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_b46d36124fa14573": {
       "enum": [
         "overview",
@@ -1416,6 +1576,9 @@
     },
     "Boundary_b6715505b047dabe": {
       "type": "string"
+    },
+    "Boundary_b742c67ddd3b78a8": {
+      "$ref": "#/$defs/StockLookupId"
     },
     "Boundary_b78a524a12d6e5e6": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
@@ -1508,6 +1671,9 @@
       ],
       "type": "string"
     },
+    "Boundary_c47607cdef342c64": {
+      "type": "string"
+    },
     "Boundary_c4d96b04b7e49e23": {
       "type": "string"
     },
@@ -1563,6 +1729,10 @@
       ],
       "type": "string"
     },
+    "Boundary_c9b0ea29152a0598": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_ca9ad6b42ea83e60": {
       "$ref": "#/$defs/IndexSeriesId"
     },
@@ -1576,11 +1746,37 @@
     "Boundary_cd82200716e82888": {
       "type": "string"
     },
+    "Boundary_cdc6ea85f8898283": {
+      "enum": [
+        "GET"
+      ],
+      "type": "string"
+    },
     "Boundary_d0cf6954d50fd868": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
       "type": "string"
     },
+    "Boundary_d0eb60cf3a4b0ce4": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_d12e57c7a7337021": {
+      "type": "string"
+    },
+    "Boundary_d2ab5acec02b6525": {
+      "enum": [
+        "1"
+      ],
+      "type": "string"
+    },
+    "Boundary_d30b4592e42ec736": {
+      "const": "0",
+      "type": "string"
+    },
+    "Boundary_d34ddef736ef7b3f": {
+      "enum": [
+        "1"
+      ],
       "type": "string"
     },
     "Boundary_d3a166ea114e7acb": {
@@ -1607,6 +1803,10 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_d70282062a889ee4": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
     "Boundary_d7732fe9bfc70879": {
       "minLength": 1,
       "type": "string"
@@ -1618,11 +1818,21 @@
     "Boundary_da784ddaf00a0a04": {
       "type": "string"
     },
+    "Boundary_db5a927615229b5f": {
+      "type": "string"
+    },
     "Boundary_dbcbe72f463588cb": {
       "$ref": "#/$defs/IndexSeriesId"
     },
     "Boundary_dbf301bdfaece81e": {
       "$ref": "#/$defs/PublicDigest"
+    },
+    "Boundary_dc2fec2054811db2": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_dcdd73609d1e702e": {
+      "type": "string"
     },
     "Boundary_dcf409abbd936c23": {
       "minLength": 1,
@@ -1637,6 +1847,9 @@
     },
     "Boundary_df1ce9db5afa2e6e": {
       "$ref": "#/$defs/StockLookupId"
+    },
+    "Boundary_df36663c2a313c02": {
+      "type": "string"
     },
     "Boundary_dfb92a2a448da732": {
       "type": "string"
@@ -1824,6 +2037,10 @@
     "Boundary_f280988bfaad1bb7": {
       "$ref": "#/$defs/IndexSeriesId"
     },
+    "Boundary_f2dc462c77f4d4f2": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_f2fb4ecc3feca925": {
       "minLength": 1,
       "type": "string"
@@ -1857,6 +2074,10 @@
     },
     "Boundary_f4cecdc1a65a5ca6": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_f518ad8d8f69d0bd": {
+      "const": "0",
       "type": "string"
     },
     "Boundary_f653aa8c2834865f": {
@@ -1899,6 +2120,9 @@
     "Boundary_f8e11c432d6de1b5": {
       "$ref": "#/$defs/PublicDigest"
     },
+    "Boundary_f9af976d2b2fa930": {
+      "type": "string"
+    },
     "Boundary_fa08ed72c2673048": {
       "type": "string"
     },
@@ -1908,6 +2132,10 @@
     },
     "Boundary_fa5dfee1c24b7ada": {
       "const": "0",
+      "type": "string"
+    },
+    "Boundary_fa6488c1384f2ed4": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_fa65fed496e3e872": {
@@ -1953,6 +2181,10 @@
       "type": "string"
     },
     "Boundary_ff610905600fda0c": {
+      "type": "string"
+    },
+    "Boundary_ff7736661d893756": {
+      "minLength": 1,
       "type": "string"
     },
     "BusinessError": {
@@ -2879,6 +3111,521 @@
       ],
       "type": "object"
     },
+    "DataConsoleAccepted": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "DataConsoleAsset": {
+      "additionalProperties": false,
+      "properties": {
+        "cached": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "kind": {
+          "enum": [
+            "stock",
+            "etf"
+          ],
+          "type": "string"
+        },
+        "materials": {
+          "additionalProperties": false,
+          "properties": {
+            "finance": {
+              "$ref": "#/$defs/DataConsoleCoverage"
+            },
+            "holdings": {
+              "$ref": "#/$defs/DataConsoleCoverage"
+            },
+            "nav": {
+              "$ref": "#/$defs/DataConsoleCoverage"
+            },
+            "price": {
+              "$ref": "#/$defs/DataConsoleCoverage"
+            },
+            "shares": {
+              "$ref": "#/$defs/DataConsoleCoverage"
+            }
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "saved_at": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "saved_at",
+        "cached",
+        "materials"
+      ],
+      "type": "object"
+    },
+    "DataConsoleCertificate": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "alias": {
+          "type": "string"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "remaining": {
+          "type": "integer"
+        },
+        "used": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "alias",
+        "account",
+        "limit",
+        "used",
+        "remaining",
+        "current"
+      ],
+      "type": "object"
+    },
+    "DataConsoleCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "first": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gaps": {
+          "items": {
+            "$ref": "#/$defs/Day"
+          },
+          "type": "array"
+        },
+        "issue": {
+          "type": "string"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "first",
+        "last",
+        "gaps",
+        "issue",
+        "count",
+        "paused"
+      ],
+      "type": "object"
+    },
+    "DataConsoleItem": {
+      "additionalProperties": false,
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "dates": {
+          "items": {
+            "$ref": "#/$defs/Day"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/DataConsoleKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "reused": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "updated",
+            "current",
+            "failed",
+            "paused"
+          ],
+          "type": "string"
+        },
+        "used": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "asset",
+        "name",
+        "kind",
+        "status",
+        "note",
+        "dates",
+        "used"
+      ],
+      "type": "object"
+    },
+    "DataConsoleKind": {
+      "enum": [
+        "price",
+        "shares",
+        "finance",
+        "nav",
+        "holdings"
+      ],
+      "type": "string"
+    },
+    "DataConsolePreview": {
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "type": "integer"
+        },
+        "certificate": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "alias": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "integer"
+                },
+                "remaining": {
+                  "type": "integer"
+                },
+                "used": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "alias",
+                "account",
+                "limit",
+                "used",
+                "remaining"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "estimated": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "integer"
+        },
+        "legacy_used": {
+          "type": "integer"
+        },
+        "preview_id": {
+          "$ref": "#/$defs/ObjectId"
+        },
+        "price_windows": {
+          "items": {
+            "$ref": "#/$defs/DataConsolePriceWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "assets",
+        "items",
+        "estimated",
+        "preview_id",
+        "certificate",
+        "legacy_used"
+      ],
+      "type": "object"
+    },
+    "DataConsolePriceWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "earlier": {
+          "type": "integer"
+        },
+        "first": {
+          "$ref": "#/$defs/Day"
+        },
+        "kind": {
+          "enum": [
+            "price",
+            "shares"
+          ],
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/Day"
+        },
+        "missing": {
+          "items": {
+            "$ref": "#/$defs/Day"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset",
+        "name",
+        "kind",
+        "first",
+        "last",
+        "missing",
+        "earlier"
+      ],
+      "type": "object"
+    },
+    "DataConsoleRequest": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "retry": {
+              "$ref": "#/$defs/RequestId"
+            }
+          },
+          "required": [
+            "retry"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "asset": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StockLookupId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kinds": {
+              "items": {
+                "$ref": "#/$defs/DataConsoleKind"
+              },
+              "maxItems": 5,
+              "minItems": 1,
+              "type": "array"
+            },
+            "preview_id": {
+              "$ref": "#/$defs/ObjectId"
+            },
+            "price_scope": {
+              "enum": [
+                "daily",
+                "history"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "asset",
+            "preview_id",
+            "kinds"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DataConsoleRun": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "certificate": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "type": "string"
+                },
+                "alias": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "alias",
+                "account"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DataConsoleItem"
+          },
+          "type": "array"
+        },
+        "retry": {
+          "type": "boolean"
+        },
+        "started": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "used": {
+          "type": "integer"
+        },
+        "waiting": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "started",
+        "certificate",
+        "items",
+        "used",
+        "active",
+        "retry",
+        "waiting"
+      ],
+      "type": "object"
+    },
+    "DataConsoleSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "#/$defs/DataConsoleAsset"
+          },
+          "type": "array"
+        },
+        "certificate_notice": {
+          "type": "string"
+        },
+        "certificates": {
+          "items": {
+            "$ref": "#/$defs/DataConsoleCertificate"
+          },
+          "type": "array"
+        },
+        "day": {
+          "$ref": "#/$defs/Day"
+        },
+        "disk_at": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disk_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "legacy_used": {
+          "type": "integer"
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/DataConsoleRun"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "day",
+        "disk_bytes",
+        "disk_at",
+        "certificates",
+        "certificate_notice",
+        "legacy_used",
+        "assets",
+        "runs"
+      ],
+      "type": "object"
+    },
     "Day": {
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$(?![\\s\\S])",
       "type": "string"
@@ -3621,6 +4368,15 @@
         "knowledge",
         "publication_unknown"
       ],
+      "type": "object"
+    },
+    "EtfDownloadRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "after_close": {
+          "type": "boolean"
+        }
+      },
       "type": "object"
     },
     "EtfError": {
@@ -4865,6 +5621,140 @@
       ],
       "type": "object"
     },
+    "EtfManagerCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "company": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "end": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/EtfManagerDataTypeCoverage"
+          },
+          "type": "array"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "company",
+        "source",
+        "start",
+        "end",
+        "fields"
+      ],
+      "type": "object"
+    },
+    "EtfManagerCoverageReason": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "source_not_connected",
+            "mapping_missing",
+            "request_failed",
+            "not_published",
+            "history_incomplete",
+            "not_checked",
+            "covered"
+          ],
+          "type": "string"
+        },
+        "dates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "dates"
+      ],
+      "type": "object"
+    },
+    "EtfManagerDataTypeCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "first": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "nav",
+            "cumulative_nav",
+            "dividend",
+            "split",
+            "pcf"
+          ],
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasons": {
+          "items": {
+            "$ref": "#/$defs/EtfManagerCoverageReason"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "summary",
+        "count",
+        "first",
+        "last",
+        "reasons"
+      ],
+      "type": "object"
+    },
     "EtfMarketContext": {
       "additionalProperties": false,
       "properties": {
@@ -5411,6 +6301,167 @@
       ],
       "type": "object"
     },
+    "EtfNavHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EtfNavHistoryRow"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pages": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/EtfNavHistoryRow"
+          },
+          "maxItems": 10,
+          "type": "array"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total",
+        "page",
+        "pages",
+        "latest",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "EtfNavHistoryRow": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cumulative_nav": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "date": {
+          "type": "string"
+        },
+        "flow": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "flow_issue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nav": {
+          "type": "number"
+        },
+        "nav_currency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "premium": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shares": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "source",
+        "nav",
+        "cumulative_nav",
+        "nav_currency",
+        "premium",
+        "size",
+        "shares",
+        "raw_change",
+        "change",
+        "flow",
+        "flow_issue"
+      ],
+      "type": "object"
+    },
     "EtfOperation": {
       "additionalProperties": false,
       "properties": {
@@ -5664,6 +6715,771 @@
         "effective_date",
         "confirmed_at",
         "change"
+      ],
+      "type": "object"
+    },
+    "EtfQueryHolders": {
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "institution": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "period": {
+          "type": "string"
+        },
+        "personal": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "points": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "public": {
+          "type": "string"
+        },
+        "shares": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "period",
+        "public",
+        "source",
+        "institution",
+        "personal",
+        "shares",
+        "points",
+        "change"
+      ],
+      "type": "object"
+    },
+    "EtfQueryJob": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "after_close": {
+          "type": "boolean"
+        },
+        "attempted": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "attempted",
+        "note"
+      ],
+      "type": "object"
+    },
+    "EtfQueryLabel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "EtfQueryNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "public": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "public",
+        "title",
+        "source"
+      ],
+      "type": "object"
+    },
+    "EtfQueryPerformance": {
+      "additionalProperties": false,
+      "properties": {
+        "benchmark": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "difference": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drawdown": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fund": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "fund",
+        "benchmark",
+        "difference",
+        "drawdown"
+      ],
+      "type": "object"
+    },
+    "EtfQueryPortfolio": {
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "#/$defs/EtfQueryWeight"
+          },
+          "type": "array"
+        },
+        "industries": {
+          "items": {
+            "$ref": "#/$defs/EtfQueryWeight"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        },
+        "period": {
+          "type": "string"
+        },
+        "positions": {
+          "items": {
+            "$ref": "#/$defs/EtfQueryPosition"
+          },
+          "type": "array"
+        },
+        "public": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "top_weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "period",
+        "public",
+        "source",
+        "note",
+        "positions",
+        "assets",
+        "industries",
+        "top_weight"
+      ],
+      "type": "object"
+    },
+    "EtfQueryPosition": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sector": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "code",
+        "group",
+        "weight",
+        "sector"
+      ],
+      "type": "object"
+    },
+    "EtfQueryRow": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "benchmark_return": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "change_issue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "close": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cumulative_nav": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "date": {
+          "type": "string"
+        },
+        "flow": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "flow_issue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fund_return": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "high": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "low": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nav": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nav_currency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "premium": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price_change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_change": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "raw_issue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reported_size_cny": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shares": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trade_currency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "volume": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "date",
+        "close",
+        "nav",
+        "shares",
+        "amount",
+        "volume",
+        "premium",
+        "size",
+        "change",
+        "flow",
+        "price_change",
+        "fund_return",
+        "benchmark_return"
+      ],
+      "type": "object"
+    },
+    "EtfQueryTotal": {
+      "additionalProperties": false,
+      "properties": {
+        "base_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "days": {
+          "type": "integer"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gaps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "valid_days": {
+          "type": "integer"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "days",
+        "value"
+      ],
+      "type": "object"
+    },
+    "EtfQueryView": {
+      "additionalProperties": false,
+      "properties": {
+        "as_of": {
+          "type": "string"
+        },
+        "benchmark_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "holders": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EtfQueryHolders"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "issues": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "job": {
+          "$ref": "#/$defs/EtfQueryJob"
+        },
+        "latest": {
+          "type": "string"
+        },
+        "manager_coverage": {
+          "$ref": "#/$defs/EtfManagerCoverage"
+        },
+        "nav_history": {
+          "$ref": "#/$defs/EtfNavHistory"
+        },
+        "notices": {
+          "items": {
+            "$ref": "#/$defs/EtfQueryNotice"
+          },
+          "type": "array"
+        },
+        "performance": {
+          "$ref": "#/$defs/EtfQueryPerformance"
+        },
+        "periods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "portfolio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EtfQueryPortfolio"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile": {
+          "items": {
+            "$ref": "#/$defs/EtfQueryLabel"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/EtfQueryRow"
+          },
+          "type": "array"
+        },
+        "stock": {
+          "$ref": "#/$defs/StockIdentity"
+        },
+        "totals": {
+          "items": {
+            "$ref": "#/$defs/EtfQueryTotal"
+          },
+          "type": "array"
+        },
+        "trade_date": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "stock",
+        "as_of",
+        "latest",
+        "dates",
+        "trade_date",
+        "job",
+        "issues",
+        "profile",
+        "rows",
+        "totals",
+        "performance",
+        "benchmark_name",
+        "currency",
+        "periods",
+        "portfolio",
+        "holders",
+        "notices"
+      ],
+      "type": "object"
+    },
+    "EtfQueryWeight": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "weight"
       ],
       "type": "object"
     },
@@ -7283,7 +9099,6 @@
       "additionalProperties": false,
       "properties": {
         "exclude_anchor_day": {
-          "const": true,
           "type": "boolean"
         },
         "limitations": {
@@ -7293,7 +9108,10 @@
           "type": "array"
         },
         "rule": {
-          "const": "exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today",
+          "enum": [
+            "exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today",
+            "exchange_sessions_through_shanghai_close"
+          ],
           "type": "string"
         },
         "sources": {
@@ -8194,7 +10012,6 @@
           "items": {
             "$ref": "#/$defs/IndexSeriesRetrievalSource"
           },
-          "maxItems": 2,
           "minItems": 2,
           "type": "array"
         }
@@ -8271,7 +10088,6 @@
           "items": {
             "$ref": "#/$defs/IndexSeriesEvidence"
           },
-          "maxItems": 2,
           "minItems": 2,
           "type": "array"
         },
@@ -8815,7 +10631,10 @@
           "$ref": "#/$defs/Day"
         },
         "version": {
-          "const": "three-natural-years-before-shanghai-day-v1",
+          "enum": [
+            "three-natural-years-before-shanghai-day-v1",
+            "three-natural-years-through-shanghai-close-v1"
+          ],
           "type": "string"
         }
       },
@@ -9683,8 +11502,14 @@
                       "activity_locator": {
                         "type": "string"
                       },
+                      "activity_object_id": {
+                        "$ref": "#/$defs/ObjectId"
+                      },
                       "price_locator": {
                         "type": "string"
+                      },
+                      "price_object_id": {
+                        "$ref": "#/$defs/ObjectId"
                       },
                       "trade_date": {
                         "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
@@ -11706,6 +13531,23 @@
         "complete": {
           "type": "boolean"
         },
+        "etf_as_of": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etf_complete": {
+          "type": "boolean"
+        },
+        "etf_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "issue": {
           "anyOf": [
             {
@@ -12137,6 +13979,12 @@
         },
         "id": {
           "$ref": "#/$defs/StockLookupId"
+        },
+        "kind": {
+          "enum": [
+            "etf"
+          ],
+          "type": "string"
         },
         "market": {
           "enum": [

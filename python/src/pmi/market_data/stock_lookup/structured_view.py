@@ -10,6 +10,7 @@ from .finance_results import RULE, apply_comparatives, at_close, current_reports
 from .dividends import dividend_yield
 from .sources import day
 from .research_prices import price_history
+from .price_update import price_status, quote_basis
 from .research_valuation import valuation
 from .exchange_capital import a_share_figure, issued_figure
 
@@ -25,10 +26,24 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None):
     issues.update({p["kind"]: p["note"] for p in job.get("materials", [])
                    if p["kind"] in issues and p.get("note") and (p["state"] == "failed" or p.get("coverage") == "partial")})
     quote = store.read(c, "api-prices:" + current) or {}
+    progress = store.read(c, "price-gap:" + current)
+    if progress and progress.get("base") != quote.get("version"):
+        progress = None
+    if not as_of:
+        status = price_status(quote, progress, job.get("price_day", ""), job=job)
+        if status:
+            issues["prices"] = status["note"] or ""
     raw_prices = quote.get("data", {})
     if as_of and raw_prices:
         raw_prices = dict(raw_prices, as_of=as_of, rows=[r for r in raw_prices["rows"] if r["date"] <= as_of])
-    prices = price_history(raw_prices, quote.get("version"), quote.get("source", ""), issues["prices"])
+    gaps_in_quote = []
+    if progress and raw_prices.get("rows") and quote_basis(quote) == progress["data"]["turnover_basis"]:
+        first, last = raw_prices["rows"][0]["date"], raw_prices["rows"][-1]["date"]
+        # 保留旧图自己的覆盖。新口径的缺口或最后收盘以后的缺日不会截断旧图。
+        observed = {r["date"] for r in raw_prices["rows"]}
+        expected = set(progress["missing"]).union(r["date"] for r in progress["data"]["rows"])
+        gaps_in_quote = sorted(on for on in expected - observed if first < on < last)
+    prices = price_history(raw_prices, quote.get("version"), quote.get("source", ""), issues["prices"], missing=gaps_in_quote)
     links = store.read(c, "api-links:" + current) or []
     editions = store.read(c, "api-finance:" + current) or []
     close = prices["daily"][-1]["end"] if prices["daily"] else None
@@ -88,7 +103,10 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None):
     history = [r for r in result["history"] if r["period"] >= first]
     if not quarter_series:
         history = [{k:v for k,v in r.items() if k != "quarter_series"} for r in history]
-    return {"requested_id": sid, "prices": prices, "finance": history,
+    chart = prices
+    if progress and not quote and not as_of:
+        chart = price_history(progress["data"], None, progress["source"], issues["prices"], missing=progress["missing"])
+    return {"requested_id": sid, "prices": chart, "finance": history,
             "business": business, "peers": peers, "valuation": valuations, "issues": issues,
             "finance_gaps": [{"period": p, "reason": reason} for p, reason in gaps.items()],
             "filings": [{"period": r["period_end"], "published": r["published_at"], "title": r["title"], "url": r["evidence"]}

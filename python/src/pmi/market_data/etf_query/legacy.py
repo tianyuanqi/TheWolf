@@ -1,0 +1,183 @@
+"""只读复用已发布 ETF 观察池的交易所输入和可定位报告，排除第三方净值。"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from threading import RLock
+from urllib.parse import parse_qs, urlsplit
+
+from pmi.market_data.stock_lookup.sources import SHANGHAI
+from pmi.market_data.storage.documents import Documents
+
+_lock = RLock()
+_cache: dict = {}
+
+
+def _context(c):
+    row = c.execute(
+        "SELECT publication_id FROM current_publication WHERE domain_id='etf' AND subject='etf-flow' AND binding=''"
+    ).fetchone()
+    if not row:
+        return None
+    ref = row[0]
+    with _lock:
+        if ref not in _cache:
+            docs = Documents(c)
+            manifest = docs.get(ref)
+            config = docs.get(manifest["configuration_ref"])
+            evidence = docs.get(manifest["evidence_ref"])
+            members = {
+                m["code"] + ".SH": m
+                for p in config["pool_versions"]
+                for m in p["members"]
+                if m["exchange"] == "上海证券交易所"
+            }
+            if len(_cache) >= 8:
+                _cache.clear()
+            _cache[ref] = (members, evidence)
+        return _cache[ref]
+
+
+def known(c, sid: str) -> bool:
+    context = _context(c)
+    if not context or sid not in context[0]:
+        return False
+    member = context[0][sid]["id"]
+    return bool(reports(c, sid) or c.execute(
+        """SELECT 1 FROM current_row WHERE domain_id='etf' AND subject='etf-flow' AND instrument_id=?
+            AND row_kind='metric' AND metric IN ('close','turnover','volume','shares') LIMIT 1""",(member,)
+    ).fetchone())
+
+
+def reports(c, sid: str) -> list[dict]:
+    ctx = _context(c)
+    if not ctx or sid not in ctx[0]:
+        return []
+    fund, evi = ctx[0][sid], ctx[1]
+    sources = {s["object_id"]: s for s in evi["sources"]}
+    result = []
+    for report in evi["holder_reports"]:
+        if report["member_id"] != fund["id"] or not report["published_date"]:
+            continue
+        source = sources.get(report["source_id"], {})
+        url = source.get("url", "")
+        if not url.startswith("https://www.sse.com.cn/disclosure/fund/announcement/"):
+            continue
+        result.append(
+            dict(
+                period=report["report_date"],
+                public=report["published_date"],
+                url=url,
+                title=report["label"],
+                doc=report["source_id"],
+                holder=report,
+            )
+        )
+    return result
+
+
+def facts(c, sid: str) -> list[dict]:
+    """通过当前发布选行，并逐项核对官方主机、交易代码、单位与归属日。"""
+    ctx = _context(c)
+    if not ctx or sid not in ctx[0]:
+        return []
+    member, evi = ctx[0][sid], ctx[1]
+    rows = c.execute(
+        """SELECT cr.trade_date,cr.metric,m.value,m.unit,u.atom,stamp.atom,pub.atom
+        FROM current_row cr JOIN metric_projection p ON p.id=cr.projection_id
+        JOIN daily_metric m ON m.id=p.row_id
+        JOIN node_edge se ON se.parent=p.metadata AND se.name='source'
+        JOIN node_edge ue ON ue.parent=se.child AND ue.name='url' JOIN node u ON u.id=ue.child
+        JOIN node_edge st ON st.parent=se.child AND st.name='retrieved_at' JOIN node stamp ON stamp.id=st.child
+        JOIN node_edge pe ON pe.parent=se.child AND pe.name='published_at' JOIN node pub ON pub.id=pe.child
+        WHERE cr.domain_id='etf' AND cr.subject='etf-flow' AND cr.row_kind='metric'
+        AND cr.instrument_id=? AND m.value IS NOT NULL AND cr.metric IN ('close','turnover','volume','shares')
+        ORDER BY cr.trade_date""",
+        (member["id"],),
+    )
+    result = []
+    units = {"close": "元/份", "volume": "份", "shares": "份", "turnover": "元"}
+    for on, key, value, unit, url, retrieved, published in rows:
+        parts = urlsplit(url)
+        args = parse_qs(parts.query)
+        if (
+            parts.hostname != "query.sse.com.cn"
+            or parts.scheme != "https"
+            or args.get("SEC_CODE") != [sid[:6]]
+            or (args.get("TX_DATE") or args.get("STAT_DATE")) != [on]
+            or unit != units[key]
+        ):
+            continue
+        public = datetime.fromisoformat(published or retrieved).astimezone(SHANGHAI).date().isoformat()
+        data = {"amount" if key=="turnover" else key: value}
+        if key in ("close","turnover"):
+            data["trade_currency"] = "CNY"
+        result.append(
+            dict(
+                kind="daily",
+                date=on,
+                public=public,
+                source=url,
+                data=data,
+            )
+        )
+    sources = {s["object_id"]: s for s in evi["sources"]}
+    trade_days = {f["date"] for f in result}
+    for adjustment in evi["adjustments"]:
+        if adjustment["member_id"] != member["id"] or adjustment["kind"] not in ("normal", "adjustment"):
+            continue
+        if adjustment["kind"] == "adjustment" and adjustment["start"] != adjustment["end"]:
+            continue
+        proofs = [sources.get(key, {}) for key in adjustment["source_ids"]]
+        if not proofs or not all(
+            s.get("url", "").startswith(
+                ("https://www.sse.com.cn/", "https://query.sse.com.cn/", "https://static.sse.com.cn/")
+            )
+            for s in proofs
+        ):
+            continue
+        known = max(
+            datetime.fromisoformat(stamp).astimezone(SHANGHAI).date().isoformat()
+            for stamp in [
+                adjustment["confirmed_at"],
+                *(s.get("published_at") or s["retrieved_at"] for s in proofs),
+            ]
+        )
+        for on in sorted(trade_days):
+            if adjustment["start"] <= on <= adjustment["end"]:
+                result.append(
+                    dict(
+                        kind="daily",
+                        date=on,
+                        public=known,
+                        source=proofs[0]["url"],
+                        data=dict(share_factor=adjustment["factor"], share_tail=adjustment["tail"]),
+                    )
+                )
+    for record in reports(c, sid):
+        term = record["holder"]
+        value = term.get("institution") or {}
+        denom = term.get("total_shares")
+        if value.get("status") != "disclosed" or denom is None or Decimal(denom) <= 0:
+            continue
+        data = dict(
+            institution_shares=value["shares"],
+            total_shares=denom,
+            institution=str(Decimal(value["shares"]) * 100 / Decimal(denom)),
+        )
+        result.append(
+            dict(
+                kind="holders",
+                date=record["period"],
+                public=record["public"],
+                source=record["url"],
+                data=data,
+            )
+        )
+    return result
+
+
+def members(c):
+    context = _context(c)
+    return context[0] if context else {}

@@ -37,15 +37,15 @@ def request_for(member: Member, kind: str, start: str, end: str, *, page: int = 
     return Request(kind, member.id, start, end, url)
 
 
-def plan(member: Member, start: str, end: str, inputs: Mapping[tuple[str, str], Input], *, refresh: bool = False) -> tuple[Request, ...]:
+def plan(member: Member, start: str, end: str, inputs: Mapping[tuple[str, str], Input], *, refresh: bool = False,
+         share_dates: tuple[str, ...] | None = None, shares_only: bool = False) -> tuple[Request, ...]:
     """按缺字段规划有界请求；NAV仍用20条小页，数量按实际日历而非固定成员数。"""
-    dates = trading_dates(start, end)
-    requests: list[Request] = []
+    dates = () if shares_only else trading_dates(start, end)
+    requests = [request_for(member, "shares", on, on) for on in (dates if share_dates is None else share_dates)
+                if (row := inputs.get((member.id, on))) is None or row.value("shares") is None]
     nav_missing: list[str] = []
     for on in dates:
         row = inputs.get((member.id, on))
-        if refresh or row is None or row.value("shares") is None:
-            requests.append(request_for(member, "shares", on, on))
         if refresh or row is None or any(row.value(f) is None for f in ("close", "turnover", "volume")):
             requests.append(request_for(member, "quote", on, on))
         if refresh or row is None or row.value("nav") is None:

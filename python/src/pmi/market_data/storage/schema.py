@@ -1,5 +1,9 @@
 """事实值按行，发布/来源与元数据分开；版本行不可变。"""
-SCHEMA = '''
+UPDATE_RECORD_SCHEMA = """CREATE TABLE IF NOT EXISTS data_update_record(
+    run_id TEXT PRIMARY KEY, module TEXT NOT NULL, subjects TEXT NOT NULL, finished_at TEXT NOT NULL,
+    updated_dates TEXT NOT NULL, result TEXT NOT NULL CHECK(result IN ('success','no_new_data','failed')),
+    failure_reason TEXT, CHECK((result='failed') = (failure_reason IS NOT NULL)))"""
+SCHEMA = UPDATE_RECORD_SCHEMA + ';\n' + '''
 CREATE TABLE store_identity(singleton INTEGER PRIMARY KEY CHECK(singleton=1), store_id TEXT NOT NULL UNIQUE, schema_version INTEGER NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE domain(id TEXT PRIMARY KEY, logical_scope TEXT NOT NULL UNIQUE, initialized INTEGER NOT NULL CHECK(initialized IN(0,1)), legacy_root TEXT);
 CREATE TABLE original_object(id TEXT PRIMARY KEY CHECK(length(id)=64), byte_length INTEGER NOT NULL CHECK(byte_length>=0), media_type TEXT NOT NULL);

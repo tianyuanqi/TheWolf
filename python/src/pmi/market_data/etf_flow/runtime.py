@@ -4,14 +4,17 @@ from __future__ import annotations
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 import threading
 from typing import Any, Callable
 
+from pmi.market_data.close_results import UpdateResult, etf_failure_reason, record_update, update_result
+from pmi.market_data.index_history_calendar import closed_window
 from pmi.market_data.periodic_budget import Budget as PeriodicBudget, BudgetError
 from .budget import Budget, Request
 from .cache import merge
 from pmi.market_data.storage.etf_cache import Cache
-from .calendar import preceding_window
+from .calendar import preceding_window, trading_dates
 from .model import Configuration, FlowError, Input, SHANGHAI, day, digest, exact, identifier, instant, object_id
 from .options import Options, Settings
 from .repository import Loaded, Repository
@@ -33,6 +36,7 @@ class Plan:
     requests: tuple[Request, ...]
     network: tuple[Request, ...]
     inputs: tuple[Input, ...]
+    share_updates: tuple[str, ...]
 
 
 class Runtime:
@@ -50,6 +54,7 @@ class Runtime:
         self.periodic, self.guard = periodic, guard
         self.context_provider = context_provider
         self.cache = Cache(self.store, options.refresh_revision, self.settings.config)
+        self._listing_dates = dict(self.settings.evidence.listing_dates)
         self.stop = threading.Event()
         self.transport = Transport(self.budget, self.stop) if self.budget else None
         self.registry = digest({"format": "etf-flow-operations-v1", "scope": self.store.scope})
@@ -79,38 +84,80 @@ class Runtime:
             raise FlowError("etf_clock_invalid")
         return value.isoformat()
 
-    def plan(self) -> Plan:
+    def plan(self, *, shares_only: bool = False) -> Plan:
         """可信配置和已有输入冻结整批计划；生成计划本身不扣额、不建账。"""
         self.check()
         now = self.now()
         with self.store.database.read():
             current = self.store.current_id()
             old = self.repository.load(current) if current else None
-            return self._plan(now, current, old)
+            return self._plan(now, current, old, shares_only=shares_only)
 
-    def _plan(self, now: str, current: str | None, old: Loaded | None) -> Plan:
+    def _plan(self, now: str, current: str | None, old: Loaded | None, *, shares_only: bool = False) -> Plan:
         """复用同次事务已装配的发布与输入，不跨请求缓存更新计划。"""
         today = instant(now).astimezone(SHANGHAI).date()
-        end = preceding_window((today - timedelta(days=1)).isoformat(), 1)[-1]
+        window = closed_window(instant(now))
+        other_end = preceding_window((today - timedelta(days=1)).isoformat(), 1)[-1]
         pool, rule = self.settings.config.selected(now)
-        start = preceding_window(end, rule.required_days)[0]
+        other_start = preceding_window(other_end, rule.required_days)[0]
         if old and not self.settings.config.extends(old.config):
             raise FlowError("etf_config_history_changed")
         published = old.inputs if old else ()
-        rows = merge(published, self.cache.inputs(reuse=published), "合并已发布输入与已验证缓存")
+        published_days = {(x.member_id, x.date) for x in published if x.value("shares") is not None}
         members = tuple(m for m in pool.members if m.active(today.isoformat()))
+        share_dates = {}
+        listing_issue = None
+        for member in members:
+            saved = [on for identity, on in published_days if identity == member.id]
+            first = window.start
+            if saved and max(saved) < first:
+                first = (datetime.fromisoformat(max(saved)).date() + timedelta(days=1)).isoformat()
+            listed = self._listing_dates.get(member.id)
+            if listed is None and (not saved or min(saved) > window.start):
+                listed = self.settings.evidence.report_listing(member.id, member.code, self.store.get)
+                if listed is None:
+                    listing_issue = "etf_listing_missing"
+                    share_dates[member.id] = ()
+                    continue
+                self._listing_dates[member.id] = listed
+            if listed:
+                if saved and min(saved) < listed:
+                    raise FlowError("etf_listing_conflict")
+                first = max(first, listed)
+            if first < window.start:
+                share_dates[member.id] = trading_dates(first, window.end)
+            else:
+                share_dates[member.id] = tuple(on for on in window.dates if on >= first)
+        missing = {(member, on) for member, dates in share_dates.items() for on in dates} - published_days
+        cached_inputs = self.cache.inputs(reuse=published)
+        if shares_only:
+            cached_inputs = tuple(Input.parse({**x.raw, "fields": {"shares": x.raw["fields"]["shares"]}})
+                                  for x in cached_inputs if x.value("shares") is not None and (x.member_id, x.date) in missing)
+        rows = merge(published, cached_inputs, "合并已发布输入与已验证缓存")
         lookup = {(x.member_id, x.date): x for x in rows}
-        requests = tuple(r for member in members for r in source_plan(member, start, end, lookup,
-                                  refresh=self.settings.options.refresh_revision is not None))
+        requests_list = []
+        starts = []
+        for member in members:
+            listed = self._listing_dates.get(member.id, window.start)
+            dates = share_dates[member.id]
+            if not dates:
+                continue
+            starts.append(dates[0])
+            requests_list.extend(source_plan(member, max(other_start, listed), other_end, lookup, share_dates=dates,
+                shares_only=shares_only or listed > other_end, refresh=self.settings.options.refresh_revision is not None))
+        requests = tuple(requests_list)
         cached = self.cache.reusable_responses(requests)
         network = tuple(r for r in requests if cached[r.key] is None)
         raw = {"format": "etf-flow-plan-v1", "config_id": self.settings.id, "expected_snapshot_id": current,
-               "end": end, "start": start, "server_day": today.isoformat(), "pool_hash": pool.hash, "rule_hash": rule.hash,
+               "end": window.end, "evaluation_end": other_end, "start": min(starts, default=window.start),
+               "server_day": today.isoformat(), "pool_hash": pool.hash, "rule_hash": rule.hash,
                "members": [m.id for m in members], "requests": [asdict(r) for r in requests],
                "cached": {key: row["object_id"] for key, row in cached.items() if row is not None},
                "grant_hash": self.settings.grant.hash if self.settings.grant else None,
                "input_refs": sorted(digest(x.raw) for x in rows)}
-        return Plan(digest(raw), raw, requests, network, rows)
+        if listing_issue:
+            raw["listing_issue"] = listing_issue
+        return Plan(digest(raw), raw, requests, network, rows, tuple(sorted({on for _, on in missing})))
 
     def _records(self) -> tuple[str | None, list[dict[str, Any]]]:
         reference, value = self.store.journal(self.registry)
@@ -183,7 +230,7 @@ class Runtime:
         snapshot, manifest = found
         loaded = self.repository.load(snapshot)
         plan = self.store.get_json(record["plan_ref"])
-        if (manifest["parent"] != record["expected_snapshot_id"] or manifest["end"] != plan["end"]
+        if (manifest["parent"] != record["expected_snapshot_id"] or manifest["end"] != plan.get("evaluation_end", plan["end"])
                 or manifest['pool_hash'] != plan['pool_hash'] or manifest['rule_hash'] != plan['rule_hash']
                 or not historical_read and (loaded.config.hash != self.settings.config.hash
                     or loaded.evidence.hash != self.settings.evidence.hash)
@@ -239,6 +286,8 @@ class Runtime:
                 planned = self.plan()
                 if planned.id != parameters["plan_id"] or planned.raw["expected_snapshot_id"] != parameters["expected_snapshot_id"]:
                     raise FlowError("etf_plan_changed")
+                if planned.raw.get("listing_issue"):
+                    raise FlowError(planned.raw["listing_issue"])
                 self.budget.preflight(planned.network)
                 self.cache.bind_configuration()
                 now = self.now()
@@ -310,14 +359,26 @@ class Runtime:
                 or self.store.current_id() != planned.raw["expected_snapshot_id"]):
             raise FlowError("etf_plan_changed")
 
-    def _execute(self, record: dict[str, Any], planned: Plan) -> str:
+    def _execute(self, record: dict[str, Any], planned: Plan, *, share_result: UpdateResult | None = None) -> str:
         """逐请求落原件与已核验缓存，所有来源/页面核验通过后一次发布。"""
         pool, _ = self.settings.config.selected(self.now())
         members = {m.id: m for m in pool.members}
         rows = planned.inputs
+        shares: list[Input] = []
         nav_groups: dict[tuple[str, str, str], list[Parsed]] = {}
+
+        def save_shares() -> None:
+            nonlocal rows
+            if shares:
+                batch = tuple(shares)
+                self.cache.save_inputs(batch)
+                rows = merge(rows, batch, "补齐缺少的日终份额")
+                shares.clear()
+
         for request in planned.requests:
             self._check_plan_boundary(planned)
+            if request.kind != "shares":
+                save_shares()
             # 只复用受理时已经整组核验的原件；不能在本批逐页替换中途重新判定复用。
             expected_cached = planned.raw["cached"].get(request.key)
             if expected_cached is None:
@@ -330,11 +391,14 @@ class Runtime:
                     raise FlowError("etf_plan_changed")
                 parsed = parse(members[request.member_id], request, self.store.get(cached["object_id"]),
                                cached["object_id"], cached["retrieved_at"])
-            if request.kind == "nav":
+            if request.kind == "shares":
+                shares.extend(parsed.rows)
+            elif request.kind == "nav":
                 nav_groups.setdefault((request.member_id, request.start, request.end), []).append(parsed)
             else:
                 self.cache.save_inputs(parsed.rows)
                 rows = merge(rows, parsed.rows, "明确检查更新：" + (self.settings.options.refresh_revision or "补齐缺项"))
+        save_shares()
         for (_, start, end), pages in nav_groups.items():
             # 计划按日历上限预留；源总数较少时多余空页可验证后舍弃，不伪造缺日。
             needed = max(1, ((pages[0].total or 0) + 19) // 20)
@@ -346,11 +410,59 @@ class Runtime:
             rows = merge(rows, incoming, "明确检查更新：单位净值核验")
         self._check_plan_boundary(planned)
         selected_at = self.now()
-        context = self.context_provider(self.settings.config, planned.raw["end"], selected_at) if self.context_provider else None
+        evaluation_end = planned.raw.get("evaluation_end", planned.raw["end"])
+        context = self.context_provider(self.settings.config, evaluation_end, selected_at) if self.context_provider else None
         self._check_plan_boundary(planned)
-        return self.repository.publish(self.settings.config, self.settings.evidence, rows, end=planned.raw["end"],
-            selection_at=selected_at, operation_key=record["operation_key"], expected=record["expected_snapshot_id"],
-            allow_daily_signal=True, context=context)
+        with self.store.database.transaction() as connection:
+            snapshot = self.repository.publish(self.settings.config, self.settings.evidence, rows, end=evaluation_end,
+                selection_at=selected_at, operation_key=record["operation_key"], expected=record["expected_snapshot_id"],
+                allow_daily_signal=True, context=context)
+            if share_result is not None:
+                record_update(connection, record["operation_key"], "etf_shares", planned.raw["members"], share_result)
+        return snapshot
+
+    def update_shares(self) -> UpdateResult:
+        """单独更新份额。交易日、官方响应、有限额度与行情页共用。"""
+        self.check(write=True)
+        key = digest(["etf_shares", uuid4().hex])
+        with self.store.writer():
+            members = []
+            lease = None
+            try:
+                if any(r["state"] not in TERMINAL or not r["lease_closed"] for r in self._records()[1]):
+                    raise FlowError("etf_unresolved_operation")
+                plan = self.plan(shares_only=True)
+                members = plan.raw["members"]
+                if plan.raw.get("listing_issue"):
+                    raise FlowError(plan.raw["listing_issue"])
+                result = update_result(plan.share_updates)
+                if plan.share_updates:
+                    self.budget.preflight(plan.network)
+                    if self.periodic:
+                        lease = self.periodic.begin([], target=self._target(key), automatic=False)
+                    self.cache.bind_configuration()
+                    self._execute({"operation_key": key, "expected_snapshot_id": plan.raw["expected_snapshot_id"]},
+                                  plan, share_result=result)
+                else:
+                    with self.store.database.transaction() as conn:
+                        record_update(conn, key, "etf_shares", members, result)
+            except CommitUncertain:
+                if lease:
+                    lease.finish("periodic_unresolved_batch")
+                raise
+            except Exception as error:
+                result = update_result(reason=etf_failure_reason(error))
+                try:
+                    self.check(write=True)
+                    with self.store.database.transaction() as conn:
+                        record_update(conn, key, "etf_shares", members, result)
+                finally:
+                    if lease:
+                        lease.finish("etf_update_failed")
+                return result
+            if lease:
+                lease.finish()
+            return result
 
     def _run(self, record: dict[str, Any], planned: Plan) -> None:
         """worker持根锁直至本地回执及外部租约结束；未决失败留给显式恢复。"""
@@ -426,6 +538,8 @@ class Runtime:
             reason = "etf_update_disabled"
         elif not self.store.initialized:
             reason = "etf_not_initialized"
+        elif planned.raw.get("listing_issue"):
+            reason = planned.raw["listing_issue"]
         else:
             try:
                 usage = self.budget.usage()

@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from pmi.market_data import SnapshotError, ReadUnavailable
 from pmi.market_data.activity.model import ActivityError, TWO_MARKET, MARKET_IDS
-from pmi.market_data.index_catalog import get_index
-from pmi.market_data.index_history_calendar import SHANGHAI, complete_window, from_manifest_window
+from pmi.market_data.index_catalog import OVERVIEW_IDS, get_index
+from pmi.market_data.index_history_calendar import SHANGHAI, closed_window, complete_window, from_manifest_window, missing_ranges
 from pmi.market_data.index_series_contract import source_url
 from pmi.market_data.periodic_budget import Budget, BudgetError, Lease, MIB
 
@@ -60,7 +60,9 @@ class Coordinator:
 
     def _price_plan(self, index_id: str, window) -> list[tuple[str, int]]:
         index = get_index(index_id)
-        return [(source_url(index, source, window), MIB) for source in index.sources]
+        saved = self.data.read_daily(index_id) if index_id in OVERVIEW_IDS else None
+        spans = missing_ranges(window, saved['snapshot']['calendar_dates']) if saved else [window]
+        return [(source_url(index, source, span), MIB) for span in spans for source in index.sources]
 
     def _covered(self, index_id: str, window) -> bool:
         value = self.data.read_daily(index_id)
@@ -84,7 +86,8 @@ class Coordinator:
     def manual_price(self, code: str, **kwargs) -> dict:
         """手动价格沿用异步job回执，租约直到工作线程结束才释放。"""
         self._check()
-        window = complete_window(self.budget.clock())
+        calendar = closed_window if code in OVERVIEW_IDS else complete_window
+        window = calendar(self.budget.clock())
         lease = self._begin(self._price_plan(code, window), target='price:'+code+':'+window.anchor_date, automatic=False)
         self._set('running')
         try:

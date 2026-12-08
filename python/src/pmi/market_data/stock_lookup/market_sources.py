@@ -141,7 +141,7 @@ def market_scope(root: Path, sid: str, today: date, pinned: str | None, *, hosts
         if reason or price_host not in hosts:
             scope["issues"]["prices"] = reason or "本机尚未配置" + label + "日行情域名"
         else:
-            parts["prices"] = dict(source=label + "官网个股" + ("日 K" if market == "SZ" else "日行情"),
+            parts["prices"] = dict(source="深交所证券历史行情（股票，所有交易方式合计）" if market == "SZ" else label + "官网个股日行情",
                                    provider=prefix + "-prices")
             del scope["issues"]["prices"]
     if market == "BJ" and "prices" not in parts:
@@ -169,6 +169,7 @@ class Material:
     extracts: dict = field(default_factory=dict)
     originals: dict[str, Path] = field(default_factory=dict)
     retained: set[str] = field(default_factory=set)
+    retained_from: date | None = None
     shares: list = field(default_factory=list)
     share_issue: str = ""
     share_object: str | None = None
@@ -206,6 +207,7 @@ class MarketDownload:
         self.index_checked = index_checked
         self.checked_channels = set()
         self.previous_finance = {}
+        self.previous_prices = None
         self.previous_refresh = set()
         self.previous_shares = None
         self.report_periods: dict[str, str] = {}
@@ -317,6 +319,17 @@ class MarketDownload:
             material.originals[version] = path
         return table
 
+    def price_listing(self, material: Material, end: date) -> None:
+        if self.plan.get("manual") and self.listing_folder:
+            from .listing import listing_for
+            from .sources import price_start
+            listing = listing_for(self.listing_folder, self.sid, self.plan["issuer"])
+            if listing and listing[0] > price_start(end):
+                listed, evidence, path = listing
+                version = sha256(local_bytes(path, MAX_FILE)).hexdigest()
+                material.spec.update(listed_on=listed.isoformat(), listing_evidence=evidence, listing_object=version)
+                material.originals[version] = path
+
     def read(self, kind: str) -> Material:
         """从登记的市场来源生成各项清单。指标进入正式校验后才发布。"""
         spec = dict(self.plan["parts"][kind])
@@ -324,20 +337,15 @@ class MarketDownload:
         index = None
         if kind == "prices":
             end = day(spec["price_as_of"]) if "price_as_of" in spec else self.cutoff
-            if self.plan.get("manual") and self.listing_folder:
-                from .listing import listing_for
-                from .sources import price_start
-                listing = listing_for(self.listing_folder, self.sid, self.plan["issuer"])
-                if listing and listing[0] > price_start(end):
-                    listed, evidence, path = listing
-                    spec.update(listed_on=listed.isoformat(), listing_evidence=evidence)
-                    material.originals[sha256(local_bytes(path, MAX_FILE)).hexdigest()] = path
+            self.price_listing(material, end)
+            if self.previous_prices and self.previous_prices["rows"]:
+                material.retained_from = day(self.previous_prices["rows"][0]["date"])
             if spec.get("provider") == "sse-prices":
-                material.raw = read_sse_prices(self.inputs, self.sid, end, material)
+                material.raw = read_sse_prices(self.inputs, self.sid, end, material, self.previous_prices)
             elif spec.get("provider") == "bse-prices":
-                material.raw = read_bse_prices(self.inputs, self.remote, self.sid, end, material)
+                material.raw = read_bse_prices(self.inputs, self.remote, self.sid, end, material, self.previous_prices)
             elif spec.get("provider") == "szse-prices":
-                material.raw = read_szse_prices(self.inputs, self.sid, end, material)
+                material.raw = read_szse_prices(self.inputs, self.sid, end, material, self.previous_prices)
             else:
                 material.raw = local_bytes(self.base / "prices" / (self.sid + ".json"), MAX_FILE)
             data = decode(material.raw)
@@ -387,7 +395,7 @@ class MarketDownload:
             bytes=len(material.raw),
             sha256=sha256(material.raw).hexdigest(),
         )
-        self.source.check_part(self.sid, self.cutoff, kind, spec, self.plan, index)
+        self.source.check_part(self.sid, self.cutoff, kind, spec, self.plan, index, retained_from=material.retained_from)
         return material
 
     def read_finance(self, reports: list[dict], material: Material) -> None:

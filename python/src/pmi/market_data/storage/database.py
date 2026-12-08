@@ -20,6 +20,9 @@ SCHEMA_VERSION = 2
 DB_NAME = 'facts.sqlite'
 WRITE_CACHE_KIB = 256 * 1024
 READ_CACHE_KIB = 16 * 1024
+WRITE_WAIT_SECONDS = 60
+
+
 class _ThreadState(threading.local):
     def __init__(self):
         self.leases: dict[str, dict[str, Any]] = {}
@@ -160,10 +163,13 @@ class Database:
             if sidecar.exists():
                 # DELETE事务的在途journal不是损坏；只读SQLite可读上次提交。
                 # 没有活跃写者则拒绝，不能由普通GET触发热journal恢复。
-                if suffix != '-journal' or write or not self._writer_active():
+                if suffix != '-journal' or write:
+                    raise StorageError('storage_recovery_required')
+                # 看到 journal 后写者可能刚好已提交并释放租约。持共享锁复核残留文件。
+                if self._unowned_journal(sidecar):
                     raise StorageError('storage_recovery_required')
         connection = sqlite3.connect(self.path.as_uri() + ('?mode=rw' if write else '?mode=ro'),
-                                     uri=True, isolation_level=None, timeout=5)
+                                     uri=True, isolation_level=None, timeout=WRITE_WAIT_SECONDS if write else 5)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute('PRAGMA foreign_keys=ON')
@@ -183,7 +189,7 @@ class Database:
             connection.close()
             raise
 
-    def _writer_active(self) -> bool:
+    def _unowned_journal(self, journal: Path) -> bool:
         path = self.root / '.writer.lock'
         expected = location(path)
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -194,8 +200,8 @@ class Database:
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                return True
-            return False
+                return False
+            return journal.exists()
         finally:
             os.close(descriptor)
 
@@ -215,16 +221,23 @@ class Database:
             yield existing
             self.check()
             return
-        connection = self._connect(False)
+        connection = None
         try:
+            connection = self._connect(False)
             connection.execute('BEGIN')
             _LOCAL.reads[key] = connection
             yield connection
             self.check()
+        except sqlite3.OperationalError as error:
+            # 打开连接和读取快照都可能遇到写者。扩展错误码的低八位是 SQLite 主码。
+            if (getattr(error, 'sqlite_errorcode', 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise StorageError('storage_writer_busy') from error
+            raise
         finally:
             _LOCAL.reads.pop(key, None)
-            connection.rollback()
-            connection.close()
+            if connection is not None:
+                connection.rollback()
+                connection.close()
 
     @contextmanager
     def exclusive_read(self) -> Iterator[sqlite3.Connection]:

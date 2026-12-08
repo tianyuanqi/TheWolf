@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from typing import TypedDict
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from pmi.market_data import SnapshotError
 from pmi.market_data.price_formulas import CHANGE_V1, change_pct_v1
 from pmi.market_data.index_catalog import CATALOG_VERSION, ROUNDING_LIMIT, IndexDefinition, get_index
-from pmi.market_data.index_history_calendar import FrozenWindow, from_manifest_window, validate_window
+from pmi.market_data.index_history_calendar import FrozenWindow, TradingRange, from_manifest_window, missing_ranges, trading_range, validate_window
 
 SCHEMA_VERSION = "index-series-price-snapshot-v2"
 SOURCES = ("csindex", "cnindex", "eastmoney")
@@ -138,10 +138,13 @@ def _registered(index: IndexDefinition) -> None:
         raise SnapshotError("unknown_index_definition")
 
 
-def source_url(index: IndexDefinition, source: str, window: FrozenWindow) -> str:
+def source_url(index: IndexDefinition, source: str, window: TradingRange) -> str:
     """从注册身份和实际交易日边界构造唯一白名单 URL。"""
     _registered(index)
-    validate_window(window)
+    if isinstance(window, FrozenWindow):
+        validate_window(window)
+    elif type(window) is not TradingRange or not window.dates or window != trading_range(window.start, window.end):
+        raise SnapshotError("invalid_request_range")
     if source not in index.sources:
         raise SnapshotError("wrong_source")
     if source == "csindex":
@@ -156,6 +159,19 @@ def source_url(index: IndexDefinition, source: str, window: FrozenWindow) -> str
                       "fields2": "f51,f52,f53,f54,f55,f56,f57,f58", "klt": 101, "fqt": 0,
                       "beg": window.start.replace("-", ""), "end": window.end.replace("-", "")}
     return endpoint + "?" + urlencode(parameters)
+
+
+def original_range(index: IndexDefinition, source: str, url: str) -> TradingRange:
+    """从真实原件的登记 URL 恢复当次下载范围，包括已滚出图表的日期。"""
+    try:
+        query = parse_qs(urlsplit(url).query)
+        first, last = ("beg", "end") if source == "eastmoney" else ("startDate", "endDate")
+        span = trading_range(date.fromisoformat(query[first][0]).isoformat(), date.fromisoformat(query[last][0]).isoformat())
+    except (KeyError, IndexError, ValueError) as error:
+        raise SnapshotError("wrong_source_url") from error
+    if url != source_url(index, source, span):
+        raise SnapshotError("wrong_source_url")
+    return span
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict:
@@ -230,7 +246,7 @@ def _row(day: str, values: list[object], locator: str, decimals: int, *, number:
     return _SourceRow(day, stored, raw, comparison, locator)
 
 
-def _parse(index: IndexDefinition, window: FrozenWindow, original: Original) -> list[_SourceRow]:
+def _parse(index: IndexDefinition, window: TradingRange, original: Original) -> list[_SourceRow]:
     if original.source not in index.sources or original.url != source_url(index, original.source, window):
         raise SnapshotError("wrong_source_url")
     started, completed = utc(original.started_at), utc(original.completed_at)
@@ -308,19 +324,9 @@ def summarize(bars: list[dict]) -> dict:
             "reason": reason, "formula_version": CHANGE_V1, "input_refs": references}
 
 
-def build_manifest(index: IndexDefinition, window: FrozenWindow, originals: tuple[Original, ...] | list[Original]) -> SeriesManifest:
-    """解析二源、完整核验后构造不含观察时间的确定性快照。
-
-    Args:
-        index: 固定注册身份。
-        window: 上海当日冻结的完整三自然年窗口。
-        originals: 按官方、东财次序排列的原始字节及观察记录。
-
-    Returns:
-        只含已核验价格、日历和来源证据的 manifest。
-    """
+def _verify_pair(index: IndexDefinition, window: TradingRange, originals) -> tuple[list[dict], list[Evidence]]:
+    """对一次下载的日期逐日核验两份原件。"""
     _registered(index)
-    validate_window(window)
     if not isinstance(originals, (tuple, list)) or len(originals) != 2 or not all(isinstance(original, Original) for original in originals) or tuple(original.source for original in originals) != index.sources:
         raise SnapshotError("wrong_source_set")
     parsed = [_parse(index, window, original) for original in originals]
@@ -346,6 +352,13 @@ def build_manifest(index: IndexDefinition, window: FrozenWindow, originals: tupl
     bars = [{"trade_date": day, **dict(zip(FIELDS, by_day[0][day].values)),
              "evidence_refs": [{"source": item["source"], "object_id": item["object_id"], "locator": by_day[position][day].locator}
                                for position, item in enumerate(evidence)]} for day in window.dates]
+    return bars, evidence
+
+
+def _manifest(index: IndexDefinition, window: FrozenWindow, bars: list[dict], evidence: list[Evidence]) -> SeriesManifest:
+    bars.sort(key=lambda row: row["trade_date"])
+    if tuple(row["trade_date"] for row in bars) != window.dates:
+        raise SnapshotError("incomplete_source_calendar")
     rounding = index.storage_decimals == 4
     return {"schema_version": SCHEMA_VERSION, "catalog_version": CATALOG_VERSION,
             "instrument": {"id": index.index_id, "code": index.code, "name": index.name, "full_name": index.full_name,
@@ -360,9 +373,52 @@ def build_manifest(index: IndexDefinition, window: FrozenWindow, originals: tupl
             "bars": bars, "summary": summarize(bars), "evidence": evidence}
 
 
+def build_manifest(index: IndexDefinition, window: FrozenWindow, originals) -> SeriesManifest:
+    """整段原件的历史发布与重放；价格校验也用于增量。"""
+    validate_window(window)
+    return _manifest(index, window, *_verify_pair(index, window, originals))
+
+
+def _in_window(rows, window):
+    return [row for row in rows if window.start <= row["trade_date"] <= window.end]
+
+
+def extend_manifest(index: IndexDefinition, window: FrozenWindow, previous: dict | None, originals) -> SeriesManifest:
+    """旧行情保留原来的真实来源与行号，新行情只核对本次缺口。"""
+    validate_window(window)
+    bars = _in_window(previous["bars"], window) if previous else []
+    evidence = []
+    for source in previous["evidence"] if previous else ():
+        rows = _in_window(source["rows"], window)
+        if rows:
+            evidence.append({**source, "rows": rows})
+    gaps = missing_ranges(window, (row["trade_date"] for row in bars))
+    if len(originals) != 2 * len(gaps):
+        raise SnapshotError("wrong_source_set")
+    for i, gap in enumerate(gaps):
+        new_bars, pair = _verify_pair(index, gap, originals[i*2:i*2+2])
+        bars.extend(new_bars)
+        evidence.extend(pair)
+    return _manifest(index, window, bars, evidence)
+
+
 def rebuild_manifest(index: IndexDefinition, manifest: dict, originals: tuple[Original, ...] | list[Original]) -> dict:
     """按历史 D 重建完整内容并逐字节核对，拒绝派生事实被改写。"""
-    rebuilt = build_manifest(index, from_manifest_window(manifest), originals)
+    window = from_manifest_window(manifest)
+    if len(originals) % 2 or not originals:
+        raise SnapshotError("wrong_source_set")
+    bars, evidence = [], []
+    for pos in range(0, len(originals), 2):
+        pair = originals[pos:pos+2]
+        span = original_range(index, pair[0].source, pair[0].url)
+        verified, sources = _verify_pair(index, span, pair)
+        bars.extend(_in_window(verified, window))
+        for source in sources:
+            rows = _in_window(source["rows"], window)
+            if not rows:
+                raise SnapshotError("evidence_replay_mismatch")
+            evidence.append({**source, "rows": rows})
+    rebuilt = _manifest(index, window, bars, evidence)
     if canonical(rebuilt) != canonical(manifest):
         raise SnapshotError("manifest_replay_mismatch")
     return rebuilt
@@ -376,8 +432,12 @@ def parse_evidence(index: IndexDefinition, manifest: dict, original: Original) -
             or manifest.get("source_policy_version") != index.source_policy_version):
         raise SnapshotError("wrong_manifest_identity")
     window = from_manifest_window(manifest)
-    result = _evidence(original, _parse(index, window, original))
-    matches = [item for item in manifest.get("evidence", []) if item.get("source") == original.source]
-    if len(matches) != 1 or canonical(matches[0]) != canonical(result) or len(result["rows"]) != len(window.dates):
+    span = original_range(index, original.source, original.url)
+    result = _evidence(original, _parse(index, span, original))
+    if tuple(row["trade_date"] for row in result["rows"]) != span.dates:
+        raise SnapshotError("evidence_replay_mismatch")
+    result["rows"] = _in_window(result["rows"], window)
+    matches = [item for item in manifest.get("evidence", []) if item.get("object_id") == result["object_id"]]
+    if len(matches) != 1 or not result["rows"] or canonical(matches[0]) != canonical(result):
         raise SnapshotError("evidence_replay_mismatch")
     return result

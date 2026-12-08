@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from decimal import Decimal
+import re
 from typing import Any
 
 from .holders import HolderReport, validate_reports
@@ -96,6 +97,7 @@ class Evidence:
     disclosures: tuple[Disclosure, ...]
     events: tuple[Event, ...]
     holder_reports: tuple[HolderReport, ...]
+    listing_dates: dict[str, str]
     hash: str
     raw: dict[str, Any]
 
@@ -105,6 +107,8 @@ class Evidence:
         fields = {"format", "version", "confirmed_at", "confirmation", "sources", "adjustments", "disclosures", "events"}
         if isinstance(raw, dict) and raw.get('format') in {'etf-flow-evidence-v2', 'etf-flow-evidence-v3'}:
             fields.add('holder_reports')
+        if isinstance(raw, dict) and 'listings' in raw:
+            fields.add('listings')
         v = exact(raw, fields)
         if v["format"] not in {"etf-flow-evidence-v1", "etf-flow-evidence-v2", "etf-flow-evidence-v3"} or any(not isinstance(v[k], list) for k in ("sources", "adjustments", "disclosures", "events")):
             raise FlowError("etf_invalid_evidence", 422)
@@ -119,6 +123,15 @@ class Evidence:
         reports = tuple(HolderReport.parse(x, institutions=v['format'] == 'etf-flow-evidence-v3') for x in v.get('holder_reports', []))
         if len(source_map) != len(sources) or any(instant(s.retrieved_at) > confirmed for s in sources):
             raise FlowError("etf_invalid_evidence", 422)
+        listings: dict[str, str] = {}
+        if not isinstance(v.get("listings", []), list):
+            raise FlowError("etf_invalid_evidence", 422)
+        for record in v.get("listings", []):
+            entry = exact(record, {"member_id", "listed_on", "source_id"})
+            member = identifier(entry["member_id"])
+            if member not in member_ids or member in listings or object_id(entry["source_id"]) not in source_map:
+                raise FlowError("etf_invalid_evidence_reference", 422)
+            listings[member] = day(entry["listed_on"])
         if any(a.member_id not in member_ids or not set(a.source_ids) <= source_map.keys() or instant(a.confirmed_at) > confirmed for a in adjustments):
             raise FlowError("etf_invalid_evidence_reference", 422)
         for records in (disclosures, events):
@@ -133,7 +146,28 @@ class Evidence:
                     raise FlowError("etf_invalid_evidence_time", 422)
         validate_reports(reports, member_ids, source_map)
         return cls(identifier(v["version"]), v["confirmed_at"], text(v["confirmation"], 1000), sources,
-                   adjustments, disclosures, events, reports, digest(v), decode(canonical(v)))
+                   adjustments, disclosures, events, reports, listings, digest(v), decode(canonical(v)))
+
+    def report_listing(self, member_id: str, code: str, read_original) -> str | None:
+        """从已登记的本基金报告读取同页的主代码和上市日期。"""
+        from pmi.market_data.stock_lookup.reports import text_pages
+        reports = sorted((r for r in self.holder_reports if r.member_id == member_id),
+                         key=lambda r: r.report_date, reverse=True)
+        for report in reports:
+            raw = read_original(report.source_id)
+            if not raw.startswith(b"%PDF"):
+                continue
+            dates = set()
+            for page in text_pages(raw):
+                if not re.search(r"基金主代码\s*[:：]?\s*" + re.escape(code) + r"(?![A-Z0-9])", page):
+                    continue
+                for y, m, d in re.findall(r"上市(?:交易)?日期\s*[:：]?\s*(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})(?!\d)", page):
+                    dates.add(day(f"{y}-{int(m):02d}-{int(d):02d}"))
+            if len(dates) > 1:
+                raise FlowError("etf_listing_conflict")
+            if dates and max(dates) <= report.report_date:
+                return dates.pop()
+        return None
 
     def public(self, on: str, *, member_id: str | None = None, include_later: bool = False) -> dict[str, Any]:
         """公开日与报告期分列；后来披露只在事后对照区显示，不称当时已知。"""

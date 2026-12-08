@@ -75,7 +75,7 @@ class CodeTable(HTMLParser):
             self.cells = None
 
 
-def previous_code(raw, current, issuer):
+def mapping_row(raw, current, issuer, *, required=True):
     table = CodeTable()
     table.feed(raw.decode("utf-8"))
     headers = ["序号", "证券简称", "上市日期", "旧代码", "新代码"]
@@ -83,12 +83,18 @@ def previous_code(raw, current, issuer):
         raise invalid("北交所新旧代码对照表的表头无法核对")
     rows = [r for r in table.rows[table.rows.index(headers)+1:] if len(r) == 5]
     matches = [r for r in rows if r[4] == current]
+    if rows and not required and not matches:
+        return None
     if len(matches) != 1 or matches[0][1] != issuer or not re.fullmatch("[0-9]{6}", matches[0][3]):
         raise invalid("北交所新旧代码对照表不能确认该公司的旧代码")
     old = matches[0][3]
     if old == current or sum(r[3] == old for r in rows) != 1:
         raise invalid("北交所新旧代码对照出现相互冲突的股票")
-    return old
+    return matches[0]
+
+
+def previous_code(raw, current, issuer):
+    return mapping_row(raw, current, issuer)[3]
 
 
 class BseReports(SseReports):
@@ -152,16 +158,26 @@ class BseReports(SseReports):
             # 缺少币种旁证时，当前报告仍可独立提供百分比。
             return
 
-    def verify_old_code(self, kind, issuer):
-        refs = self.inputs.stored(MAPPING)
+    def verify_old_code(self, kind, issuer, *, required=True):
+        refs = self.inputs.stored(MAPPING, price=True) if kind == "prices" else self.inputs.stored(MAPPING)
+        if refs is None and kind == "prices":
+            refs = self.inputs.historical(MAPPING, "0001-01-01", price=True)
         if refs is None:
             raw = self.inputs.fetch(kind, MAPPING, INDEX_LIMIT)
         else:
             raw = self.inputs.originals.get(refs[0]["object_id"], limit=INDEX_LIMIT)
-        self.old_code = previous_code(raw, self.sid[:6], issuer)
+        row = mapping_row(raw, self.sid[:6], issuer, required=required)
+        self.old_code = row[3] if row else None
         if refs is None:
             refs = self.inputs.save(kind, MAPPING, [(MAPPING, raw)], "text/html")
         self.index_objects.add(refs[0]["object_id"])
+        if row and kind == "prices":
+            stamp = re.fullmatch(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", row[2])
+            if not stamp:
+                raise invalid("北交所对照表中的上市日期无法核对")
+            listed = date(*(int(n) for n in stamp.groups()))
+            self.listing_dates[listed.isoformat()] = [MAPPING, refs[0]["object_id"]]
+        return refs[0]["object_id"]
 
     def entries(self, kind, row, begin, end):
         code, issuer = row["companyCd"], row["companyName"]

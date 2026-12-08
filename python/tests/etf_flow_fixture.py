@@ -33,7 +33,7 @@ def sample(name: str = "single", count: int = 321):
                 fields[key] = {"value": value, "date": on, "unit": UNITS[key], "source": source}
             rows.append(Input.parse({"member_id": member.id, "date": on, "fields": fields, "revision_reason": "隔离测试生成"}))
         adjustments.append(Adjustment.parse({"member_id": member.id, "kind": "normal", "start": dates[0], "end": dates[-1],
-            "factor": "1", "tail": "0", "source_ids": [digest({"test": "normal", "member": member.id})],
+            "factor": "1", "tail": "0", "source_ids": [digest({"test": "normal", "member": member.id, "listed_on": dates[0]})],
             "confirmed_at": AT, "confirmation": "仅测试：普通份额单位"}))
     return config, tuple(rows), tuple(adjustments), dates
 
@@ -61,12 +61,14 @@ def stored_sample(store, name="single", count=321):
             field["source"]["object_id"] = original
         normalized.append(Input.parse(raw))
     sources = []
+    listings = []
     for adjustment in adjustments:
-        source_id = store.put(canonical({"test": "normal", "member": adjustment.member_id}))
+        source_id = store.put(canonical({"test": "normal", "member": adjustment.member_id, "listed_on": dates[0]}))
         member = next(m for m in config.pools[-1].members if m.id == adjustment.member_id)
+        listings.append({"member_id": member.id, "listed_on": dates[0], "source_id": source_id})
         sources.append({"object_id": source_id, "publisher": "虚构测试资料", "channel": "仅隔离测试", "url": member.basis.url,
-            "retrieved_at": AT, "published_at": None, "locator": "虚构普通区间", "original_unit": "份", "precision": "仅测试"})
+            "retrieved_at": AT, "published_at": None, "locator": "虚构上市日期及普通份额区间", "original_unit": "份", "precision": "仅测试"})
     evidence = Evidence.parse({"format": "etf-flow-evidence-v1", "version": "test-evidence-1", "confirmed_at": AT,
         "confirmation": "隔离测试确认", "sources": sources, "adjustments": [adjustment_document(a) for a in adjustments],
-        "disclosures": [], "events": []}, {m.id for m in config.pools[-1].members})
+        "disclosures": [], "events": [], "listings": listings}, {m.id for m in config.pools[-1].members})
     return config, tuple(normalized), evidence, dates

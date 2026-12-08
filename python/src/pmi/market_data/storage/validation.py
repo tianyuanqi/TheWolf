@@ -94,7 +94,7 @@ def check_activity(database: Database, connection: sqlite3.Connection, identity:
         if binding is None or binding[0] != manifest['price_snapshot_id']:
             raise StorageError('storage_activity_binding_invalid')
         price = {**docs.get(binding[0]), 'snapshot_id': binding[0]}
-        rebuilt = index_manifest(series, price, sources[0], policy_version=manifest['source_policy_version'])
+        rebuilt = index_manifest(series, price, sources, policy_version=manifest['source_policy_version'])
     if canonical(rebuilt) != canonical(manifest):
         raise StorageError('storage_activity_replay_mismatch')
     observations = list(connection.execute('SELECT observation_id FROM publication_observation WHERE publication_id=?', (identity,)))

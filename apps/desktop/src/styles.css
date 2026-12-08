@@ -1,3 +1,4 @@
+@import "./dataConsole.css";
 :root { color: #e9eef8; background: #0b1220; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 * { box-sizing: border-box; }
 body { margin: 0; }

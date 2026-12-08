@@ -2,41 +2,51 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark"><title>股票研究草图 · TheWolf</title>
+  <meta name="color-scheme" content="light dark"><title>标的查询设计稿 · TheWolf</title>
   <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/fund-pool.config.js"></script><script defer src="../shared/fund-math.js"></script>
   <script defer src="../shared/mock-data.js"></script><script defer src="../shared/market-math.js"></script>
   <script defer src="../shared/nav.js"></script><script defer src="../shared/vendor/echarts.min.js"></script>
+  <script defer src="../shared/research-ui.js"></script><script defer src="etf-query.js"></script>
   <script defer src="stock-query-sketch.js"></script>
 </head>
 <body data-page="stock-query" data-sketch="stock-query-v1">
-  <a class="skip-link" href="#sk-main">跳到股票详情</a>
+  <a class="skip-link" href="#sk-main">跳到标的详情</a>
   <aside class="sidebar" id="site-nav" aria-label="全站导航"></aside>
   <button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
   <div class="sk-shell">
     <header class="topbar sk-topbar">
-      <div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开导航">☰</button><span>市场研究</span><span>/</span><strong>标的查询</strong><span class="sk-draft">自选与下载草稿</span></div>
+      <div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开导航">☰</button><span>市场研究</span><span>/</span><strong>标的查询</strong><span class="sk-draft">本地设计稿</span></div>
       <div class="top-actions"><span class="sample-label">全部为虚构示例</span><button type="button" class="outline-button" id="sk-open-download-demo">下载演示</button><label class="switch-label"><input id="sk-notes-toggle" type="checkbox" role="switch">数据说明</label></div>
     </header>
     <div class="sk-workspace">
-      <aside class="sk-watchlist" aria-label="公司目录、自选与最近浏览" data-module="stock-query-sketch.01" data-status="草稿">
-        <div class="sk-segments sk-list-modes" role="group" aria-label="公司列表范围">
+      <aside class="sk-watchlist" aria-label="标的目录、自选与最近浏览" data-module="stock-query-sketch.01" data-status="草稿">
+        <div class="sk-segments sk-list-modes" role="group" aria-label="标的列表范围">
           <button type="button" id="sk-watch-heading" data-watch-home>我的自选 <span id="sk-watch-count"></span></button>
-          <button type="button" id="sk-show-catalog">全部公司 <span id="sk-catalog-count"></span></button>
+          <button type="button" id="sk-show-catalog">全部标的 <span id="sk-catalog-count"></span></button>
         </div>
-        <label class="sk-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"></circle><path d="m15 15 5 5"></path></svg><input id="sk-search" type="search" placeholder="名称或示例代码" autocomplete="off" aria-label="搜索虚构股票"></label>
+        <label class="sk-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"></circle><path d="m15 15 5 5"></path></svg><input id="sk-search" type="search" placeholder="名称 / 代码 / 指数" autocomplete="off" aria-label="搜索个股或 ETF"></label>
         <div class="sk-list-caption" id="sk-list-caption"></div>
         <div id="sk-watch-rows"></div>
         <p id="sk-search-status" class="sr-only" role="status"></p>
         <div id="sk-favorite-feedback" class="sk-favorite-feedback" hidden><p id="sk-favorite-message" role="status" aria-live="polite" aria-atomic="true"></p><button id="sk-favorite-retry" class="sk-text-button" hidden>重试</button></div>
         <div class="sk-recent"><h3>最近浏览</h3><div id="sk-recent-rows"></div><p id="sk-recent-warning" class="sk-footnote" role="status" hidden></p></div>
-        <aside class="data-notes" hidden><h3>stock-query-sketch.01 · 自选与浏览 · 草稿</h3><dl><dt>数据</dt><dd>shared/mock-data.js 的 WolfStockSketch：8家电池示例、4家既有共用示例及1条单独的下载演示目录记录。栖川储能（DEMO-109）可按名称或示例代码搜索，首次只有身份。下载状态与收藏分开。首次自选为空。收藏记录仅包含instrumentId（示例唯一ID）、addedAt（实际操作的ISO时间），按加入顺序倒序显示，同一ID不重复；全部行情仍为虚构。</dd><dt>交互与公式</dt><dd>搜索结果与详情名称旁的星标均可手动加入／取消自选，数量和状态同步；“全部公司”列出共用目录中的所有示例，可按名称或示例代码筛选。打开指定公司或首次进入且没有自选时，直接列出公司目录。取消当前标的后继续显示详情并标为临时浏览，上下只切换只使用自选顺序；查看同行、最近浏览或搜索结果不自动收藏。指定股票的链接按 ID 或示例代码定位。普通入口和恢复默认展示时，从最新添加的自选往下找第一家有本地详情的公司，然后才按最近浏览顺序查找。两处都没有可用详情时显示选股入口。</dd><dt>更新方式</dt><dd>原型用独立的浏览器存储保存自选和最近浏览。主动点开的公司排在最近浏览首位，未下载的公司也计入，同一公司仅占一个名额，最多保留 10 家。默认选股、刷新、重开和后台下载进度保留历史顺序。同一浏览器可恢复已保存的记录。保存成功后才更新清单；加入、取消及同步成功不显示提示文字或提示框，失败保留原状态并提供重试；读取失败不冒充空列表、不覆盖已有记录。取消仅删除收藏关系，不删除任何行情或研究资料，不联网、不调用正式服务。正式功能拟经本地服务持久保存，须在设计确认与另行授权后实现。</dd><dt>搜索需求补充 · 未实现</dt><dd>目标是在同一框内按股票代码、名称或拼音缩写搜索，支持完整输入及连续片段，例如002245／224、蔚蓝锂芯／锂芯、wllx／llx均可命中同一股票。上述公司只作文字需求示例，不加入本页的假数据目录。正式匹配、排序与验收用例见<a href="../../docs/PRD-V0.1.md#stock-query-search-requirements">PRD搜索需求</a>。</dd><dt>拟定呈现 · 仅文字设计</dt><dd>搜索框提示拟为“代码 / 名称 / 拼音缩写”；结果示意为“蔚蓝锂芯　002245　收藏入口”，拼音命中时可补充WLLX。输入更新列表、中文选字结束后匹配；清空、无结果和加载失败分别表达，选择结果与收藏仍为独立动作。本页搜索使用名称或示例代码。右上方的“下载演示”可直接选中目录示例。</dd></dl></aside>
+        <aside class="data-notes" hidden><h3>stock-query-sketch.01 · 标的搜索、自选与浏览 · 草稿</h3><dl>
+          <dt>数据</dt><dd>shared/mock-data.js 的 WolfStockSketch：8家电池示例、4家既有共用示例及1条单独的下载演示目录记录，另从 WolfEtfSketch 合入 4 只 ETF。每条目录记录显示类型、名称和代码。栖川储能（DEMO-109）可按名称或示例代码搜索，首次只有身份。下载状态与收藏分开。首次自选为空。新收藏记录包含 instrumentId（示例唯一 ID）、addedAt（实际操作的 ISO 时间），按加入顺序倒序显示，同一 ID 不重复。沿用既有个股收藏；首版 ETF 收藏保留相对次序，合入已有自选之后，未记录的加入时间保留为空。全部行情仍为虚构。</dd>
+          <dt>交互与公式</dt><dd>搜索结果与详情名称旁的星标均可手动加入／取消自选，数量和状态同步；“全部标的”列出个股和 ETF，可按名称或代码筛选，ETF 还可按跟踪指数或管理人匹配。在搜索结果、自选或最近浏览点选标的时，右侧直接展示对应详情。首次进入且没有自选或打开指定标的时，左栏显示共用目录。取消当前标的后继续显示详情并标为临时浏览，上一只、下一只按同一份混合自选顺序切换；查看同行、最近浏览或搜索结果不自动收藏。指定股票的链接按 ID 或示例代码定位，ETF 链接按基金代码定位。普通入口和恢复默认展示时，从最新添加的自选往下找第一个有本地详情的标的，然后才按最近浏览顺序查找。两处都没有可用详情时显示选标的入口。</dd>
+          <dt>更新方式</dt><dd>原型用独立的浏览器存储保存自选和最近浏览。主动点开的标的排在最近浏览首位，未下载的股票也计入，同一标的仅占一个名额，最多保留 10 家。默认选择、刷新、重开和后台下载进度保留历史顺序。同一浏览器可恢复已保存的记录。保存成功后才更新清单；加入、取消及同步成功不显示提示文字或提示框，失败保留原状态并提供重试；读取失败不冒充空列表、不覆盖已有记录。取消仅删除收藏关系，不删除任何行情或研究资料，不联网、不调用正式服务。正式功能拟经本地服务持久保存，须在设计确认与另行授权后实现。</dd>
+          <dt>股票拼音搜索需求 · 未实现</dt><dd>目标是在同一框内按股票代码、名称或拼音缩写搜索，支持完整输入及连续片段，例如002245／224、蔚蓝锂芯／锂芯、wllx／llx均可命中同一股票。上述公司只作文字需求示例，不加入本页的假数据目录。正式匹配、排序与验收用例见<a href="../../docs/PRD-V0.1.md#stock-query-search-requirements">PRD搜索需求</a>。</dd>
+          <dt>拟定呈现 · 仅文字设计</dt><dd>搜索框提示拟为“代码 / 名称 / 拼音缩写”；结果示意为“蔚蓝锂芯　002245　收藏入口”，拼音命中时可补充WLLX。输入更新列表、中文选字结束后匹配；清空、无结果和加载失败分别表达，选择结果与收藏仍为独立动作。当前共用搜索可按标的名称、代码或跟踪指数查看已有示例。右上方的“下载演示”可直接选中目录示例。</dd>
+        </dl></aside>
       </aside>
       <main class="sk-content" id="sk-main" tabindex="-1">
-        <section id="sk-unavailable" class="sk-panel" hidden role="status"><h1 id="sk-unavailable-title">选择一家公司</h1><p id="sk-unavailable-message"></p><button type="button" class="outline-button" data-find-stock>查找公司</button></section>
-        <section id="sk-overview" class="sk-overview" data-module="stock-query-sketch.02" data-status="草稿">
+        <section id="sk-unavailable" class="sk-panel" hidden role="status"><h1 id="sk-unavailable-title">选择一个标的</h1><p id="sk-unavailable-message"></p><button type="button" class="outline-button" data-find-stock>查找标的</button></section>
+        <div id="sk-current" hidden>
           <div class="sk-return" id="sk-return" hidden><button id="sk-back" type="button"></button><span>同行浏览</span></div>
           <div class="sk-identity" id="sk-identity"></div>
           <p id="sk-data-note" class="sk-footnote" hidden></p>
+        </div>
+        <section id="sk-overview" class="sk-overview" data-module="stock-query-sketch.02" data-status="草稿">
           <section id="sk-download" class="sk-panel sk-download" aria-labelledby="sk-download-title" hidden>
             <header class="sk-download-header">
               <h2 id="sk-download-title" aria-live="polite" aria-atomic="true" tabindex="-1">尚未下载数据</h2>
@@ -63,9 +73,78 @@
           <aside class="data-notes" hidden><h3>stock-query-sketch.02 · 下载区草稿，走势概览沿用定稿</h3><dl>
             <dt>数据</dt><dd>示例股票使用虚构的不复权日四价、成交量（股）、成交额（元）与行情日期。云岚电芯示例只有一个市场、一类普通股。多地上市公司的总市值须有市场范围及同日估值依据。</dd>
             <dt>图表</dt><dd>默认近一年日 K，MA5、MA20 可分别切换。周月 K 取该周期的首开、最高、最低、末收，量额分别合计，未结束的周期标明实际截至日期。均线按所选周期计算，样本不足留空。相邻有效收盘价的变化标为“收盘价变动”。<a href="../../docs/PRD-V0.1.md#stock-query-chart-periods">走势口径</a></dd>
-            <dt>收藏与更新</dt><dd>名称旁的星标与左栏共用收藏状态，取消后保留当前详情，保存失败可重试。浏览只读取本地已保存的资料。正式行情按<a href="../../docs/PRD-V0.1.md#stock-query-price-update">盘后更新规则</a>维护。</dd>
+            <dt>收藏与更新</dt><dd>名称旁的星标与左栏同一份个股和 ETF 自选同步，取消后保留当前详情，保存失败可重试。浏览只读取本地已保存的资料。正式行情按<a href="../../docs/PRD-V0.1.md#stock-query-price-update">盘后更新规则</a>维护。</dd>
             <dt>下载演示</dt><dd>栖川储能（DEMO-109）初始只有身份。点击下载后模拟下载与校验，完成时仍在查看该公司就显示可用详情。中报失败时保留行情、财务和年报，重试只补中报。全部失败时显示模拟来源超时和重试下载按钮，重试演示成功。切到其他公司后，完成结果归原公司。模拟结果保存在当前浏览器，可重新演示。</dd>
           </dl></aside>
+        </section>
+        <section id="sk-etf-detail" class="eq-detail" data-module="etf-query.01" data-status="草稿" aria-label="ETF 详情" hidden>
+          <aside class="data-notes" hidden><h3>ETF 身份与详情 · 草稿</h3><dl><dt>标的</dt><dd>共用查询栏选中基金后，右侧页头显示基金名称、代码、交易所、跟踪指数、管理人和同一份自选的状态。切回股票恢复该股的详情。</dd><dt>数据</dt><dd>基金身份来自观察池示例配置，行情、持仓和披露数值均为合成示例。</dd></dl></aside>
+          <div data-module="etf-query.02" data-status="草稿">
+            <div class="eq-quotes" id="eq-quotes" aria-label="观察日行情"></div>
+            <aside class="data-notes" hidden><h3>行情与折溢价 · 草稿</h3><dl><dt>行情</dt><dd>每份未复权收盘价、同日单位净值、成交额及成交量取所选示例交易日。日涨跌按相邻收盘价计算，样本区间没有除息或折算。收盘折溢价率为收盘价除以同日单位净值再减一，缺同日净值时留空。</dd><dt>图表</dt><dd>最近 20、60、120 或 250 个示例交易日。上图比较每份价格和净值，下图切换成交额（亿元）或成交量（亿份）。公告标记落在披露日，点击可看依据。悬停或聚焦图表后用方向键查看逐日读数。</dd></dl></aside>
+          </div>
+
+          <div class="eq-tabrow">
+            <div class="eq-tabs" role="tablist" aria-label="基金详情栏目">
+              <button role="tab" id="tab-overview" aria-controls="eq-overview" aria-selected="true">行情概览</button>
+              <button role="tab" id="tab-holdings" aria-controls="eq-holdings" aria-selected="false" tabindex="-1">投资组合</button>
+              <button role="tab" id="tab-tracking" aria-controls="eq-tracking" aria-selected="false" tabindex="-1">跟踪表现</button>
+              <button role="tab" id="tab-holders" aria-controls="eq-holders" aria-selected="false" tabindex="-1">持有人与公告</button>
+              <button role="tab" id="tab-profile" aria-controls="eq-profile" aria-selected="false" tabindex="-1">基金档案</button>
+            </div>
+            <label class="eq-date">观察日 <select id="eq-date" aria-label="观察日"></select></label>
+          </div>
+
+          <section id="eq-overview" role="tabpanel" aria-labelledby="tab-overview">
+            <div class="eq-grid">
+              <article class="eq-card eq-price-card">
+                <header class="eq-card-head"><h2>价格与净值走势</h2><div class="eq-ranges" data-ranges role="group" aria-label="行情图范围"></div></header>
+                <div class="eq-legend"><span><i class="eq-line"></i>场内收盘价</span><span><i class="eq-line eq-dashed"></i>单位净值</span><small>元 / 份</small></div>
+                <div id="eq-price-chart" class="eq-price-chart" tabindex="0" role="img" aria-label="收盘价、单位净值与成交图，方向键逐日查看"></div>
+                <div class="eq-chart-tail"><div class="eq-segments" role="group" aria-label="成交副图"><button type="button" data-activity="turnover" aria-pressed="true">成交额</button><button type="button" data-activity="volume" aria-pressed="false">成交量</button></div><span id="eq-price-readout"></span></div>
+              </article>
+              <article class="eq-card eq-flow-card" data-module="etf-query.03" data-status="草稿">
+                <header class="eq-card-head"><h2>份额与申赎</h2><small>估算</small></header>
+                <div class="eq-flow-body" id="eq-flow"></div>
+                <aside class="data-notes" hidden><h3>规模与净申赎 · 草稿</h3><dl><dt>规模</dt><dd>同日总份额乘单位净值，用亿元显示。份额用亿份显示。</dd><dt>申赎</dt><dd>用考虑折算与尾差后的可比份额变化乘同日单位净值。近 5、20、60 日逐日累加，必须每天有效。缺净值时保留份额变化。均随基金与观察日更新。</dd></dl></aside>
+              </article>
+            </div>
+          </section>
+
+          <section id="eq-holdings" role="tabpanel" aria-labelledby="tab-holdings" data-module="etf-query.04" data-status="草稿" hidden>
+            <div class="eq-grid">
+              <article class="eq-card">
+                <header class="eq-card-head"><h2>前十大重仓证券</h2><select id="eq-report" aria-label="投资组合报告期"></select></header>
+                <div class="eq-table-caption"><span id="eq-report-date"></span><button type="button" class="eq-text-button" id="eq-report-detail">报告摘要 ↗</button></div>
+                <table class="eq-table"><thead><tr><th>排名</th><th>证券名称 / 代码</th><th>行业</th><th>占基金净资产</th></tr></thead><tbody id="eq-positions"></tbody><tfoot id="eq-position-total"></tfoot></table>
+              </article>
+              <article class="eq-card"><header class="eq-card-head"><h2>资产配置</h2><small>占基金净资产</small></header><div id="eq-allocation"></div><h3 class="eq-subhead">行业分布</h3><div id="eq-industries"></div></article>
+            </div>
+            <aside class="data-notes" hidden><h3>基金实际持仓 · 草稿</h3><dl><dt>数据</dt><dd>资产配置和行业分布取模拟报告全组合，前十表只列披露的前十大证券。三处百分比的分母均为同期期末基金净资产。持仓名称及权重均为虚构。</dd><dt>更新</dt><dd>观察日限定可见的报告，默认最新已披露一期，切换报告时表格、前十合计、两项分布和报告摘要同步切换。</dd></dl></aside>
+          </section>
+
+          <section id="eq-tracking" role="tabpanel" aria-labelledby="tab-tracking" data-module="etf-query.05" data-status="草稿" hidden>
+            <article class="eq-card"><header class="eq-card-head"><h2>基金与基准收益</h2><div class="eq-ranges" data-ranges role="group" aria-label="跟踪图范围"></div></header>
+              <div class="eq-track-stats" id="eq-track-stats"></div>
+              <div class="eq-legend"><span><i class="eq-line"></i>基金净值收益</span><span><i class="eq-line eq-dashed"></i><span id="eq-benchmark-name"></span></span><small>区间起点为 0%</small></div>
+              <div class="eq-track-chart" id="eq-track-chart" tabindex="0" role="img" aria-label="基金与基准同区间累计收益曲线，方向键逐日查看"></div><div id="eq-track-readout" class="eq-track-readout"></div>
+            </article>
+            <aside class="data-notes" hidden><h3>跟踪表现 · 草稿</h3><dl><dt>数据</dt><dd>基准点位为逐日合成的同币种序列。演示区间无除息、无份额折算，用每份净值及基准点位分别除以本区间首日值再减一。</dd><dt>指标</dt><dd>区间收益差以百分点显示。最大回撤为净值从此前区间高点下跌的最大幅度。所选区间任何一天缺少净值，该区间的最大回撤留空。跟踪误差与正式分红处理口径待确定。</dd></dl></aside>
+          </section>
+
+          <section id="eq-holders" role="tabpanel" aria-labelledby="tab-holders" data-module="etf-query.06" data-status="草稿" hidden>
+            <div class="eq-grid eq-disclosure-grid">
+              <article class="eq-card"><header class="eq-card-head"><h2>份额持有人</h2><small id="eq-holder-period"></small></header><div id="eq-holder-summary"></div></article>
+              <article class="eq-card"><header class="eq-card-head"><h2>基金公告</h2><small>按披露日排列</small></header><div id="eq-notices"></div></article>
+            </div>
+            <aside class="data-notes" hidden><h3>持有人与公告 · 草稿</h3><dl><dt>机构持有</dt><dd>取已披露年报或中报的全部机构份额与同期可比总份额。仅与上一可比期比较，占比变化用百分点，份额变化用百分比。</dd><dt>披露</dt><dd>按公开日筛选报告及事件，区分报告期末、公告披露日和事件生效日。点击查看本地模拟资料定位。</dd></dl></aside>
+          </section>
+
+          <section id="eq-profile" role="tabpanel" aria-labelledby="tab-profile" data-module="etf-query.07" data-status="草稿" hidden>
+            <article class="eq-card"><header class="eq-card-head"><h2>基金档案</h2><small>日期与费率为虚构示例</small></header><dl class="eq-profile-grid" id="eq-profile-fields"></dl></article>
+            <aside class="data-notes" hidden><h3>基金档案 · 草稿</h3><dl><dt>数据</dt><dd>基金身份与指数名称取共用示例配置。指数覆盖描述、成立与上市日期、管理和托管年费率为独立合成档案。随所选基金同步。</dd></dl></aside>
+          </section>
+          <dialog class="eq-dialog" id="eq-dialog" aria-labelledby="eq-dialog-title"><div class="eq-dialog-head"><span>演示资料</span><button type="button" id="eq-dialog-close" class="outline-button">关闭</button></div><h2 id="eq-dialog-title"></h2><div id="eq-dialog-body"></div></dialog>
         </section>
         <div class="sk-research-grid">
           <section id="sk-business" class="sk-panel" data-module="stock-query-sketch.03" data-status="定稿">

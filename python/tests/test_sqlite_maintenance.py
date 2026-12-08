@@ -1,6 +1,8 @@
 """本地维护的逾期门禁、失败持久性及与发布共用锁；只有合成空库/原件。"""
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import sqlite3
 import tempfile
 import unittest
 import json
@@ -24,6 +26,23 @@ class MaintenanceTests(unittest.TestCase):
         self.maintenance = Maintenance(self.database, lambda: self.cleared.append(True))
         self.maintenance.integrity.clock = lambda: self.point
         self.addCleanup(self.tmp.cleanup)
+
+    def test_locked_reader_does_not_disable_writes_after_release(self):
+        self.maintenance.check_once()
+        self.addCleanup(self.maintenance.close)
+        with closing(sqlite3.connect(self.database.path)) as writer, patch.object(
+                self.maintenance.stop, 'wait', return_value=True) as tick:
+            writer.execute('BEGIN EXCLUSIVE')
+            self.maintenance.start()
+            with self.assertRaisesRegex(StorageError, 'storage_writer_busy'):
+                with self.database.read():
+                    self.fail('独占写入期间不应取得读取连接')
+            self.maintenance._thread.join(10)
+            tick.assert_called_once()
+        self.maintenance.require_available()
+        self.point += timedelta(days=8)
+        with self.assertRaisesRegex(StorageError, 'check_due'):
+            self.maintenance.require_available()
 
     def test_due_blocks_reads_local_check_never_networks_or_charges(self):
         with self.assertRaisesRegex(StorageError, 'check_due'):

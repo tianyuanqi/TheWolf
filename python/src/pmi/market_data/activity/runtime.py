@@ -243,8 +243,13 @@ class Runtime:
                     obtained = self._obtain_market(series, window, refresh_missing=refresh_missing, lease=lease, shared=shared)
                     manifest = two_market.manifest(window, obtained) if series == TWO_MARKET else three_market.manifest(window, obtained)
                 else:
-                    obtained = [self._obtain(series, price, lease=lease)]
-                    manifest = index_manifest(series, price, obtained[0])
+                    if series.startswith('sse:'):
+                        price_sources = [s for s in price['evidence'] if s['source'] == 'csindex']
+                    else:
+                        price_sources = []
+                    obtained = ([self._obtain(series, price, lease=lease, source=s) for s in price_sources]
+                                if len(price_sources) > 1 else [self._obtain(series, price, lease=lease)])
+                    manifest = index_manifest(series, price, obtained)
                 if self.cancel.is_set():
                     raise ActivityError('activity_cancelled')
                 # 在提交前重查固定价格可重放性和定位；不使用变化的current。
@@ -396,10 +401,10 @@ class Runtime:
             # 不重试失败项；下一项仍单独检查取消、权限、来源和剩余预算。
         return results
 
-    def _obtain(self, series: str, price: dict, *, lease: Lease | None = None) -> Original:
+    def _obtain(self, series: str, price: dict, *, lease: Lease | None = None, source=None) -> Original:
         """中证优先复用P原件；国证严格使用原值接口，决不拿格式化量额补洞。"""
         if series.startswith('sse:'):
-            source = price['evidence'][0]
+            source = source or price['evidence'][0]
             original = self.parent.read_index_original(series, price['snapshot_id'], source['object_id'])
             # 同一官方对象含量额字段时优先复用；缺字段保持缺值，不为填洞改用另一精度。
             return Original(rule(series).source, original.content, original.url, original.started_at, original.completed_at)

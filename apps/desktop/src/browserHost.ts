@@ -6,11 +6,13 @@ import type { IndexDescriptor } from "./indexSeriesClient";
 import { parseIndexDescriptor } from "./indexSeriesClient";
 
 /** 固定书签进入查询工作台或指定证券，运行身份由当前根页面的受控描述冻结。 */
-export function stockQueryEntry(): {stock?: string} | undefined {
+export function stockQueryEntry(): {stock?: string; etf?: string} | undefined {
   if (location.pathname !== "/" || location.hash) return undefined;
   if (location.search === "?page=stock-query") return {};
   const stock = /^\?stock=(\d{6}\.(?:SH|SZ|BJ))$/.exec(location.search)?.[1];
-  return stock ? {stock} : undefined;
+  if (stock) return {stock};
+  const etf = /^\?etf=(\d{6}(?:\.(?:SH|SZ))?)$/.exec(location.search)?.[1];
+  return etf ? {etf} : undefined;
 }
 
 /** 只从受控HTML宿主读取冻结配置，不接受URL参数/localStorage连接覆盖。 */
@@ -21,10 +23,12 @@ export async function connectionDescriptor(signal: AbortSignal): Promise<Connect
   if (signal.aborted) throw new DOMException("连接已取消", "AbortError");
   // A fresh root entry may bind only to the validated host. Never rebind an existing fragment.
   const query = stockQueryEntry();
-  if (descriptor.connection_mode === "managed" && location.pathname === "/" && (!location.search || query) && !location.hash) {
-    const entry = new URLSearchParams({ "wolf-run": descriptor.run_id!, "wolf-instance": descriptor.expected_instance_id!, page: query ? "stock-query" : "overview" });
+  const consoleEntry = location.search === "?page=data-console";
+  if (descriptor.connection_mode === "managed" && location.pathname === "/" && (!location.search || query || consoleEntry) && !location.hash) {
+    const entry = new URLSearchParams({ "wolf-run": descriptor.run_id!, "wolf-instance": descriptor.expected_instance_id!, page: query ? "stock-query" : consoleEntry ? "data-console" : "overview" });
     if (query?.stock) entry.set("stock",query.stock);
-    history.replaceState(null, "", (query ? "/#" : "#") + entry);
+    if (query?.etf) entry.set("etf",query.etf);
+    history.replaceState(null, "", (query || consoleEntry ? "/#" : "#") + entry);
   } else if (descriptor.connection_mode !== "managed" && query) {
     history.replaceState(null, "", "/#"+new URLSearchParams({page:"stock-query",...query}));
   }

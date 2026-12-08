@@ -35,7 +35,7 @@ def edge_coverage(raw: dict, frequency: str, bars: list) -> None:
             bar["coverage"] = "截至 " + bar["end"]
 
 
-def price_history(raw: dict, version: str | None, source: str, issue: str) -> dict:
+def price_history(raw: dict, version: str | None, source: str, issue: str, *, missing=()) -> dict:
     history = dict(daily=[], weekly=[], monthly=[], source=source, version=version, note=issue)
     if not raw:
         return history
@@ -47,17 +47,27 @@ def price_history(raw: dict, version: str | None, source: str, issue: str) -> di
     if raw.get("turnover_basis") == "szse_day_k" and raw["rows"]:
         first, last = raw["rows"][0]["date"], raw["rows"][-1]["date"]
         history["note"] = "。".join(filter(None, (issue, f"深交所日 K 覆盖 {first} 至 {last}，量额按日 K 口径")))
+    if raw.get("turnover_basis") == "szse_history_all_trades":
+        history["note"] = "。".join(filter(None, (issue, "成交量、成交额为深交所股票报表的所有交易方式合计")))
     rows = [r for r in raw["rows"] if Decimal(r["volume"]) > 0]
     for frequency in ("daily", "weekly", "monthly"):
         closes = []
 
-        def bucket(row):
-            day = date.fromisoformat(row["date"])
+        def bucket(stamp):
             if frequency == "weekly":
-                return day.isocalendar()[:2]
-            return row["date"][:7] if frequency == "monthly" else row["date"]
+                return date.fromisoformat(stamp).isocalendar()[:2]
+            return stamp[:7] if frequency == "monthly" else stamp
 
-        for _, group in groupby(rows, bucket):
+        gaps = (bucket(on) for on in missing)
+        next_gap = next(gaps, None)
+        for period, group in groupby(rows, lambda row: bucket(row["date"])):
+            incomplete = False
+            while next_gap is not None and next_gap <= period:
+                closes.clear()
+                incomplete = next_gap == period
+                next_gap = next(gaps, None)
+            if incomplete:
+                continue
             items = list(group)
             first, last = items[0], items[-1]
             close = last["close"]

@@ -63,9 +63,9 @@ class ExchangeInputs:
         channel = {"BJ": "bse-periodic", "SH": "sse-periodic", "SZ": "szse-periodic"}[self.plan["market"]]
         return "report-input:" + digest([self.plan["stock_id"], as_of or self.plan["as_of"], channel, locator])
 
-    def historical(self, locator, through):
+    def historical(self, locator, through, *, price=False):
         """仅复用较早订单已完整核过、查询参数完全相同的历史行情窗口。"""
-        if not self.plan.get("structured") or self.plan.get("refresh_sources"):
+        if not self.plan.get("structured") or self.plan.get("refresh_sources") and not price:
             return None
         with self.store.db.read() as c:
             if not hasattr(self, "_previous_days"):
@@ -81,8 +81,8 @@ class ExchangeInputs:
                     return saved["files"]
         return None
 
-    def stored(self, locator: str, *, include_unresolved=False) -> list[dict] | None:
-        if self.plan.get("refresh_sources") and not include_unresolved:
+    def stored(self, locator: str, *, include_unresolved=False, price=False) -> list[dict] | None:
+        if self.plan.get("refresh_sources") and not (include_unresolved or price):
             return None
         with self.store.db.read() as c:
             saved = self.store.read(c, self.key(locator))
@@ -130,8 +130,60 @@ class ExchangeInputs:
         if not self.change(kind, lambda c, record, part: self.store.write(c, "split:" + self.key(locator), total)):
             raise invalid("当前下载任务已变更")
 
+    def price_segments(self, basis: str, missing: set[str]):
+        """从本股已核实的分段进度中找缺日，和任务日期无关。"""
+        if not missing:
+            return []
+        prefix = f"price-segment:{self.plan['stock_id']}:{basis}:"
+        with self.store.db.read() as c:
+            records = []
+            for (key,) in c.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ? ORDER BY key",
+                                    ("stock-lookup-v1", prefix + "*")):
+                start, end = key[len(prefix):].split(":")
+                if any(start <= on <= end for on in missing):
+                    records.append(self.store.read(c, key))
+            return records
+
+    def saved_price_origin(self, basis: str):
+        prefix = f"price-segment:{self.plan['stock_id']}:{basis}:"
+        with self.store.db.read() as c:
+            row = c.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ? ORDER BY key LIMIT 1",
+                            ("stock-lookup-v1", prefix + "*")).fetchone()
+            if not row:
+                return {}
+            segment = self.store.read(c, row[0])
+            return dict(segment["history"], first=segment["first"])
+
+    def prior_price_files(self, url_prefix: str):
+        """旧订单的键没有起止日期。从同一官方查询的文件回执中找可重新核对的原件。"""
+        prefix = "exchange-usage:" + self.plan["stock_id"] + ":"
+        with self.store.db.read() as c:
+            days = [k[len(prefix):] for (k,) in c.execute(
+                "SELECT key FROM state WHERE domain_id=? AND key BETWEEN ? AND ?",
+                ("stock-lookup-v1", prefix, prefix + self.plan["as_of"]))]
+            earlier = self.store.read(c, "download:" + self.plan["stock_id"]) or {}
+            if earlier.get("as_of") and earlier["as_of"] <= self.plan["as_of"]:
+                days.append(earlier["as_of"])
+            if not days:
+                return []
+            records = c.execute("""
+                SELECT s.key, url.atom, source.atom FROM state AS s
+                JOIN document AS d ON d.id=s.revision
+                JOIN node_edge AS files ON files.parent=d.root AND files.name='files'
+                JOIN node_edge AS chunk ON chunk.parent=files.child
+                JOIN node_edge AS item ON item.parent=chunk.child
+                JOIN node_edge AS link ON link.parent=item.child AND link.name='url'
+                JOIN node AS url ON url.id=link.child
+                JOIN node_edge AS ref ON ref.parent=item.child AND ref.name='object_id'
+                JOIN node AS source ON source.id=ref.child
+                JOIN document_original AS saved ON saved.document_id=d.id AND saved.original_id=source.atom
+                WHERE s.domain_id=? AND s.key GLOB 'report-input:*' AND substr(url.atom,1,length(?))=?
+                ORDER BY url.atom, source.atom""", ("stock-lookup-v1", url_prefix, url_prefix))
+            return sorted({(url, source) for key, url, source in records
+                           if any(key == self.key(url, on) for on in days)})
+
     def save(self, kind: str, locator: str, files: list[tuple[str, bytes]], media: str,
-             *, reusable: bool = True) -> list[dict]:
+             *, reusable: bool = True, price_segment=None, cached=False) -> list[dict]:
         self.check_writes()
         refs = []
 
@@ -143,9 +195,23 @@ class ExchangeInputs:
                 if kind == "capital":
                     ref["retrieved_at"] = now()
                 refs.append(ref)
-            revision = self.store.write(c, self.key(locator), dict(files=refs, reusable=reusable))
-            c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
-                          ((revision, ref["object_id"]) for ref in refs))
+            if not cached:
+                revision = self.store.write(c, self.key(locator), dict(files=refs, reusable=reusable))
+                c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
+                              ((revision, ref["object_id"]) for ref in refs))
+            if price_segment:
+                basis, rows, first, history, material = price_segment
+                if material.originals:
+                    material.retained.update(material.save_evidence(self.originals, ""))
+                    material.originals.clear()
+                key = f"price-segment:{self.plan['stock_id']}:{basis}:{rows[0]['date']}:{rows[-1]['date']}"
+                prior = self.store.read(c, key) or {}
+                stamp = prior.get("saved_at") if prior.get("rows") == rows else now()
+                segment = self.store.write(c, key, dict(rows=rows, files=refs, first=str(first), history=history, saved_at=stamp))
+                c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
+                              ((segment, ref["object_id"]) for ref in refs))
+                c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
+                              ((segment, history[key]) for key in ("listing_object", "mapping_object") if key in history))
 
         if not self.change(kind, save):
             raise invalid("当前下载任务已变更")

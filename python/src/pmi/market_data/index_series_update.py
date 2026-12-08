@@ -14,10 +14,12 @@ import uuid
 from pmi.market_data import SnapshotError
 from pmi.market_data.index_activity import activity
 from pmi.market_data.index_catalog import IndexDefinition
-from pmi.market_data.index_history_calendar import FrozenWindow, validate_window
-from pmi.market_data.index_series_contract import Original, SourceMismatch, SourceNotReady, build_manifest, canonical, digest
+from pmi.market_data.index_history_calendar import FrozenWindow, missing_ranges, validate_window
+from pmi.market_data.index_series_contract import Original, SeriesManifest, SourceMismatch, SourceNotReady, build_manifest, canonical, digest, extend_manifest
+from pmi.market_data.close_results import record_update, update_result
 from pmi.market_data.index_series_fetch import FetchInterrupted, NetworkBudget, fetch_bounded
 from pmi.market_data.storage import index_store as store
+from pmi.market_data.storage.database import CommitUncertain, Database
 from pmi.market_data.storage.tasks import Task
 
 ACTIVE = store.ACTIVE
@@ -101,10 +103,75 @@ def classify_change(previous: dict | None, manifest: dict) -> tuple[str, list[st
     return ("unchanged" if previous and previous["snapshot_id"] == digest(canonical(manifest)) else "evidence_changed"), added, revised
 
 
+def failure_reason(error: Exception) -> str:
+    if isinstance(error, SourceMismatch):
+        first = error.details[0]
+        return f"{first['date']} 的两处来源价格对不上。"
+    if isinstance(error, SourceNotReady) or str(error) in {"empty_or_duplicate_dates", "incomplete_source_calendar"}:
+        return "来源返回的交易日不完整或有重复。"
+    if isinstance(error, CommitUncertain):
+        return "本地库暂时无法确认这次保存的结果。"
+    code = str(error)
+    if code == "calendar_uncovered":
+        return "本地交易日历还没有覆盖这段日期。"
+    if code in {"network_budget_exhausted", "periodic_daily_exhausted", "periodic_monthly_exhausted", "periodic_batch_too_large"}:
+        return "本次取数所需的额度不足。"
+    if code in {"storage_writer_busy", "periodic_busy", "stale_window"}:
+        return "工作库正在被其他更新使用或已有更新的行情。"
+    if code.startswith("source_"):
+        return "未能完整取得行情来源的回复。"
+    if isinstance(error, OSError):
+        return "未能读写本地行情资料。"
+    if isinstance(error, FetchInterrupted):
+        return "本次更新已中断。"
+    if code in {"wrong_index_identity", "invalid_ohlc", "unsupported_price_precision", "unexpected_trade_dates"}:
+        return "来源中的指数、日期或价格未通过核对。"
+    return "取得的行情未能通过检查或保存到本地库。"
+
+
+def candidate(parent: Path, index: IndexDefinition, window: FrozenWindow, previous: dict | None, state: dict, *,
+              incremental: bool, fetch: Callable[..., Original], budget: NetworkBudget, stop: threading.Event,
+              guard: Callable[[], None], stage: Callable[[str], None] | None) -> tuple[SeriesManifest, tuple[Original, ...]]:
+    """共用原取数和校验，只向两个登记来源各请求一次连续缺口。"""
+    if previous and (window.end < previous["window"]["end"] or window.anchor_date < previous["window"]["anchor_date"]):
+        raise SnapshotError("stale_window")
+    spans = missing_ranges(window, previous["calendar_dates"]) if incremental and previous else [window]
+    if not spans:
+        raise SnapshotError("incomplete_source_calendar")
+    downloaded: list[Original] = []
+    for span in spans:
+        for source in index.sources:
+            guard()
+            if stage:
+                stage("fetching_" + source)
+            try:
+                item = fetch(parent, index, source, span, state["job_id"], budget=budget, guard=guard, stop=stop)
+            except OSError as error:
+                raise SnapshotError("source_fetch_failed") from error
+            guard()
+            object_id = store.write_object(parent, item.content)
+            store.record_original(parent, index, {"index_id": index.index_id, "job_id": state["job_id"], "source": source,
+                "url": item.url, "object_id": object_id, "started_at": item.started_at,
+                "completed_at": item.completed_at, "published_at": None})
+            downloaded.append(item)
+    if stage:
+        stage("validating")
+    originals = tuple(downloaded)
+    manifest = extend_manifest(index, window, previous, originals) if incremental else build_manifest(index, window, originals)
+    if incremental:
+        result, added, revised = "business_changed", [day for span in spans for day in span.dates], []
+    else:
+        result, added, revised = classify_change(previous, manifest)
+    state.update(stage="publishing", result=result, added_dates=added, revised_dates=revised,
+                 message={"business_changed": "指数价格已更新", "evidence_changed": "价格未变化，依据已更新",
+                          "unchanged": "检查完成，价格及依据未变化"}[result])
+    return manifest, originals
+
+
 def perform_update(parent: Path, index: IndexDefinition, window: FrozenWindow, state: dict, *,
                    budget: NetworkBudget, stop: threading.Event, fetch: Callable | None = None,
                    guard: Callable[[], None] | None = None, checkpoint: Callable[[str], None] | None = None,
-                   notifications: _Notifications | None = None) -> dict:
+                   notifications: _Notifications | None = None, incremental: bool = False) -> dict:
     """调用者持父锁及本指数活动锁；原件先归档，完成核验才发布。"""
     notices = notifications or _Notifications(None, None, state["job_id"])
     fetch = fetch or fetch_bounded
@@ -121,35 +188,19 @@ def perform_update(parent: Path, index: IndexDefinition, window: FrozenWindow, s
         store.save_status(parent, index, state)
         notices.send(state)
 
+    def stage(name: str) -> None:
+        state["stage"] = name
+        save()
+
     try:
         check()
+        if incremental and not missing_ranges(window, store.published_dates(parent, index)):
+            completed = store.finish_covered(parent, index, state)
+            notices.send(completed)
+            return completed
         previous = store.read_snapshot_locked(parent, index)
-        if previous and (window.end < previous["window"]["end"] or window.anchor_date < previous["window"]["anchor_date"]):
-            raise SnapshotError("stale_window")
-        originals: list[Original] = []
-        root = store.index_root(parent, index)
-        for source in index.sources:
-            check()
-            state["stage"] = "fetching_" + source
-            save()
-            original = fetch(parent, index, source, window, state["job_id"], budget=budget, guard=guard, stop=stop)
-            if guard:
-                guard()
-            # 即使随后身份、日历、精度不合格，已完整收到的原件也保留。
-            object_id = store.write_object(root, original.content)
-            store.record_original(parent, index, {
-                "index_id": index.index_id, "job_id": state["job_id"], "source": source,
-                "url": original.url, "object_id": object_id, "started_at": original.started_at,
-                "completed_at": original.completed_at, "published_at": None})
-            originals.append(original)
-        check()
-        state["stage"] = "validating"
-        save()
-        manifest = build_manifest(index, window, tuple(originals))
-        result, added, revised = classify_change(previous, manifest)
-        state.update(stage="publishing", result=result, added_dates=added, revised_dates=revised,
-                     message={"business_changed": "指数价格已更新", "evidence_changed": "价格未变化，依据已更新",
-                              "unchanged": "检查完成，价格及依据未变化"}[result])
+        manifest, originals = candidate(parent, index, window, previous, state, incremental=incremental, fetch=fetch,
+                                        budget=budget, stop=stop, guard=check, stage=stage)
         check()
         save()
 
@@ -161,7 +212,8 @@ def perform_update(parent: Path, index: IndexDefinition, window: FrozenWindow, s
             if checkpoint:
                 checkpoint(stage)
 
-        completed = store.publish(parent, index, window, manifest, tuple(originals), state, guarded_checkpoint)
+        completed = store.publish(parent, index, window, manifest, originals, state, guarded_checkpoint,
+                                  incremental=incremental, record=incremental)
         if checkpoint:
             checkpoint("before_status")
         if guard:
@@ -170,7 +222,6 @@ def perform_update(parent: Path, index: IndexDefinition, window: FrozenWindow, s
         notices.send(completed)
         return completed
     except Exception as error:
-        from .storage.database import CommitUncertain
         if isinstance(error, (store.PublicationUncertain, CommitUncertain)):
             # 建名/替换已发生，但同步或最终身份未获确认。库中 job 不能在
             # 本请求的通用兜底中把这种不确定性改成 completed。
@@ -191,7 +242,14 @@ def perform_update(parent: Path, index: IndexDefinition, window: FrozenWindow, s
                      message="任务已中断，旧快照保留" if interrupted else "来源尚未完整，旧快照保留" if not_ready else
                              "核验或本地更新失败，旧快照保留（" + reason + ")",
                      finished_at=_now(), differences=deepcopy(error.details) if isinstance(error, SourceMismatch) else [])
-        save()
+        if incremental:
+            state.update(message=failure_reason(error), added_dates=[], revised_dates=[])
+            with Database(parent).transaction() as connection:
+                record_update(connection, state["job_id"], "index_daily", [index.index_id], update_result(reason=state["message"]))
+                store.save_status(parent, index, state)
+            notices.send(state)
+        else:
+            save()
         return state
 
 
@@ -201,7 +259,7 @@ def start_update(parent: Path, index: IndexDefinition, window: FrozenWindow, *, 
                  accepted: Callable[[dict, bool], None] | None = None,
                  notify: Callable[[dict], None] | None = None, uncertain: Callable[[str], None] | None = None,
                  trigger: str = "manual", only_missing: bool = False, fetch: Callable | None = None,
-                 checkpoint: Callable[[str], None] | None = None) -> dict:
+                 checkpoint: Callable[[str], None] | None = None, incremental: bool = False) -> dict:
     """冻结身份、拿父锁和精确活动证明后先登记回执，再启动本实例线程。"""
     validate_window(window)
     if trigger not in {"manual", "startup"}:
@@ -228,19 +286,18 @@ def start_update(parent: Path, index: IndexDefinition, window: FrozenWindow, *, 
                 if guard:
                     guard()
                 store.recover_locked(parent, index, guard=guard)
-                previous = store.read_snapshot_locked(parent, index)
-                if only_missing and previous and set(window.dates) <= set(previous["calendar_dates"]):
+                previous_id, previous_window, last_success = store.current_update_basis(parent, index)
+                if only_missing and previous_id and not missing_ranges(window, store.published_dates(parent, index)):
                     lock.close()
                     return {"index_id": index.index_id, "stage": "completed", "result": "already_covered"}
-                if previous and (window.end < previous["window"]["end"] or window.anchor_date < previous["window"]["anchor_date"]):
+                if previous_window and (window.end < previous_window["end"] or window.anchor_date < previous_window["anchor_date"]):
                     raise SnapshotError("stale_window")
                 previous_state = store.raw_status(parent, index)
                 store.committed_job_locked(parent, index, previous_state.get("job_id"))
-                last_success = store.latest_success_at_locked(parent, index)
                 state = {**store.idle_state(index), "job_id": uuid.uuid4().hex, "trigger": trigger, "stage": "preparing",
                          "started_at": _now(), "target_start": window.start, "target_end": window.end,
-                         "previous_snapshot_id": previous["snapshot_id"] if previous else None,
-                         "last_success_at": last_success, "message": "正在准备指数完整三年窗口"}
+                         "previous_snapshot_id": previous_id,
+                         "last_success_at": last_success, "message": "正在检查本地已存的指数交易日"}
                 notices = _Notifications(notify, uncertain, state["job_id"])
                 lock.enter_context(activity(root, index.index_id, state["job_id"]))
                 store.save_status(parent, index, state)
@@ -256,7 +313,7 @@ def start_update(parent: Path, index: IndexDefinition, window: FrozenWindow, *, 
                     try:
                         with task.use():
                             perform_update(parent, index, window, state, budget=budget, stop=runtime.stop,
-                                           fetch=fetch, guard=guard, checkpoint=checkpoint, notifications=notices)
+                                           fetch=fetch, guard=guard, checkpoint=checkpoint, notifications=notices, incremental=incremental)
                     except BaseException as error:
                         _LOGGER.error("index series worker outcome unknown index=%s job=%s error_type=%s", index.index_id, state["job_id"], type(error).__name__)
                         notices.unknown()

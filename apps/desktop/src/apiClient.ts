@@ -46,6 +46,20 @@ export class ApiClient {
     return new ApiClient(expected, value.instance_id);
   }
 
+  async fetchBound(path: string, { headers: supplied, signal, ...options }: RequestInit): Promise<Response> {
+    const headers = new Headers(supplied);
+    headers.set("X-Wolf-Client", "1");
+    headers.set("X-Wolf-Expected-Instance", this.instance);
+    headers.set("X-Wolf-Expected-Config", this.expected.config_id);
+    const response = await fetch(this.expected.endpoint + path, {
+      ...options, headers, credentials: "omit", redirect: "error", cache: "no-store",
+      signal: AbortSignal.any(signal ? [signal, this.signal] : [this.signal]),
+    });
+    if (response.headers.get("X-Wolf-Instance") !== this.instance || response.headers.get("X-Wolf-Config") !== this.expected.config_id)
+      throw new Error("本地服务已变化，请重新连接");
+    return response;
+  }
+
   /** 连接失效后只能重新握手，不复活旧Client。 */
   /** 已提交的单股下载跟随连接生命周期，切换股票不撤销用户操作。 */
   get signal(): AbortSignal { return this.lifetime.signal; }

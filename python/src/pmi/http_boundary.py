@@ -23,9 +23,11 @@ ACTIVITY_OPERATIONS = frozenset({"marketActivityReady", "currentMarketActivity",
 
 ETF_OPERATIONS = frozenset({"etfFlowReady", "currentEtfFlow", "etfFlowView", "etfFlowEvidence", "etfFlowHolderReport", "startEtfFlow", "etfFlowOperation"})
 
+CONSOLE_OPERATIONS = frozenset({"dataConsole", "dataConsolePreview", "startDataConsole"})
+
 STOCK_OPERATIONS = frozenset({"stockCatalog", "stockFavorites", "stockRecent", "stockDefault", "stockDetails",
                               "stockResearch", "stockMaterialFile", "setStockFavorite", "recordStockVisit",
-                              "startStockDownload", "stockPeerDownload", "startStockPeerDownload"})
+                              "startStockDownload", "stockPeerDownload", "startStockPeerDownload", "stockEtfQuery", "startStockEtfDownload"})
 
 @dataclass
 class Rejected(Exception):
@@ -170,6 +172,11 @@ class Boundary:
             allow = ", ".join(k.upper() for k in item if k in {"get", "post", "options"})
             raise Rejected(405, "method_not_allowed", "请求方法不受支持", allow)
         operation = item[method]["operationId"]
+        if operation in {"stockEtfQuery", "startStockEtfDownload"}:
+            profile = request.headers.get("accept")
+            paths["etf_manager"] = profile == "application/json;profile=etf-manager-v1"
+            paths["etf_shares"] = paths["etf_manager"] or profile == "application/json;profile=etf-shares-v1"
+            paths["etf_history"] = paths["etf_shares"] or profile == "application/json;profile=etf-history-v1"
         if operation == "stockResearch":
             profile = request.headers.get("accept")
             paths["business_profile"] = profile == "application/json;profile=stock-business-v1"
@@ -202,7 +209,7 @@ class Boundary:
             await self.activity_body(request, headers, paths)
         elif method == "post" and operation == "startEtfFlow":
             await self.etf_body(request, headers, paths)
-        elif method == "post" and operation in STOCK_OPERATIONS:
+        elif method == "post" and operation in STOCK_OPERATIONS | CONSOLE_OPERATIONS:
             from pmi.managed_config import unique
             if headers.get("origin") is None:
                 raise Rejected(403, "bad_origin", "写请求必须提供许可来源")
@@ -218,9 +225,10 @@ class Boundary:
             except (ValueError, UnicodeError, RecursionError):
                 raise Rejected(422, "invalid_request", "JSON正文无效") from None
             schema = {"setStockFavorite": "StockFavoriteBody", "recordStockVisit": "UpdateRequest",
-                      "startStockDownload": "StockDownloadBody", "startStockPeerDownload": "UpdateRequest"}[operation]
+                      "startStockDownload": "StockDownloadBody", "startStockPeerDownload": "UpdateRequest",
+                      "startStockEtfDownload": "EtfDownloadRequest", "startDataConsole": "DataConsoleRequest"}[operation]
             if not self.valid(schema, value) or not self.valid("RequestId", headers.get("x-wolf-request-id")):
-                raise Rejected(422, "invalid_request", "股票操作或请求标识无效")
+                raise Rejected(422, "invalid_request", "操作参数或请求标识无效")
             paths.update(request_id=headers["x-wolf-request-id"], stock_body=value)
         elif method == "post":
             if headers.get("origin") is None:

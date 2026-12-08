@@ -66,6 +66,20 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/py
 node apps/desktop/scripts/browser_entry_cache.mjs
 ```
 
+单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎和详情页。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
+
+```bash
+PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_etf_query_catalog test_etf_history_sync test_etf_query_download test_etf_manager_nav test_etf_query_events test_etf_query_share_flow test_etf_query_view
+node apps/desktop/scripts/etf_query_browser.mjs
+```
+
+数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_data_console
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B python/tests/data_console_smoke.py
+```
+
 ## 启动
 
 ### 本地数据与环境
@@ -94,11 +108,49 @@ npm --prefix apps/desktop start -- --no-open
 
 前后端来自同一工作区；修改后台或启动配置后正常重启，前端修改后刷新5173。结果检查通过即可交付，不再单独切换发布环境。历史包无需搬动或整理即可使用新入口。
 
+### 指数日 K 盘后补数
+
+从项目根目录执行下面一行，可以在临时库验证首次备齐三年、平时只补缺日、重复运行、来源不一致和保存失败。测试会打印每项的中文说明，结束时清理自己生成的假数据。
+
+```bash
+PYTHONPATH=python/src python/.venv/bin/python -B python/tests/test_index_close_update.py
+```
+
+手动补工作库时，使用项目已有的指数写入配置和请求额度。下列入口一次更新已启用的总览指数，结束后打印补到的交易日、结果和失败原因。`success` 表示已补数据，`no_new_data` 表示本地已齐，`failed` 会给出原因。有任何一个指数未通过，整批保留更新前的行情。普通打开页面读取本地行情。
+
+```bash
+PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.after_close --config .local-data/config.json
+```
+
+ETF 份额和已下载股票的日 K 共用同一条命令。加 `--module etf_shares` 或 `--module stock_daily` 可单独运行。加 `--module all` 会依次运行指数、ETF、个股，并分别打印结果。该命令手动运行一次，按本地配置使用原有来源和额度。
+
+上述命令按交易日给原 ETF 观察池补份额。程序可以从已有的基金报告里核对上市日，也支持原 ETF 凭据文件中的 `listings`（基金身份 `member_id`、上市日 `listed_on` 和原件 `source_id`）。如果库里已能证明该基金在三年窗口开始时就有份额，直接用这段历史。除此以外，上市日查不到时会保留原份额并说明原因。
+
+每只股票第一次备齐近三年，新股从已核实的上市日起算。打开图表直接读本地。手动更新时，沪市和深市只请求缺少的交易日，中途退出后可接着补。深市使用深交所「证券历史行情」的股票栏，旧日 K 的量额单独保留。北市首次从官方日 K 截取所需历史，核实前只能列出后续缺日。同批已补齐的其他股票仍会保存。[三市行情来源](docs/Data-Sources-V0.1.md#stock-three-year-price-sources)
+
+下面一行用临时库模拟首次下载、漏掉中间一天、中断后续传和失败保留旧图，也会检查 ETF 份额和三个模块的执行顺序。运行结束看到 `OK` 即通过。
+
+```bash
+PYTHONPATH=python/src python/.venv/bin/python -B python/tests/test_etf_stock_close_update.py
+```
+
 ### 标的查询
 
 在 5173 的“市场研究 → 标的查询”中按代码、名称或已有拼音缩写点选公司。有任一项可展示的本地资料即可打开五模块详情。点击「下载数据」「重试」或「更新数据」会请求当前股票的数据并在保存后刷新页面。经营分析在首单及每次更新时直接保存 F10 收入明细，普通打开读取本地。每次点击按北京时间确定最近已收盘交易日。当天且目标收盘日相同的未完成任务继续补缺。打开“我的自选”时先按添加倒序找有缓存的公司，再查最近浏览。主动点选的最近十家公司保存在同一套本地系统中。[股票目录来源规则](docs/Data-Sources-V0.1.md#stock-query-catalog-sources) · [自选与浏览](docs/PRD-V0.1.md#stock-query-favorites-requirements)
 
-正式项目通过私有配置 `stock_catalog_daily_root` 指定与工作库分开的已有目录，用于保存每日来源文件和核对结果。启动 5173/8000 时，后台调用 [update_stock_catalog](python/src/pmi/market_data/stock_lookup/daily.py)；同一北京时间自然日不会重复联网。项目一直开启时跨日检查，关闭时随服务停止；不需要 Codex 自动化或系统定时任务。北市读取使用本机已有的 Node、Chrome 和 Playwright，逐页读取官网股票列表。三市全部通过后才更新正式搜索。停用方法：移除该配置项并重启项目，已存数据仍可查。
+普通 A 股目录通过私有配置 `stock_catalog_daily_root` 指定与工作库分开的已有目录，用于保存每日来源文件和核对结果。启动 5173/8000 时，后台调用 [update_stock_catalog](python/src/pmi/market_data/stock_lookup/daily.py)；同一北京时间自然日不会重复联网。项目一直开启时跨日检查，关闭时随服务停止；不需要 Codex 自动化或系统定时任务。北市读取使用本机已有的 Node、Chrome 和 Playwright，逐页读取官网股票列表。三市全部通过后才更新正式搜索。停用方法：移除该配置项并重启项目，已存数据仍可查。
+
+沪深 ETF 全量目录按次导入，搜索页标明所用批次的日期。已有两所同批目录原件时，把下例路径换成原件所在目录即可离线核对挂牌日期、分页和数量。工具输出统计日和两市各自的数量。
+
+```bash
+PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.etf_query.catalog --evidence "/path/to/etf-catalog-evidence"
+```
+
+同一工具的 `--collect` 会访问交易所并把原件写入指定的新目录，`--config` 会把核对成功的批次发布到指定配置的本地库。两项分别用于获准的取数和入库操作。[两市目录来源](docs/Data-Sources-V0.1.md#stock-query-etf-catalog-sources)
+
+在「标的查询」里选择任一只沪深场内 ETF，点击「下载数据」开始入库。已有缓存时点「更新数据」。可从[沪市 510050](http://127.0.0.1:5173/?etf=510050) 或[深市 159919](http://127.0.0.1:5173/?etf=159919) 直接进入。首次下载以成立以来或近十年为目标，沪市日 K 保存可取得的全部上市历史。展开「同步记录与历史覆盖」可查看实际日期和仍待补的字段。[字段与来源](docs/Data-Sources-V0.1.md#stock-query-etf-detail-sources)
+
+如需这只基金每天更新，先勾选「盘后自动更新」，再点下载或更新。服务运行时在北京时间交易日 18:00、每日 23:30 和 09:30 检查。电脑关机或休眠几天后，下次启动会按已有记录追补。取消勾选再点更新即可停止。断网期间仍可浏览本地数据，恢复联网后可点「更新数据」补缺。已登记基金的定时任务失败后会在重试到期时再检查。[验收用例](docs/tasks/TASK-20261118-stock-query-development.md#stock-query-etf-acceptance)
 
 单股资料的可选配置 `stock_query.source_root` 与上述目录日更分开。旧的 `stock_query.daily_at` 只检查预先准备的同日三市文件，不能和正式项目的取数方法同时启用。
 
@@ -112,6 +164,20 @@ npm --prefix apps/desktop start -- --no-open
 
 ```bash
 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_stock_structured_page
+```
+
+### 数据控制台与麦蕊证书
+
+从[固定页面](http://127.0.0.1:5173/?page=data-console)或侧栏「工作台 → 数据控制台」进入。单证书继续读取股票来源目录的原私有 `mairui.licence`。使用多张证书时，在同一目录放置 `mairui-certificates.json` 和对应的 `.licence` 文件，文件权限设为 600。配置示例里的文件名、别名、账号标识和上限按实际配置填写，每个证书文件仅存对应的原始证书。
+
+```json
+{
+  "current": "a1.licence",
+  "certificates": [
+    {"file": "a1.licence", "alias": "证书 A1", "account": "账号 A", "limit": 500},
+    {"file": "a2.licence", "alias": "证书 A2", "account": "账号 A", "limit": 500}
+  ]
+}
 ```
 
 ### 开发与隔离检查入口

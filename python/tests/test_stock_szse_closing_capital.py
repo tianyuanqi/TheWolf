@@ -19,6 +19,7 @@ from pmi.market_data.stock_lookup.szse import SzseReports
 from sqlite_fixture import initialize
 from stock_market_fixture import put
 from test_stock_lookup import settled, states
+from test_stock_catalog_manual import quote_table
 
 
 PREVIOUS, TODAY = "2026-11-30", "2026-12-01"
@@ -35,8 +36,13 @@ class ShenzhenClosingCapitalTest(TestCase):
     def exchange(self, url, limit=None):
         endpoint = urlsplit(url).path.rsplit("/", 1)[-1]
         self.requests.append(endpoint)
-        if endpoint == "getHistoryData":
-            return json.dumps({"data": {"code": CODE, "picupdata": self.bars}}).encode()
+        if endpoint == "data":
+            q = parse_qs(urlsplit(url).query)
+            table = quote_table(CODE, q["txtBeginDate"][0], q["txtEndDate"][0])
+            for row in table[0]["data"]:
+                bar = next(bar for bar in self.bars if bar[0] == row["jyrq"])
+                row.update(ks=bar[1], ss=bar[2], zd=bar[3], zg=bar[4], cjgs="1.00", cjje="11.00")
+            return json.dumps(table).encode()
         if endpoint == "stockKeyIndexGeneralization":
             self.assertEqual(parse_qs(urlsplit(url).query), {"secCode": [CODE]})
             return json.dumps(self.index).encode()
@@ -52,14 +58,17 @@ class ShenzhenClosingCapitalTest(TestCase):
             database = root / "store"
             database.mkdir()
             source = StockSource(root / "sources", hosts=("www.szse.cn", "disc.static.szse.cn"))
-            with (closing(StructuredStockLookup(initialize(database, activity=False), source)) as app,
+            listing_file = root / "listing.json"
+            put(listing_file, {"code": CODE, "listed_on": PREVIOUS})
+            with (closing(StructuredStockLookup(initialize(database, activity=False), source, catalog_root=root)) as app,
+                  patch("pmi.market_data.stock_lookup.listing.listing_for", return_value=(datetime.fromisoformat(PREVIOUS).date(), "https://www.szse.cn/test/listing", listing_file)),
                   patch.object(StockSource, "read_url", side_effect=self.exchange),
                   patch.object(SzseReports, "disclosures", return_value=([annual], {})),
                   patch.object(app, "_financial_tables", return_value=({"income": income}, None)),
                   patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as order_clock):
                 with app.store.transaction() as c:
                     app.store.ensure_domain(c)
-                    app.store.write(c, "catalog", {"stocks": [dict(id=SID, name=NAME, code=CODE, market="SZ", pinyin=None)]})
+                    app.store.write(c, "catalog", {"as_of": PREVIOUS, "stocks": [dict(id=SID, name=NAME, code=CODE, market="SZ", pinyin=None)]})
 
                 def download(moment):
                     order_clock.now.return_value = moment
@@ -92,7 +101,7 @@ class ShenzhenClosingCapitalTest(TestCase):
                 self.assertEqual(valuation(), (TODAY, "3300000000", "33"))
                 self.assertEqual(valuation(PREVIOUS), (PREVIOUS, "2000000000", "20"))
                 self.assertEqual(self.requests.count("stockKeyIndexGeneralization"), 4)
-                self.assertTrue(set(self.requests) <= {"getHistoryData", "stockKeyIndexGeneralization"})
+                self.assertTrue(set(self.requests) <= {"data", "stockKeyIndexGeneralization"})
                 with app.store.db.read() as c:
                     previous, current = [app.store.read(c, f"api-total-shares:{SID}:{d}") for d in (PREVIOUS, TODAY)]
                     self.assertEqual([r["shares"] for r in (previous, current)], [200000000, 300000000])

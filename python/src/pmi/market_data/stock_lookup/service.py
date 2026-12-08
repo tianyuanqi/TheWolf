@@ -51,8 +51,7 @@ def parts_for(as_of: date, plan: dict | None) -> list[dict]:
         spec = (plan or {}).get("parts", {}).get(kind, {})
         if kind == "prices" and spec.get("price_as_of"):
             end = day(spec["price_as_of"])
-            coverage = "按接口实际覆盖" if spec.get("provider") == "szse-prices" else str(price_start(end))
-            period = f"{coverage} 至 {end}（含成交量、成交额）"
+            period = f"{price_start(end)} 至 {end}（含成交量、成交额）"
         if kind in ("annual", "interim") and "period_end" in spec:
             period = spec["period_end"] + " 期末，" + spec["published_at"] + " 披露"
         parts.append(
@@ -113,14 +112,19 @@ class StockLookup:
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="stock-material")
         from .peer_download import PeerDownload
         self.peers = PeerDownload(self)
+        from pmi.market_data.etf_query.download import EtfDownloads
+        self.etf_downloads = EtfDownloads(self.store, self.check_writes, enabled=source is not None)
         self.work_lock = RLock()
         self.running = set()
+        self.console_updates = set()
+        from pmi.market_data.data_console import DataConsole
+        self.console = DataConsole(self)
         self.stop_event = Event()
         self.timer: Thread | None = None
 
     def start_schedule(self) -> None:
         """后台生命周期拥有唯一目录线程；未配置日更的服务不会联网。"""
-        if self.timer is None and (self.catalog_root is not None or (self.source and self.source.daily_at)):
+        if self.timer is None and (self.catalog_root is not None or self.source is not None):
             self.timer = Thread(target=self._schedule, name="stock-catalog", daemon=True)
             self.timer.start()
 
@@ -129,7 +133,13 @@ class StockLookup:
         while not self.stop_event.is_set():
             current = datetime.now(SHANGHAI)
             today = current.date().isoformat()
-            due = self.catalog_root is not None or current.strftime("%H:%M") >= self.source.daily_at
+            if self.source:
+                try:
+                    self.etf_downloads.run_due(current)
+                except (StockError, StorageError, ValueError, OSError) as exc:
+                    _LOG.warning("ETF 盘后检查未完成（%s）", type(exc).__name__)
+            due = self.catalog_root is not None or (self.source and self.source.daily_at
+                                                     and current.strftime("%H:%M") >= self.source.daily_at)
             if due and attempted != today:
                 attempted = today
                 try:
@@ -168,6 +178,8 @@ class StockLookup:
         self.stop_event.set()
         if self.timer:
             self.timer.join()
+        self.console.close()
+        self.etf_downloads.close()
         self.pool.shutdown(wait=True)
 
     def favorites(self) -> dict:
@@ -178,7 +190,7 @@ class StockLookup:
         from .research import read_research
         return read_research(self, sid, quarter_series=quarter_series)
 
-    def default_stock(self) -> dict | None:
+    def default_stock(self, *, include_etf: bool = False) -> dict | None:
         """只读同一套本地库，先按收藏再按浏览顺序寻找首个可展示详情。"""
         from .research import has_displayable_detail
 
@@ -190,6 +202,11 @@ class StockLookup:
                 if sid in checked:
                     continue
                 checked.add(sid)
+                if stock.get("kind") == "etf":
+                    from pmi.market_data.etf_query.download import has_facts
+                    if include_etf and has_facts(self.store, c, sid):
+                        return stock
+                    continue
                 try:
                     if has_displayable_detail(self.research(sid)):
                         return stock

@@ -36,18 +36,24 @@ export function parseSeriesView(value: unknown, indexId: OverviewIndexId): Serie
       || retrieval.snapshot_id !== snapshot.snapshot_id || bars.length !== dates.length
       || range.actual_count !== bars.length || range.expected_count !== bars.length
       || range.start !== dates[0] || range.end !== dates.at(-1)
-      || range.natural_start > range.start || range.anchor_date <= range.end
+      || range.natural_start > range.start || range.anchor_date < range.end
+      || snapshot.completion_basis.exclude_anchor_day !== (range.version === "three-natural-years-before-shanghai-day-v1")
+      || (snapshot.completion_basis.exclude_anchor_day && range.anchor_date === range.end)
       || ![range.natural_start, range.anchor_date, range.start, range.end].every(validDay)) throw new Error("指数范围、精度或快照归属不符");
   const point = new RegExp(`^[0-9]+\\.[0-9]{${definition.decimals}}$`);
-  const evidenceIds = new Set(evidence.map(item => item.object_id));
-  if (evidenceIds.size !== 2 || retrieval.sources.some(item => !evidenceIds.has(item.object_id))) throw new Error("指数来源引用不符");
+  const evidenceIds = new Map(evidence.map(item => [item.object_id, item.source]));
+  if (evidenceIds.size !== evidence.length || new Set(retrieval.sources.map(item => item.object_id)).size !== evidenceIds.size
+      || retrieval.sources.length !== evidence.length
+      || retrieval.sources.some(item => evidenceIds.get(item.object_id) !== item.source)) throw new Error("指数来源引用不符");
   for (const [i, bar] of bars.entries()) {
     if (!validDay(bar.trade_date) || bar.trade_date !== dates[i] || (i > 0 && bar.trade_date <= dates[i - 1])
         || ![bar.open, bar.high, bar.low, bar.close].every(price => point.test(price) && Number.isFinite(Number(price)) && Number(price) > 0)
         || comparePrice(bar.low, bar.open) > 0 || comparePrice(bar.low, bar.close) > 0
         || comparePrice(bar.high, bar.open) < 0 || comparePrice(bar.high, bar.close) < 0
         || new Set(bar.evidence_refs.map(item => item.object_id)).size !== 2
-        || bar.evidence_refs.some(item => !evidenceIds.has(item.object_id))) throw new Error("指数日线与固定日历不符");
+        || !bar.evidence_refs.some(item => item.source === definition.provider)
+        || !bar.evidence_refs.some(item => item.source === "eastmoney")
+        || bar.evidence_refs.some(item => evidenceIds.get(item.object_id) !== item.source)) throw new Error("指数日线与固定日历不符");
   }
   if (summary.trade_date !== range.end || summary.close !== bars.at(-1)!.close) throw new Error("指数摘要与日线不符");
   return snapshot;

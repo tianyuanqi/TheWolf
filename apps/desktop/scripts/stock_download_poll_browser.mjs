@@ -43,8 +43,11 @@ try {
       },
       async research() {
         if (window.downloads && !window.recoverResearch) throw window.unavailable();
-        return {prices:{daily:[], weekly:[], monthly:[], note:window.downloads?'更新后的行情说明':'上次的行情说明'},
-          business:[], peers:null, finance:[], finance_gaps:[], issues:{}, valuation:{date:null},
+        const bar = {start:'2026-11-24', end:'2026-11-24', open:'10', high:'11', low:'9', close:'10',
+          volume:'1000', amount:'10000', change:null, change_pct:null, ma5:null, ma20:null, coverage:''};
+        return {prices:{daily:window.downloads?[bar]:[], weekly:[], monthly:[], version:null, source:'隔离交易所报表',
+          note:window.downloads?'已核实 1 天，待补 1 天（2026-11-25）':'上次的行情说明'},
+          business:[], peers:null, finance:[], finance_gaps:[], issues:{}, valuation:{date:null, items:[]},
           filings:[{period:'2025', title:'模拟年报', url:'#report'}]};
       },
       async peerDownload() { return {enabled:false, active:false}; },
@@ -59,8 +62,9 @@ try {
   await page.getByText('模拟下载结束').waitFor({timeout:10000});
   await page.getByRole('button', {name:'重新读取详情', exact:true}).waitFor();
   await page.evaluate(()=>{ window.recoverResearch = true; });
-  await page.getByText('更新后的行情说明').waitFor({timeout:10000});
+  await page.getByText('已核实 1 天，待补 1 天（2026-11-25）').waitFor({timeout:10000});
+  assert.ok(await page.getByRole('img', {name:'不复权 K 线与成交量，方向键查看相邻交易日'}).isVisible());
   assert.equal(await page.getByRole('alert').count(), 0);
   assert.equal(await page.evaluate(()=>window.downloads), 1);
-  console.log('通过：下载后短暂读取失败保留详情，状态和资料分别自动恢复，只提交一次下载。');
+  console.log('通过：下载中短暂读取失败后恢复，单次提交；已核实的日 K 与待补日期同时可见。');
 } finally { await browser.close(); }

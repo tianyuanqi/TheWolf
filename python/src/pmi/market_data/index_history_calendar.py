@@ -2,14 +2,17 @@
 
 import json
 from calendar import monthrange
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from itertools import groupby
 from zoneinfo import ZoneInfo
 
 from pmi.market_data import SnapshotError
 
 CALENDAR_VERSION = "cn-indices-sse-szse-2023-2026-v1"
 WINDOW_VERSION = "three-natural-years-before-shanghai-day-v1"
+CLOSE_WINDOW_VERSION = "three-natural-years-through-shanghai-close-v1"
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 _HOLIDAYS = {
     2023: (("01-01", "01-02"), ("01-21", "01-27"), ("04-05", "04-05"), ("04-29", "05-03"), ("06-22", "06-24"), ("09-29", "10-06")),
@@ -31,13 +34,9 @@ _SOURCES = (
 
 
 @dataclass(frozen=True)
-class FrozenWindow:
-    """D、自然起点及完整日历一次冻结，嵌套公开值每次独立生成。"""
-
+class TradingRange:
+    """一次来源请求实际需要的连续交易日。"""
     dates: tuple[str, ...]
-    anchor_date: str
-    natural_start: str
-    calendar_version: str = CALENDAR_VERSION
 
     @property
     def start(self) -> str:
@@ -49,11 +48,21 @@ class FrozenWindow:
         """最后一个完成日，供来源请求使用。"""
         return self.dates[-1]
 
+
+@dataclass(frozen=True)
+class FrozenWindow(TradingRange):
+    """图表保留的日历范围，独立于本次需要下载的日期。"""
+    anchor_date: str
+    natural_start: str
+    calendar_version: str = CALENDAR_VERSION
+    include_close: bool = False
+
     @property
     def completion_basis(self) -> dict:
         """返回不共享可变成员的日历依据。"""
-        return {"rule": "exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today",
-                "timezone": "Asia/Shanghai", "exclude_anchor_day": True,
+        rule = ("exchange_sessions_through_shanghai_close" if self.include_close else
+                "exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today")
+        return {"rule": rule, "timezone": "Asia/Shanghai", "exclude_anchor_day": not self.include_close,
                 "supported_years": [2023, 2024, 2025, 2026],
                 "sources": [{"year": year, "exchange": exchange, "url": url, "evidence_kind": kind,
                              "evidence_sha256": sha} for year, exchange, url, kind, sha in _SOURCES],
@@ -63,7 +72,7 @@ class FrozenWindow:
 
     def as_dict(self) -> dict:
         """生成可直接 JSON 化的固定窗口字段。"""
-        return {"version": WINDOW_VERSION, "anchor_date": self.anchor_date,
+        return {"version": CLOSE_WINDOW_VERSION if self.include_close else WINDOW_VERSION, "anchor_date": self.anchor_date,
                 "natural_start": self.natural_start, "start": self.start, "end": self.end,
                 "expected_count": len(self.dates), "actual_count": len(self.dates)}
 
@@ -73,20 +82,44 @@ def _natural_start(anchor: date) -> date:
     return date(year, anchor.month, min(anchor.day, monthrange(year, anchor.month)[1]))
 
 
-def _from_anchor(anchor: date) -> FrozenWindow:
-    start = _natural_start(anchor)
-    if any(year not in _HOLIDAYS for year in range(start.year, anchor.year + 1)):
+def _sessions(start: date, end: date) -> tuple[str, ...]:
+    if any(year not in _HOLIDAYS for year in range(start.year, end.year + 1)):
         raise SnapshotError("calendar_uncovered")
     days = []
     day = start
-    while day < anchor:
+    while day <= end:
         marker = f"{day.month:02d}-{day.day:02d}"
         if day.weekday() < 5 and not any(left <= marker <= right for left, right in _HOLIDAYS[day.year]):
             days.append(day.isoformat())
         day += timedelta(days=1)
-    if not days:
+    return tuple(days)
+
+
+def trading_range(start: str, end: str) -> TradingRange:
+    """按既有交易日历还原原件的首末交易日，限制在图表历史范围内。"""
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    if first > last or first < _natural_start(last):
+        raise SnapshotError("invalid_request_range")
+    days = _sessions(first, last)
+    if not days or days[0] != start or days[-1] != end:
+        raise SnapshotError("invalid_request_range")
+    return TradingRange(days)
+
+
+def _from_anchor(anchor: date, include_close: bool = False) -> FrozenWindow:
+    start = _natural_start(anchor)
+    if anchor.year not in _HOLIDAYS:
+        raise SnapshotError("calendar_uncovered")
+    days = _sessions(start, anchor if include_close else anchor - timedelta(days=1))
+    if not days or include_close and days[-1] != anchor.isoformat():
         raise SnapshotError("empty_calendar")
-    return FrozenWindow(tuple(days), anchor.isoformat(), start.isoformat())
+    return FrozenWindow(days, anchor.isoformat(), start.isoformat(), include_close=include_close)
+
+
+def missing_ranges(window: TradingRange, covered: Iterable[str]) -> list[TradingRange]:
+    """连续的缺日合并请求，已有日期隔开的两段分别请求。"""
+    saved = set(covered)
+    return [TradingRange(tuple(days)) for missing, days in groupby(window.dates, lambda day: day not in saved) if missing]
 
 
 def complete_window(now: datetime) -> FrozenWindow:
@@ -107,17 +140,26 @@ def validate_window(window: FrozenWindow) -> None:
     """按记录的 D 重建并精确核对窗口，拒绝删日或改范围。"""
     try:
         anchor = date.fromisoformat(window.anchor_date)
-        expected = _from_anchor(anchor)
+        expected = _from_anchor(anchor, window.include_close)
     except (TypeError, ValueError, AttributeError) as error:
         raise SnapshotError("invalid_window") from error
-    if type(window) is not FrozenWindow or window != expected:
+    if type(window) is not FrozenWindow or type(window.include_close) is not bool or window != expected:
         raise SnapshotError("invalid_window")
+
+
+def closed_window(now: datetime) -> FrozenWindow:
+    """盘中沿用上一收盘日，上海时间 15:00 起可纳入已收盘的当天。"""
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        raise SnapshotError("naive_clock")
+    local = now.astimezone(SHANGHAI)
+    return _from_anchor(local.date(), local.hour >= 15 and bool(_sessions(local.date(), local.date())))
 
 
 def from_manifest_window(manifest: dict) -> FrozenWindow:
     """重建历史快照窗口；不使用当前时钟，也不信任存入的派生范围。"""
     try:
-        window = _from_anchor(date.fromisoformat(manifest["window"]["anchor_date"]))
+        window = _from_anchor(date.fromisoformat(manifest["window"]["anchor_date"]),
+                              manifest["window"]["version"] == CLOSE_WINDOW_VERSION)
         actual = {"window": manifest["window"], "calendar_dates": manifest["calendar_dates"],
                   "calendar_version": manifest["calendar_version"], "completion_basis": manifest["completion_basis"]}
         expected = {"window": window.as_dict(), "calendar_dates": list(window.dates),

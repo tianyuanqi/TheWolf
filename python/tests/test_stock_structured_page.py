@@ -20,6 +20,7 @@ from pmi.market_data.stock_lookup.exchange_capital import (
     issued_figure, shanghai, shanghai_url, shenzhen, shenzhen_url,
 )
 from pmi.market_data.stock_lookup.exchange_inputs import ExchangeInputs
+from pmi.market_data.stock_lookup.mairui_quota import read_certificates
 from pmi.market_data.stock_lookup.mairui_finance import TABLES, bank_income_lines, combine_editions, finance_editions
 from pmi.market_data.stock_lookup.research import peer_finance_known
 from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError, day, exchange_sessions
@@ -322,13 +323,16 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertIn("连接失败", issue)
                 self.assertIn("income", tables)
                 tables, issue = lookup._financial_tables("600123.SH", plan)
-                self.assertIn("500", issue)
+                self.assertIn("旧账用量", issue)
                 self.assertEqual(call.call_count, 2)
                 for attempt, table in zip(call.call_args_list, ("income", "pershareindex")):
                     self.assertTrue(attempt.args[0].full_url.startswith(
                         f"https://api.mairuiapi.com/hsstock/financial/{table}/600123.SH/"))
             with lookup.store.db.read() as c:
-                self.assertEqual(lookup.store.read(c, meter), 500)
+                self.assertEqual(lookup.store.read(c, meter), 498)
+                _, registered = read_certificates(lookup.source)
+                used = registered.balance(lookup.store, c, datetime.now(SHANGHAI).date().isoformat())
+                self.assertEqual(used["used"], 2)
 
     def test_same_day_and_range_reuses_provider_receipts(self):
         billing_day = datetime.now(SHANGHAI).date().isoformat()
@@ -442,7 +446,7 @@ class StockStructuredPageTest(unittest.TestCase):
             reports = [announcement(y, "年度", f"{y+1}-04-01") for y in range(2021, 2026)]
             reports.append(announcement(2026, "半年度", "2026-08-01"))
             new_filing = announcement(2026, "三季度", "2026-11-26")
-            price_requests, share_requests = [], []
+            price_requests, price_starts, share_requests = [], [], []
             delayed = False
 
             annual = "2025-12-31"
@@ -475,6 +479,7 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertEqual(address.hostname, "yunhq.sse.com.cn")
                 first, last = [datetime.strptime(query[k][0], "%Y%m%d").date() for k in ("begin", "end")]
                 price_requests.append(str(last))
+                price_starts.append(str(first))
                 dates = exchange_sessions("SH", first, last)
                 if delayed:
                     dates = dates[:-1]
@@ -562,7 +567,8 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertEqual(app.research(sid)["valuation"]["shares"], "2700")
             self.assertEqual(business_requests.count(ths_url(sid, annual)), 6)
             self.assertEqual(business_requests.count(em_url(sid)), 6)
-            self.assertEqual(price_requests, ["2026-11-25"] * 3 + ["2026-11-26", "2026-11-27", "2026-11-27"])
+            self.assertEqual(price_requests, ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-27"])
+            self.assertEqual(price_starts[1:], price_requests[1:])
             self.assertEqual(share_requests, ["2026-11-25"] * 3 + ["2026-11-26", "2026-11-27"])
 
     def test_first_f10_download_retries_and_reopens_offline_without_other_sources(self):

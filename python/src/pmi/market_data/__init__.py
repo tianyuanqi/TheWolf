@@ -15,16 +15,17 @@ from types import MappingProxyType
 from pmi.market_data.read_only import ReadUnavailable, checked_path
 from pmi.market_data.storage.database import StorageError
 
+
+class SnapshotError(ValueError):
+    """待发布或已保存的快照不符合切片契约。"""
+
+
 from pmi.market_data.activity.model import ActivityError, Options as ActivityOptions, SERIES as ACTIVITY_SERIES, MARKET as ACTIVITY_MARKET
 from pmi.market_data.etf_flow.options import Options as EtfOptions
 from pmi.market_data.etf_flow.model import FlowError as EtfError, decode as decode_etf_request, identifier as etf_request_id
 
 __all__ = ["MarketData", "ReadUnavailable", "SnapshotError", "ActivityError", "ActivityOptions", "ACTIVITY_SERIES", "ACTIVITY_MARKET",
            "EtfOptions", "EtfError", "decode_etf_request", "etf_request_id", "PeriodicBudgetError", "StorageError"]
-
-
-class SnapshotError(ValueError):
-    """待发布或已保存的快照不符合切片契约。"""
 
 
 from pmi.market_data.periodic_budget import BudgetError as PeriodicBudgetError
@@ -275,16 +276,18 @@ class MarketData:
                 guard()
 
         checked_guard()
-        from pmi.market_data.index_catalog import get_index
-        from pmi.market_data.index_history_calendar import complete_window
+        from pmi.market_data.index_catalog import OVERVIEW_IDS, get_index
+        from pmi.market_data.index_history_calendar import closed_window, complete_window
         from pmi.market_data import index_series_update
         item = get_index(code)
-        window = _periodic[1] if _periodic is not None else complete_window(datetime.now(timezone.utc))
+        incremental = code in OVERVIEW_IDS
+        calendar = closed_window if incremental and trigger == "manual" else complete_window
+        window = _periodic[1] if _periodic is not None else calendar(datetime.now(timezone.utc))
         return index_series_update.start_update(self._root, item, window,
             budget=_periodic[2] if _periodic is not None else self._series_budget, guard=checked_guard,
             remember_locations=lambda: self._remember_index_locations(code),
             accepted=accepted, notify=notify, uncertain=uncertain, trigger=trigger, only_missing=only_missing,
-            runtime=self._series_runtime)
+            runtime=self._series_runtime, incremental=incremental)
 
     def close_updates(self, timeout: float = 50) -> bool:
         """停止新指数的后续采集并等待本实例worker退出，不干预其他实例。"""
@@ -300,6 +303,62 @@ class MarketData:
     def wait_updates(self, timeout: float = 1) -> bool:
         """只等待本实例指数worker释放资源；不停止任务或持有金融写锁。"""
         return self._series_runtime.wait(timeout)
+
+    def _unavailable_close_update(self, module: str, reason: str) -> dict:
+        """手动更新的来源未开放时，可写工作库仍记录这一结果。"""
+        from uuid import uuid4
+        from .close_results import record_update, update_result
+        from .storage.tasks import task_writer
+        result = update_result(reason=reason)
+        etf_writable = self._etf_runtime and self._etf_runtime.settings.options.write_enabled
+        if any(self._writes.values()) or etf_writable or self.stock_lookup.source is not None:
+            try:
+                self.check_write_paths()
+                with task_writer(self._root), self._database.transaction() as conn:
+                    record_update(conn, uuid4().hex, module, (), result)
+            except (OSError, ValueError, sqlite3.Error):
+                return update_result(reason=reason.rstrip("。") + "，本地也未能确认记录。")
+        return result
+
+    def update_index_daily(self) -> dict:
+        """盘后手动补数，只包括现有四条走势中已配置可写的指数。"""
+        from .after_close import update_index_daily
+        from .close_results import update_result
+        from .index_catalog import OVERVIEW_IDS
+        from .index_series_update import failure_reason
+        codes = [code for code in OVERVIEW_IDS if self._writes.get(code)]
+        if not codes:
+            return self._unavailable_close_update("index_daily", "当前配置没有开放指数行情更新。")
+        periodic = self._periodic.budget if self._periodic else None
+        try:
+            return update_index_daily(self._root, codes, clock=periodic.clock if periodic else lambda: datetime.now(timezone.utc),
+                                      budget=self._series_budget, periodic_budget=periodic, stop=self._series_runtime.stop,
+                                      guard=self.check_write_paths)
+        except (ValueError, OSError, sqlite3.Error) as error:
+            return update_result(reason=failure_reason(error))
+
+    def update_etf_shares(self) -> dict:
+        """按基金补日终份额，沿用该工作库已有的 ETF 来源、写入和额度。"""
+        from .close_results import etf_failure_reason, update_result
+        try:
+            if self._etf_runtime is None or not self._etf_runtime.settings.options.write_enabled:
+                return self._unavailable_close_update("etf_shares", "当前配置没有开放 ETF 份额更新。")
+            self.check_write_paths()
+            return self._etf_runtime.update_shares()
+        except (ValueError, OSError, sqlite3.Error) as error:
+            return update_result(reason=etf_failure_reason(error))
+
+    def update_stock_daily(self) -> dict:
+        """只补本地已有的个股日 K，按原配置使用所属交易所行情。"""
+        from .close_results import update_result
+        from .stock_lookup.price_update import update_stock_daily
+        from .stock_lookup.sources import SHANGHAI
+        if self.stock_lookup.source is None:
+            return self._unavailable_close_update("stock_daily", "当前配置没有开放个股行情更新。")
+        try:
+            return update_stock_daily(self.stock_lookup, datetime.now(SHANGHAI))
+        except (ValueError, OSError, sqlite3.Error):
+            return update_result(reason="本地工作库暂不能确认本次个股行情更新。")
 
     def read_index_range(self, index_id: str, start: str, end: str, *,
                          fields: str = 'open,high,low,close', snapshot_id: str | None = None) -> dict | None:

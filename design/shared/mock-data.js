@@ -77,7 +77,9 @@
   const fundPools = window.WolfFundPoolConfig ? (() => {
     const config = window.WolfFundPoolConfig;
     const calendar = dates.slice(-660);
-    return config.scenarios.map(scenario => {
+    const scenarios = typeof document !== 'undefined' && document.body?.dataset.sketch === 'stock-query-v1'
+      ? config.scenarios.filter(scenario => scenario.id === config.initialScenario) : config.scenarios;
+    return scenarios.map(scenario => {
       const memberIds = [...new Set(scenario.versions.flatMap(version => version.members))];
       const funds = memberIds.map(id => {
         const member = config.members.find(item => item.id === id);
@@ -344,6 +346,67 @@
     source, asOf, updatedAt: '2026-10-23 18:30:00', timezone: 'Asia/Shanghai',
     calendarNote: '模拟工作日，跳过周末，未扣除法定休市日。', indices, market, fundPools, volumePrice, stocks, themes, documents, theses, events, portfolio, reviews, stockQuery
   });
+
+  // ETF 查询专用的虚构组合、参考基准和档案。沿用原型观察池身份及行情，独立展示缺净值情形。
+  if (typeof document !== 'undefined' && document.body?.dataset.sketch === 'stock-query-v1' && window.WolfFundPoolConfig) {
+    const config = window.WolfFundPoolConfig;
+    const pool = fundPools.find(item => item.id === config.initialScenario);
+    const profiles = {
+      focus: { scope: '沪深两市大盘股票', established: '2014-04-16', listed: '2014-05-12', fee: .15, custody: .05, equity: 97.2, start: 0, weight: 1 },
+      'draft-50': { scope: '沪市代表性大盘股票', established: '2013-09-12', listed: '2013-10-08', fee: .20, custody: .05, equity: 96.7, start: 3, weight: 1.28 },
+      'draft-500': { scope: '沪深两市中盘股票', established: '2017-03-08', listed: '2017-03-27', fee: .30, custody: .08, equity: 95.9, start: 7, weight: .68 },
+      'draft-1000': { scope: '沪深两市小盘股票', established: '2019-06-18', listed: '2019-07-09', fee: .20, custody: .06, equity: 96.4, start: 10, weight: .45, pendingNav: true }
+    };
+    const sectors = ['金融', '信息技术', '工业', '消费', '医药', '能源'];
+    const securities = [
+      ['云衡银行', 0], ['澜山科技', 1], ['星河通信', 1], ['临江消费', 3], ['远川能源', 5],
+      ['江岚医药', 4], ['明浦智造', 2], ['辰光电力', 2], ['川宁保险', 0], ['锦原食品', 3],
+      ['青汐电子', 1], ['望岳交通', 2], ['南枝生物', 4], ['明川机械', 2], ['云泽材料', 5], ['北岸商贸', 3]
+    ];
+    const reportDates = [
+      ['2025 年报', '2025-12-31', '2026-03-30'],
+      ['2026 中报', '2026-06-30', '2026-08-28'],
+      ['2026 三季报', '2026-09-30', '2026-10-21']
+    ];
+    function samplePortfolio(profile, period) {
+      const [label, periodEnd, publicDate] = reportDates[period];
+      const weights = [7.45, 5.86, 5.12, 4.61, 3.87, 3.52, 3.06, 2.83, 2.48, 2.21];
+      const positions = weights.map((base, rank) => {
+        const index = (profile.start + period + rank) % securities.length;
+        const [name, sector] = securities[index];
+        return { name, code: 'D' + String(index + 1).padStart(3, '0'), sector: sectors[sector],
+          weight: round(base * profile.weight + .12 * Math.sin(period + rank)) };
+      }).sort((a, b) => b.weight - a.weight);
+      const equity = round(profile.equity - (2 - period) * .35);
+      const otherEquity = equity - positions.reduce((sum, item) => sum + item.weight, 0);
+      const sectorMix = [26, 23, 17, 14, 12, 8];
+      const industries = sectors.map((name, index) => ({
+        name, weight: positions.filter(item => item.sector === name).reduce((sum, item) => sum + item.weight, 0)
+          + otherEquity * sectorMix[(index + profile.start) % sectors.length] / 100
+      })).sort((a, b) => b.weight - a.weight);
+      return { label, periodEnd, publicDate, positions, industries,
+        assets: [{ name: '股票', weight: equity }, { name: '债券', weight: 1.2 }, { name: '现金及其他', weight: round(100 - equity - 1.2) }] };
+    }
+    const funds = pool.funds.map(fund => {
+      const member = config.members.find(item => item.id === fund.id);
+      const profile = profiles[fund.id];
+      const random = seeded(member.demo.seed + 1202);
+      let benchmark = 1000;
+      const rows = fund.rows.map((row, index) => {
+        if (index) benchmark *= row.nav / fund.rows[index - 1].nav * (1.000015 + (random() - .5) * .0014);
+        const volume = Math.round(row.turnover / (row.close * (1 + (random() - .5) * .006)));
+        return { ...row, nav: profile.pendingNav && row.date === asOf ? null : row.nav, volume, benchmark: round(benchmark, 4) };
+      });
+      const portfolios = reportDates.map((_, index) => samplePortfolio(profile, index));
+      const notices = portfolios.map(report => ({ title: report.label + '投资组合报告', kind: '定期报告',
+        publicDate: report.publicDate, dateLabel: '报告期末', date: report.periodEnd,
+        excerpt: '报告列示期末资产配置、股票行业分布及前十大重仓证券。', location: '投资组合报告 · 资产组合及股票投资明细' }));
+      notices.push({ title: '基金分红公告', kind: '分红公告', publicDate: '2026-10-13', dateLabel: '除息日', date: '2026-10-26',
+        excerpt: '每份基金份额拟分配现金 0.03 元。除息日在本次演示行情之后。', location: '收益分配公告 · 分配方案' });
+      return { member, profile, rows, portfolios, notices, holderReports: fund.holderReports };
+    });
+    window.WolfEtfSketch = freeze({ asOf, observations: [asOf, '2026-10-16', '2026-08-27'], funds });
+  }
 }());
 
 /* 股票研究布局草图：独立命名空间，所有身份、分类、价格和财务均为虚构。
@@ -521,4 +584,76 @@
     return Object.freeze(value);
   }
   window.WolfStockSketch = freeze(data);
+}());
+
+/* 数据控制台的离线盘点。日期、身份、来源反馈和次数均为固定的虚构输入。 */
+(function () {
+  'use strict';
+  if (typeof document === 'undefined' || document.body?.dataset.page !== 'data-console') return;
+  const day = '2026-12-03';
+  const reportEnd = '2026 三季报';
+  const start = '2023-12-04';
+  const clock = time => day + 'T' + time + ':00+08:00';
+  const daily = (first, changes = {}) => ({ first, last: day, gaps: [], ...changes });
+  const reports = (first, changes = {}) => ({ first, last: reportEnd, gaps: [], ...changes });
+
+  function stock(code, name, first, savedAt, changes = {}) {
+    return { code, name, type: 'stock', savedAt, materials: {
+      price: daily(first), finance: reports('2021 一季报'), ...changes
+    } };
+  }
+  function fund(code, name, first, savedAt, changes = {}) {
+    return { code, name, type: 'etf', savedAt, materials: {
+      price: daily(first), shares: daily(first), nav: daily(first), holdings: reports('2023 年报'), ...changes
+    } };
+  }
+  window.WolfConsoleSketch = {
+    day, clockAt: clock('18:40'), storageGB: 18.6, softLimitGB: 150,
+    mairui: {
+      updateCertificateId: 'demo-a1',
+      certificates: [
+        { id: 'demo-a1', account: '账号 A', name: '证书 A1', limit: 500, used: 476 },
+        { id: 'demo-a2', account: '账号 A', name: '证书 A2', limit: 500, used: 128 },
+        { id: 'demo-b1', account: '账号 B', name: '证书 B1', limit: 500, used: 500 }
+      ]
+    },
+    reportPeriodEnds: { [reportEnd]: '2026-09-30' },
+    materials: {
+      price: { label: '日行情', group: 'market', target: day },
+      shares: { label: 'ETF 份额', group: 'market', target: day },
+      finance: { label: '股票财报', group: 'finance', target: reportEnd, calls: 6 },
+      nav: { label: 'ETF 净值', group: 'nav', target: day },
+      holdings: { label: 'ETF 持仓', group: 'holdings', target: reportEnd }
+    },
+    assets: [
+      stock('DEMO-101', '云岚电芯', start, clock('17:42'), {
+        price: daily(start, { gaps: ['2026-12-01'] })
+      }),
+      fund('FUND-301', '岚川宽基ETF', start, clock('17:36'), {
+        nav: daily(start, { last: '2026-12-02', gaps: [day] })
+      }),
+      stock('DEMO-103', '长风电池', start, clock('17:08'), {
+        finance: reports('2021 一季报', { last: '2026 中报', gaps: [reportEnd], remainingCalls: 2,
+          issue: '麦蕊请求超时，尚有两张表待核对', issueRun: 'opening-finance' })
+      }),
+      stock('DEMO-102', '海岫能源', '2024-04-12', clock('17:38')),
+      fund('FUND-302', '远川红利ETF', start, clock('17:36')),
+      stock('DEMO-104', '澄野储能', start, '2026-12-02T17:31:00+08:00', {
+        price: daily(start, { last: '2026-12-02', gaps: ['2026-11-30', day] })
+      }),
+      fund('FUND-303', '临江科技ETF', '2025-05-12', clock('17:36'), {
+        shares: daily('2025-05-12', { last: '2026-12-02', gaps: [day], failNext: '份额来源暂未返回 12 月 3 日的数据' }),
+        holdings: reports('2025 中报', { last: '2026 中报', gaps: [reportEnd] })
+      }),
+      stock('DEMO-105', '星渡电芯', '2025-08-18', clock('17:42'), { finance: reports('2025 三季报') }),
+      { code: 'DEMO-109', name: '栖川储能', type: 'stock', materials: {} },
+      { code: 'FUND-304', name: '明浦制造ETF', type: 'etf', materials: {} }
+    ],
+    history: [
+      { id: 'opening-finance', title: '单只更新 · 长风电池', certificateId: 'demo-a1', at: clock('17:48'), doneAt: clock('17:49'),
+        tasks: [{ code: 'DEMO-103', kind: 'finance', status: 'failed', used: 1, note: '麦蕊请求超时，仍有两张表待核对。' }] },
+      { id: 'opening-price', title: '单只更新 · 星渡电芯', at: clock('17:41'), doneAt: clock('17:42'),
+        tasks: [{ code: 'DEMO-105', kind: 'price', status: 'updated', used: 0, note: '补入 12 月 3 日的日行情。' }] }
+    ]
+  };
 }());

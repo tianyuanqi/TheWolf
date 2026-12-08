@@ -135,12 +135,13 @@ export function PriceChart({prices, theme}: {prices: Research["prices"]; theme: 
     <div className="sd-heading"><h2>价格走势</h2>{prices.daily.length > 0 && <div className="sd-tools">
       <Segments label="价格周期" options={[[ "daily","日K"],["weekly","周K"],["monthly","月K"]]} value={period} change={p=>{setPeriod(p);setCursor(-1);}}/>
       <Segments label="价格范围" options={[["3","3个月"],["12","1年"],["36","3年"]]} value={range} change={v=>{setRange(v);setCursor(-1);}}/></div>}</div>
+    {r && prices.note && <p className="sd-meta">{prices.note}</p>}
     {r ? <><div className="sd-heading sd-meta"><span>{candleText(r)}</span><div className="sd-tools">
       <label><input type="checkbox" checked={ma5} onChange={e=>set5(e.target.checked)}/> <i className="sd-ma5"/>MA5</label>
       <label><input type="checkbox" checked={ma20} onChange={e=>set20(e.target.checked)}/> <i className="sd-ma20"/>MA20</label><small>不复权 · 元</small></div></div>
       <Chart option={option} label="不复权 K 线与成交量，方向键查看相邻交易日" height={208} theme={theme} onIndex={setCursor} index={cursor<0?rows.length-1:cursor}/>
       <details className="sd-price-source"><summary aria-label="行情来源与读数" title="行情来源与读数"><span>成交量 · 万股</span><span>{rows[0].start} — {rows.at(-1)!.end} · {rows.length} 根{rows.at(-1)!.coverage&&" · "+rows.at(-1)!.coverage}</span></summary>
-        <p>{prices.source} · 版本 {prices.version?.slice(0,12)}{prices.note && <> · {prices.note}</>}<br/>{r.start} 至 {r.end} · 成交 {r.volume} 股，{r.amount} 元 · MA5 {r.ma5??"样本不足"} · MA20 {r.ma20??"样本不足"}</p></details>
+        <p>{prices.source}{prices.version && <> · 版本 {prices.version.slice(0,12)}</>}<br/>{r.start} 至 {r.end} · 成交 {r.volume} 股，{r.amount} 元 · MA5 {r.ma5??"样本不足"} · MA20 {r.ma20??"样本不足"}</p></details>
     </> : <p className="sd-empty">{prices.note || "暂缺有成交的不复权行情"}</p>}</section>;
 }
 

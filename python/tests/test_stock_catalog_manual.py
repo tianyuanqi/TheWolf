@@ -14,16 +14,21 @@ from pmi.market_data.stock_lookup.bse_reports import BseReports
 from pmi.market_data.stock_lookup.market_sources import Material
 from pmi.market_data.stock_lookup.research import read_research
 from pmi.market_data.stock_lookup.sources import SHANGHAI, day, decode, exchange_sessions
-from pmi.market_data.stock_lookup.szse import ANNOUNCEMENTS, DAY_K, SzseReports, price_rows, read_szse_prices
+from pmi.market_data.stock_lookup.szse import ANNOUNCEMENTS, SzseReports, report_table, read_szse_prices, REPORT_BASIS
 from pmi.market_data.storage.database import canonical
 from stock_market_fixture import put, report_pdf, seed
 from test_stock_lookup import settled, states
 
 
-def quote_chart(code, begin, end):
-    bars = [[stamp, "9.10", "9.20", "9.00", "9.40", "0.10", "1.00", 321, 293200]
-            for stamp in exchange_sessions("SZ", day(begin), day(end))]
-    return {"data": {"code": code, "picupdata": bars}}
+def quote_table(code, begin, end, catalog="1815_stock_snapshot", *, boundary="2025-10-31"):
+    rows = [dict(zqdm=code, jyrq=d, ks="9.10", zg="9.40", zd="9.00", ss="9.20",
+                 cjgs="3.21", cjje="29.32") for d in exchange_sessions("SZ", day(begin), day(end))]
+    columns = dict(jyrq="交易日期", zqdm="证券代码", ks="开盘", zg="最高", zd="最低", ss="今收",
+                   cjgs="成交量<br>(万股)", cjje="成交金额<br>(万元)")
+    fields = dict(txtDMorJC=code, txtBeginDate=begin, txtEndDate=end, txtHistoryMaxDate=boundary)
+    meta = dict(catalogid=catalog, footer="表中成交量、成交金额为所有交易方式汇总值。", tabkey="tab1", pageno=1, pagecount=1, cols=columns,
+                recordcount=len(rows), conditions=[dict(name=k,defaultValue=v) for k,v in fields.items()])
+    return [dict(metadata=meta, data=rows)]
 
 
 class ManualMarketTests(TestCase):
@@ -70,6 +75,8 @@ class ManualMarketTests(TestCase):
     def test_beijing_price_retry_uses_saved_listing_evidence(self):
         sid, last = "920234.BJ", day("2026-11-25")
         inputs = Mock(source=self.app.source)
+        inputs.price_segments.return_value = []
+        inputs.saved_price_origin.return_value = {}
         inputs.plan = dict(manual=True, listing_dates={"2026-11-24": ["https://www.bse.cn/report.pdf", "listing-pdf"]})
         reader = BseReports(sid, last, inputs)
         rows = [dict(jsrq=d, jrkp=10, drzd=11, drzx=9, jrsp=10, cjl=120, cjje=1200)
@@ -87,7 +94,7 @@ class ManualMarketTests(TestCase):
         self.app.catalog_root = self.root
         sid = "001234.SZ"
         names = {"2025": ("年度", "2026-04-22"), "2026": ("半年度", "2026-11-26")}
-        urls, price_requests = [], []
+        urls, windows = [], []
         failed = True
         evidence = self.root / "listing.json"
         put(evidence, dict(code=sid, listed_on="2026-11-23"))
@@ -107,12 +114,13 @@ class ManualMarketTests(TestCase):
                 return report_pdf(["明河能源", y+"年"+names[y][0]+"报告", "证券代码：001234", "报告期内公司从事的主要业务",
                                    "公司主要从事电池材料研究。", "合并利润表", "单位：元",
                                    "项目 本期发生额 上期发生额", "营业收入 100.00 90.00"])
-            self.assertEqual(url.partition("?")[0], DAY_K)
-            price_requests.append(parse_qs(urlsplit(url).query))
+            q = parse_qs(urlsplit(url).query)
+            begin, end = (q[key][0] for key in ("txtBeginDate","txtEndDate"))
+            windows.append((begin,end))
             if failed:
                 failed = False
                 raise StockError("stock_material_unavailable", "隔离行情暂不可用")
-            return canonical(quote_chart("001234", "2026-11-23", "2026-11-26"))
+            return canonical(quote_table("001234",begin,end))
 
         listing = (day("2026-11-23"), "https://www.szse.cn/market/product/stock/list/index.html", evidence)
         with patch.object(StockSource, "read_url", side_effect=read), patch(
@@ -128,41 +136,38 @@ class ManualMarketTests(TestCase):
             self.assertIn("至 2026-11-25", again["materials"][0]["period"])
             self.app.start(sid, str(uuid4()), again["plan_id"])
             self.assertEqual(states(settled(self.app,sid))["prices"], "ready")
-            self.assertEqual(price_requests, [{"cycleType": ["32"], "marketId": ["1"], "code": ["001234"]}]*2)
-            daily = read_research(self.app, sid)["prices"]["daily"]
-            self.assertEqual(daily[-1]["volume"], "32100")
-            self.assertEqual(daily[-1]["end"], "2026-11-25")
+            self.assertEqual(windows, [("2026-11-23","2026-11-25")]*2)
+            self.assertEqual(read_research(self.app,sid)["prices"]["daily"][-1]["volume"], "32100.00")
 
     def test_shenzhen_rejects_wrong_stock_units_and_future_publication(self):
-        chart = quote_chart("001234", "2026-11-24", "2026-11-25")
-        first, last = day("2026-11-24"), day("2026-11-25")
+        table = quote_table("001234","2026-11-24","2026-11-25")
         with self.assertRaises(StockError):
-            price_rows(canonical(chart), "000001.SZ", first, last)
-        chart["data"]["picupdata"][0][7] = "321"
+            report_table(canonical(table),"000001.SZ","1815_stock_snapshot",day("2026-11-24"),day("2026-11-25"))
+        table[0]["metadata"]["cols"]["cjgs"] = "成交量(手)"
         with self.assertRaises(StockError):
-            price_rows(canonical(chart), "001234.SZ", first, last)
+            report_table(canonical(table),"001234.SZ","1815_stock_snapshot",day("2026-11-24"),day("2026-11-25"))
         reader = SzseReports("001234.SZ",day("2026-11-26"), self)
         self.plan = {"first_click_at": "2026-11-26T11:00:00+08:00"}
         row = dict(annId=123, secCode=["001234"], secName=["明河能源"], publishTime="2026-11-26 17:00:00",
                    title="2026年半年度报告", attachPath="/disc/disk01/finalpage/2026-11-26/sample.pdf")
         self.assertEqual(reader.entries("annual",row,"2026-01-01","2026-11-26")[0], [])
-
-    def test_structured_shenzhen_price_retries_missing_close_before_saving(self):
+    def test_structured_shenzhen_price_saves_only_verified_rows_when_close_is_late(self):
         sid, on = "001234.SZ", day("2026-11-25")
-        good = quote_chart(sid[:6], "2026-11-23", str(on))
-        bad = quote_chart(sid[:6], "2026-11-23", "2026-11-24")
-        for retry_click in (False, True):
-            with self.subTest(retry_click=retry_click):
-                inputs = Mock(source=self.app.source, plan={"structured": True, "retry_click": retry_click})
-                inputs.fetch.side_effect = [canonical(bad), canonical(good)]
-                inputs.save.return_value = [dict(object_id="good-response")]
-                material = Material(b"", {})
-                quote = decode(read_szse_prices(inputs, sid, on, material))
-                self.assertEqual(quote["coverage_start"], "2026-11-23")
-                self.assertEqual(quote["coverage_end"], str(on))
-                self.assertEqual(quote["turnover_basis"], "szse_day_k")
-                self.assertEqual(quote["rows"][-1]["amount"], "293200")
-                self.assertEqual(inputs.fetch.call_count, 2)
-                self.assertEqual(inputs.save.call_count, 1)
-                self.assertEqual(inputs.save.call_args.args[2][0][1], canonical(good))
-                self.assertEqual(quote["rows"][0]["close"], "9.20")
+        table = quote_table(sid[:6], "2026-11-23", str(on))
+        table[0]["data"].pop()
+        table[0]["metadata"]["recordcount"] = 2
+        inputs = Mock(source=self.app.source, plan={"structured": True})
+        inputs.prior_price_files.return_value = []
+        inputs.price_segments.return_value = []
+        inputs.saved_price_origin.return_value = {}
+        inputs.stored.return_value = inputs.historical.return_value = None
+        inputs.fetch.return_value = canonical(table)
+        inputs.save.return_value = [dict(object_id="partial-response")]
+        material = Material(b"", {"provider": "szse-prices", "listed_on": "2026-11-23", "listing_evidence": "synthetic"})
+        with self.assertRaisesRegex(StockError, "待补 1 天") as error:
+            read_szse_prices(inputs, sid, on, material)
+        self.assertEqual(error.exception.preview["missing"], ["2026-11-25"])
+        self.assertEqual(error.exception.preview["data"]["turnover_basis"], REPORT_BASIS)
+        self.assertEqual(error.exception.preview["data"]["rows"][-1]["amount"], "293200.00")
+        self.assertEqual(inputs.fetch.call_count, 1)
+        self.assertEqual(inputs.save.call_count, 1)

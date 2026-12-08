@@ -9,7 +9,8 @@ from pathlib import Path
 import re
 from typing import TypedDict
 
-INDEX_IDS = ('sse:000001:price', 'szse:399001:price', 'szse:399006:price', 'sse:000688:price')
+from ..index_catalog import OVERVIEW_IDS as INDEX_IDS
+
 MARKET = 'cn-a-turnover'
 TWO_MARKET = 'cn-a-turnover-sse-szse'
 MARKET_IDS = (MARKET, TWO_MARKET)

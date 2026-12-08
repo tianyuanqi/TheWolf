@@ -18,7 +18,8 @@ class Snapshots:
         self.documents = Documents(connection)
         self.facts = Facts(connection)
 
-    def price(self, value: dict[str, Any], *, snapshot_id: str | None = None) -> tuple[str, dict[RowKey, str]]:
+    def price(self, value: dict[str, Any], *, snapshot_id: str | None = None,
+              retained_rows: dict | None = None, retained_objects: frozenset = frozenset()) -> tuple[str, dict[RowKey, str]]:
         """现役v2指数的头与事实分开；源覆盖保留，日历和摘要由固定行恢复。"""
         if value.get('schema_version') != 'index-series-price-snapshot-v2':
             raise StorageError('storage_unknown_price_schema')
@@ -32,12 +33,16 @@ class Snapshots:
             key = ('price', instrument, day, '')
             if key in rows:
                 raise StorageError('storage_duplicate_date')
-            rows[key] = self.facts.price(instrument, row, unit=value['unit'], precision=value['storage_decimals'], price_type='index_points')
+            rows[key] = (retained_rows[key] if retained_rows and key in retained_rows else
+                         self.facts.price(instrument, row, unit=value['unit'], precision=value['storage_decimals'], price_type='index_points'))
             dates.append(day)
         if dates != sorted(dates) or dates != value['calendar_dates']:
             raise StorageError('storage_calendar_mismatch')
         sources = []
         for source in value['evidence']:
+            sources.append({key: item for key, item in source.items() if key != 'rows'})
+            if source['object_id'] in retained_objects:
+                continue
             for source_row in source['rows']:
                 normalized = tuple(decimal_text(source_row[key]) for key in ('open', 'high', 'low', 'close'))
                 raw_values = tuple(decimal_text(source_row['raw_values'][key]) for key in ('open', 'high', 'low', 'close'))
@@ -52,7 +57,6 @@ class Snapshots:
                 existing = self.connection.execute('SELECT * FROM source_price_binding WHERE object_id=? AND instrument_id=? AND trade_date=?', args[:3]).fetchone()
                 if tuple(existing) != args:
                     raise StorageError('storage_source_price_conflict')
-            sources.append({key: item for key, item in source.items() if key != 'rows'})
         identity = snapshot_id or digest(value)
         header = {key: item for key, item in value.items() if key not in ('bars', 'calendar_dates', 'summary', 'evidence')}
         header['evidence'] = sources

@@ -1,4 +1,4 @@
-/* 离线股票设计稿。自选、最近浏览和下载演示各自保存在当前浏览器。 */
+/* 离线标的查询。个股与 ETF 共用选择、自选、最近浏览和页头。 */
 (function () {
   'use strict';
   const data = window.WolfStockSketch, math = window.WolfMarketMath;
@@ -9,7 +9,11 @@
   const tone = value => !Number.isFinite(value) || value === 0 ? 'flat' : value > 0 ? 'up' : 'down';
   const css = name => getComputedStyle(document.documentElement).getPropertyValue('--' + name).trim();
   const demo = data.downloadDemo;
-  const catalog = [...data.companies, demo.stock];
+  const etfs = window.WolfEtfSketch.funds.map(fund => ({
+    id: 'ETF-' + fund.member.code, code: fund.member.code, name: fund.member.name, fund
+  }));
+  const catalog = [...data.companies, demo.stock, ...etfs];
+  const address = new URLSearchParams(location.search);
   const demoStoreKey = 'wolf.design.stock-query.download-demo.v1';
   const download = { saved: 'none', phase: 'idle', report: 'interim' };
   const phaseLabels = { downloading: '下载中', checking: '整理与校验中' };
@@ -25,26 +29,30 @@
   const recentStoreKey = 'wolf.design.stock-query.recent.v1';
   const recent = { ids: [], warning: '' };
   loadRecent();
-  const addressStock = new URLSearchParams(location.search).get('stock');
-  const linked = catalog.find(item => item.id === addressStock || item.code === addressStock);
+  const etfLink = address.has('etf');
+  const requested = address.get(etfLink ? 'etf' : 'stock');
+  const linked = etfLink
+    ? (requested === '' ? etfs[0] : etfs.find(item => item.code === requested || item.id === requested))
+    : catalog.find(item => !item.fund && (item.id === requested || item.code === requested));
   const navigation = performance.getEntriesByType('navigation')[0];
   const restoring = navigation?.type === 'reload' || navigation?.type === 'back_forward' || history.state?.stockSketchSelection === true;
-  const explicitStock = addressStock !== null && (!restoring || !linked);
+  const explicitSelection = requested !== null && (!restoring || !linked || (etfLink && !defaultInstrument()));
   const state = {
-    id: explicitStock ? linked?.id : defaultStock(),
-    unknownStock: explicitStock && !linked ? addressStock : null,
-    searching: addressStock !== null || !favorite.items.length,
+    id: explicitSelection ? linked?.id : defaultInstrument(),
+    unknownInstrument: explicitSelection && !linked ? requested : null,
+    searching: requested !== null || !favorite.items.length,
     period: 'day', months: '12', business: 'product', peer: 'cap', financePeriod: 'latest', financeQuarterly: false,
     finance: 'revenue', ma: new Set([5, 20]), stack: [], scroll: new Map(), cursor: 0
   };
-  function company(id = state.id) {
+  function instrument(id = state.id) {
     if (id === demo.stock.id && (download.saved === 'complete' || download.saved === 'partial')) return demo.details;
     return catalog.find(item => item.id === id);
   }
-  function defaultStock() {
+  function quoteRows(item) { return item?.fund?.rows ?? item?.bars; }
+  function defaultInstrument() {
     if (!favorite.ready) return;
     const candidates = [...favorite.items.map(item => item.instrumentId), ...recent.ids];
-    return candidates.find(id => company(id)?.bars?.length);
+    return candidates.find(id => quoteRows(instrument(id))?.length);
   }
   function loadRecent() {
     try {
@@ -63,9 +71,9 @@
     try { localStorage.setItem(recentStoreKey, JSON.stringify(recent.ids)); }
     catch { recent.warning = '最近浏览暂时只能在当前页面记录。'; }
   }
-  const lastBar = item => item.bars.at(-1);
+  const lastBar = item => quoteRows(item).at(-1);
   const percentChange = (current, previous) => { const value = math.change(current, previous); return value === null ? null : value * 100; };
-  const change = item => percentChange(lastBar(item).close, item.bars.at(-2)?.close);
+  const change = item => percentChange(lastBar(item).close, quoteRows(item).at(-2)?.close);
   const peerBatchFor = item => data.peerBatch.members.some(row => row.id === item.id) ? data.peerBatch : null;
   const safeDivide = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b > 0 ? a / b : null;
   const marketCap = item => Number.isFinite(item.shares) && item.sharesAsOf === lastBar(item).date ? lastBar(item).close * item.shares : null;
@@ -87,24 +95,43 @@
   const financeChart = echarts.init($('sk-finance-chart'));
   let priceRows = [];
 
-  /** 只读取本设计稿的收藏；损坏或不认识的记录拒绝整批读取，不能用空列表覆盖。 */
-  function readFavorites() {
+  function legacyEtfIds() {
+    let previous = [];
+    try { previous = JSON.parse(localStorage.getItem('thewolf.design.etf-query.favorites.v1') || '[]'); }
+    catch { /* 仍可读取统一列表及旧入口传来的有效编号。 */ }
+    const transferred = (address.get('legacyEtfFavorites') || '').split(',');
+    return [...new Set([...(Array.isArray(previous) ? previous : []), ...transferred])].reverse()
+      .map(oldId => etfs.find(item => item.fund.member.id === oldId)?.id).filter(Boolean);
+  }
+  /** 保留个股记录格式；旧 ETF 原型未保存加入时间，按原顺序并入一次。 */
+  function readFavoriteRecord() {
     const raw = localStorage.getItem(favoriteStoreKey);
-    if (raw === null) return [...data.watchlist];
-    const saved = JSON.parse(raw);
+    const saved = raw === null ? { version: 1, items: [...data.watchlist] } : JSON.parse(raw);
     if (saved?.version !== 1 || !Array.isArray(saved.items)) throw new Error('收藏格式无效');
     const ids = new Set();
-    return saved.items.map(item => {
-      if (!item || !catalog.some(company => company.id === item.instrumentId) || ids.has(item.instrumentId)
-          || typeof item.addedAt !== 'string' || !Number.isFinite(Date.parse(item.addedAt))) throw new Error('收藏记录无效');
+    const items = saved.items.map(item => {
+      const entry = catalog.find(candidate => candidate.id === item?.instrumentId);
+      const hasTime = typeof item?.addedAt === 'string' && Number.isFinite(Date.parse(item.addedAt));
+      if (!entry || ids.has(entry.id) || !(hasTime || (entry.fund && item.addedAt === null))) throw new Error('收藏记录无效');
       ids.add(item.instrumentId);
       return { instrumentId: item.instrumentId, addedAt: item.addedAt };
     });
+    const record = { ...saved, items };
+    if (!record.legacyEtfsMerged) {
+      const legacy = legacyEtfIds();
+      if (legacy.length) {
+        items.push(...legacy.filter(id => !ids.has(id)).map(instrumentId => ({instrumentId, addedAt: null})));
+        record.legacyEtfsMerged = true;
+        try { localStorage.setItem(favoriteStoreKey, JSON.stringify(record)); }
+        catch { /* 保留可读记录，下次保存时一起写入。 */ }
+      }
+    }
+    return record;
   }
   /** 读取失败保留内存记录供恢复，但界面不得把它冒充当前已加载的自选。 */
   function loadFavorites() {
     try {
-      favorite.items = readFavorites();
+      favorite.items = readFavoriteRecord().items;
       favorite.ready = true;
       favorite.error = false;
       favorite.message = '';
@@ -137,7 +164,7 @@
     const focusedId = active?.dataset.favorite || (active === document.body ? previousFocus?.id : null);
     const region = active?.dataset.favorite ? (active.closest('#sk-identity') ? 'sk-identity' : 'sk-watch-rows') : previousFocus?.region;
     renderWatchlist();
-    if (company()) renderIdentity();
+    if (instrument()) renderIdentity();
     if (focusedId) {
       const target = $(region).querySelector(`[data-favorite="${focusedId}"]`);
       const fallback = $('sk-identity').querySelector(`[data-favorite="${focusedId}"]`) || $('sk-watch-heading');
@@ -146,21 +173,22 @@
   }
   /** 保存成功才提交界面状态；重试复用原意图，避免把“加入”误作“取消”。 */
   function saveFavorite(id, adding = !isFavorite(id)) {
-    if (!favorite.ready || favorite.busy || !company(id)) return;
+    if (!favorite.ready || favorite.busy || !instrument(id)) return;
     const active = document.activeElement;
     const previousFocus = active?.dataset.favorite ? { id: active.dataset.favorite, region: active.closest('#sk-identity') ? 'sk-identity' : 'sk-watch-rows' } : null;
     favorite.busy = id;
     favorite.error = false;
     favorite.retry = null;
-    favorite.message = `正在保存${company(id).name}的自选…`;
+    favorite.message = `正在保存${instrument(id).name}的自选…`;
     renderFavoriteViews();
     // 先让浏览器绘制忙碌状态；不模拟网络请求或人为延迟。
     requestAnimationFrame(() => requestAnimationFrame(() => {
       try {
-        const latest = readFavorites();
+        const record = readFavoriteRecord();
+        const latest = record.items;
         const existing = latest.some(item => item.instrumentId === id);
         const next = adding ? (existing ? latest : [{ instrumentId: id, addedAt: new Date().toISOString() }, ...latest]) : latest.filter(item => item.instrumentId !== id);
-        localStorage.setItem(favoriteStoreKey, JSON.stringify({ version: 1, items: next }));
+        localStorage.setItem(favoriteStoreKey, JSON.stringify({ ...record, items: next }));
         favorite.items = next;
         favorite.message = '';
       } catch (error) {
@@ -191,7 +219,9 @@
   }
   function renderWatchlist() {
     const term = $('sk-search').value.trim().toLowerCase();
-    const items = state.searching ? catalog.filter(item => [item.id, item.code, item.name].some(text => text?.toLowerCase().includes(term))) : favoriteIds().map(company);
+    const items = state.searching ? catalog.filter(item => [
+      item.id, item.code, item.name, item.fund?.member.trackingIndex, item.fund?.member.manager
+    ].some(text => text?.toLowerCase().includes(term))) : favoriteIds().map(instrument);
     $('sk-watch-count').textContent = favorite.ready ? favorite.items.length : '—';
     $('sk-catalog-count').textContent = catalog.length;
     $('sk-watch-heading').setAttribute('aria-pressed', String(!state.searching));
@@ -202,25 +232,29 @@
     if (!favorite.ready && !state.searching) empty = '<div class="sk-empty sk-watch-empty"><strong>自选暂不可用</strong><p>请重试加载已有收藏。</p></div>';
     if (state.searching) empty = '<div class="sk-empty sk-watch-empty"><strong>没有匹配的标的</strong><p>试试其他名称或示例代码。</p></div>';
     $('sk-watch-rows').innerHTML = items.length ? items.map(entry => {
-      const item = company(entry.id);
-      const quote = item.bars
-        ? `<span class="sk-row-price ${tone(change(item))}"><b>${number(lastBar(item).close)}</b><small>${signed(change(item))}%</small></span>`
+      const item = instrument(entry.id);
+      const quote = quoteRows(item)?.length
+        ? `<span class="sk-row-price ${tone(change(item))}" title="${lastBar(item).date} 收盘"><b>${lastBar(item).close.toFixed(item.fund ? 3 : 2)}</b><small>${signed(change(item))}%</small></span>`
         : `<small class="sk-pending-quote">${phaseLabels[download.phase] || (download.saved === 'failed' ? '下载失败' : '尚未下载')}</small>`;
-      return `<div class="sk-stock-entry"${state.id === item.id ? ' data-current="true"' : ''}><button class="sk-stock-row" data-stock="${item.id}" aria-pressed="${state.id === item.id}" title="查看${escape(item.name)}"><span><b>${escape(item.name)}</b><small>${escape(item.code || item.id)}</small></span>${quote}</button>${favoriteButton(item, true)}</div>`;
+      return `<div class="sk-stock-entry"${state.id === item.id ? ' data-current="true"' : ''}><button class="sk-stock-row" data-stock="${item.id}" aria-pressed="${state.id === item.id}" title="查看${escape(item.name)}"><span><b${item.fund ? ' class="sk-fund-name"' : ''}>${escape(item.name)}</b><small class="sk-row-meta"><span>${escape(item.code || item.id)}</span><span>${item.fund ? 'ETF' : '个股'}</span></small></span>${quote}</button>${favoriteButton(item, true)}</div>`;
     }).join('') : empty;
-    $('sk-search-status').textContent = state.searching ? `${items.length}只匹配股票` : favorite.ready ? `${items.length}只自选股票` : '自选读取失败';
-    $('sk-recent-rows').innerHTML = recent.ids.map(id => `<button data-stock="${id}"${id === state.id ? ' aria-current="true"' : ''}>${escape(company(id).name)}<span>${id === state.id ? '当前' : '↗'}</span></button>`).join('');
+    $('sk-search-status').textContent = state.searching ? `${items.length}个匹配标的` : favorite.ready ? `${items.length}个自选标的` : '自选读取失败';
+    $('sk-recent-rows').innerHTML = recent.ids.map(id => `<button data-stock="${id}"${id === state.id ? ' aria-current="true"' : ''}><b>${escape(instrument(id).name)}</b><span>${id === state.id ? '当前' : '↗'}</span></button>`).join('');
     $('sk-recent-warning').textContent = recent.warning;
     $('sk-recent-warning').hidden = !recent.warning;
     $('sk-recent-rows').parentElement.hidden = !recent.ids.length && !recent.warning;
     renderFavoriteFeedback();
   }
   function renderIdentity() {
-    const item = company();
+    const item = instrument();
     const ids = favoriteIds(), index = ids.indexOf(state.id);
-    const subtitle = item.sector
+    let subtitle = item.sector
       ? `<p class="sk-identity-subtitle">${escape(item.sector)}${item.industry !== item.sector ? ' <span> / </span> ' + escape(item.industry) : ''} <span> · </span> ${escape(item.headquarters)} <span> · </span> 人民币</p>`
       : '';
+    if (item.fund) {
+      const { exchange, trackingIndex, manager } = item.fund.member;
+      subtitle = `<p class="sk-identity-subtitle">股票型 · 宽基 ETF <span> · </span> ${escape(exchange)} <span> · </span> 跟踪指数 ${escape(trackingIndex)} <span> · </span> ${escape(manager)}</p>`;
+    }
     let quote = '';
     if (item.bars) {
       const bar = lastBar(item), daily = change(item), delta = bar.close - item.bars.at(-2).close;
@@ -234,8 +268,8 @@
     $('sk-data-note').textContent = item.missingNote || '';
     $('sk-data-note').hidden = !item.missingNote;
     $('sk-return').hidden = !state.stack.length;
-    if (state.stack.length) $('sk-back').textContent = `← 返回 ${company(state.stack.at(-1)).name}`;
-    document.title = `${item.name} · 股票研究草图 · TheWolf`;
+    if (state.stack.length) $('sk-back').textContent = `← 返回 ${instrument(state.stack.at(-1)).name}`;
+    document.title = `${item.name} · 标的查询 · TheWolf`;
   }
   function renderPriceReadout(index) {
     state.cursor = Math.max(0, Math.min(priceRows.length - 1, index));
@@ -246,7 +280,7 @@
     return { animation: false, textStyle: { fontFamily: css('font'), color: css('text') }, backgroundColor: 'transparent' };
   }
   function drawPrice() {
-    const rows = math.aggregate(company().bars, state.period), bounds = math.range(rows, state.months);
+    const rows = math.aggregate(instrument().bars, state.period), bounds = math.range(rows, state.months);
     priceRows = rows.slice(bounds.start, bounds.end + 1);
     const axis = { axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: css('muted'), fontSize: 10 } };
     const dateLabels = priceRows.map(row => row.date);
@@ -268,7 +302,7 @@
     renderPriceReadout(priceRows.length - 1);
   }
   function renderBusiness() {
-    const item = company();
+    const item = instrument();
     const isDemo = item.id === demo.stock.id;
     const report = isDemo ? demo.reports[download.report] : null;
     const revenue = report?.revenue ?? item.businessRevenue ?? item.annual.at(-1).revenue;
@@ -299,7 +333,7 @@
     const metric = peerMetrics.find(item => item.id === state.peer);
     const rows = batch.members.map(member => {
       const [rank, value] = member[metric.id];
-      return { item: company(member.id), rank, value };
+      return { item: instrument(member.id), rank, value };
     }).sort((a, b) => a.rank - b.rank);
     return { metric, rows, midpoint: batch.median[metric.id], max: Math.max(1, ...rows.map(row => Math.abs(row.value || 0))) };
   }
@@ -312,11 +346,11 @@
     return `<${tag} class="sk-peer-row${current ? ' sk-peer-current' : ''}${isMedian ? ' sk-peer-median' : ''}"${isMedian ? '' : ` data-peer-stock="${row.item.id}"${current ? ' aria-current="true"' : ''}`}><span>${isMedian ? '—' : row.rank ?? '—'}</span><span>${escape(label)}</span><span class="sk-peer-track${signedMetric ? ' sk-peer-signed' : ''}"><i class="sk-peer-bar${barClass}" style="width:${width}%;${signedMetric ? (value < 0 ? 'right:50%' : 'left:50%') : ''}"></i></span><strong class="${signedMetric ? tone(value) : ''}">${signedMetric ? signed(value) : number(value)}${metric.unit}</strong></${tag}>`;
   }
   function renderPeers() {
-    const batch = peerBatchFor(company());
+    const batch = peerBatchFor(instrument());
     $('sk-all-peers').disabled = !batch;
     $('sk-peer-tabs').hidden = !batch;
     if (!batch) {
-      $('sk-peers-caption').textContent = company().industry;
+      $('sk-peers-caption').textContent = instrument().industry;
       $('sk-peer-rows').innerHTML = '<p class="sk-empty">该行业暂无可比较的同行示例</p>';
       $('sk-peer-note').textContent = '不将其他行业的公司混入排行，也不以单家公司代表行业中位值。';
       $('sk-dialog-rows').innerHTML = '';
@@ -329,7 +363,7 @@
     if (!visible.includes(current)) visible.unshift(current);
     $('sk-peer-rows').innerHTML = peerRow({ value: midpoint }, metric, max, true) + visible.map(row => peerRow(row, metric, max)).join('');
     $('sk-peer-note').textContent = metric.id === 'pe' ? '按数值降序 · 高市盈率不表示更优 · 点击公司查看详情' : '当前公司与行业前三名 · 按指标降序 · 点击公司查看详情';
-    $('sk-dialog-title').textContent = `${company().industry} · 全部同行`;
+    $('sk-dialog-title').textContent = `${instrument().industry} · 全部同行`;
     $('sk-dialog-caption').textContent = `${metric.name} · ${metric.period} · 按数值降序`;
     $('sk-dialog-rows').innerHTML = rows.map(row => peerRow(row, metric, max)).join('');
   }
@@ -340,7 +374,7 @@
 
   /** 每年取所选报告，始终升序；同比基期按上一年相同报告长度定位，不用相邻柱代替。 */
   function financeRows() {
-    const reports = [...company().annual, ...company().interim];
+    const reports = [...instrument().annual, ...instrument().interim];
     const sorted = reports.toSorted((a, b) => Number(a.period.slice(0, 4)) - Number(b.period.slice(0, 4)) || reportQuarter(a) - reportQuarter(b));
     const selected = state.financePeriod === 'latest'
       ? [...new Map(sorted.map(row => [row.period.slice(0, 4), row])).values()]
@@ -349,7 +383,7 @@
       const year = Number(row.period.slice(0, 4));
       const previousPeriod = String(year - 1) + (reportQuarter(row) === 2 ? 'H1' : '');
       return { ...row, previous: reports.find(report => report.period === previousPeriod),
-        quarters: quarterNames.map((_, q) => q < reportQuarter(row) ? company().quarterly?.find(report => report.year === year && report.quarter === q + 1) : null) };
+        quarters: quarterNames.map((_, q) => q < reportQuarter(row) ? instrument().quarterly?.find(report => report.year === year && report.quarter === q + 1) : null) };
     });
   }
   function financeTooltip(row, metric) {
@@ -366,14 +400,14 @@
   }
   function renderFinance() {
     const rows = financeRows(), latest = rows.at(-1), interim = reportQuarter(latest) === 2;
-    const metrics = financeMetrics.map(metric => ({ ...metric, name: metric.id === 'roe' && interim && company().bank ? '年化普通股加权ROE' : metric.name }));
+    const metrics = financeMetrics.map(metric => ({ ...metric, name: metric.id === 'roe' && interim && instrument().bank ? '年化普通股加权ROE' : metric.name }));
     const metric = metrics.find(item => item.id === state.finance);
     $('sk-finance-metrics').innerHTML = metrics.map(item => {
       const delta = growth(latest[item.id], latest.previous?.[item.id], item);
       return `<button class="sk-finance-metric" data-finance="${item.id}" aria-pressed="${item.id === state.finance}"><span>${item.name}</span><strong>${number(latest[item.id])}<small>${item.unit}</small></strong><em class="${tone(delta)}">同比 ${growthText(latest, item)}</em></button>`;
     }).join('');
     $('sk-finance-caption').textContent = `指标卡：${reportLabel(latest)} · 按年度排列`;
-    $('sk-finance-title').textContent = `${metric.name} · ${metric.unit}${metric.id === 'roe' && interim ? '（' + (company().interimRoeScope || '半年，未年化') + '）' : ''}`;
+    $('sk-finance-title').textContent = `${metric.name} · ${metric.unit}${metric.id === 'roe' && interim ? '（' + (instrument().interimRoeScope || '半年，未年化') + '）' : ''}`;
     const key = (label, className) => `<span><i class="sk-finance-key ${className}"></i>${label}</span>`;
     const annualLabel = rows.some(row => reportQuarter(row) < 4) ? '年度 / 当期累计' : '年度';
     $('sk-finance-legend').innerHTML = key(annualLabel, state.financeQuarterly ? 'sk-finance-key-annual' : '')
@@ -402,7 +436,7 @@
     }, true);
   }
   function renderValuation() {
-    const item = company(), valuation = item.valuation, day = lastBar(item).date;
+    const item = instrument(), valuation = item.valuation, day = lastBar(item).date;
     const amount = valuation.asOf === day && valuation.publishedAt <= day ? marketCap(item) : null;
     const batch = peerBatchFor(item);
     const peComparable = batch && batch.priceDate === day && batch.pePeriodEnd === valuation.periodEnd && batch.comparableOrdinaryProfitTTM;
@@ -494,12 +528,23 @@
 
   function render() {
     renderWatchlist();
-    const item = company();
+    const list = $('sk-watch-rows');
+    const selectedRow = list.querySelector('[data-current="true"]');
+    if (selectedRow) {
+      const visible = list.getBoundingClientRect(), row = selectedRow.getBoundingClientRect();
+      if (row.top < visible.top) list.scrollTop += row.top - visible.top;
+      else if (row.bottom > visible.bottom) list.scrollTop += row.bottom - visible.bottom;
+    }
+    const item = instrument();
     const isDemo = item?.id === demo.stock.id;
     const hasDetails = Boolean(item?.bars);
+    const fund = item?.fund || null;
     $('sk-main').classList.toggle('sk-demo-active', isDemo);
     $('sk-unavailable').hidden = Boolean(item);
-    $('sk-overview').hidden = !item;
+    $('sk-current').hidden = !item;
+    $('sk-overview').hidden = !item || Boolean(fund);
+    $('sk-etf-detail').hidden = !fund;
+    window.WolfEtfDetail.select(fund);
     $('sk-download').hidden = !isDemo;
     document.querySelector('.sk-section-nav').hidden = !hasDetails;
     document.querySelector('.sk-price-panel').hidden = !hasDetails;
@@ -507,12 +552,12 @@
     $('sk-finance').hidden = !hasDetails;
     $('sk-peers').hidden = !hasDetails || isDemo;
     $('sk-valuation').hidden = !hasDetails || isDemo;
-    document.querySelector('.sk-footer').hidden = !item;
+    document.querySelector('.sk-footer').hidden = !item || Boolean(fund);
     if (!item) {
-      const unknown = state.unknownStock !== null;
-      const title = unknown ? '未找到对应标的' : '选择一家公司';
+      const unknown = state.unknownInstrument !== null;
+      const title = unknown ? '未找到对应标的' : '选择一个标的';
       $('sk-unavailable-title').textContent = title;
-      $('sk-unavailable-message').textContent = unknown ? `本地草图中没有标的“${state.unknownStock}”。` : '从“全部公司”选择，或搜索公司名称和示例代码。';
+      $('sk-unavailable-message').textContent = unknown ? `本地草图中没有标的“${state.unknownInstrument}”。` : '从左侧搜索或自选中选择一只个股或 ETF。';
       document.title = title + ' · TheWolf';
       return;
     }
@@ -526,21 +571,25 @@
   }
   function updateAddress() {
     const url = new URL(location.href);
-    if (state.id) url.searchParams.set('stock', state.id);
-    else url.searchParams.delete('stock');
+    url.searchParams.delete('stock');
+    url.searchParams.delete('etf');
+    url.searchParams.delete('legacyEtfFavorites');
+    const item = instrument();
+    if (item?.fund) url.searchParams.set('etf', item.code);
+    else if (item) url.searchParams.set('stock', item.id);
     try { history.replaceState({ ...history.state, stockSketchSelection: true }, '', url.href); }
     catch (error) { if (error.name !== 'SecurityError') throw error; }
   }
   /** 同行浏览用内存返回栈；每只股票各自保留滚动位置，切换不会改变自选名单。 */
   function select(id, origin = 'direct') {
-    if (!id || !company(id)) return;
+    if (!id || !instrument(id)) return;
     rememberVisit(id);
     if (id === state.id) { renderWatchlist(); return; }
     state.scroll.set(state.id, window.scrollY);
     if (origin === 'peer') state.stack.push(state.id);
     else if (origin !== 'back') state.stack = [];
     state.id = id;
-    state.unknownStock = null;
+    state.unknownInstrument = null;
     updateAddress();
     render();
     requestAnimationFrame(() => { window.scrollTo({ top: state.scroll.get(id) || 0, behavior: 'instant' }); });
@@ -553,8 +602,8 @@
     state.searching = false;
     $('sk-search').value = '';
     if (openDefault) {
-      state.id = defaultStock();
-      state.unknownStock = null;
+      state.id = defaultInstrument();
+      state.unknownInstrument = null;
       state.stack = [];
       updateAddress();
       render();
@@ -566,14 +615,24 @@
   $('sk-search').addEventListener('focus', showSearch);
   $('sk-search').addEventListener('input', showSearch);
   $('sk-show-catalog').addEventListener('click', () => { $('sk-search').value = ''; showSearch(); });
-  $('sk-search').addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); showWatchlist(); } });
+  $('sk-search').addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') { event.preventDefault(); showWatchlist(); }
+    if (event.key === 'Enter' || event.key === 'ArrowDown') {
+      const first = $('sk-watch-rows').querySelector('[data-stock]');
+      if (!first) return;
+      event.preventDefault();
+      if (event.key === 'Enter') select(first.dataset.stock);
+      else first.focus();
+    }
+  });
   $('sk-open-download-demo').addEventListener('click', () => {
     $('sk-search').value = demo.stock.name;
     showSearch();
     state.scroll.delete(demo.stock.id);
     select(demo.stock.id);
     $('sk-download-title').focus({ preventScroll: true });
-    $('sk-overview').scrollIntoView({ block: 'start' });
+    $('sk-current').scrollIntoView({ block: 'start' });
   });
   $('sk-demo-outcome').value = download.saved === 'none' ? 'complete' : download.saved;
   $('sk-demo-outcome').addEventListener('change', resetDemo);
@@ -626,7 +685,9 @@
     renderPriceReadout(index); priceChart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: state.cursor });
   });
   document.querySelectorAll('.sk-section-nav a').forEach(link => link.addEventListener('click', event => {
-    event.preventDefault(); document.querySelector(link.getAttribute('href')).scrollIntoView({ behavior: 'instant', block: 'start' });
+    event.preventDefault();
+    const target = link.hash === '#sk-overview' ? $('sk-current') : document.querySelector(link.hash);
+    target.scrollIntoView({ behavior: 'instant', block: 'start' });
   }));
   const sectionObserver = new IntersectionObserver(entries => {
     const entry = entries.find(item => item.isIntersecting); if (!entry) return;
@@ -635,7 +696,7 @@
   ['sk-overview', 'sk-business', 'sk-peers', 'sk-finance', 'sk-valuation'].forEach(id => sectionObserver.observe($(id)));
   const resizeObserver = new ResizeObserver(() => { priceChart.resize(); financeChart.resize(); });
   resizeObserver.observe($('sk-price-chart')); resizeObserver.observe($('sk-finance-chart'));
-  document.addEventListener('wolf-theme-change', () => { if (company()?.bars) { drawPrice(); renderFinance(); } });
-  if (!explicitStock && addressStock !== state.id && addressStock !== null) updateAddress();
+  document.addEventListener('wolf-theme-change', () => { if (instrument()?.bars) { drawPrice(); renderFinance(); } });
+  if (requested !== null && !state.unknownInstrument && (address.has('legacyEtfFavorites') || requested !== (instrument()?.fund ? instrument().code : state.id))) updateAddress();
   render();
 }());

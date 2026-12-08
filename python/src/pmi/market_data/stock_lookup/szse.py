@@ -1,18 +1,25 @@
-"""深交所公告检索、报告原件和官网个股日 K。"""
+"""深交所公告检索、报告原件和证券历史行情股票报表。"""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+import json
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from pmi.market_data.storage.database import canonical
-from .sources import SHANGHAI, StockError, day, decode, invalid, price_start
+from .price_segments import PriceWindow
+from .sources import SHANGHAI, StockError, day, decode, invalid, validate_price_row
 from .sse_reports import INDEX_LIMIT, RejectedPage, SseReports, filings_for_title
 
 HOST = "www.szse.cn"
 PDF_HOST = "disc.static.szse.cn"
 ANNOUNCEMENTS = "https://" + HOST + "/api/disc/announcement/annList"
-DAY_K = "https://" + HOST + "/api/market/ssjjhq/getHistoryData"
+HISTORY = "https://" + HOST + "/api/report/ShowReport/data"
+ARCHIVE = "1815_stock"
+CURRENT = "1815_stock_snapshot"
+CURRENT_QUERY_DAYS = 5  # 现行报表一次最多五个自然日，含起止两日。
+# 已核实的归档日仅用于首次路由；响应中的官网分界覆盖这个值。
+ARCHIVE_END = date(2025, 10, 31)
+REPORT_BASIS = "szse_history_all_trades"
 DAY_K_BASIS = "szse_day_k"
 
 
@@ -112,66 +119,160 @@ class SzseReports(SseReports):
         return filings, (row.get("annId"), title, stamp)
 
 
-def price_url(sid):
-    return DAY_K + "?" + urlencode(dict(cycleType=32, marketId=1, code=sid[:6]))
+def report_table(raw, sid, catalog, begin, end):
+    data = json.loads(raw, parse_float=Decimal)
+    if not isinstance(data, list):
+        raise invalid("深交所历史行情未返回报表")
+    tables = [t for t in data if isinstance(t, dict) and isinstance(t.get("metadata"), dict)
+              and t["metadata"].get("tabkey") == "tab1"]
+    if len(tables) != 1:
+        raise invalid("深交所历史行情缺少唯一的股票行情表")
+    table = tables[0]
+    meta, rows = table["metadata"], table.get("data")
+    if (table.get("error") or meta.get("catalogid") != catalog or not isinstance(rows, list)
+            or meta.get("recordcount") != len(rows) or meta.get("pageno") != 1
+            or meta.get("pagecount") not in ((1,) if rows else (0, 1))):
+        raise invalid("深交所历史行情的资料表或返回条数无法核对")
+    headers = {"jyrq": "交易日期", "zqdm": "证券代码", "ks": "开盘", "zg": "最高", "zd": "最低", "ss": "今收",
+               "cjgs": "成交量(万股)", "cjje": "成交金额(万元)"}
+    cols = meta.get("cols", {})
+    if not isinstance(cols, dict) or any(
+            re.sub(r"\s|<br\s*/?>", "", str(cols.get(k, ""))).replace("（", "(").replace("）", ")") != label
+            for k, label in headers.items()):
+        raise invalid("深交所历史行情的列名或量额单位与登记不符")
+    conditions = meta.get("conditions")
+    if not isinstance(conditions, list) or any(not isinstance(v, dict) for v in conditions):
+        raise invalid("深交所历史行情缺少股票和日期的查询条件")
+    cond = {v["name"]: v.get("defaultValue") for v in conditions}
+    if len(cond) != len(conditions):
+        raise invalid("深交所历史行情的查询条件重复")
+    if (cond.get("txtDMorJC") != sid[:6] or cond.get("txtBeginDate") != str(begin)
+            or catalog == "1815_stock_snapshot" and cond.get("txtEndDate") != str(end)):
+        raise invalid("深交所历史行情返回了其他股票或日期的查询结果")
+    footer = re.sub(r"<[^>]+>|\s", "", str(meta.get("footer", "")))
+    if "所有交易方式汇总" not in footer and "所有交易方式合计" not in footer:
+        raise invalid("深交所报表缺少所有交易方式的量额口径")
+    cutoff = cond.get("txtHistoryMaxDate") or cond.get("archiveDate")
+    return rows, day(cutoff) if cutoff else None
 
 
-def price_rows(raw, sid, first, last):
-    payload = decode(raw, parse_float=Decimal).get("data")
-    if not isinstance(payload, dict) or payload.get("code") != sid[:6] or not isinstance(payload.get("picupdata"), list):
-        raise invalid("深交所日 K 返回的证券或数据结构不符")
-    rows = []
-    previous = None
-    for bar in payload["picupdata"]:
-        if not isinstance(bar, list) or len(bar) != 9:
-            raise invalid("深交所日 K 的字段数不符")
-        stamp = day(bar[0])
-        if previous is not None and stamp <= previous:
-            raise invalid("深交所日 K 日期重复或倒序")
-        previous = stamp
-        if not first <= stamp <= last:
-            continue
-        if (any(not isinstance(value, str) for value in bar[1:5])
-                or type(bar[7]) is not int or type(bar[8]) not in (int, Decimal)):
-            raise invalid("深交所日 K 缺少价格或成交量额")
-        try:
-            opened, closed, low, high = map(Decimal, bar[1:5])
-            amount = Decimal(bar[8])
-        except InvalidOperation as exc:
-            raise invalid("深交所日 K 价格格式不符") from exc
-        if (not all(value.is_finite() for value in (opened, closed, low, high, amount))
-                or not 0 < low <= min(opened, closed) <= max(opened, closed) <= high
-                or bar[7] < 0 or amount < 0):
-            raise invalid("深交所日 K 的四价或成交量额无效")
-        rows.append(dict(date=str(stamp), open=format(opened, "f"), close=format(closed, "f"),
-                         low=format(low, "f"), high=format(high, "f"),
-                         volume=str(bar[7] * 100), amount=format(amount, "f")))
-    if not rows:
-        raise invalid("深交所日 K 没有目标窗口内的行情")
-    return rows
+def price_row(row, sid, begin, end, catalog, boundary):
+    if not isinstance(row, dict):
+        raise invalid("深交所历史行情返回了无法核实的记录")
+    stamp = day(row["jyrq"])
+    if row.get("zqdm") != sid[:6] or not begin <= stamp <= end:
+        raise invalid("深交所历史行情个股或交易日不符")
+    if boundary and (stamp <= boundary) != (catalog == ARCHIVE):
+        raise invalid("深交所返回的交易日与官网归档分界不符")
+    try:
+        values = [Decimal(str(row[key]).replace(",", "")) for key in ("ks", "zg", "zd", "ss", "cjgs", "cjje")]
+    except (InvalidOperation, KeyError):
+        raise invalid("深交所历史行情缺少开高低收或成交量额") from None
+    if not all(v.is_finite() for v in values):
+        raise invalid("深交所返回无效的行情数值")
+    if any(v.as_tuple().exponent < -2 for v in values[4:]):
+        raise invalid("深交所报表的量额精度与登记不符")
+    values[4:] = [v * 10000 for v in values[4:]]
+    fields = ("open", "high", "low", "close", "volume", "amount")
+    return {"date": stamp.isoformat(), **{key: format(v, "f") for key, v in zip(fields, values)}}
 
 
-def read_szse_prices(inputs, sid, last, material):
-    first = price_start(last)
-    if material.spec.get("listed_on"):
-        first = max(first, day(material.spec["listed_on"]))
-    if first > last:
-        raise invalid("截至所选收盘日该股尚未上市交易")
-    url = price_url(sid)
-    attempts = 2 if inputs.plan.get("structured") else 1
-    for attempt in range(attempts):
-        raw = inputs.fetch("prices", url, INDEX_LIMIT)
-        try:
-            rows = price_rows(raw, sid, first, last)
-            start = day(rows[0]["date"])
-            inputs.source.check_price_dates(sid, start, last, [row["date"] for row in rows], material.spec)
-        except StockError:
-            if attempt + 1 == attempts:
-                raise
-        else:
-            break
-    refs = inputs.save("prices", url, [(url, raw)], "application/json", reusable=False)
-    material.retained.add(refs[0]["object_id"])
-    material.spec["source_url"] = url
-    return canonical(dict(stock_id=sid, kind="prices", price_type="不复权", currency="CNY", turnover_basis=DAY_K_BASIS,
-                          volume_unit="股", amount_unit="元", coverage_start=str(start), coverage_end=str(last), rows=rows))
+def report_prices(raw, sid, catalog, begin, end):
+    records, boundary = report_table(raw, sid, catalog, begin, end)
+    rows = [price_row(r, sid, begin, end, catalog, boundary) for r in records]
+    if len({r['date'] for r in rows}) != len(rows):
+        raise invalid('深交所报表返回了重复的交易日')
+    return rows, boundary
+
+
+def read_szse_prices(inputs, sid, last, material, previous=None):
+    window = PriceWindow(inputs, sid, last, material, previous, REPORT_BASIS)
+    cutoff = ARCHIVE_END
+    checked_boundary = False
+
+    def url_for(catalog, begin=None, end=None):
+        params = dict(SHOWTYPE='JSON', CATALOGID=catalog, TABKEY='tab1', txtDMorJC=sid[:6])
+        if begin is None:
+            return HISTORY + '?' + urlencode(params) + '&txtBeginDate='
+        params['txtBeginDate'] = str(begin)
+        if catalog == CURRENT:
+            params['txtEndDate'] = str(end)
+        return HISTORY + '?' + urlencode(params)
+
+    def recover_reports():
+        # 旧单的报表可能比今天所缺的区间更长。核对旧原件后只接续其中所缺的交易日。
+        missing = {on for span in window.gaps() for on in span.dates}
+        if not missing or previous and previous.get('turnover_basis') == REPORT_BASIS:
+            return
+        found, disputed, batches = {}, set(), []
+        for catalog in (ARCHIVE, CURRENT):
+            for url, version in inputs.prior_price_files(url_for(catalog)):
+                params = parse_qs(urlsplit(url).query)
+                try:
+                    start = day(params['txtBeginDate'][0])
+                    end = day(params['txtEndDate'][0]) if catalog == CURRENT else start
+                except (StockError, ValueError, KeyError, IndexError):
+                    continue
+                wanted = {on for on in missing if str(start) <= on <= str(end)}
+                if not wanted or url != url_for(catalog, start, end):
+                    continue
+                raw = inputs.originals.get(version, limit=INDEX_LIMIT)
+                try:
+                    records, boundary = report_table(raw, sid, catalog, start, end)
+                except (StockError, ValueError, TypeError, KeyError):
+                    continue  # 旧订单可能保存了未通过整表核对的响应。
+                picked, seen = [], set()
+                for record in records:
+                    on = record.get('jyrq') if isinstance(record, dict) else None
+                    if not isinstance(on, str) or on not in wanted:
+                        continue
+                    try:
+                        row = price_row(record, sid, start, end, catalog, boundary)
+                        validate_price_row(row)
+                    except (StockError, ValueError, TypeError, KeyError):
+                        disputed.add(on)
+                        continue
+                    if on in seen or on in found and row != found[on]:
+                        disputed.add(on)
+                    seen.add(on)
+                    if on not in found:
+                        found[on] = row
+                        picked.append(row)
+                if picked:
+                    batches.append((picked, wanted, url, raw))
+        for picked, wanted, url, raw in batches:
+            window.accept([r for r in picked if r['date'] not in disputed], wanted, url, raw, 'application/json', cached=True)
+
+    def read(catalog, dates):
+        nonlocal cutoff, checked_boundary
+        begin, end = day(dates[0]), day(dates[-1])
+        url = url_for(catalog, begin, end)
+        raw = inputs.fetch('prices', url, INDEX_LIMIT)
+        rows, boundary = report_prices(raw, sid, catalog, begin, end)
+        if boundary is not None:
+            cutoff, checked_boundary = boundary, True
+        window.accept(rows, dates, url, raw, 'application/json')
+
+    def fetch(span):
+        position = 0
+        while position < len(span.dates):
+            start = day(span.dates[position])
+            stop = position + 1
+            catalog = ARCHIVE if start <= cutoff else CURRENT
+            if catalog == CURRENT:
+                while stop < len(span.dates) and (day(span.dates[stop]) - start).days < CURRENT_QUERY_DAYS:
+                    stop += 1
+            dates = span.dates[position:stop]
+            read(catalog, dates)
+            absent = [on for on in dates if on not in window.rows]
+            if absent and catalog == CURRENT:
+                if not checked_boundary:
+                    read(ARCHIVE, [absent.pop(0)])
+                for on in absent:
+                    if on not in window.rows and day(on) <= cutoff:
+                        read(ARCHIVE, [on])
+            elif absent and start > cutoff:
+                read(CURRENT, dates)
+            position = stop
+
+    return window.collect(fetch, recover=recover_reports)

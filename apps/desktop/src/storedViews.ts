@@ -88,7 +88,8 @@ function selected(value: SelectedRange, request: DateRange, frequency: Frequency
 }
 
 function activityContext(value: ActivityRange | MarketOverview, id: ActivityId) {
-  if (value.formula_version !== activityFormula(id) || !validDay(value.anchor_date) || value.anchor_date <= value.source_coverage.end
+  if (value.formula_version !== activityFormula(id) || !validDay(value.anchor_date) || value.anchor_date < value.source_coverage.end
+      || (isMarket(id) && value.anchor_date === value.source_coverage.end)
       || !value.source_scope || value.source_revision_relation !== "unknown" || new Set(value.sources.map(source => source.object_id)).size !== value.sources.length
       || (isMarket(id) ? value.binding !== null || value.price_snapshot_id !== null : !value.binding || !value.price_snapshot_id)) throw new Error("量额来源或固定配对说明无效");
   if (value.binding && ((value.binding.price_object_id === value.binding.activity_object_id) !== (value.binding.relation === "same_source_object"))) throw new Error("量额来源配对关系无效");
@@ -193,9 +194,9 @@ export class StoredViews {
           || value.summary.trade_date !== value.source_coverage.end || value.summary.close !== value.bars.at(-1)!.close) throw new Error("价格概况归属无效");
       const definition = OVERVIEW_INDICES.find(item => item.id === id)!;
       if (value.instrument.name !== definition.name || value.instrument.code !== definition.code.slice(0, 6) || value.instrument.provider !== definition.provider
-          || value.storage_decimals !== definition.decimals || !validDay(value.anchor_date) || value.anchor_date <= value.source_coverage.end
-          || new Set(value.sources.map(source => source.object_id)).size !== 2 || value.sources.length !== 2
-          || stable(value.sources.map(source => source.source).sort()) !== stable([definition.provider, "eastmoney"].sort())
+          || value.storage_decimals !== definition.decimals || !validDay(value.anchor_date) || value.anchor_date < value.source_coverage.end
+          || new Set(value.sources.map(source => source.object_id)).size !== value.sources.length
+          || stable([...new Set(value.sources.map(source => source.source))].sort()) !== stable([definition.provider, "eastmoney"].sort())
           || value.verification.primary_source !== definition.provider || value.verification.mode !== (definition.decimals === 2 ? "exact" : "rounding_aware")
           || value.verification.comparison_rounding !== (definition.decimals === 2 ? null : "ROUND_HALF_UP")) throw new Error("指数身份、来源或精度不符");
       coverage(value, { start: [value.source_coverage.start, monthsBefore(value.source_coverage.end, 12)].sort().at(-1)!, end: value.source_coverage.end });

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>数据控制台 · TheWolf 设计稿</title>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <script defer src="../shared/mock-data.js"></script>
+  <script defer src="../shared/nav.js"></script>
+  <script defer src="data-console.js"></script>
+</head>
+<body data-page="data-console">
+  <a class="skip-link" href="#dc-main">跳到数据控制台</a>
+  <aside class="sidebar" id="site-nav" aria-label="全站导航"></aside>
+  <button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+  <svg width="0" height="0" class="dc-symbols" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="dc-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8.5" ry="3.5"/><path d="M3.5 5.5v13c0 2 3.8 3.5 8.5 3.5s8.5-1.5 8.5-3.5v-13M3.5 12c0 2 3.8 3.5 8.5 3.5s8.5-1.5 8.5-3.5"/></symbol>
+      <symbol id="dc-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+      <symbol id="dc-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5m-4 8a8 8 0 0 0 14 3l3-3m0 5v-5h-5"/></symbol>
+      <symbol id="dc-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></symbol>
+      <symbol id="dc-search-icon" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+      <symbol id="dc-stock-icon" viewBox="0 0 24 24"><path d="M3 20h18M6 15v-4m5 5V8m5 4V4m4 5V6"/></symbol>
+      <symbol id="dc-etf-icon" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+      <symbol id="dc-arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    </defs>
+  </svg>
+  <div class="main dc-shell">
+    <header class="topbar dc-topbar">
+      <div class="breadcrumbs">
+        <button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开导航">☰</button>
+        <span>工作台</span><span aria-hidden="true">/</span><strong>数据控制台</strong>
+      </div>
+      <div class="top-actions">
+        <span class="sample-label">模拟数据</span>
+        <label class="switch-label"><input id="dc-notes" type="checkbox" role="switch">数据说明</label>
+      </div>
+    </header>
+    <main id="dc-main" class="dc-content" tabindex="-1">
+      <div class="dc-heading">
+        <div><h1>数据控制台</h1><p class="dc-date"><svg aria-hidden="true"><use href="#dc-calendar"/></svg><span id="dc-day"></span><span>北京时间</span></p></div>
+        <button type="button" class="dc-primary" id="dc-batch"><svg aria-hidden="true"><use href="#dc-refresh"/></svg>更新全部已缓存标的</button>
+      </div>
+      <div class="dc-cards">
+        <section class="dc-card dc-inventory-card" data-module="data-console.01" data-status="定稿">
+          <div class="dc-card-head"><h2><svg aria-hidden="true"><use href="#dc-database"/></svg>本地缓存</h2>
+            <button type="button" class="dc-text-link" id="dc-catalog-link">仅有目录 <span id="dc-catalog-count"></span> 只 ›</button>
+          </div>
+          <div class="dc-counts">
+            <div><span>已缓存股票</span><p><b id="dc-stock-count"></b><small>只</small></p></div>
+            <div><span>已缓存 ETF</span><p><b id="dc-etf-count"></b><small>只</small></p></div>
+            <div><span>待处理标的</span><p><b id="dc-attention-count"></b><small>只</small></p></div>
+          </div>
+          <div class="dc-storage"><div><span>本地数据占用</span><strong id="dc-storage-value"></strong></div><progress id="dc-storage-bar" aria-label="本地数据占用，相对软上限"></progress></div>
+          <aside class="data-notes dc-notes" hidden><h3>缓存概况 · 定稿</h3><dl>
+            <dt>统计</dt><dd>按示例代码去重，至少有一类资料入库才计入已缓存。待处理按有缺口或有未解决更新失败的标的计数。仅有目录单列。</dd>
+            <dt>占用</dt><dd>这里展示整个项目最近一次盘点的 GB 数，进度为用量除以 150 GB 软上限。标的清单和模拟更新不会触发磁盘盘点。</dd>
+          </dl></aside>
+        </section>
+        <section class="dc-card dc-quota-card" data-module="data-console.02" data-status="定稿">
+          <div class="dc-card-head"><h2><svg aria-hidden="true"><use href="#dc-pulse"/></svg>麦蕊证书额度</h2><span>今日 · 单位为次</span></div>
+          <table class="dc-cert-table" aria-label="每张麦蕊证书的今日额度" aria-describedby="dc-quota-note">
+            <thead><tr><th scope="col">证书 / 所属账号</th><th scope="col">每日上限</th><th scope="col">今日已用</th><th scope="col">预计剩余</th></tr></thead>
+            <tbody id="dc-certificates"></tbody>
+            <tfoot id="dc-quota-totals"><tr><th scope="row">各证书合计</th><td id="dc-total-limit"></td><td id="dc-total-used"></td><td id="dc-total-left"></td></tr></tfoot>
+          </table>
+          <p class="dc-quota-foot" id="dc-quota-note">按北京时间统计本机发送次数，含失败和重试。</p>
+          <aside class="data-notes dc-notes" hidden><h3>麦蕊用量 · 定稿</h3><dl>
+            <dt>统计</dt><dd>每张证书单独列出别名、所属账号、每日上限和本机今日已用次数。预计剩余为该证书上限减去已用次数，最低为零。合计行逐列求和。其他程序使用同一证书时，服务商的实际余量可能更少。</dd>
+            <dt>更新</dt><dd>证书按独立标识记账。打开页面和预览只读本地。示例财报更新使用标记为「当前」的证书，发送前记一次，失败和重试归入实际发起请求的证书。命中缓存或额度不足而未发送时记零次。</dd>
+          </dl></aside>
+        </section>
+      </div>
+      <div class="dc-workbench" id="dc-workbench">
+        <div class="dc-view-switch" role="group" aria-label="控制台视图">
+          <button type="button" data-view="assets" aria-controls="dc-assets-panel" aria-pressed="true">缓存清单</button>
+          <button type="button" data-view="runs" aria-controls="dc-runs-panel" aria-pressed="false">更新记录 <span id="dc-run-count"></span></button>
+        </div>
+        <section id="dc-assets-panel" data-module="data-console.03" data-status="定稿" aria-label="标的缓存清单">
+          <div class="dc-toolbar">
+            <div class="segmented" role="group" aria-label="清单范围">
+              <button data-filter="cached" aria-pressed="true">已缓存</button><button data-filter="stock" aria-pressed="false">股票</button><button data-filter="etf" aria-pressed="false">ETF</button><button data-filter="catalog" aria-pressed="false">仅有目录</button>
+            </div>
+            <div class="dc-search-tools"><label class="dc-check"><input type="checkbox" id="dc-pending">只看待处理</label>
+              <label class="dc-search"><svg aria-hidden="true"><use href="#dc-search-icon"/></svg><input type="search" id="dc-search" autocomplete="off" aria-label="搜索名称或代码" placeholder="搜索名称或代码"></label>
+            </div>
+          </div>
+          <div class="dc-table-wrap"><table class="dc-table" aria-label="缓存标的与实际覆盖">
+            <thead><tr><th scope="col">标的名称 / 代码</th><th scope="col">日行情缓存区间</th><th scope="col">资料状态</th><th scope="col">最近成功入库</th><th scope="col">操作</th></tr></thead>
+            <tbody id="dc-rows"></tbody>
+          </table></div>
+          <div class="dc-empty" id="dc-empty" hidden><strong>没有匹配的标的</strong><button class="dc-text-link" id="dc-clear">清除筛选</button></div>
+          <p class="dc-table-foot" id="dc-visible" role="status"></p>
+          <dialog id="dc-gaps" class="dc-dialog" aria-labelledby="dc-gaps-title" aria-describedby="dc-gaps-owner">
+            <div class="dc-dialog-head">
+              <div><p id="dc-gaps-owner"></p><h2 id="dc-gaps-title">待补资料明细</h2></div>
+              <form method="dialog"><button type="submit" class="dc-close" aria-label="关闭待补明细" autofocus>×</button></form>
+            </div>
+            <table id="dc-gaps-table" class="dc-gap-table" aria-label="缺少的资料和日期">
+              <thead><tr><th scope="col">缺少的资料</th><th scope="col">缺少的日期或报告期</th></tr></thead>
+              <tbody id="dc-gaps-rows"></tbody>
+            </table>
+            <p id="dc-gaps-empty" role="status" hidden>这只标的的资料已补齐。</p>
+          </dialog>
+          <aside class="data-notes dc-notes" hidden><h3>缓存清单与资料覆盖 · 定稿</h3><dl>
+            <dt>数据</dt><dd>名称、代码、品种、实际入库时间、各类资料的首末交易日或报告期、缺少的日期或报告期，均来自 shared/mock-data.js 的 WolfConsoleSketch。</dd>
+            <dt>区间</dt><dd>清单的起止日只指日行情。展开名称可分别查看行情、财报或 ETF 净值、份额和持仓。首末日之间仍可能有缺日，报告按期次列出。</dd>
+            <dt>待补明细</dt><dd>点击有已知缺口的资料状态，只查看这只标的尚缺的资料。每类资料占一行，列出全部缺少的交易日或报告期。报告同时标明已知的期末日期。标记中的项数按资料种类统计。查看明细只读本地，补入后清单和弹窗同步更新。</dd>
+            <dt>更新</dt><dd>实际补入资料才改变最近成功入库时间。查看、筛选和检查无新增均保留原时间。目录行仅供盘点，批量更新只包含已有缓存。</dd>
+          </dl></aside>
+        </section>
+        <section id="dc-runs-panel" data-module="data-console.05" data-status="定稿" aria-label="更新记录与重试" hidden>
+          <div class="dc-runs-intro"><h2>最近更新</h2><span>按发起时间倒序</span></div>
+          <div id="dc-runs"></div>
+          <aside class="data-notes dc-notes" hidden><h3>更新记录与重试 · 定稿</h3><dl>
+            <dt>进度</dt><dd>一只标的一类资料算一项，区分已补入、无新增、来源失败和额度暂停。涉及麦蕊的更新列出本次所属账号和证书，并保留各项实际请求数。初始记录只列最近两次操作，今日用量还包括当天更早的请求。</dd>
+            <dt>重试</dt><dd>未完成的麦蕊请求沿用原任务的证书。该证书用尽额度时暂停相应项目，同批其他来源继续。只重试仍可执行的未完成项。</dd>
+          </dl></aside>
+        </section>
+      </div>
+      <p class="sr-only" id="dc-announcement" role="status" aria-live="polite"></p>
+    </main>
+  </div>
+  <dialog id="dc-plan" class="dc-dialog" aria-labelledby="dc-plan-title" data-module="data-console.04" data-status="定稿">
+    <div class="dc-dialog-head"><div><p>更新预览</p><h2 id="dc-plan-title"></h2></div><button type="button" class="dc-close" id="dc-dismiss" aria-label="关闭更新预览">×</button></div>
+    <form id="dc-plan-form">
+      <fieldset><legend>更新哪些资料</legend><div id="dc-options"></div></fieldset>
+      <div class="dc-estimate" aria-live="polite">
+        <p class="dc-plan-source" id="dc-plan-source" hidden>本次麦蕊证书 <strong id="dc-plan-certificate"></strong></p>
+        <div><span>涉及标的</span><b id="dc-plan-assets"></b></div><div><span>预计麦蕊请求</span><b id="dc-plan-calls"></b></div><div><span>该证书可用</span><b id="dc-plan-balance"></b></div>
+      </div>
+      <p class="dc-plan-note" id="dc-plan-note"></p>
+      <aside class="data-notes dc-notes" hidden><h3>单只与批量更新 · 定稿</h3><dl>
+        <dt>范围</dt><dd>批量默认补所有已缓存标的的日行情及适用的 ETF 份额，单只默认勾选这只标的的适用资料。两种方式均可调整。清单筛选只影响查看。</dd>
+        <dt>估算</dt><dd>勾选的资料涉及麦蕊时，预览列出本次使用的账号、证书及其本机可用额度。预计请求逐项相加，单股完整财务核对为六次，有未完成的表则从余项继续。其他示例资料由各自来源提供。</dd>
+        <dt>演示</dt><dd>选择开始后在当前页内模拟入库、失败、重试和额度变化。刷新或重新打开会回到初始样本。</dd>
+      </dl></aside>
+      <div class="dc-dialog-actions"><button type="button" class="outline-button" id="dc-cancel">取消</button><button type="submit" class="dc-primary" id="dc-start">开始模拟更新</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

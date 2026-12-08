@@ -32,6 +32,8 @@ class IndexDefinition:
 
 
 # 名称来自已保存的官方响应；双代码来自官方方法论。后缀为本项目输入语法。
+OVERVIEW_IDS = ('sse:000001:price', 'szse:399001:price', 'szse:399006:price', 'sse:000688:price')
+
 INDICES = (
     IndexDefinition("csi:000300:price", "000300", "沪深300", "沪深300指数", "csindex", "indices/csi000300", ("csindex", "eastmoney"), EXACT_POLICY, 2,
                     ("000300", "399300", "000300.SH", "399300.SZ", "沪深300", "沪深300指数", "CSI 300", "CSI 300 Index"), "CSI 300", "CSI 300 Index", 1),

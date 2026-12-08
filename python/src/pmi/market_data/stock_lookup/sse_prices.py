@@ -5,8 +5,8 @@ from decimal import Decimal
 import json
 from urllib.parse import urlencode
 
-from pmi.market_data.storage.database import canonical
-from .sources import invalid, price_start
+from .price_segments import PriceWindow
+from .sources import day, invalid
 
 PRICE_HOST = "yunhq.sse.com.cn"
 FIELDS = ("date", "open", "high", "low", "close", "volume", "amount")
@@ -37,14 +37,13 @@ def price_rows(raw, sid, first, last):
     return result
 
 
-def read_sse_prices(inputs, sid, last, material):
-    first = price_start(last)
-    url = price_url(sid, first, last)
-    raw = inputs.fetch("prices", url, 2 * 1024 * 1024)
-    rows = price_rows(raw, sid, first, last)
-    inputs.source.check_price_dates(sid, first, last, [r["date"] for r in rows], material.spec)
-    refs = inputs.save("prices", url, [(url, raw)], "application/json", reusable=False)
-    material.retained.add(refs[0]["object_id"])
-    material.spec["source_url"] = url
-    return canonical(dict(stock_id=sid, kind="prices", price_type="不复权", currency="CNY", turnover_basis="sse_day_k",
-                          volume_unit="股", amount_unit="元", coverage_start=str(first), coverage_end=str(last), rows=rows))
+def read_sse_prices(inputs, sid, last, material, previous=None):
+    window = PriceWindow(inputs, sid, last, material, previous, "sse_day_k")
+
+    def fetch(span):
+        start, end = day(span.start), day(span.end)
+        url = price_url(sid, start, end)
+        raw = inputs.fetch("prices", url, 2 * 1024 * 1024)
+        window.accept(price_rows(raw, sid, start, end), span.dates, url, raw, "application/json")
+
+    return window.collect(fetch)

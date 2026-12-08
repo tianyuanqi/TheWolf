@@ -1,0 +1,104 @@
+"""按本股的日历找缺口，把每个通过校验的交易所区间留给下次续传。"""
+from pmi.market_data.index_history_calendar import TradingRange, missing_ranges
+from pmi.market_data.storage.database import StorageError, canonical
+from .sources import StockError, day, invalid, price_start, validate_price_row
+
+
+class PriceGap(StockError):
+    def __init__(self, window, reason):
+        gaps = window.gaps()
+        missing = [on for span in gaps for on in span.dates]
+        spans = '、'.join(span.start if span.start == span.end else f'{span.start} 至 {span.end}' for span in gaps)
+        rows = sorted(window.rows.values(), key=lambda row: row['date'])
+        info = f"已核实 {len(rows)} 天" + (f"（{rows[0]['date']} 至 {rows[-1]['date']}）" if rows else '')
+        if rows and missing and missing[0] < rows[0]['date'] and not window.material.spec.get('listed_on'):
+            info += '，首条行情之前的上市及停牌情况待核'
+        super().__init__('stock_price_gap', f'{reason}。{info}，待补 {len(missing)} 天（{spans}）')
+        data = window.data()
+        data.update(coverage_start=rows[0]['date'] if rows else None, coverage_end=rows[-1]['date'] if rows else None)
+        self.preview = dict(note=f"目标收盘日 {window.end} · {self.message}", target=str(window.end), missing=missing, data=data,
+                            source=window.material.spec.get('source', ''))
+
+
+class PriceWindow:
+    def __init__(self, inputs, sid, end, material, previous, basis, *, origin=None):
+        self.inputs, self.sid, self.end, self.material, self.basis = inputs, sid, end, material, basis
+        self.rows = {r['date']: r for r in (previous or {}).get('rows', [])}
+        requested = material.spec.get("price_from")
+        start = day(requested) if requested else price_start(end)
+        self.first = min(start, day(min(self.rows))) if self.rows else start
+        if origin is None:
+            origin = inputs.saved_price_origin(basis)
+        if origin and not requested:
+            self.first = min(self.first, day(origin['first']))
+        material.retained_from = self.first
+        spec = material.spec
+        for facts in (previous or {}, origin):
+            if not facts.get('listed_on'):
+                continue
+            if spec.get('listed_on', facts['listed_on']) != facts['listed_on']:
+                raise invalid('既有行情与本次核实的上市日期不符')
+            for key in ('listed_on', 'listing_evidence', 'listing_object'):
+                if key in facts:
+                    spec.setdefault(key, facts[key])
+        if spec.get('listing_object'):
+            material.retained.add(spec['listing_object'])
+        suspensions = {r['date']: r for facts in (origin, previous or {}, spec) for r in facts.get('suspensions', [])}
+        if suspensions:
+            spec['suspensions'] = [r for on, r in sorted(suspensions.items()) if str(self.first) <= on <= str(end)]
+        self.expected = inputs.source.expected_price_dates(sid, self.first, end, spec)
+        if not self.expected:
+            raise invalid('截至目标收盘日没有应有的交易日')
+        wanted = set(self.expected)
+        if self.rows.keys() - wanted:
+            raise invalid('已有行情与本次核实的上市日、停牌记录或交易日历不符')
+        for part in inputs.price_segments(basis, wanted - self.rows.keys()):
+            for row in part['rows']:
+                on = row['date']
+                if on in wanted:
+                    if on in self.rows and self.rows[on] != row:
+                        raise invalid('已核实的两个区间在同一天有不同的行情')
+                    self.rows[on] = row
+            material.retained.update(r['object_id'] for r in part['files'])
+
+    def gaps(self):
+        return missing_ranges(TradingRange(self.expected), self.rows)
+
+    def accept(self, rows, requested, url, raw, media, *, cached=False):
+        rows = sorted(rows, key=lambda r: r['date'])
+        received = {r['date'] for r in rows}
+        if len(received) != len(rows) or received - set(requested):
+            raise invalid('交易所返回了重复日期或所请求区间以外的行情')
+        for row in rows:
+            validate_price_row(row)
+        if rows:
+            refs = self.inputs.save('prices', url, [(url, raw)], media, reusable=received == set(requested), cached=cached,
+                                    price_segment=(self.basis, rows, self.first, self.history(), self.material))
+            self.material.retained.add(refs[0]['object_id'])
+            self.material.spec['source_url'] = url
+            self.rows.update((r['date'], r) for r in rows)
+
+    def history(self):
+        return {k: self.material.spec[k] for k in ('listed_on', 'listing_evidence', 'previous_code', 'suspensions', 'listing_object', 'mapping_object')
+                if k in self.material.spec}
+
+    def data(self):
+        return dict(stock_id=self.sid, kind='prices', price_type='不复权', currency='CNY', turnover_basis=self.basis,
+                    volume_unit='股', amount_unit='元', coverage_start=str(self.first), coverage_end=str(self.end),
+                    rows=[self.rows[on] for on in sorted(self.rows)], **self.history())
+
+    def collect(self, fetch, *, recover=None):
+        try:
+            if recover:
+                recover()
+            for gap in self.gaps():
+                fetch(gap)
+        except StockError as exc:
+            raise PriceGap(self, exc.message) from exc
+        except StorageError:
+            raise
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            raise PriceGap(self, '交易所返回的行或字段无法核实') from exc
+        if self.gaps():
+            raise PriceGap(self, '交易所未返回全部应有日期')
+        return canonical(self.data())

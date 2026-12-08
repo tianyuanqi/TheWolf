@@ -1,3 +1,4 @@
+import { DataConsoleNavigation } from "./DataConsolePage";
 import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "./apiClient";
 import { OVERVIEW_INDICES, type OverviewIndexId } from "./indexSeriesTypes";
@@ -114,7 +115,7 @@ export function ProductionOverview({ connectionClient, connectionError, reconnec
         <button aria-current="page" onClick={() => setNavOpen(false)}><span>↗</span>行情总览</button>
         <button disabled={!navigate} onClick={() => navigate?.("fund-flows")}><span aria-hidden="true">◇</span>大资金动向</button>
         {["量价分析", "题材概念", "标的查询", "大事新闻"].map(name => <button key={name} disabled={name !== "标的查询" || !navigate} onClick={() => navigate?.("stock-query")}><span aria-hidden="true">◇</span>{name}</button>)}
-      </nav><div className="m-nav-bottom"><span>●</span> 本地研究工作台</div>
+      </nav><DataConsoleNavigation navigate={navigate} /><div className="m-nav-bottom"><span>●</span> 本地研究工作台</div>
     </aside>
     {navOpen && <button className="m-backdrop" aria-label="关闭导航" onClick={() => setNavOpen(false)} />}
     <main className="m-main" id="overview-main" tabIndex={-1}>
@@ -188,7 +189,7 @@ export function ProductionOverview({ connectionClient, connectionError, reconnec
           <ActivityDetails id={activityId} descriptor={stored.descriptor} view={bundle} error={quantityError} />
           <p>可见高低点直接选取当前快照已有价格及日期。均线日／周／月按各自周期计算，三年不足的长周期档位将禁用，不扩取历史。</p></aside>}
       </section>
-      <footer className="m-footer"><span>数据来源：{market ? activitySources : snapshot ? snapshot.sources.map(item => sources[item.source] ?? item.source).join(" / ") : "暂无数据"} · 本地保存</span><a href="/third-party-licenses.txt" target="_blank" rel="noreferrer">第三方许可</a><span>THE WOLF / MARKET RESEARCH</span></footer>
+      <footer className="m-footer"><span>数据来源：{market ? activitySources : snapshot ? [...new Set(snapshot.sources.map(item => sources[item.source] ?? item.source))].join(" / ") : "暂无数据"} · 本地保存</span><a href="/third-party-licenses.txt" target="_blank" rel="noreferrer">第三方许可</a><span>THE WOLF / MARKET RESEARCH</span></footer>
     </main>
   </div>;
 }

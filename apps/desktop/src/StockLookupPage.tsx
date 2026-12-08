@@ -1,7 +1,9 @@
+import { DataConsoleNavigation } from "./DataConsolePage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "./apiClient";
 import { type Catalog, type Stock, StockClient } from "./stockLookupClient";
 import { errorText, Star, StockMaterials, stockName } from "./StockMaterials";
+import { EtfQueryDetail } from "./EtfQueryDetail";
 import type { PeerVisit } from "./StockResearch";
 import "./overview.css";
 import "./stockLookup.css";
@@ -9,23 +11,29 @@ import "./stockLookup.css";
 type Intent = { stock: Stock; selected: boolean; token: string };
 
 function bookmarkStock() {
-  const id = new URLSearchParams(location.hash.slice(1)).get("stock");
-  return id && history.state?.stockWorkspace !== id ? id : "";
+  const params = new URLSearchParams(location.hash.slice(1));
+  const etf = params.get("etf");
+  if (etf && /^\d{6}(?:\.(?:SH|SZ))?$/.test(etf)) return {id: etf, etf: true};
+  const stock = params.get("stock");
+  return stock && history.state?.stockWorkspace !== stock ? {id: stock, etf: false} : undefined;
 }
 
-function addressStock(id: string) {
+function addressStock(id: string, etf = false) {
   const params = new URLSearchParams(location.hash.slice(1));
   if (!params.has("wolf-run")) params.delete("stock-query");
   params.set("page", "stock-query");
-  if (id) params.set("stock", id); else params.delete("stock");
+  params.delete("stock"); params.delete("etf");
+  if (id) params.set(etf ? "etf" : "stock", id);
   // 同页刷新按自选和浏览顺序恢复。复制到新窗口的证券链接仍能直达该股。
   history.replaceState({...history.state, stockWorkspace: id}, "", "#" + params);
 }
 
 function Workspace({client, scope, theme, homeRequest}: {client: StockClient; scope: string; theme: string; homeRequest:number}) {
   const [bookmark] = useState(bookmarkStock);
-  const [selected, setSelected] = useState(bookmark);
-  const [restoring, setRestoring] = useState(!bookmark);
+  const bareEtf = bookmark?.etf && bookmark.id.length === 6;
+  const [selected, setSelected] = useState(bareEtf ? "" : bookmark?.id ?? "");
+  const [selectedEtf, setSelectedEtf] = useState(bookmark?.etf === true);
+  const [restoring, setRestoring] = useState(!bookmark || bareEtf);
   const [defaultError, setDefaultError] = useState("");
   const [peerStack,setPeerStack]=useState<PeerVisit[]>([]);
   const [restored,setRestored]=useState<PeerVisit["context"]>();
@@ -104,7 +112,9 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
       const {stock} = await client.defaultStock(controller.signal);
       if (!controller.signal.aborted) {
         const id = stock?.id ?? "";
-        addressStock(id); setSelected(id);
+        setSelectedEtf(stock?.kind === "etf");
+        addressStock(id, stock?.kind === "etf"); setSelected(id);
+        if (!id) setSearching(true);
       }
     } catch (e) { if (!controller.signal.aborted) setDefaultError(errorText(e)); }
     finally { if (!controller.signal.aborted) setRestoring(false); }
@@ -127,9 +137,23 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
     if (homeRequest || !bookmark) {
       setSearching(false); setInput(""); setQuery(""); setOffset(0);
       void restoreDefault();
+    } else if (bareEtf) {
+      const controller = new AbortController();
+      restoreRequest.current = controller;
+      void client.catalog(bookmark.id, 0, controller.signal).then(page => {
+        if (controller.signal.aborted) return;
+        const matches = page.items.filter(item => item.kind === "etf" && item.code === bookmark.id);
+        if (matches.length === 1) {
+          setSelected(matches[0].id); setSelectedEtf(true); addressStock(matches[0].id, true);
+        } else {
+          setSearching(true); setQuery(bookmark.id); setInput(bookmark.id);
+          setDefaultError(matches.length ? "同代码匹配多只 ETF，请按交易所选择。" : "本地目录未找到该 ETF。");
+        }
+      }).catch(e => { if (!controller.signal.aborted) setDefaultError(errorText(e)); })
+        .finally(() => { if (!controller.signal.aborted) setRestoring(false); });
     }
     return () => restoreRequest.current?.abort();
-  }, [bookmark, homeRequest, restoreDefault]);
+  }, [bookmark, bareEtf, homeRequest, restoreDefault, client]);
 
   // 目录随库读取。输入法合成结束才变更 query，过期响应不能替换新搜索。
   useEffect(() => {
@@ -139,7 +163,7 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
       try {
         const page = await client.catalog(query, offset, controller.signal);
         if (controller.signal.aborted) return;
-        if (offset && catalog && (catalog.updated_at !== page.updated_at || catalog.total !== page.total)) {
+        if (offset && catalog && (catalog.updated_at !== page.updated_at || catalog.etf_as_of !== page.etf_as_of || catalog.total !== page.total)) {
           setOffset(0); return;
         }
         setCatalog(previous => ({...page, query, items: offset && previous?.query === query
@@ -175,12 +199,12 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
     const origin=peerStack.at(-1);
     if (!origin) return;
     setPeerStack(prev=>prev.slice(0,-1)); setRestored({...origin.context,returning:true});
-    addressStock(origin.stock.id); setSelected(origin.stock.id); setWatchOpen(false);
+    addressStock(origin.stock.id); setSelectedEtf(false); setSelected(origin.stock.id); setWatchOpen(false);
   }
   function activeOpen(stock: Stock) {
     restoreRequest.current?.abort(); setRestoring(false); setDefaultError("");
     visits.current.push({id: stock.id, token: crypto.randomUUID()}); saveVisits();
-    addressStock(stock.id); setSelected(stock.id); setWatchOpen(false);
+    addressStock(stock.id, stock.kind === "etf"); setSelectedEtf(stock.kind === "etf"); setSelected(stock.id); setWatchOpen(false);
   }
   function find() { setSearching(true); box.current?.focus(); }
   function changeQuery(text: string) { setQuery(text.trim()); setOffset(0); }
@@ -196,7 +220,7 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
       <div className="sq-section-title"><h2>我的自选 <small>{favorites ? favorites.length + " 只" : "—"}</small></h2>
         <button className="sq-plus" onClick={find} aria-label="查找并添加自选">＋</button></div>
       <label className="sq-search"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
-        <input ref={box} type="search" maxLength={160} aria-label="搜索股票" placeholder="代码 / 名称 / 拼音缩写" value={input}
+        <input ref={box} type="search" maxLength={160} aria-label="搜索股票或 ETF" placeholder="代码 / 名称 / 拼音缩写" value={input}
           onFocus={() => setSearching(true)} onCompositionStart={() => { composing.current=true; }}
           onCompositionEnd={e => {composing.current=false; changeQuery(e.currentTarget.value);}}
           onChange={e => {setInput(e.target.value); if (!composing.current) changeQuery(e.target.value);}}
@@ -206,11 +230,11 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
       {catalogError && <div role="alert" className="sq-error">目录读取失败。{catalogError} <button onClick={() => setCatalogRetry(x => x+1)}>重试读取目录</button></div>}
       {rows?.map(stock => <div className={"sq-row" + (stock.id === selected ? " sq-current" : "")} key={stock.id}>
         <button onClick={() => select(stock)} className="sq-security" aria-current={stock.id === selected ? "true" : undefined}>
-          <strong>{stockName(stock)}</strong><small>{stock.id}{query && stock.pinyin?.toLowerCase().includes(query.toLowerCase()) ? " · " + stock.pinyin.toUpperCase() : ""}</small></button>
+          <strong>{stockName(stock)}</strong><small>{stock.kind === "etf" ? "ETF · " : ""}{stock.id}{query && stock.pinyin?.toLowerCase().includes(query.toLowerCase()) ? " · " + stock.pinyin.toUpperCase() : ""}</small></button>
         <Star stock={stock} selected={isFavorite(stock.id)} disabled={favoriteDisabled} toggle={() => toggle(stock)}/></div>)}
       {!searching && favorites?.length === 0 && !favError && <div className="sq-empty"><span aria-hidden="true">☆</span><h3>还没有自选</h3>
-        <p>收藏感兴趣的股票，下次从这里继续查看。</p><button onClick={find}>查找标的</button></div>}
-      {searching && !searchBusy && !catalogError && data?.total === 0 && <div className="sq-empty"><h3>当前目录没有匹配的股票</h3><p>可尝试代码、名称或拼音缩写的部分内容。</p></div>}
+        <p>收藏感兴趣的股票或 ETF，下次从这里继续查看。</p><button onClick={find}>查找标的</button></div>}
+      {searching && !searchBusy && !catalogError && data?.total === 0 && <div className="sq-empty"><h3>当前目录没有匹配的标的</h3><p>可尝试代码、名称或拼音缩写的部分内容。</p></div>}
       {searching && searchBusy && <p role="status" className="sq-subtle">正在读取目录…</p>}
       {searching && data && data.items.length < data.total && <button disabled={searchBusy} onClick={() => setOffset(data.items.length)}>加载更多</button>}
       {(favError || failed) && <div className="sq-error" role="alert">{failed ? "自选保存结果待核对。" : "自选读取失败。"}{favError}
@@ -220,14 +244,15 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
         <button onClick={()=>visits.current.length ? saveVisits() : void readRecent()}>重试最近浏览</button></div>}
       {recent.length>0 && <div className="sq-recent"><h3>最近浏览</h3>{recent.map(stock => <button key={stock.id} onClick={() => select(stock)}>{stockName(stock)}{stock.id===selected && <small>当前</small>}</button>)}</div>}
       {catalog && <footer className="sq-coverage"><strong>{catalog.complete ? "沪深北 A 股目录" : "本地目录覆盖不完整"}</strong>
-        <p>{catalog.catalog_count} 只可检索 · {catalog.updated_at ? "最近更新 " + new Date(catalog.updated_at).toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai"}) : "尚无全量更新记录"}</p>{catalog.issue && <p className="sq-warning">{catalog.issue}</p>}</footer>}</div>
+        <p>{catalog.catalog_count} 只可检索 · {catalog.updated_at ? "最近更新 " + new Date(catalog.updated_at).toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai"}) : "尚无全量更新记录"}</p>{catalog.etf_count !== undefined && <p>{catalog.etf_complete ? "沪深场内 ETF" : "本地 ETF 目录"} · {catalog.etf_count} 只{catalog.etf_as_of ? " · " + catalog.etf_as_of : " · 尚无全量更新记录"}</p>}{catalog.issue && <p className="sq-warning">{catalog.issue}</p>}</footer>}</div>
     </aside>
-    <div className="sq-content">{peerStack.length>0 && <button className="sd-link" onClick={backToPeer}>← 返回 {stockName(peerStack.at(-1)!.stock)}</button>}{selected ? <StockMaterials key={selected} id={selected} client={client}
+    <div className="sq-content">{peerStack.length>0 && <button className="sd-link" onClick={backToPeer}>← 返回 {stockName(peerStack.at(-1)!.stock)}</button>}{selected && selectedEtf ? <EtfQueryDetail key={selected} id={selected} client={client} favorites={favorites}
+      favoriteDisabled={favoriteDisabled} toggle={toggle} select={select} theme={theme}/> : selected ? <StockMaterials key={selected} id={selected} client={client}
       favorites={favorites} favoriteDisabled={favoriteDisabled} toggle={toggle} select={select} theme={theme} restored={restored} visit={visit}/>
-      : restoring ? <p className="sq-subtle" role="status">正在读取默认展示的股票…</p>
-      : defaultError ? <div className="sq-error" role="alert">默认选股读取失败。{defaultError} <button onClick={restoreDefault}>重试默认选股</button></div>
+      : restoring ? <p className="sq-subtle" role="status">正在读取标的…</p>
+      : defaultError ? <div className="sq-error" role="alert">标的读取失败。{defaultError} <button onClick={restoreDefault}>返回默认标的</button></div>
       : <div className="sq-intro"><svg aria-hidden="true" viewBox="0 0 52 52"><circle cx="22" cy="22" r="13"/><path d="m32 32 10 10M15 24l5-5 4 3 5-7"/></svg>
-        <h1>选择一只股票</h1><p>从自选列表选择，或输入代码、名称、拼音缩写查找标的。</p><button onClick={find}>搜索股票</button></div>}</div>
+        <h1>选择股票或 ETF</h1><p>从自选列表选择，或用代码、名称、ETF 管理人或跟踪指数查找。</p><button onClick={find}>查找标的</button></div>}</div>
   </div>;
 }
 
@@ -245,7 +270,7 @@ export function StockLookupPage({connection,error,reconnect,navigate}: {connecti
         ["标的查询","stock-query","M16 16l5 5M18 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0"],["大事新闻","","M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"],
       ].map(([label,page,icon]) => <button key={label} disabled={!page} aria-current={page==="stock-query"?"page":undefined}
         onClick={() => {setNav(false); if (page==="stock-query") setHomeRequest(n=>n+1); else navigate(page);}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon}/></svg>{label}</button>)}</nav>
-      <div className="m-nav-bottom"><span>●</span> 本地研究工作台</div></aside>
+      <DataConsoleNavigation navigate={navigate} /><div className="m-nav-bottom"><span>●</span> 本地研究工作台</div></aside>
     {nav && <button className="m-backdrop" aria-label="关闭导航" onClick={() => setNav(false)}/>}
     <main className="m-main"><div className="m-topbar"><div className="m-breadcrumb"><button className="m-mobile-toggle" aria-label="展开导航" aria-expanded={nav} aria-controls="stock-navigation" onClick={() => setNav(!nav)}>☰</button>市场研究<span>/</span><strong>标的查询</strong></div>
       <button aria-pressed={dark} onClick={() => setDark(!dark)}>{dark?"浅色模式":"深色模式"}</button></div>

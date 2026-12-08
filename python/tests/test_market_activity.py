@@ -462,6 +462,24 @@ class ActivityTests(unittest.TestCase):
             codes = current[name]['properties']['detail']['properties']['code']['enum']
             self.assertEqual(codes[-len(added_errors):], added_errors)
             del codes[-len(added_errors):]
+        # 比较原验收结构前，逐项确认盘后增量允许的扩展，并还原旧版约束。
+        for name, field, old, new in (
+            ('IndexSeriesWindow', 'version', 'three-natural-years-before-shanghai-day-v1', 'three-natural-years-through-shanghai-close-v1'),
+            ('IndexSeriesCompletionBasis', 'rule', 'exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today', 'exchange_sessions_through_shanghai_close'),
+        ):
+            prop = current[name]['properties'][field]
+            self.assertEqual(prop.pop('enum'), [old, new])
+            prop['const'] = old
+        excluded = current['IndexSeriesCompletionBasis']['properties']['exclude_anchor_day']
+        self.assertEqual(excluded, {'type': 'boolean'})
+        excluded['const'] = True
+        for name, field in (('IndexSeriesRetrieval', 'sources'), ('IndexSeriesSnapshot', 'evidence')):
+            prop = current[name]['properties'][field]
+            self.assertNotIn('maxItems', prop)
+            prop['maxItems'] = 2
+        rows = current['MarketActivityIndexSnapshot']['properties']['binding']['anyOf'][0]['properties']['rows']
+        for field in ('price_object_id', 'activity_object_id'):
+            self.assertEqual(rows['items']['properties'].pop(field), {'$ref': '#/components/schemas/ObjectId'})
         for name, fingerprint in expected.items():
             self.assertEqual(hashlib.sha256(json.dumps(current[name],sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest(),fingerprint,name)
 

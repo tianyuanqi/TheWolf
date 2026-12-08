@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from pmi.market_data import SnapshotError
 from pmi.market_data.index_catalog import IndexDefinition, get_index
-from pmi.market_data.index_history_calendar import FrozenWindow, complete_window
+from pmi.market_data.index_history_calendar import TradingRange, trading_range
 from pmi.market_data.index_series_contract import Original, canonical, source_url, utc
 from pmi.market_data.storage.index_store import record_network, network_entries, load_json
 from pmi.market_data.read_only import checked_path, read_bytes
@@ -91,7 +91,7 @@ def _totals(entries: list[dict]) -> tuple[dict[str, dict], dict[str, int]]:
     return attempts, settled
 
 
-def reserve(parent: Path, index: IndexDefinition, source: str, window: FrozenWindow, job_id: str,
+def reserve(parent: Path, index: IndexDefinition, source: str, window: TradingRange, job_id: str,
             budget: NetworkBudget, stop: threading.Event) -> dict:
     """父 EX 锁内在出站前 fsync 一整响应预留，失败或中断均不返还。"""
     import uuid
@@ -139,7 +139,7 @@ def _reap(process: subprocess.Popen) -> None:
             process.stdin.close()
 
 
-def fetch_bounded(parent: Path, index: IndexDefinition, source: str, window: FrozenWindow, job_id: str, *,
+def fetch_bounded(parent: Path, index: IndexDefinition, source: str, window: TradingRange, job_id: str, *,
                   budget: NetworkBudget, guard: Callable[[], None] | None = None,
                   stop: threading.Event | None = None) -> Original:
     """父 EX 锁内每源一次请求；没有自动重试或环境预算覆盖。"""
@@ -157,7 +157,7 @@ def fetch_bounded(parent: Path, index: IndexDefinition, source: str, window: Fro
                 if stop.is_set():
                     raise FetchInterrupted("update_interrupted")
                 process = subprocess.Popen([sys.executable, "-m", "pmi.market_data.index_series_fetch",
-                    "--index-id", index.index_id, "--source", source, "--anchor", window.anchor_date, "--output", str(output)],
+                    "--index-id", index.index_id, "--source", source, "--start", window.start, "--end", window.end, "--output", str(output)],
                     stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 deadline = time.monotonic() + DEADLINE_SECONDS
                 while process.poll() is None:
@@ -243,13 +243,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--index-id", required=True)
     parser.add_argument("--source", required=True)
-    parser.add_argument("--anchor", required=True)
+    parser.add_argument("--start", required=True)
+    parser.add_argument("--end", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     threading.Thread(target=_watch_parent, daemon=True).start()
     try:
         index = get_index(args.index_id)
-        window = complete_window(datetime.fromisoformat(args.anchor + "T00:00:00+08:00"))
+        window = trading_range(args.start, args.end)
         fetch_once(source_url(index, args.source, window), args.output)
     except Exception as error:
         code = str(error) if isinstance(error, SnapshotError) and str(error) in _FAILURE_CODES else "source_network_error"

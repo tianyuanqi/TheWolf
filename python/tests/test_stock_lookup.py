@@ -207,6 +207,33 @@ class StockTests(TestCase):
         self.app.refresh_if_due(datetime.combine(DAY, datetime.min.time(), tzinfo=SHANGHAI).replace(hour=8))
         self.folder, self.plan = material_files(self.inputs)
 
+    def test_stock_writes_wait_for_a_slow_reader_and_another_writer(self):
+        store = self.app.store
+        first_staged = Event()
+        key = "test-saved-price-days"
+
+        def save_day(on, staged=None):
+            with store.transaction() as connection:
+                days = store.read(connection, key) or []
+                store.write(connection, key, [*days, on])
+                if staged is not None:
+                    staged.set()
+
+        with ThreadPoolExecutor(2) as pool:
+            with self.db.read() as reader:
+                self.assertIsNone(store.read(reader, key))
+                first = pool.submit(save_day, "2026-11-11", first_staged)
+                self.assertTrue(first_staged.wait(5))
+                second = pool.submit(save_day, "2026-11-12")
+                # 读取持续六秒，跨过原先提交的五秒和另一个写者排队的三秒。
+                with self.assertRaises(TimeoutError):
+                    first.result(timeout=6)
+                self.assertFalse(second.done())
+            first.result(timeout=10)
+            second.result(timeout=10)
+        with self.db.read() as reader:
+            self.assertEqual(store.read(reader, key), ["2026-11-11", "2026-11-12"])
+
     def test_search_ranking_legacy_read_only_and_favorites_replay(self):
         store = self.app.store
         initial = disk(self.db.root)

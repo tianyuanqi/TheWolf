@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 from contextlib import contextmanager, ExitStack
 from threading import RLock
 from time import monotonic, sleep
 
 from pmi.market_data.storage import Database, StorageError
 from pmi.market_data.storage import state
-from pmi.market_data.storage.database import digest, now
+from pmi.market_data.storage.database import WRITE_WAIT_SECONDS, digest, now
 from pmi.market_data.storage.documents import Documents
 from pmi.market_data.storage.publications import Publications
 
-from .sources import STOCK_ID, StockError
+from pmi.market_data.etf_query.identity import public_identity, aliases as etf_aliases, saved_names
+
+from .sources import SHANGHAI, STOCK_ID, StockError
 
 DOMAIN = "stock-lookup-v1"
 # 仅给库里已登记且名称相符的旧身份补回已核对缩写。全市场目录完全取自目录批次。
@@ -30,12 +33,15 @@ class StockRepository:
         self._catalog_lock = RLock()
         self._catalog_ref = None
         self._catalog_batch = None
+        self._etf_ref = None
+        self._etf_batch = {"funds": [], "complete": False}
+        self._etf_by_id = {}
 
     @contextmanager
     def transaction(self):
-        """只等待短时写者，开始事务后发生的错误绝不重放。"""
+        """写入前等待其他写者，已开始的事务只执行一次。"""
         with ExitStack() as lease:
-            deadline = monotonic() + 3
+            deadline = monotonic() + WRITE_WAIT_SECONDS
             while True:
                 try:
                     lease.enter_context(self.db.writer())
@@ -87,6 +93,18 @@ class StockRepository:
             )
         return {"stocks": stocks, "complete": False, "updated_at": None}
 
+    def etf_catalog(self, c: sqlite3.Connection) -> tuple[dict, dict]:
+        """读取独立发布的沪深基金目录；股票目录刷新不会覆盖它。"""
+        row = c.execute("SELECT revision FROM state WHERE domain_id=? AND key='etf-catalog'", (DOMAIN,)).fetchone()
+        with self._catalog_lock:
+            reference = row[0] if row else None
+            if reference != self._etf_ref:
+                batch = Documents(c).get(reference) if reference else {"funds": [], "complete": False}
+                self._etf_batch = batch
+                self._etf_by_id = {f["id"]: f for f in batch["funds"]}
+                self._etf_ref = reference
+            return self._etf_batch, self._etf_by_id
+
     def stock_keys(self, c, sid: str) -> tuple[str, str]:
         """交易所正式换码后的显示 ID 和该证券本地资料的固定键。"""
         aliases = self.catalog_data(c).get("aliases", {})
@@ -99,6 +117,9 @@ class StockRepository:
         return current, current
 
     def identity(self, c: sqlite3.Connection, sid: str) -> dict:
+        fund = self.etf_catalog(c)[1].get(sid)
+        if fund:
+            return public_identity(fund)
         sid, saved_id = self.stock_keys(c, sid)
         for item in self.catalog_data(c)["stocks"]:
             if item["id"] == sid:
@@ -112,17 +133,23 @@ class StockRepository:
             return saved["stock"]
         raise StockError("stock_not_found", "当前本地目录中没有该股票", 404)
 
-    def search(self, query: str, offset: int) -> dict:
+    def search(self, query: str, offset: int, *, include_etf: bool = False) -> dict:
         """名称匹配忽略排版空白，按最佳匹配等级稳定分页并返回目录原名。"""
         with self.db.read() as c:
             batch = self.catalog_data(c)
             issue = self.read(c, "catalog-issue")
+            funds = self.etf_catalog(c)[0] if include_etf else None
+            local_names = saved_names(c, datetime.now(SHANGHAI).date().isoformat()) if include_etf else {}
         term = query.strip().casefold()
         name_term = "".join(term.split())
         hits = []
-        for row in batch["stocks"]:
+        all_rows = [(row, ()) for row in batch["stocks"]]
+        if funds:
+            all_rows.extend((public_identity(f), [*etf_aliases(f), *local_names.get(f["id"], ())]) for f in funds["funds"])
+        for row, extra in all_rows:
             name = "".join((row["name"] or "").split()).casefold()
             fields = ((row["code"], term), (name, name_term), ((row["pinyin"] or "").casefold(), term))
+            fields += tuple(("".join(label.split()).casefold(), name_term) for label in extra)
             if not term or any(value == needle for value, needle in fields):
                 rank = 0
             elif any(value.startswith(needle) for value, needle in fields):
@@ -141,6 +168,8 @@ class StockRepository:
             "complete": batch["complete"],
             "updated_at": batch["updated_at"],
             "issue": issue,
+            **({"etf_count": len(funds["funds"]), "etf_as_of": funds.get("as_of"),
+                "etf_complete": funds["complete"]} if funds else {}),
         }
 
     def _favorite_entries(self, c: sqlite3.Connection) -> list[dict]:
@@ -149,13 +178,15 @@ class StockRepository:
             return []
         catalog = self.catalog_data(c)
         identities = {item["id"]: item for item in catalog["stocks"]}
+        funds = self.etf_catalog(c)[1]
         aliases = catalog.get("aliases", {})
         entries = {}
         for entry in saved:
             stock = entry.get("stock", entry)
             sid = aliases.get(stock["id"], stock["id"])
+            current = public_identity(funds[sid]) if sid in funds else identities.get(sid, stock)
             entries.setdefault(
-                sid, {"stock": identities.get(sid, stock), "added_at": entry.get("added_at")}
+                sid, {"stock": current, "added_at": entry.get("added_at")}
             )
         return list(entries.values())
 
@@ -166,10 +197,11 @@ class StockRepository:
         """按主动打开顺序读取，交易所换码后旧记录仍属于同一证券。"""
         batch = self.catalog_data(c)
         current = {s["id"]: s for s in batch["stocks"]}
+        funds = self.etf_catalog(c)[1]
         ordered = {}
         for stock in self.read(c, "recent") or []:
             sid = batch.get("aliases", {}).get(stock["id"], stock["id"])
-            ordered.setdefault(sid, current.get(sid, stock))
+            ordered.setdefault(sid, public_identity(funds[sid]) if sid in funds else current.get(sid, stock))
         return list(ordered.values())[:10]
 
     def record_visit(self, sid: str, request_id: str) -> dict:

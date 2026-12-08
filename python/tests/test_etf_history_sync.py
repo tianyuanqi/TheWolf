@@ -1,0 +1,318 @@
+"""长历史、两种成交口径、披露键、事务恢复及盘后任务，只用隔离库。"""
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic, sleep
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from sqlite_fixture import initialize
+from pmi.market_data.etf_query import daily, manager, pcf
+from pmi.market_data.etf_query.download import EtfDownloads, append_facts, daily_changes, display_facts, read_facts
+from pmi.market_data.etf_query.history import checkpoints, needs_period, save_checkpoint, trading_dates, window
+from pmi.market_data.etf_query.official import Batch, fact
+from pmi.market_data.stock_lookup.repository import StockRepository
+from pmi.market_data.stock_lookup.sources import SHANGHAI
+from pmi.market_data.storage import StorageError
+
+SID = "510001.SH"
+URL = "https://query.sse.com.cn/commonQuery.do"
+FUND = dict(id=SID,code=SID[:6],market="SH",name="合成基金",listed_on="2026-09-01")
+
+
+class HistorySyncTest(TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = StockRepository(initialize(Path(temp.name).resolve()))
+        with self.store.transaction() as c:
+            self.store.ensure_domain(c)
+            self.store.write(c,"etf-catalog",dict(funds=[FUND]))
+
+    def test_calendar_targets_and_late_disclosure_keys(self):
+        at = datetime(2026,12,7,8,tzinfo=SHANGHAI)
+        self.assertEqual(window(at,None),("2016-12-04","2026-12-04"))
+        self.assertEqual(window(at.replace(hour=18),"2026-09-01"),("2026-09-01","2026-12-07"))
+        self.assertEqual(window(at,None,"2016-01-10")[0],"2016-01-10")
+        self.assertEqual(trading_dates("2019-04-30","2019-05-06"),("2019-04-30","2019-05-06"))
+        self.assertEqual(trading_dates("2020-01-23","2020-02-03"),("2020-01-23","2020-02-03"))
+        # 周日披露的净值未被交易日历排除。旧快照中的一天丢失时仍须回查整段。
+        days = ["2026-09-18","2026-09-20"]
+        receipt = ("huaxia","2026-09-01","2026-09-30",{"nav":days},{})
+        with self.store.transaction() as c:
+            save_checkpoint(c,SID,receipt,"2026-11-18T18:00:00+08:00")
+            state = checkpoints(c,SID)
+        def needed(known):
+            return needs_period(state,"huaxia",receipt[1],receipt[2],"2026-12-04",known)
+        self.assertFalse(needed({d:{"nav"} for d in days}))
+        self.assertTrue(needed({days[0]:{"nav"}}))
+        self.assertTrue(needs_period(state,"huaxia",receipt[1],receipt[2],"2026-12-20",{d:{"nav"} for d in days}))
+
+    def test_shanghai_raw_versions_never_mix_high_low_or_volume_with_totals(self):
+        code=FUND["code"]
+        stats = fact("daily","2026-12-03","2026-12-03",URL,{"close":"9","volume":"888","amount":"999","shares":"70"})
+        def kline(close, observed):
+            raw=json.dumps(dict(code=code,begin=0,end=1,total=1,kline=[[20261203,2,3,1,close,30,66]])).encode()
+            return daily.sh_prices(lambda _:raw,FUND,"2026-12-03",observed)
+        initial, updated = kline(2,"2026-12-04"), kline(2.1,"2026-12-05")
+        with self.store.transaction() as c:
+            append_facts(c,SID,[stats],"2026-12-05")
+            self.assertEqual(append_facts(c,SID,initial,"2026-12-05"),1)
+            self.assertEqual(append_facts(c,SID,updated,"2026-12-05"),1)
+            self.assertEqual(append_facts(c,SID,updated,"2026-12-05"),0)
+            facts=read_facts(self.store,c,SID)
+        def prices(on):
+            d={}
+            for row in display_facts(facts,SID,on):
+                d.update(row["data"])
+            return d
+        self.assertEqual(prices("2026-12-03"),{"shares":"70"})
+        self.assertEqual(prices("2026-12-04")["close"],"2")
+        self.assertEqual((prices("2026-12-05")["close"],prices("2026-12-05")["amount"]),("2.1","66"))
+
+    def test_scheduler_resumes_long_outage_repairs_hole_and_revises_prior_day(self):
+        moment = datetime(2026,12,4,18,tzinfo=SHANGHAI)
+        checked, returned = [], []
+        on = moment.date().isoformat()
+        old_start, old_end = "2026-09-01","2026-10-12"
+        hole = "2026-09-11"
+        old_days = list(trading_dates(old_start,old_end))
+        with self.store.transaction() as c:
+            self.store.write(c,"etf-job:"+SID,dict(start="2023-10-12",end=old_end,active=False))
+            append_facts(c,SID,[fact("daily",d,d,URL,{"shares":"10000"}) for d in old_days if d!=hole],on)
+        class Provider:
+            def collect(inner,store,fund,job,old,stop):
+                checked.append(job.copy())
+                def get(url):
+                    from urllib.parse import parse_qs,urlsplit
+                    q=parse_qs(urlsplit(url).query)
+                    day=q["STAT_DATE"][0]
+                    returned.append(day)
+                    return json.dumps(dict(sqlId=q["sqlId"][0],result=[dict(SEC_CODE=fund["code"],STAT_DATE=day,
+                                    TOT_VOL="2" if len(checked)>1 and day==on else "1")])).encode()
+                yield from daily.sync(store,fund,job,old,stop,get,old_start,old_start,{"shares"})
+        etf=EtfDownloads(self.store,lambda:None,provider=Provider(),clock=lambda:moment)
+        self.addCleanup(etf.close)
+        def wait():
+            deadline=monotonic()+5
+            while etf.status(SID)["active"] and monotonic()<deadline:
+                sleep(.01)
+            self.assertFalse(etf.status(SID)["active"])
+        etf.run_due(moment)
+        self.assertFalse(checked)
+        etf.start(SID,str(uuid4()),after_close=True)
+        wait()
+        self.assertIn(hole,returned)
+        self.assertIn("2026-10-13",returned)
+        self.assertEqual(checked[0]["start"],"2016-12-04")
+        moment += timedelta(days=1)
+        etf.run_due(moment)
+        wait()
+        etf.run_due(moment)
+        self.assertEqual(len(checked),2)
+        self.assertEqual(checked[1]["start"],checked[0]["start"])
+        with self.store.db.read() as c:
+            rows=[r for r in read_facts(self.store,c,SID) if r["date"]==on]
+            self.assertEqual([r["data"]["shares"] for r in rows],["10000","20000"])
+            self.assertEqual([r["public"] for r in rows],[on,"2026-12-05"])
+        etf.start(SID,str(uuid4()),after_close=False)
+        wait()
+        etf.run_due(moment+timedelta(days=2))
+        self.assertEqual(len(checked),3)
+
+    def test_pcf_validates_identity_and_keeps_previous_nav_separate_from_basket(self):
+        on="2016-12-07"
+        url=pcf.FILES+"/files/text/etf/ETF15900120161207.txt"
+        raw="""合成ETF申购赎回清单
+( 2016-12-07 )
+基金代码： 159001
+2016-12-06日 信息内容
+最小申购、赎回单位资产净值： 100000元
+基金份额净值： 1.25元
+2016-12-07日 信息内容
+""".encode("gb18030")
+        row=pcf.parse(raw,url,"159001",on,"2026-12-04",None)[0]
+        self.assertEqual((row["public"],row["data"]["nav_date"],row["data"]["nav"]),(on,"2016-12-06","1.25"))
+        with self.assertRaises(ValueError):
+            pcf.parse(raw,url,"159002",on,"2026-12-04",None)
+        with self.assertRaises(ValueError):
+            manager.harvest_id(b'<input id="product_id" value="5"><h2 id="product_title">159002</h2>',"159001")
+
+    def test_midnight_and_reissued_public_date_do_not_change_past_observations(self):
+        versions = {}
+        old = fact("daily", "2026-12-03", "2026-12-04", URL, {"shares":"100"})
+        daily_changes(versions, [old])
+        late = dict(old, data={"shares":"110"}, check_revision=True)
+        revision, = daily_changes(versions, [late], "2026-12-06")
+        self.assertEqual(revision["public"], "2026-12-06")
+        self.assertEqual(daily_changes(versions, [late], "2026-12-07"), [])
+        row = fact("daily","2026-12-03","2026-12-06",URL,{"nav":"2"},first_seen=True)
+        after_midnight, = daily_changes(versions,[row],"2026-12-07")
+        self.assertEqual(after_midnight["public"],"2026-12-07")
+
+    def test_preferred_nav_can_use_same_day_same_value_official_unit(self):
+        on = "2026-12-03"
+        main = fact("manager_nav",on,"2026-12-04",manager.HUAXIA,{"nav":"2.00"})
+        other = fact("daily",on,"2026-12-05",URL,{"nav":"2","nav_currency":"HKD"})
+
+        def values(records, cutoff=None):
+            fields = {}
+            for row in display_facts(records,SID,cutoff):
+                fields.update(row["data"])
+            return fields
+
+        self.assertNotIn("nav_currency", values([main,other], "2026-12-04"))
+        self.assertEqual(values([main,other])["nav_currency"],"HKD")
+        self.assertNotIn("nav_currency", values([dict(main,data={"nav":"2.01"}),other]))
+        corrected = dict(other, public="2026-12-06", data={"nav":"2.1"})
+        self.assertNotIn("nav_currency", values([main,other,corrected]))
+        conflict = dict(other, source="https://www.sse.com.cn/other.pdf", data={"nav":"2","nav_currency":"USD"})
+        self.assertTrue(values([main,other,conflict])["nav_currency_conflict"])
+        explicit = dict(main,data={"nav":"2","nav_currency":"EUR"})
+        self.assertEqual(values([explicit,other,conflict])["nav_currency"], "EUR")
+
+    def test_manager_keeps_published_currency_and_leaves_empty_original_field_empty(self):
+        for unit, expected in (("港币","HKD"), ("USD","USD"), ("",None)):
+            def get(_url, *, form):
+                return json.dumps(dict(error_no=0, results=[dict(totalRows=1, numPerPage=20, totalPages=1,
+                    currentPage=1, data=[dict(product_id="371", nav_date="2026-12-03", relate_price="2.00",
+                                             money_type=unit)])])).encode()
+            result = list(manager.nav_pages(get,"harvest","159919","2026-12-01","2026-12-04","2026-12-07","371"))
+            batch, _ = result[0]
+            self.assertEqual(batch[0]["data"].get("nav_currency"), expected)
+            with self.store.transaction() as c:
+                append_facts(c,"159919.SZ",batch,"2026-12-07")
+
+    def test_http_download_retry_returns_the_committed_receipt(self):
+        from http_test_support import ReadClient
+        client = ReadClient(self.store.db.root)
+        service = client.config.market_data.stock_lookup
+        self.addCleanup(service.close)
+        downloads = service.etf_downloads
+        downloads.enabled = True
+        downloads.provider = Mock()
+        downloads.provider.collect.return_value = ()
+        token = str(uuid4())
+
+        def submit():
+            return client.request('/api/stocks/' + SID + '/etf-download', 'POST', body=b'{}',
+                                  headers={'content-type':'application/json', 'x-wolf-request-id':token})
+
+        with patch.object(downloads, 'check_writes', side_effect=StorageError('storage_writer_busy')):
+            busy = submit()
+        self.assertEqual(busy.status, 409)
+        self.assertIn('正忙', busy.json()['detail']['message'])
+        with self.store.db.read() as c:
+            self.assertIsNone(self.store.read(c, 'request:' + token))
+
+        with patch.object(downloads, 'status', side_effect=StorageError('storage_writer_busy')):
+            accepted = submit()
+            self.assertEqual(accepted.status, 202)
+            self.assertTrue(accepted.json()['active'])
+            self.assertEqual(submit().status, 202)
+        deadline = monotonic() + 5
+        while downloads.status(SID)['active'] and monotonic() < deadline:
+            sleep(.01)
+        self.assertFalse(downloads.status(SID)['active'])
+        with self.store.db.read() as c:
+            self.assertEqual(self.store.read(c, 'request:' + token), ['etf-download', SID])
+        downloads.provider.collect.assert_called_once()
+
+    def test_http_older_tabs_and_new_schedule_use_the_same_store(self):
+        from http_test_support import ReadClient
+        from types import SimpleNamespace
+        client = ReadClient(self.store.db.root)
+        service = client.config.market_data.stock_lookup
+        self.addCleanup(service.close)
+        downloads = service.etf_downloads
+        downloads.enabled = True
+        downloads.provider = SimpleNamespace(collect=lambda *args: ())
+        url = "/api/stocks/" + SID
+        profile = {"accept":"application/json;profile=etf-history-v1"}
+        with self.store.transaction() as c:
+            quote = fact("kline","2026-09-02","2026-09-02",daily.kline_url(FUND["code"]),
+                         dict(open="2", high="3", low="1", close="2", amount="10", volume="5", trade_currency="CNY"))
+            append_facts(c,SID,[quote],"2026-09-02")
+        old = client.request(url + "/etf-query").json()
+        new = client.request(url + "/etf-query",headers=profile).json()
+        shares = client.request(url + "/etf-query",headers={"accept":"application/json;profile=etf-shares-v1"}).json()
+        manager_profile = {"accept":"application/json;profile=etf-manager-v1"}
+        manager_view = client.request(url + "/etf-query", headers=manager_profile).json()
+        self.assertNotIn("nav_history", manager_view)
+        paged = client.request(url + "/etf-query?nav_page=1", headers=manager_profile)
+        self.assertEqual(paged.status, 200)
+        self.assertEqual(paged.json()["nav_history"], dict(total=0, pages=0, page=1, rows=[], latest=None))
+        self.assertEqual(client.request(url + "/etf-query?nav_page=0", headers=manager_profile).status, 422)
+        self.assertNotIn("manager_coverage", shares)
+        self.assertIn("raw_change", manager_view["rows"][-1])
+        fields = {item["kind"]: item for item in manager_view["manager_coverage"]["fields"]}
+        self.assertEqual(fields["pcf"]["reasons"], [{"code":"source_not_connected","dates":[]}])
+        past = client.request(url + "/etf-query?as_of=2026-09-02", headers=manager_profile).json()
+        self.assertIn("profile", past)
+        self.assertNotIn("manager_coverage", past)
+        self.assertNotIn("raw_change", new["rows"][-1])
+        self.assertNotIn("valid_days", new["totals"][0])
+        self.assertIn("raw_change", shares["rows"][-1])
+        self.assertEqual(shares["totals"][-1]["valid_days"], 0)
+        self.assertNotIn("after_close",old["job"])
+        self.assertNotIn("open",old["rows"][-1])
+        self.assertFalse(new["job"]["after_close"])
+        self.assertEqual(new["rows"][-1]["open"],2)
+        for body, headers, expected in (({}, {}, None), ({"after_close":True}, profile, True),
+                                         ({"after_close":False}, profile, False)):
+            headers = dict(headers, **{"content-type":"application/json", "x-wolf-request-id":str(uuid4())})
+            reply = client.request(url + "/etf-download","POST",headers=headers,body=json.dumps(body).encode())
+            self.assertEqual(reply.status,202)
+            self.assertIs(reply.json().get("after_close"),expected)
+            deadline = monotonic()+5
+            while downloads.status(SID)["active"] and monotonic()<deadline:
+                sleep(.01)
+            with self.store.db.read() as c:
+                self.assertEqual(SID in (self.store.read(c,"etf-scheduled") or []),bool(expected))
+
+    def test_failed_second_nav_page_keeps_old_value_then_retries_the_month(self):
+        from urllib.parse import parse_qs, urlsplit
+        from pmi.market_data.etf_query.history import save_checkpoint
+        fund = dict(id="159001.SZ", code="159001")
+        job = dict(start="2026-11-01", end="2026-11-22", clicked="2026-12-04")
+        pages = []
+        broken = True
+        def get(url):
+            q = parse_qs(urlsplit(url).query)
+            cat, page = q["CATALOGID"][0], int(q["PAGENO"][0])
+            if cat != "1833" or broken and page == 2:
+                raise ValueError("模拟来源中断")
+            pages.append(page)
+            days = list(range(1,23))[(page-1)*20:page*20]
+            return json.dumps([dict(metadata=dict(tabkey="tab1",catalogid=cat,pageno=page,
+                recordcount=22,pagecount=2,pagesize=20,cols=dict(c="基金代码",d="净值日期",v="单位净值(元)")),
+                data=[dict(c=fund["code"],d=f"2026-11-{d:02d}",v="1.20") for d in days])]).encode()
+        def run():
+            with self.store.db.read() as c:
+                old = read_facts(self.store,c,fund["id"])
+            notes = []
+            for batch, note in daily.sync(self.store,fund,job,old,Event(),get,job["start"],job["start"],{"nav"}):
+                notes.append(note)
+                with self.store.transaction() as c:
+                    if batch:
+                        append_facts(c,fund["id"],batch,"2026-12-04")
+                    if getattr(batch,"checkpoint",None):
+                        save_checkpoint(c,fund["id"],batch.checkpoint,"2026-12-04")
+            return notes
+        source = "https://www.szse.cn/api/report/ShowReport/data?CATALOGID=1833&txtDmorjc=159001"
+        prior = fact("exchange_nav","2026-11-01","2026-11-02",source,{"nav":"1.10"})
+        with self.store.transaction() as c:
+            append_facts(c,fund["id"],[prior],job["clicked"])
+        self.assertTrue(any("未通过核对" in n for n in run()))
+        with self.store.db.read() as c:
+            self.assertEqual(read_facts(self.store,c,fund["id"]),[prior])
+            self.assertFalse(checkpoints(c,fund["id"]))
+        broken = False
+        run()
+        self.assertEqual(pages,[1,1,2])
+        with self.store.db.read() as c:
+            self.assertEqual(len(read_facts(self.store,c,fund["id"])),23)
+            self.assertEqual(len(checkpoints(c,fund["id"])[("1833",job["start"])][2]["nav"]),22)

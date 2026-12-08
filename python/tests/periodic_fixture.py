@@ -32,7 +32,7 @@ def price_originals(index, window):
         for row in raw['data']:
             row.update(tradingValue='1.23', tradingVol='10000')
         items[0] = replace(items[0], content=canonical(raw))
-    stamp = window.anchor_date+'T00:00:00Z'
+    stamp = window.end+'T08:00:00Z'
     return tuple(replace(item, started_at=stamp, completed_at=stamp) for item in items)
 
 
@@ -43,8 +43,8 @@ def activity_original(data: MarketData, series: str, dates: list[str]) -> Origin
     index = get_index(series)
     price = data.read_daily(series)['snapshot']
     rows = []
-    for row in price['evidence'][0]['rows']:
-        v = row['raw_values']; stamp = int(datetime.fromisoformat(row['trade_date']).replace(tzinfo=SHANGHAI).timestamp()*1000)
+    for v in price['bars']:
+        stamp = int(datetime.fromisoformat(v['trade_date']).replace(tzinfo=SHANGHAI).timestamp()*1000)
         rows.append([str(stamp),v['close'],v['high'],v['open'],v['low'],v['close'],'0','0','123000000.00','10000','0'])
     body = {'code':'200','message':'','data':{'indexCode':index.code,'indexName':index.name,'indexEName':index.english_name,
             'item':['timestamp','current','high','open','low','close','chg','percent','amount','volume','avg'],'data':rows}}
