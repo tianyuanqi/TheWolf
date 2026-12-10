@@ -11,7 +11,7 @@ from time import time
 
 from .data_console_inventory import ETF_FIELDS, ETF_KINDS, STOCK_KINDS, etf_materials, inventory, keys, storage_bytes
 from .etf_query.history import trading_dates, window
-from .etf_query.download import RETRY_CODES, daily_changes, display_facts, issue_text, read_facts, save_batch
+from .etf_query.download import RETRY_CODES, daily_changes, display_facts, issue_text, load_fact_rows, save_batch
 from .stock_lookup.mairui_finance import edition_key
 from .stock_lookup.mairui_quota import legacy_used, read_certificates
 from .stock_lookup.price_update import price_fill_dates, publish_prices
@@ -100,8 +100,8 @@ class DataConsole:
                 result.setdefault((item["asset"], item["kind"]), item)
         return result
 
-    def _assets(self, c, now, latest):
-        assets = inventory(self.store, c, now)
+    def _assets(self, c, now, latest, selected_sid=None):
+        assets = inventory(self.store, c, now, selected_sid=selected_sid)
         for asset in assets:
             for kind, part in asset["materials"].items():
                 item = latest.get((asset["id"], kind))
@@ -149,8 +149,9 @@ class DataConsole:
         with self.store.db.read() as c:
             runs = list(self._runs(c))
             latest = self._latest(runs)
-            rows = self._assets(c, now, latest)
-            assets = {row["id"]: row for row in rows}
+        rows = self._assets(None, now, latest)
+        assets = {row["id"]: row for row in rows}
+        with self.store.db.read() as c:
             return dict(day=billing_day, disk_bytes=self.disk, disk_at=self.disk_at,
                         certificates=[dict(cert.balance(self.store, c, billing_day), current=cert == current)
                                       for cert in certificates], certificate_notice=notice,
@@ -198,6 +199,7 @@ class DataConsole:
     def _price_windows(self, c, pairs, now, scope):
         windows = {}
         funds = self.store.etf_catalog(c)[1]
+        fund_windows = {}
         for asset, kind in pairs:
             sid = asset["id"]
             if kind not in PRICE_KINDS:
@@ -206,12 +208,14 @@ class DataConsole:
                 first, target, gaps, total = price_fill_dates(self.store, c, sid, now, scope)
             else:
                 coverage = asset["materials"].get(kind, {})
-                job = self.store.read(c, "etf-job:" + sid) or {}
-                first, target = window(now, funds.get(sid, {}).get("listed_on"), job.get("start"))
-                dates = set(trading_dates(first, target)) if first <= target else set()
-                observed_first = coverage.get("first")
-                gaps = {on for on in dates if observed_first is None or on < observed_first}
-                gaps.update(dates.intersection(coverage.get("gaps", ())))
+                if sid not in fund_windows:
+                    job = self.store.read(c, "etf-job:" + sid) or {}
+                    fund_windows[sid] = window(now, funds.get(sid, {}).get("listed_on"), job.get("start"))
+                first, target = fund_windows[sid]
+                if ETF_FIELDS.keys() <= asset["materials"].keys():
+                    gaps = {on for on in coverage["gaps"] if first <= on <= target}
+                else:
+                    gaps = set(trading_dates(first, target)) if first <= target else set()
                 first = min(first, target)
                 total = len(gaps)
                 if scope == "daily":
@@ -228,8 +232,8 @@ class DataConsole:
     def preview(self, sid, kinds, scope="daily"):
         now = self.clock().astimezone(SHANGHAI)
         _, current, _ = self._certificates()
+        pairs = selection(inventory(self.store, None, now, selected_sid=sid), sid, kinds)
         with self.store.db.read() as c:
-            pairs = selection(inventory(self.store, c, now), sid, kinds)
             windows = self._price_windows(c, pairs, now, scope)
             value = self._estimate(c, pairs, now, current, self._latest(self._runs(c)))
             value["price_windows"] = list(windows.values())
@@ -253,7 +257,7 @@ class DataConsole:
                     raise StockError("console_busy", "已有更新任务正在执行")
                 runs = list(self._runs(c))
                 latest = self._latest(runs)
-                rows = self._assets(c, now, latest)
+                rows = self._assets(c, now, latest, intent.get("asset"))
                 assets = {asset["id"]: asset for asset in rows}
                 windows = {}
                 if "retry" in intent:
@@ -379,10 +383,12 @@ class DataConsole:
             note = "复用已核实的行情并发布"
         elif not update.days:
             note = "本地行情已齐，检查无新增"
-        with self.store.transaction() as c:
+        saved = dict(dates=list(update.added_days), reused=update.reused, note=note)
+        def save_prices(c):
+            self.lookup.check_writes()
             publish_prices(self.store, c, sid, update)
-            saved = dict(dates=list(update.added_days), reused=update.reused, note=note)
             self._write_item(c, dict(item, **saved))
+        self.store.save_response(save_prices, self.stop)
         item.update(saved)
         if planned and planned["last"] != update.quote["through"]:
             raise StockError("console_price_date", "尚无本次目标日的已核实收盘价")
@@ -393,7 +399,8 @@ class DataConsole:
             item.update(status="failed", note=f"行情已保存。{bar['date']} 总股本待补 · {error.message}")
             return
         if capital:
-            with self.store.transaction() as c:
+            def save_capital(c):
+                self.lookup.check_writes()
                 current = self.store.read(c, "api-prices:" + sid)
                 if current["version"] != update.quote["version"]:
                     raise StockError("console_price_changed", "行情已更新，请重新核对最新收盘日的股本")
@@ -401,6 +408,7 @@ class DataConsole:
                 c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
                               ((revision, ref["object_id"]) for ref in capital["sources"]))
                 self._write_item(c, dict(item, note="已补入同日交易所总股本"))
+            self.store.save_response(save_capital, self.stop)
             item["note"] = "已补入同日交易所总股本"
         item["status"] = "updated" if capital else status
 
@@ -448,7 +456,7 @@ class DataConsole:
                     self._write_item(c, dict(self.store.read(c, key), dates=dates))
             return True
 
-        plan.update(certificate=certificate, first_click_at=now.isoformat(), refresh_sources=True,
+        plan.update(certificate=certificate, first_click_at=now.isoformat(), refresh_sources=True, stop=self.stop,
                     completed_tables=item["completed_tables"], count_mairui=count, finish_table=complete,
                     quota_pause=quota_pause, billing_clock=self.clock)
         market = self.lookup._market(sid, None, plan, change=change)
@@ -478,13 +486,15 @@ class DataConsole:
             downloads.console_updates.add(sid)
         try:
             with self.store.db.read() as c:
-                old = read_facts(self.store, c, sid, day, include_local_pcf=False)
+                load_rows = load_fact_rows(self.store, c, sid, day, include_local_pcf=False)
                 prior = self.store.read(c, "etf-job:" + sid) or {}
+            old = load_rows()
             start, end = window(now, None, prior.get("start"))
             planned = item.get("price_window")
             if planned:
                 start, end = planned["first"], planned["last"]
-            job = dict(start=start, end=end, clicked=now.isoformat(), console_kinds=(kind,))
+            job = dict(start=start, end=end, clicked=now.isoformat(), console_kinds=(kind,),
+                       check_writes=self.lookup.check_writes, reserve=downloads.request_meter(sid, self._item_key(item), self.stop))
             if planned:
                 wanted = set(planned["missing"])
                 job["wanted_dates"] = wanted
@@ -518,16 +528,17 @@ class DataConsole:
                 records = daily_changes(versions, records, stamp[:10])
                 if not records and not checkpoint and not document and not getattr(batch, "mapping", None):
                     continue
-                with self.store.transaction() as c:
+                def save(c):
                     self.lookup.check_writes()
                     _, changes = save_batch(self.store, c, sid, batch, records, stamp, document=document)
                     if changes.get(kind):
                         dates = sorted(set(item["dates"]) | changes[kind])
                         self._write_item(c, dict(item, dates=dates))
-                if changes.get(kind):
-                    item["dates"] = dates
-            with self.store.db.read() as c:
-                covered, _, _ = etf_materials(self.store, c, sid, fund, now)
+                    return changes.get(kind, set())
+                changed = self.store.save_response(save, self.stop)
+                if changed:
+                    item["dates"] = sorted(set(item["dates"]) | changed)
+            covered, _, _ = etf_materials(self.store, None, sid, fund, now)
             current = covered[kind]
             remaining = set(current["gaps"])
             if planned:

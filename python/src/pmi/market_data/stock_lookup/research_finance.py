@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 import re
 from typing import Mapping
@@ -298,21 +298,48 @@ class Report:
             numerator = amount("net") if key == "net_margin" else calculate(sales, amount("cost"), "差")
             return calculate(numerator, sales, "占比")
         if key == "cash_ps":
-            cash, shares = amount("cash"), self.field("shares")
-            if (cash.value is None or shares.value is None) and "cash_ps" in self.facts:
-                return self.facts["cash_ps"]
-            if (cash.value is None or shares.value is None) and (direct := self.data.get("trend", {}).get("cumulative_cash_ps")):
+            for field in ("cash_ps", "reported_cash_ps"):
+                if field in self.facts and self.field_published(field) >= self.field_published("cash"):
+                    return self.facts[field]
+            if direct := self.data.get("trend", {}).get("cumulative_cash_ps"):
                 return Figure(Decimal(direct["value"]), f"{self.period} {direct['proof']}")
+            cash, shares = amount("cash"), self.field("shares")
             if cash.value is not None and shares.value is None:
                 return missing(f"经营现金流净额 {cash.value/100000000:,.2f} 亿元，缺少 {self.period} 普通股总股数")
             return calculate(cash, shares, "每股")
         return amount(key)
 
-    def ordinary_equity(self) -> Figure:
-        """直接披露优先。其他权益份额只有核实为零才允许视为零。"""
+    def ordinary_equity(self, reports=()) -> Figure:
+        """普通股权益、明确的权益扣除、可说明的归母权益近似依次取用。"""
         if "equity" in self.facts:
             return self.facts["equity"]
-        return calculate(self.field("parent_equity"), self.field("other_equity"), "差")
+        parent, other = self.field("parent_equity"), self.field("other_equity")
+        instruments = {"preferred_equity", "perpetual_equity", "preferred_distribution", "perpetual_distribution", "other_profit"}
+        conflicts = {k.removeprefix("facts.") for k in self.data.get("conflicts", {})}
+        if conflicts.intersection(instruments | {"equity", "parent_equity", "other_equity"}):
+            return missing("普通股权益或其他权益工具的同版数据冲突")
+        parts = [self.field(k).value for k in ("preferred_equity", "perpetual_equity")]
+        if other.value is not None:
+            if any(v < 0 for v in parts if v is not None) or sum(v for v in parts if v is not None) > other.value:
+                return missing("归属其他权益工具的合计与权益明细冲突")
+            return calculate(parent, other, "差")
+        if any(self.field(k).value not in (None, 0) for k in instruments):
+            return missing("已披露其他权益工具，缺可扣除的账面权益合计")
+        for earlier in sorted((r for r in reports if r.period < self.period and r.published <= self.published),
+                              key=lambda r: r.period, reverse=True):
+            other_before = earlier.field("other_equity").value
+            if other_before not in (None, 0) or any(earlier.field(k).value not in (None, 0) for k in instruments):
+                return missing("较早报告披露过其他权益工具，本期期末余额待核")
+            if other_before == 0:
+                break
+        assets, liabilities = self.field("assets").value, self.field("liabilities").value
+        if (assets is not None and (assets < 0 or parent.value is not None and parent.value > assets)
+                or liabilities is not None and liabilities < 0):
+            return missing("归母权益与合并资产负债资料冲突")
+        if (parent.value is not None and self.data.get("scope") == "合并" and self.data.get("currency") == "CNY"
+                and self.field_published("parent_equity")):
+            return replace(parent, proof=parent.proof + "（以同期合并归母净资产近似普通股净资产，分母为估算值）", method="估算")
+        return calculate(parent, other, "差")
 
 
 def yoy(value: Figure, previous: Figure | None, ratio: bool, comparable: bool) -> Figure:

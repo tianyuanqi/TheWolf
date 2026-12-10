@@ -3995,6 +3995,24 @@ class EtfQueryRow(BaseModel):
     return_issue: StrictStr | None = None
 
 
+class EtfQueryMetricWindow(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    start: StrictStr
+    end: StrictStr
+
+
+class Periods(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    fund: EtfQueryMetricWindow | None = None
+    benchmark: EtfQueryMetricWindow | None = None
+    difference: EtfQueryMetricWindow | None = None
+    drawdown: EtfQueryMetricWindow | None = None
+
+
 class EtfQueryPerformance(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -4004,13 +4022,27 @@ class EtfQueryPerformance(BaseModel):
     difference: StrictFloat | None
     drawdown: StrictFloat | None
     fund_estimated: StrictBool | None = None
+    periods: Periods | None = None
+    difference_estimated: StrictBool | None = None
     drawdown_estimated: StrictBool | None = None
+
+
+class LatestComplete(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    start: StrictStr
+    end: StrictStr
+    value: StrictFloat
+    currency: StrictStr
+    estimated: StrictBool
 
 
 class EtfQueryTotal(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    latest_complete: LatestComplete | None = None
     days: StrictInt
     value: StrictFloat | None
     start: StrictStr | None = None
@@ -4106,6 +4138,15 @@ class EtfQueryNotice(BaseModel):
     public: StrictStr
     title: StrictStr
     source: StrictStr
+
+
+class LatestRows(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    quote: EtfQueryRow | None = None
+    shares: EtfQueryRow | None = None
+    flow: EtfQueryRow | None = None
 
 
 class EtfManagerCoverageReason(BaseModel):
@@ -4804,6 +4845,7 @@ class EtfQueryView(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    latest_rows: LatestRows | None = None
     stock_holdings_status: Literal['none_held', 'inapplicable'] | None = None
     stock: StockIdentity
     as_of: StrictStr

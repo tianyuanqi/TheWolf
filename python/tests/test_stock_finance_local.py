@@ -221,7 +221,7 @@ class LocalFinanceTest(TestCase):
         ed=finance_editions(SID,[],tables,D,issuer="合成公司")
         report=current_reports(ed,[],D)[end]
         self.assertEqual([report.field(k).value for k in ("parent","sales","parent_equity")],[100,100,555])
-        self.assertIsNone(report.ordinary_equity().value)
+        self.assertEqual((report.ordinary_equity().value, report.ordinary_equity().method), (555, "估算"))
         self.assertEqual(report.field_published("parent"),"2026-04-20")
         self.assertEqual(report.field_published("parent_equity"),"2026-04-21")
 

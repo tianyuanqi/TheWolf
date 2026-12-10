@@ -10,7 +10,7 @@ from .research_valuation import trailing
 from .sources import day
 from .sse_reports import latest_editions
 
-RULE = "stock-finance-2026-12-09.1"
+RULE = "stock-finance-2026-12-10.1"
 PROFIT_FIELDS = {"parent", "ordinary", "preferred_distribution", "perpetual_distribution"}
 
 
@@ -295,7 +295,7 @@ def projection(reports):
         r = reports[end]
         inputs = {p:v for p,v in reports.items() if p <= end}
         base = {"pe":packed(trailing(inputs,r,"parent")), "ps":packed(trailing(inputs,r,"sales")),
-                "pb":packed(r.ordinary_equity())}
+                "pb":packed(r.ordinary_equity(inputs.values()))}
         row.update(ttm_parent=base["pe"]["value"], ttm_sales=base["ps"]["value"],
                    disclosure=r.data.get("disclosure_check", "已核对" if r.data.get("source_url") else "未核对"))
         bases[end] = base

@@ -299,7 +299,7 @@ def valuation(prices: dict, reports: dict[str, Report], shares: list, peers: dic
                 b = bases[key]
                 base = Figure(Decimal(b["value"]) if b["value"] is not None else None, b["proof"], b["reason"])
             else:
-                base = latest.ordinary_equity() if key == "pb" else trailing(known, latest, field)
+                base = latest.ordinary_equity(known.values()) if key == "pb" else trailing(known, latest, field)
         reason = share.reason or base.reason
         if latest and key in latest.data.get("inapplicable", {}):
             base = missing("不适用 · " + latest.data["inapplicable"][key])

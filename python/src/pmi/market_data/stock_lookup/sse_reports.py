@@ -215,6 +215,8 @@ class SseReports:
     def _window(self, kind: str, begin: str, end: str, cached_pages=None, *, allow_empty=False) -> list[dict]:
         locator = self.index_url(self.sid, begin, end, 1)
         refs = cached_pages if cached_pages is not None else self.inputs.stored(locator)
+        if refs is None and end < str(self.cutoff) and self.inputs.plan.get("structured") is True and not self.review_periods:
+            refs = self.inputs.historical(locator, end)
         refresh_current = end == str(self.cutoff) and self.inputs.plan.get("refresh_current_disclosures")
         if cached_pages is None and (refresh_current or self.review_periods and end >= min(self.review_periods)):
             refs = None
@@ -273,7 +275,7 @@ class SseReports:
         if refs is None:
             # 无全文或版本待核时留存已见的目录作为依据，下次手动补缺再核该日期段。
             resolved = latest_editions(reports)
-            reusable = (allow_empty or bool(resolved)) and not any(r.get("issue") for r in resolved)
+            reusable = (self.inputs.plan.get("structured") or allow_empty or bool(resolved)) and not any(r.get("issue") for r in resolved)
             refs = self.inputs.save(kind, locator, files, "application/javascript", reusable=reusable)
         if len(refs) != page - 1:
             raise invalid("已保存的公告分页数量与返回总数不符")
@@ -296,18 +298,20 @@ class SseReports:
             raise self.errors["index"]
         if self.catalog is None:
             year = self.cutoff.year
+            since = material.spec.get("index_since")
             try:
-                all_reports = self._window(kind, f"{year-2}-01-01", str(self.cutoff))
+                all_reports = self._window(kind, since or f"{year-2}-01-01", str(self.cutoff))
             except StockError as exc:
                 self.errors["index"] = exc
                 raise
-            try:
-                all_reports += self._window(kind, f"{year-5}-01-01", self.history_end)
-            except StockError as exc:
-                self.history_issue = f"{year-5}-01-01 至 {self.history_end} 公告未核全，{exc.message}"
+            if not since:
+                try:
+                    all_reports += self._window(kind, f"{year-5}-01-01", self.history_end)
+                except StockError as exc:
+                    self.history_issue = f"{year-5}-01-01 至 {self.history_end} 公告未核全，{exc.message}"
             self.editions = all_reports
             self.catalog = latest_editions(all_reports)
-            if not self.history_issue and not self.inputs.plan.get("local_report_kind"):
+            if not self.history_issue and not self.inputs.plan.get("local_report_kind") and not self.inputs.plan.get("structured"):
                 known = {r["period_end"] for r in self.catalog}
                 missing = [f"{y}-12-31" for y in range(year - 5, year) if f"{y}-12-31" not in known]
                 # 某报告期末以后的公告段才可能包含缺失的报告。缺整类中报时两个区段均需再核。

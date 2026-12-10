@@ -19,6 +19,7 @@ from pmi.market_data.stock_lookup.mairui_quota import read_certificates, reserve
 from pmi.market_data.stock_lookup.price_update import PriceUpdate
 from pmi.market_data.stock_lookup.sources import SHANGHAI
 from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
+from pmi.market_data.storage import StorageError
 from sqlite_fixture import initialize
 
 TODAY = "2026-12-03"
@@ -196,10 +197,12 @@ class DataConsoleTest(unittest.TestCase):
         with (patch.object(self.lookup, "prepare_daily_price", return_value=task) as prices,
               patch.object(self.lookup, "prepare_daily_capital",
                            side_effect=StockError("fixture_missing", "深交所股本尚未公布")) as capital,
-              patch("pmi.market_data.data_console.publish_prices") as publish):
+              patch("pmi.market_data.data_console.publish_prices",
+                    side_effect=[StorageError("storage_writer_busy"), None]) as publish):
             item, = self._wait(self._start(sid, ["price"]))["items"]
+        prices.assert_called_once()
         self.assertEqual(prices.call_args.kwargs["window"], (TODAY, TODAY))
-        publish.assert_called_once()
+        self.assertEqual([call.args[-1] for call in publish.call_args_list], [task, task])
         self.assertEqual(capital.call_args.args[-1]["date"], TODAY)
         self.assertEqual(item["status"], "failed")
         self.assertEqual(item["dates"], [TODAY])

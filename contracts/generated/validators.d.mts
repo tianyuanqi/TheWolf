@@ -556,6 +556,7 @@ export const EtfPool: (value: unknown) => value is components["schemas"]["EtfPoo
 export const EtfQueryHolders: (value: unknown) => value is components["schemas"]["EtfQueryHolders"];
 export const EtfQueryJob: (value: unknown) => value is components["schemas"]["EtfQueryJob"];
 export const EtfQueryLabel: (value: unknown) => value is components["schemas"]["EtfQueryLabel"];
+export const EtfQueryMetricWindow: (value: unknown) => value is components["schemas"]["EtfQueryMetricWindow"];
 export const EtfQueryNotice: (value: unknown) => value is components["schemas"]["EtfQueryNotice"];
 export const EtfQueryPerformance: (value: unknown) => value is components["schemas"]["EtfQueryPerformance"];
 export const EtfQueryPortfolio: (value: unknown) => value is components["schemas"]["EtfQueryPortfolio"];

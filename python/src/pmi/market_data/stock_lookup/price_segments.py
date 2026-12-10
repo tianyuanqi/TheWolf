@@ -99,7 +99,7 @@ class PriceWindow:
                     volume_unit='股', amount_unit='元', coverage_start=str(self.first), coverage_end=str(self.end),
                     rows=[self.rows[on] for on in sorted(self.rows)], **self.history())
 
-    def collect(self, fetch, *, recover=None, order_gaps=None):
+    def collect(self, fetch, *, recover=None, order_gaps=None, resume=None):
         try:
             if recover:
                 recover()
@@ -108,6 +108,8 @@ class PriceWindow:
                 gaps = order_gaps(gaps)
             for gap in gaps:
                 fetch(gap)
+            if resume:
+                resume()
         except StockError as exc:
             raise PriceGap(self, exc.message) from exc
         except StorageError:

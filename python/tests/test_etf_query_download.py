@@ -305,11 +305,12 @@ class EtfDownloadTest(TestCase):
                 self.assertFalse(downloads.status(fund["id"])["active"])
         with self.store.db.read() as c:
             facts = read_facts(self.store, c, fund["id"])
-        periods = [("2026-12-01", "2026-12-03"), ("2026-11-09", "2026-11-13"),
-                   ("2026-11-16", "2026-11-20"), ("2026-11-23", "2026-11-27"), ("2026-11-30", "2026-11-30")]
+        periods = [("2026-12-01", "2026-12-03"), ("2026-11-26", "2026-11-30"),
+                   ("2026-11-23", "2026-11-25"), ("2026-11-16", "2026-11-20"), ("2026-11-09", "2026-11-13")]
         self.assertEqual(quotes, periods * 2)
         self.assertEqual(nav_pages, ["1"])
-        self.assertEqual([(n["stock"], n.get("channelCode")) for n in notices], [([fund["code"]], ["etfNotice_disc"])] * 4)
+        self.assertEqual([(n["stock"], n.get("channelCode")) for n in notices], [([fund["code"]], ["etfNotice_disc"])] * 3)
+        self.assertEqual(notices[-1]["seDate"], ["2026-12-04", "2026-12-04"])
         self.assertEqual([r["data"]["title"] for r in facts if r["kind"] == "notice"], ["合成基金公告"])
         prices = {r["date"]: r["data"] for r in facts if "close" in r["data"]}
         self.assertEqual(set(prices), set(sessions))

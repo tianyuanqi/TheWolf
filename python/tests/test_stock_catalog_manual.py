@@ -188,12 +188,14 @@ class ManualMarketTests(TestCase):
             run()
         self.assertEqual(requests[0], ("2025-11-03", "2025-11-06"))
         first_gap = caught.exception.preview
-        self.assertEqual(len(first_gap["missing"]), 6)
+        self.assertEqual(set(first_gap["missing"]), unavailable)
+        self.assertEqual([on for on, _ in requests if on < "2025-10-29"],
+                         ["2025-10-28", "2025-10-27", "2025-10-24"])
         self.assertEqual(first_gap["failed_ranges"][-1]["stage"], "request")
         requests.clear()
         with self.assertRaises(StockError) as caught:
             run(first_gap)
-        self.assertEqual(requests[0], ("2025-10-28", "2025-10-28"))
+        self.assertEqual({on for on, _ in requests}, unavailable)
         self.assertEqual(set(caught.exception.preview["missing"]), unavailable)
         self.assertTrue(all(first < "2025-11-01" for first, _ in requests))
         requests.clear()

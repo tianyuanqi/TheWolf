@@ -35944,6 +35944,6 @@
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options"
     }
   ],
-  "source_sha256": "a2cda180696d28fd328bba6c92fe73d2599145c7987f84be57953fd518577fb4",
+  "source_sha256": "2ed9238a990b35f655c132f8866bd30ed92d3479d361121a60195a9dd3293f40",
   "source_version": "4.0.0"
 }

@@ -261,6 +261,7 @@ def project(
     nav_page: int | None = None,
     report_sources: bool = False,
     estimates: bool = False,
+    dated_metrics: bool = False,
     notice_segments=(),
     payout_limits=None,
     today: date | None = None,
@@ -359,20 +360,24 @@ def project(
         for on, item in daily.items()
         if any(item.get(k) is not None for k in market_fields)
     ]
-    if estimates and not market_dates:
-        market_dates = [on for on,item in daily.items() if number(item.get("benchmark"), positive=True) is not None]
+    if dated_metrics or estimates and not market_dates:
+        market_dates.extend(on for on,item in daily.items() if number(item.get("benchmark"), positive=True) is not None)
     listed = identity.get("listed") if estimates else None
     listing_in_window = None
     end = max(market_dates, default=None)
     notes, sessions, flow_calendar = [], [], []
     if end:
         start = max(listed or min(market_dates), (date.fromisoformat(end) - timedelta(days=480)).isoformat())
+        if dated_metrics:
+            start = max("2016-01-01", listed or min(market_dates), min(market_dates))
         try:
             sessions = list(trading_dates(max(start, listed or start), end))
             # 独立于图表和已有数据，定位60日的61个应有份额点。
             baseline = max("2016-01-01", (date.fromisoformat(end) - timedelta(days=120)).isoformat())
             listing_in_window = listed if listed and baseline <= listed <= end else None
             flow_calendar = list(trading_dates(max(baseline, listed or baseline), end))[-61:]
+            if dated_metrics:
+                flow_calendar = sessions
         except FlowError:
             notes.append("交易日历尚未核实，区间计算待补。")
     fund_unit = identity.get("currency")
@@ -413,8 +418,10 @@ def project(
                 ranges.append(dict(basis="notices", start=start, end=end_date, status="indexed"))
     else:
         ranges = review_ranges(reviews)
+    latest_rows = {} if dated_metrics else None
     rows, totals, performance = calculate(sessions, daily, event_rows, window, flow_calendar=flow_calendar, reviews=ranges,
-                                          estimates=estimates, listed=listing_in_window, fixed_nav=money_market(identity))
+                                          estimates=estimates, listed=listing_in_window, fixed_nav=money_market(identity),
+                                          latest_rows=latest_rows)
     if len(rows) < window and rows:
         notes.append(f"所选 {window} 个交易日中，本地行情覆盖 {len(rows)} 个交易日的区间。")
     if estimates and job.get("attempted") and not market_dates and (not listed or listed <= cutoff):
@@ -454,7 +461,7 @@ def project(
         if performance["benchmark"] is None:
             notes.append("缺同期同币种的基金业绩比较基准序列。")
         elif performance["fund"] is not None and performance["difference"] is None:
-            notes.append("基金与基准缺同币种依据，收益差待补。")
+            notes.append("基金与基准缺少同期、同币种的可比窗口，收益差待补。")
     periods = sorted({r["date"] for r in portfolios}, reverse=True)
     chosen = report or next(iter(periods), None)
     portfolio, none_held = _portfolio_at(reversed(portfolios), chosen, market, latest=report is None,
@@ -479,7 +486,8 @@ def project(
             as_of=cutoff,
             latest=today.isoformat(),
             dates=sorted(dates | {cutoff, today.isoformat()}, reverse=True),
-            trade_date=rows[-1]["date"] if rows else None,
+            trade_date=latest_rows.get("quote", {}).get("date") if dated_metrics else rows[-1]["date"] if rows else None,
+            **({"latest_rows": latest_rows} if dated_metrics else {}),
             job=job,
             issues=notes,
             profile=profile,
@@ -506,16 +514,21 @@ def notice_coverage(segments):
 
 
 def payout_documents(c, sid, cutoff):
+    from ..stock_lookup.repository import StockRepository
     if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
         return {}
-    return {source.partition("#")[0]: original for source, original in c.execute(
+    documents = {source.partition("#")[0]: original for source, original in c.execute(
         """SELECT source,original_id FROM etf_query_fact WHERE fund=? AND kind IN ('portfolio','holders')
            AND original_id IS NOT NULL AND public_day<=? ORDER BY public_day,ordinal""", (sid, cutoff))}
+    for url, receipt in (StockRepository.read(c, "etf-documents:" + sid) or {}).items():
+        if url in documents and receipt.get("doc") == documents[url] and "payout_evidence" in receipt:
+            documents[url] = receipt["payout_evidence"]
+    return documents
 
 
 def read_view(service, sid: str, *, manager_coverage=False, availability=False, **selection) -> dict:
     """普通读不创建任务或表，目录和日度、披露事实从同一个本地读事务取得。"""
-    from .download import display_facts, read_facts
+    from .download import display_facts, load_fact_rows
     from .history import checkpoints, window as history_window
     from .manager import for_company
     from .nav_coverage import coverage
@@ -534,34 +547,36 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
             fund = saved
         # 最新页可从原索引复核旧回执。回看过去时沿用当时已保存的核验结论。
         latest = not cutoff or cutoff == datetime.now(SHANGHAI).date().isoformat()
-        facts = read_facts(service.store, c, sid, review_saved_indexes=latest)
-        segments = checkpoints(c, sid) if selection.get("estimates") or manager_coverage and not cutoff else {}
+        load_rows = load_fact_rows(service.store, c, sid, review_saved_indexes=latest)
+        job = service.store.read(c, "etf-job:" + sid) or {}
+        segments = checkpoints(c, sid) if (selection.get("estimates") or manager_coverage or availability) else {}
         if selection.get("estimates"):
             selection["notice_segments"] = notice_coverage(segments)
-        if manager_coverage and not cutoff:
-            job = service.store.read(c, "etf-job:" + sid) or {}
-            try:
-                start, end = history_window(service.etf_downloads.clock(), fund.get("established"), job.get("start"))
-            except FlowError:
-                calendar_missing = True
-            else:
-                if job.get("history_version") == 2 and job.get("start"):
-                    start = job["start"]
-                established = [r["data"]["established"] for r in facts
-                               if r["kind"] == "profile" and r["data"].get("established")]
-                start = max([start, fund.get("established") or start, *established])
-                items = coverage(fund, segments, facts, start, end)
-                company = fund.get("manager")
-                source = for_company(company)
-                coverage_result = dict(company=company, source=source.key if source else None,
-                                       start=start, end=end, fields=[item.as_dict() for item in items])
-        projected = list(display_facts(facts, sid, cutoff))
-        if selection.get("estimates") and any(r["kind"] == "notice" for r in projected):
             documents = payout_documents(c, sid, cutoff or datetime.now(SHANGHAI).date().isoformat())
-        if availability and not cutoff and not calendar_missing and (facts or service.store.read(c, "etf-job:" + sid)):
-            from ..data_console_inventory import etf_materials
-            materials, _, _ = etf_materials(service.store, c, sid, fund, service.etf_downloads.clock(),
-                                            facts=facts, projected=projected)
+    facts = load_rows()
+    projected = list(display_facts(facts, sid, cutoff))
+    moment = service.etf_downloads.clock()
+    nav_coverage = None
+    if manager_coverage and not cutoff:
+        try:
+            start, end = history_window(moment, fund.get("established"), job.get("start"))
+        except FlowError:
+            calendar_missing = True
+        else:
+            if job.get("history_version") == 2 and job.get("start"):
+                start = job["start"]
+            established = [r["data"]["established"] for r in facts
+                           if r["kind"] == "profile" and r["data"].get("established")]
+            start = max([start, fund.get("established") or start, *established])
+            items = coverage(fund, segments, facts, start, end)
+            nav_coverage = (start, end, next(r for r in items if r.kind == "nav"))
+            company = fund.get("manager")
+            source = for_company(company)
+            coverage_result = dict(company=company, source=source.key if source else None,
+                                   start=start, end=end, fields=[item.as_dict() for item in items])
+    if availability and not cutoff and not calendar_missing and (facts or job):
+        from ..data_console_inventory import etf_coverage_materials
+        materials = etf_coverage_materials(fund, moment, facts, projected, job, segments, nav_coverage=nav_coverage)
     if documents:
         from .payouts import payout_bounds
         selection["payout_limits"] = payout_bounds(projected, documents=documents, database=service.store.db)

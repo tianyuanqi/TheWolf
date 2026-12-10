@@ -29100,6 +29100,15 @@
         ],
         "additionalProperties": false
       },
+      "EtfQueryMetricWindow": {
+        "type": "object",
+        "properties": {
+          "start": { "type": "string" },
+          "end": { "type": "string" }
+        },
+        "required": ["start", "end"],
+        "additionalProperties": false
+      },
       "EtfQueryPerformance": {
         "type": "object",
         "properties": {
@@ -29146,6 +29155,17 @@
           "fund_estimated": {
             "type": "boolean"
           },
+          "periods": {
+            "type": "object",
+            "properties": {
+              "fund": { "$ref": "#/components/schemas/EtfQueryMetricWindow" },
+              "benchmark": { "$ref": "#/components/schemas/EtfQueryMetricWindow" },
+              "difference": { "$ref": "#/components/schemas/EtfQueryMetricWindow" },
+              "drawdown": { "$ref": "#/components/schemas/EtfQueryMetricWindow" }
+            },
+            "additionalProperties": false
+          },
+          "difference_estimated": { "type": "boolean" },
           "drawdown_estimated": {
             "type": "boolean"
           }
@@ -29161,6 +29181,18 @@
       "EtfQueryTotal": {
         "type": "object",
         "properties": {
+          "latest_complete": {
+            "type": "object",
+            "properties": {
+              "start": { "type": "string" },
+              "end": { "type": "string" },
+              "value": { "type": "number" },
+              "currency": { "type": "string" },
+              "estimated": { "type": "boolean" }
+            },
+            "required": ["start", "end", "value", "currency", "estimated"],
+            "additionalProperties": false
+          },
           "days": {
             "type": "integer"
           },
@@ -29505,6 +29537,15 @@
       "EtfQueryView": {
         "type": "object",
         "properties": {
+          "latest_rows": {
+            "type": "object",
+            "properties": {
+              "quote": { "$ref": "#/components/schemas/EtfQueryRow" },
+              "shares": { "$ref": "#/components/schemas/EtfQueryRow" },
+              "flow": { "$ref": "#/components/schemas/EtfQueryRow" }
+            },
+            "additionalProperties": false
+          },
           "stock_holdings_status": { "type": "string", "enum": ["none_held", "inapplicable"] },
           "stock": {
             "$ref": "#/components/schemas/StockIdentity"

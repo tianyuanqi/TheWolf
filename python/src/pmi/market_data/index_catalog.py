@@ -57,18 +57,21 @@ class IndexIdentity:
     index_id: str
     name: str
     aliases: tuple[str, ...]
+    code: str | None = None
 
 
 DISCLOSED_INDICES = (
-    IndexIdentity("sse:000016:price", "上证50", ("000016", "000016.SH", "上证50", "上证50指数", "SSE 50", "SSE 50 Index")),
+    IndexIdentity("sse:000016:price", "上证50", ("000016", "000016.SH", "上证50", "上证50指数", "SSE 50", "SSE 50 Index"), "000016"),
     IndexIdentity("csi:000905:price", "中证500", ("000905", "000905.SH", "399905", "399905.SZ", "中证500",
-                  "中证500指数", "中证小盘500指数", "CSI 500", "CSI 500 Index")),
+                  "中证500指数", "中证小盘500指数", "CSI 500", "CSI 500 Index"), "000905"),
     IndexIdentity("sse:H00016:total", "上证50全收益指数", ("H00016", "上证50全收益指数")),
 )
 
 # 标的查询沿用已准入的上交所日 K 范围。身份登记和一次性样本核验均不增加正式取数对象。
 ETF_DAY_K = {index.index_id: index for index in INDICES if index.index_id in (
     "csi:000300:price", "csi:000852:price", "sse:000001:price", "sse:000688:price")}
+ETF_MANUAL_DAY_K = {**ETF_DAY_K, **{index.index_id: index for index in DISCLOSED_INDICES
+                                    if index.index_id in ("sse:000016:price", "csi:000905:price")}}
 
 
 def _alias_key(value):

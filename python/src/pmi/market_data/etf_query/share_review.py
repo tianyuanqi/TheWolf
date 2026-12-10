@@ -255,11 +255,26 @@ def review_saved_indexes(database, sid, records):
                     item.pop("unclassified_dates", None)
 
 
+def read_event(get, sid, public, title, url):
+    from .official import Batch, fact
+    raw = get(url)
+    with pdfplumber.open(BytesIO(raw)) as pdf:
+        if not 1 <= len(pdf.pages) <= 40:
+            raise ValueError("公告页数待核")
+        text = "\n".join(p.extract_text() or "" for p in pdf.pages)
+    on, event = notice_event(text, sid[:6], title)
+    if event["type"] == "split" and SPLIT_RESULT.fullmatch(_title(title)) and on > public:
+        raise ValueError("拆分结果的生效日晚于公告披露日")
+    if event["type"] in ("split", "split_plan", "split_cancel"):
+        event["id"] = url
+    return Batch([fact("event", on, public, url, event)], raw)
+
+
 def index_reviews(get, sid, first, last, checked, pages, *, saved_events=None):
     """全部页及相关原件核对后发布。每份索引原件独立绑定；少一页的发布不能证明覆盖。"""
     from .official import Batch, fact
 
-    issues, evidence, documents, pending, errors = [], [], [], [], []
+    issues, evidence, pending, errors = [], [], [], []
     unclassified, income_pending = set(), []
     for _, _, rows, _ in pages:
         for public, title, url in rows:
@@ -274,18 +289,9 @@ def index_reviews(get, sid, first, last, checked, pages, *, saved_events=None):
                 evidence.append((url, digest))
                 continue
             try:
-                raw = get(url)
-                with pdfplumber.open(BytesIO(raw)) as pdf:
-                    if not 1 <= len(pdf.pages) <= 40:
-                        raise ValueError("公告页数待核")
-                    text = "\n".join(p.extract_text() or "" for p in pdf.pages)
-                on, event = notice_event(text, sid[:6], title)
-                if event["type"] == "split" and SPLIT_RESULT.fullmatch(_title(title)) and on > public:
-                    raise ValueError("拆分结果的生效日晚于公告披露日")
-                if event["type"] in ("split", "split_plan", "split_cancel"):
-                    event["id"] = url
-                documents.append(Batch([fact("event", on, public, url, event)], raw))
-                evidence.append((url, sha256(raw).hexdigest()))
+                batch = read_event(get, sid, public, title, url)
+                evidence.append((url, sha256(batch.raw).hexdigest()))
+                yield batch
             except InterruptedError:
                 raise
             except (StockError, ValueError, KeyError, OSError, PSException, PdfminerException) as exc:
@@ -297,7 +303,6 @@ def index_reviews(get, sid, first, last, checked, pages, *, saved_events=None):
                 if SPLIT.search(_title(title)):
                     issues.append(detail)
                     pending.append(public)
-    yield from documents
     digests = [sha256(raw).hexdigest() for _, raw, _, _ in pages]
     version = sha256(json.dumps([digests, evidence, issues], ensure_ascii=False).encode()).hexdigest()
     for i, (url, raw, _, count) in enumerate(pages, 1):

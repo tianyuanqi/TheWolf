@@ -70,7 +70,9 @@ class Exchange:
             "总股本扣除回购专用证券账户中的股份数为900股。",
         )
 
-    def fetch(self, url, limit, *, json_body=None):
+    def fetch(self, url, limit, *, json_body=None, before_send=None):
+        if before_send:
+            before_send()
         self.requests.append((url, json_body))
         parts = urlsplit(url)
         if url == ANNOUNCEMENTS:

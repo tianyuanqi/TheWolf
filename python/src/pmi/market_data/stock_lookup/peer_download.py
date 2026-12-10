@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
-from time import sleep
+from urllib.parse import urlsplit
 
 from pmi.market_data.storage import StorageError
 from pmi.market_data.storage.database import canonical, digest
@@ -11,7 +11,7 @@ from pmi.market_data.storage.documents import Documents
 from pmi.market_data.storage.originals import Originals
 from pmi.market_data.storage.schema import PEER_QUOTE_INPUT_SCHEMA
 from .f10_source import BASE, member_table, metric_batch, metric_url
-from .exchange_inputs import retryable
+from .sources import SourceRequests
 from .peer_quotes import check_quote_day, current_quote, latest_closed, post_close, publish_quote
 from .research import F10_GROUPS, peer_finance_known
 from .sources import SHANGHAI, StockError, invalid
@@ -125,20 +125,15 @@ class PeerDownload:
                         self.store.write(c, order_key, order)
                 return result
 
+        requests = SourceRequests(self.service.stop_event, store=self.store, check_writes=self.service.check_writes)
         def fetch(url):
             self.service.source.check_url(url)
-            attempts = 2 if self.service.order_prefix == "api-job:" else 1
-            for attempt in range(attempts):
+            def reserve():
+                if self.service.stop_event.is_set():
+                    raise InterruptedError("下载已取消")
                 change(lambda c, job: job.update(requests=job.get("requests", 0) + 1))
-                try:
-                    raw = self.service.source.read_browser_document(
-                        "stock_f10_read.cjs", "同花顺 F10", url, 8 * 1024 * 1024
-                    )
-                    break
-                except StockError as exc:
-                    if attempt + 1 == attempts or not retryable(exc):
-                        raise
-                    sleep(0.5)
+            raw = requests.run(urlsplit(url).hostname, lambda: self.service.source.read_browser_document(
+                "stock_f10_read.cjs", "同花顺 F10", url, 8 * 1024 * 1024, before_send=reserve))
             return raw, dict(url=url, object_id=sha256(raw).hexdigest(), retrieved_at=clock().isoformat())
 
         def source(url):

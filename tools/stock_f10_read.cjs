@@ -1,4 +1,5 @@
 // 单次手动操作只打开指定 F10 文档，其他请求均不属于本次采集。
+const {beforeSend, httpFailure, fail} = require('./stock_browser_meter.cjs');
 const {join} = require('node:path');
 const {homedir} = require('node:os');
 
@@ -20,17 +21,16 @@ async function read(address, limit) {
     const page=await browser.newPage({javaScriptEnabled:false,serviceWorkers:'block'});
     await page.route('**/*',route=>{
       const req=route.request();
-      return req.method()==='GET' && req.resourceType()==='document' && req.url()===address ? route.continue() : route.abort();
+      if (req.method()!=='GET' || req.resourceType()!=='document' || req.url()!==address) return route.abort();
+      beforeSend();
+      return route.continue();
     });
     const res=await page.goto(address,{waitUntil:'domcontentloaded',timeout:25000});
-    if(res?.status()!==200 || res.url()!==address) throw Error('HTTP '+(res?.status()??0));
+    if(res?.status()!==200 || res.url()!==address) throw httpFailure(res?.status()??0, res?.headers()['retry-after']);
     const bytes=await res.body();
     if(!bytes.length || bytes.length>limit) throw Error('invalid size');
     return bytes;
   } finally { await browser.close(); }
 }
 
-read(process.argv[2],Number(process.argv[3])).then(bytes=>process.stdout.write(bytes)).catch(e=>{
-  console.error(/^HTTP \d{3}$/.test(e.message)?e.message:'F10 document unavailable');
-  process.exitCode=1;
-});
+read(process.argv[2],Number(process.argv[3])).then(bytes=>process.stdout.write(bytes)).catch(fail);

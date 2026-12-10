@@ -68,55 +68,76 @@ def parse(raw, url, code, on, observed, previous):
     return Batch([fact("pcf", on, public, url, fields, first_seen=changed)],raw)
 
 
-def history(get, store, sid, start, until, old, stop):
+def history(get, store, sid, start, until, old, stop, *, manual=True):
     from .daily import SOURCE_ERRORS
     from .official import Batch
     known = {r["date"]:r for r in old if r["kind"]=="pcf"}
     keys = {on:{"pcf"} for on in known}
     with store.db.read() as c:
         receipts = checkpoints(c,sid)
+    unresolved = {}
+    deferred = []
     failures = 0
-    for first, last in months(start, until):
-        if not needs_period(receipts,"sz_pcf",first,last,until,keys):
-            continue
-        try:
-            files = index(get,sid[:6],first,last)
-            prior = receipts.get(("sz_pcf",first))
-            pending = []
-            last_file = None
-            for on,url in sorted(files.items(),reverse=True):
-                if stop.is_set():
-                    raise InterruptedError
-                if on not in known or known[on]["source"] != url:
-                    try:
-                        batch = parse(get(url),url,sid[:6],on,until,known.get(on))
-                        if last_file is not None:
-                            yield last_file, ""
-                        last_file = batch
-                    except InterruptedError:
-                        raise
-                    except SOURCE_ERRORS as error:
-                        pending.append(on)
-                        yield Batch([], None).problem("pcf", "深交所申赎清单", on, on, "清单原件待补", error=error)
-                        if len(pending) >= 3:
-                            break
-            if pending:
-                if last_file is not None:
-                    yield last_file, ""
-                yield [], f"{first} 至 {last} 深交所申赎清单原件未通过核对，已存版本可读"
-                failures += 1
-                if failures >= 3:
-                    break
-                continue
-            receipt = last_file if last_file is not None else Batch([],None)
-            omitted = set(prior[2].get("pcf",())) - set(files) - known.keys() if prior else set()
-            receipt.checkpoint = ("sz_pcf",first,last,{"pcf":list(files)},{"缺清单":sorted(omitted)} if omitted else {})
-            yield receipt, ""
+    def periods():
+        nonlocal failures
+        for first, last in months(start, until):
+            if needs_period(receipts,"sz_pcf",first,last,until,keys):
+                yield first, last, None, False
+        if manual:
             failures = 0
+            yield from deferred
+
+    for first, last, remaining, resumed in periods():
+        if stop.is_set():
+            raise InterruptedError
+        if failures >= 3 and not resumed:
+            deferred.append((first,last,None,True))
+            continue
+        if failures >= 3:
+            break
+        prior = receipts.get(("sz_pcf",first))
+        try:
+            files = index(get,sid[:6],first,last) if remaining is None else remaining
         except InterruptedError:
             raise
         except SOURCE_ERRORS as error:
             yield Batch([], None).problem("pcf", "深交所申赎清单索引", first, last, "深交所申赎清单待补", error=error)
-            failures += 1
-            if failures >= 3:
+            if getattr(error,"upstream_status",None) in (401,403,429):
                 break
+            failures += 1
+            continue
+        pending = []
+        queue = [(on,url) for on,url in sorted(files.items(),reverse=True)
+                 if on not in known or known[on]["source"] != url]
+        for pos,(on,url) in enumerate(queue):
+            if stop.is_set():
+                raise InterruptedError
+            if failures >= 3:
+                if not resumed:
+                    deferred.append((first,last,dict(queue[pos:]),True))
+                pending.extend(d for d,_ in queue[pos:])
+                break
+            try:
+                batch = parse(get(url),url,sid[:6],on,until,known.get(on))
+                known[on] = batch[0]
+                keys[on] = {"pcf"}
+                yield batch, ""
+                failures = 0
+            except InterruptedError:
+                raise
+            except SOURCE_ERRORS as error:
+                pending.append(on)
+                yield Batch([], None).problem("pcf", "深交所申赎清单", on, on, "清单原件待补", error=error)
+                if getattr(error,"upstream_status",None) in (401,403,429):
+                    return
+                failures += 1
+        # 残段补完后仍保留原月账中的缺项，只清除已有正式原件的日期。
+        omitted = set(prior[2].get("pcf",())) - set(files) - known.keys() if prior else set()
+        complete = {on for on,url in files.items() if on in known and known[on]["source"] == url}
+        missing = set(pending) | omitted | (unresolved.get(first,set()) - complete)
+        unresolved[first] = missing
+        receipt = Batch([],None)
+        receipt.checkpoint = ("sz_pcf",first,last,{"pcf":list(files)},{"缺清单":sorted(missing)} if missing else {})
+        yield receipt, ""
+        if not missing:
+            failures = 0

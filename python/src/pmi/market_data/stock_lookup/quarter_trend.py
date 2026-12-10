@@ -139,7 +139,9 @@ class QuarterTrend:
     def cash_per_share(self, end: str, report: Report | None) -> Figure:
         if not report:
             return missing(f"缺少 {end} 的期末普通股数")
-        return calculate(self.amount(end, "cash"), closing_shares(report, self.reports.values()), "每股")
+        shares = closing_shares(report, self.reports.values())
+        value = calculate(self.amount(end, "cash"), shares, "每股")
+        return replace(value, method=shares.method) if value.value is not None and shares.method else value
 
     def ratio_disclosure(self, n, report, key):
         annual = self.annual_rows.get((n, key))

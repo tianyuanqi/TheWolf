@@ -157,7 +157,7 @@ def _flow_totals(rows, calendar, estimates=False, listed=None):
     return totals
 
 
-def _nav_step(item, prior, events, ratio, conversion_status, split_issue, coverage, risks, fixed_nav):
+def _nav_step(on, item, prior, events, ratio, conversion_status, split_issue, coverage, risks, fixed_nav):
     """只在相邻同币种净值上复算，真实特殊事件的参数优先于普通日假设。"""
     nav = number(item.get("nav"), positive=True)
     prev = number(prior.get("nav"), positive=True)
@@ -177,6 +177,7 @@ def _nav_step(item, prior, events, ratio, conversion_status, split_issue, covera
         return None, False, "特殊收益事件的实施条款待核"
     dividends = [e for e in events if e.get("type") == "dividend"]
     reinvest = ONE
+    estimated_price = False
     if dividends:
         if len({e["effective"] for e in dividends if "effective" in e}) > 1:
             return None, False, "两次净值之间有多次分红，缺各次再投资序列"
@@ -192,17 +193,19 @@ def _nav_step(item, prior, events, ratio, conversion_status, split_issue, covera
             return None, False, "缺明确的每份分红金额或金额冲突"
         if ratio != ONE or any(e.get("type") == "split" for e in events):
             return None, False, "同日分红与折算的执行顺序待核"
-        if len(prices) != 1 or None in prices or any(e.get("deferred_reinvestment") for e in dividends):
+        deferred = any(e.get("deferred_reinvestment") or e.get("reinvest_date", on) != on for e in dividends)
+        if not prices and not fixed_nav and not deferred and all(e.get("effective", on) == on for e in dividends):
+            prices.add(nav)
+            estimated_price = True
+        if len(prices) != 1 or None in prices or deferred:
             return None, False, "缺适用的分红再投资净值或再投资日期"
         reinvest += amounts.pop() / prices.pop()
     elif fixed_nav:
         return None, False, "缺固定净值基金的收益分配资料"
     documented = income_verified or any(r.get("income_reviewed") is True or r.get("total") == 0 for r in coverage)
-    if not (documented or coverage or dividends or any(e.get("type") == "split" for e in events)):
-        return None, False, "缺当日适用的分红及收益分配资料"
     if not documented and not dividends and abs(nav * ratio / prev - ONE) >= Decimal("0.25"):
         return None, False, "可比净值显著跳变，缺解释该变动的事件资料"
-    return nav * ratio * reinvest / prev, not documented or conversion_status == "estimated", None
+    return nav * ratio * reinvest / prev, estimated_price or not documented or conversion_status == "estimated", None
 
 
 def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixed_nav=False):
@@ -286,7 +289,7 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
                         and r["start"] <= on <= r["end"]]
             risks = max((r["start"] for r in reviews if r.get("risk") == "income" and r["start"] <= on
                          and (on <= r["end"] or prior_date and prior_date < r["end"])), default="")
-            multiplier, estimated, issue = _nav_step(item, prior, all_events, ratio, status, review_issue,
+            multiplier, estimated, issue = _nav_step(on, item, prior, all_events, ratio, status, review_issue,
                                                        coverage, risks, fixed_nav)
             extra = dict(conversion_status=status, step_estimated=estimated, return_issue=issue)
         rows.append(
@@ -323,16 +326,11 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
     return rows
 
 
-def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], window: int,
-              *, flow_calendar=None, reviews=(), estimates=False, listed=None, fixed_nav=False) -> tuple[list, list, dict]:
-    """图窗与累计额复用同一套逐日计算，历史缺口保持为空。"""
-    calendar = dates if flow_calendar is None else flow_calendar
-    rows = daily_rows(dates, daily, events, calendar, reviews, estimates=estimates, fixed_nav=fixed_nav)
-    totals = _flow_totals(rows, calendar, estimates, listed)
-    visible = rows[-window:]
+def _performance_window(rows, daily, estimates):
+    visible = [dict(row) for row in rows]
     performance = dict(fund=None, benchmark=None, difference=None, drawdown=None)
     if not visible:
-        return [], totals, performance
+        return [], performance
     first = visible[0]
     base_index, base_benchmark = first["index"], first["benchmark"]
     identifiers = {r["benchmark_id"] for r in visible if r["benchmark"] is not None}
@@ -389,4 +387,70 @@ def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], wind
         if estimates:
             performance.update(fund_estimated=performance["fund"] is not None and estimated_path,
                                drawdown_estimated=complete and estimated_drawdown)
+    return visible, performance
+
+
+def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], window: int,
+              *, flow_calendar=None, reviews=(), estimates=False, listed=None, fixed_nav=False, latest_rows=None) -> tuple[list, list, dict]:
+    calendar = dates if flow_calendar is None else flow_calendar
+    rows = daily_rows(dates, daily, events, calendar, reviews, estimates=estimates, fixed_nav=fixed_nav)
+    totals = _flow_totals(rows, calendar, estimates, listed)
+    visible, performance = _performance_window(rows[-window:], daily, estimates)
+    if latest_rows is None or not visible:
+        return visible, totals, performance
+
+    for label, field in (("quote", "close"), ("shares", "shares"), ("flow", "flow")):
+        last = next((r for r in reversed(rows) if r[field] is not None), None)
+        if last:
+            snapshot = _performance_window([last], daily, estimates)[0][0]
+            latest_rows[label] = dict(snapshot, fund_return=None, benchmark_return=None)
+
+    # 保留所选窗口的小计，另列最近足日数的同币种、同份额窗口。
+    pending = {total["days"]: total for total in totals if total.get("status") != "covered"}
+    run, last_basis = 0, None
+    ends = {}
+    for pos, row in enumerate(rows):
+        basis = (row["nav_currency"], row["share_scope"])
+        run = (run + 1 if basis == last_basis else 1) if row["flow"] is not None else 0
+        last_basis = basis
+        for n in pending:
+            if run >= n:
+                ends[n] = pos + 1
+    for n, end in ends.items():
+        span = rows[end-n:end]
+        pending[n]["latest_complete"] = dict(start=span[0]["date"], end=span[-1]["date"],
+            value=sum(r["flow"] for r in span), currency=span[-1]["nav_currency"],
+            estimated=any(r.get("conversion_status") == "estimated" for r in span))
+
+    # 逐项选择完整窗口。收益差始终在同一个窗口内计算，不能直接减两张不同日期的卡。
+    periods = {}
+    keys = ("fund", "benchmark", "difference", "drawdown")
+    def use(values, first, last):
+        for key in keys:
+            if key in periods or values[key] is None:
+                continue
+            performance[key] = values[key]
+            periods[key] = dict(start=first, end=last)
+            if key in ("fund", "difference", "drawdown"):
+                flag = "drawdown_estimated" if key == "drawdown" else "fund_estimated"
+                performance[key + "_estimated"] = values.get(flag, False)
+    use(dict(performance), visible[0]["date"], visible[-1]["date"])
+    latest_benchmark = next((daily[r["date"]]["expected_benchmark_id"] for r in reversed(rows)
+                             if "expected_benchmark_id" in daily.get(r["date"], {})), None)
+    for end in range(len(rows)-1, window-1, -1):
+        last, first = rows[end-1], rows[end-window]
+        fund_inputs = all(r["index"] is not None or r["nav"] is not None for r in (first, last))
+        bench_inputs = all(r["benchmark"] is not None and
+                           (not latest_benchmark or r["benchmark_id"] == latest_benchmark) for r in (first, last))
+        if len(periods) == len(keys):
+            break
+        if not ((fund_inputs and ("fund" not in periods or "drawdown" not in periods))
+                or bench_inputs and "benchmark" not in periods
+                or fund_inputs and bench_inputs and "difference" not in periods):
+            continue
+        _, values = _performance_window(rows[end-window:end], daily, estimates)
+        if not bench_inputs:
+            values.update(benchmark=None, difference=None)
+        use(values, first["date"], last["date"])
+    performance["periods"] = periods
     return visible, totals, performance

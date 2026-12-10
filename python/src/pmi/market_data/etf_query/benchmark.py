@@ -9,7 +9,7 @@ import re
 import unicodedata
 
 from .history import trading_dates
-from pmi.market_data.index_catalog import ETF_DAY_K, benchmark_identity
+from pmi.market_data.index_catalog import ETF_DAY_K, ETF_MANUAL_DAY_K, benchmark_identity
 from pmi.market_data.stock_lookup.sources import StockError
 from pmi.market_data.stock_lookup.sse_prices import price_rows, price_url
 
@@ -65,22 +65,32 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
     first, end, received = job["start"], job["end"], job["clicked"][:10]
     sessions = trading_dates(first, end)
     disclosed = assignments(known_facts, sessions, received)
+    stored = {}
+    for fact in sorted(known_facts, key=lambda row: row["public"]):
+        if fact["kind"] == "daily":
+            stored.setdefault(fact["date"], {}).update(fact["data"])
     matches = {}
+    routes = ETF_MANUAL_DAY_K if job.get("manual_benchmark") else ETF_DAY_K
     for entry, dates in groupby(sessions, key=disclosed.get):
         span = list(dates)
         name, identity = entry or ("", None)
-        if identity and identity.index_id in ETF_DAY_K:
-            matches.update(dict.fromkeys(span, ETF_DAY_K[identity.index_id]))
+        if identity and identity.index_id in routes:
+            matches.update(dict.fromkeys(span, routes[identity.index_id]))
+            continue
+        if identity and identity.index_id in ETF_MANUAL_DAY_K:
+            span = [on for on in span if stored.get(on, {}).get("benchmark_id") != identity.index_id
+                    or stored[on].get("benchmark") is None or stored[on].get("benchmark_currency") != "CNY"]
+            if not span:
+                continue
+            reason = f"{identity.name}的点位可由手动更新补取"
+            yield Batch([], None).problem("benchmark", identity.name, span[0], span[-1], reason,
+                code="source_not_connected", stage="mapping")
             continue
         reason = ("缺基金比较基准的适用文件" if not name else
                   f"{identity.name}已识别，正式历史点位来源未接入" if identity else
                   f"产品文件披露“{name}”，该基准口径未接入")
         yield Batch([], None).problem("benchmark", "基金产品文件", span[0], span[-1], reason,
             code="source_not_connected" if name else "missing_input", stage="mapping" if name else "calculation")
-    stored = {}
-    for fact in sorted(known_facts, key=lambda row: row["public"]):
-        if fact["kind"] == "daily":
-            stored.setdefault(fact["date"], {}).update(fact["data"])
     needed = []
     for on, index in matches.items():
         old = stored.get(on, {})
@@ -90,21 +100,24 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
             or old.get("benchmark_currency") != "CNY"
         ):
             needed.append(on)
+    needed.reverse()
     cursor = 0
+    failures = 0
     positions = {on: i for i, on in enumerate(sessions)}
     while cursor < len(needed):
         if stop.is_set():
             raise InterruptedError
-        start = date.fromisoformat(needed[cursor])
+        last = date.fromisoformat(needed[cursor])
         index = matches[needed[cursor]]
         batch = []
         while cursor < len(needed) and matches[needed[cursor]] == index:
             on = needed[cursor]
-            if date.fromisoformat(on) > start + timedelta(days=90) or batch and positions[on] != positions[batch[-1]] + 1:
+            if date.fromisoformat(on) < last - timedelta(days=90) or batch and positions[on] != positions[batch[-1]] - 1:
                 break
             batch.append(on)
             cursor += 1
-        last = date.fromisoformat(batch[-1])
+        batch.reverse()
+        start = date.fromisoformat(batch[0])
         url = price_url(index.code + ".SH", start, last)
         try:
             raw = get(url)
@@ -126,6 +139,7 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
                 for on in batch if on in selected
             ]
             yield Batch(output, raw), ""
+            failures = 0
             missing = sorted(set(batch) - selected.keys())
             if missing:
                 yield Batch([], None).problem("benchmark", index.name, missing[0], missing[-1],
@@ -135,3 +149,9 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
         except (StockError, ValueError, TypeError, KeyError, OSError) as error:
             yield Batch([], None).problem("benchmark", index.name, str(start), str(last),
                 f"{index.name} {start} 至 {last} 比较基准缺少可核实的交易所点位。", error=error)
+            failures += 1
+            if failures >= 3 or getattr(error, "upstream_status", None) in (401, 403, 429):
+                if cursor < len(needed):
+                    yield Batch([], None).problem("benchmark", "上交所日 K", needed[-1], needed[cursor],
+                        "基准来源暂缓，余下缺日留待续传", error=error)
+                break

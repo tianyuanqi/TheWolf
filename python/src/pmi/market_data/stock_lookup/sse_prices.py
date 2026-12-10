@@ -7,7 +7,7 @@ import re
 from urllib.parse import urlencode
 
 from .price_segments import PriceWindow
-from .sources import day, invalid, source_number
+from .sources import StockError, day, invalid, source_number
 
 PRICE_HOST = "yunhq.sse.com.cn"
 FIELDS = ("date", "open", "high", "low", "close", "volume", "amount")
@@ -45,11 +45,36 @@ def price_rows(raw, sid, first, last):
 
 def read_sse_prices(inputs, sid, last, material, previous=None):
     window = PriceWindow(inputs, sid, last, material, previous, "sse_day_k")
+    attempted = set()
+    failures = 0
 
     def fetch(span):
+        nonlocal failures
         start, end = day(span.start), day(span.end)
         url = price_url(sid, start, end)
-        raw = inputs.fetch("prices", url, 2 * 1024 * 1024)
-        window.accept(price_rows(raw, sid, start, end), span.dates, url, raw, "application/json")
+        if url in attempted or failures >= 3:
+            return
+        attempted.add(url)
+        stage = "request"
+        try:
+            raw = inputs.fetch("prices", url, 2 * 1024 * 1024)
+            stage = "parse"
+            rows = price_rows(raw, sid, start, end)
+        except (StockError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, StockError) and stage == "request" and (
+                    exc.code != "stock_material_unavailable" or exc.upstream_status in (400, 401, 403, 404, 429)):
+                raise
+            failures += 1
+            window.failed_ranges.append(dict(source=PRICE_HOST, first=span.start, last=span.end, stage=stage,
+                code=getattr(exc, "code", "invalid_response"), reason=str(exc)))
+            return
+        window.accept(rows, span.dates, url, raw, "application/json")
+        failures = 0
 
-    return window.collect(fetch)
+    def resume():
+        nonlocal failures
+        failures = 0
+        for gap in reversed(window.gaps()):
+            fetch(gap)
+
+    return window.collect(fetch, order_gaps=reversed, resume=resume if inputs.plan.get("first_click_at") else None)

@@ -190,7 +190,9 @@ class BseSupplementTests(TestCase):
                 catalog = app.store.catalog_data(c)
                 app.store.write(c, "catalog", dict(catalog, stocks=[*catalog["stocks"], new_member]))
 
-            def fetch(reader, provider, url, limit):
+            def fetch(reader, provider, url, limit, *, before_send=None):
+                if before_send:
+                    before_send()
                 url_log.append(url)
                 if url.endswith("/field.html"):
                     entered.set()

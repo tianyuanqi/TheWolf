@@ -40,7 +40,11 @@ def _statement(text):
 @lru_cache(maxsize=128)
 def _report(database, original):
     """复用已核过基金身份的原件。只读利润分配、日后事项及目录定位的管理人报告。"""
-    with pdfplumber.open(BytesIO(Originals(database).get(original))) as pdf:
+    return report_evidence(Originals(database).get(original))
+
+
+def report_evidence(raw):
+    with pdfplumber.open(BytesIO(raw)) as pdf:
         pages = set()
         page_ids = {p.page_obj.pageid:i for i,p in enumerate(pdf.pages)}
         try:
@@ -106,7 +110,8 @@ def payout_bounds(facts, *, documents=None, database=None):
         if not candidates:
             continue
         try:
-            single, anchors = _report(database, documents[source])
+            evidence = documents[source]
+            single, anchors = _report(database, evidence) if isinstance(evidence, str) else evidence
         except (KeyError, ValueError, TypeError, OSError, PSException, PdfminerException):
             continue
         in_period = [d for d in declared_dates if year <= d <= period]

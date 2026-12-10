@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 from calendar import monthrange
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
+from http.client import IncompleteRead, RemoteDisconnected
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
-from time import monotonic
+import socket
+from select import select
+from tempfile import TemporaryFile
+from threading import Lock
+from time import monotonic, sleep, time
 import re
 import unicodedata
 from urllib.error import URLError, HTTPError
@@ -32,10 +40,116 @@ RETIRED_SZSE_CHART_PATH = "/api/market/ssjjhq/getHistoryData"
 class StockError(Exception):
     """可向页面公开的错误，不暴露私有输入路径。"""
 
-    def __init__(self, code: str, message: str, status: int = 409, *, upstream_status: int | None = None):
+    def __init__(self, code: str, message: str, status: int = 409, *, upstream_status: int | None = None,
+                 transient=False, retry_after=None):
         self.code, self.message, self.status = code, message, status
         self.upstream_status = upstream_status
+        self.transient = transient or upstream_status in (408, 500, 502, 503, 504)
+        self.retry_after = retry_after
         super().__init__(message)
+
+
+def network_error(exc, code="stock_material_unavailable", label="来源"):
+    """只保留可公开的错误类型，含证书的请求地址不进入回执。"""
+    if isinstance(exc, HTTPError):
+        hint = (exc.headers.get("Retry-After") or "").strip() if exc.headers else ""
+        delay = None
+        if hint:
+            try:
+                delay = int(hint) if hint.isascii() and hint.isdecimal() else max(0, parsedate_to_datetime(hint).timestamp() - time())
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
+        exc.close()
+        return StockError(code, f"{label}返回 HTTP {exc.code}", upstream_status=exc.code,
+                          transient=exc.code == 429 and delay is not None, retry_after=delay)
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(cause, TimeoutError):
+        return StockError(code, f"{label}文件暂时无法取得（网络读取超时）", transient=True)
+    transient = (isinstance(cause, (TimeoutError, RemoteDisconnected, ConnectionError, IncompleteRead))
+                 or getattr(cause, "errno", None) in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ETIMEDOUT, socket.EAI_AGAIN))
+    return StockError(code, f"{label}连接失败（{type(cause).__name__}）", transient=transient)
+
+
+class SourceRequests:
+    """同一任务只有一层重试。较长的来源限流直接暂缓，保留给下一次获准的更新。"""
+    _cooldowns = {}
+    _lock = Lock()
+
+    def __init__(self, stop=None, *, store=None, check_writes=None):
+        self.stop, self.store, self.check_writes = stop, store, check_writes
+        self.loaded_hosts = set()
+        self.paused = {}
+        self.exhausted = {}
+
+    def wait(self, delay):
+        if self.stop is None:
+            sleep(delay)
+        elif self.stop.wait(delay):
+            raise InterruptedError("下载已取消")
+
+    def retry_deadline(self, host, delay=None):
+        key = (str(self.store.db.root) if self.store else None, host)
+        state = "source-retry-after:" + host
+        until = 0
+        if delay:
+            until = min(253402300799, int(time()) + min(delay, 253402300799) + 1)
+            if self.store:
+                def save(c):
+                    if self.check_writes:
+                        self.check_writes()
+                    deadline = max(until, self.store.read(c, state) or 0)
+                    self.store.write(c, state, deadline)
+                    return deadline
+                until = self.store.save_response(save)
+        elif self.store and host not in self.loaded_hosts:
+            with self.store.db.read() as c:
+                until = self.store.read(c, state) or 0
+            self.loaded_hosts.add(host)
+        with self._lock:
+            if until:
+                self._cooldowns[key] = max(until, self._cooldowns.get(key, 0))
+            return self._cooldowns.get(key, 0)
+
+    def run(self, host, send, *, reserve=None, attempts=5, key=None):
+        for attempt in range(attempts):
+            if self.stop is not None and self.stop.is_set():
+                raise InterruptedError("下载已取消")
+            if host in self.paused:
+                raise self.paused[host]
+            if key is not None and key in self.exhausted:
+                raise self.exhausted[key]
+            deadline = self.retry_deadline(host)
+            remaining = deadline - time()
+            if remaining > 30:
+                raise StockError("stock_source_paused", "来源要求稍后再访问", upstream_status=429,
+                                 retry_after=remaining)
+            if remaining > 0:
+                self.wait(remaining)
+                extended = self.retry_deadline(host)
+                if extended > deadline and extended > time():
+                    raise StockError("stock_source_paused", "来源延长了等待时间，本轮暂缓访问",
+                                     upstream_status=429, retry_after=extended - time())
+            if reserve:
+                reserve()
+            try:
+                return send()
+            except InterruptedError:
+                raise
+            except (StockError, OSError, URLError, IncompleteRead) as exc:
+                error = exc if isinstance(exc, StockError) else network_error(exc)
+                wait = max(0.5 * 2**attempt, error.retry_after or 0)
+                if error.retry_after:
+                    self.retry_deadline(host, error.retry_after)
+                if (error.upstream_status == 429 and (not error.transient or attempt + 1 == attempts)
+                        or error.retry_after is not None and (wait > 30 or attempt + 1 == attempts)):
+                    self.paused[host] = StockError(error.code, error.message + "，本轮暂停该来源",
+                                                  upstream_status=error.upstream_status, retry_after=error.retry_after)
+                    raise self.paused[host] from None
+                if not error.transient or attempt + 1 == attempts:
+                    if key is not None:
+                        self.exhausted[key] = StockError(error.code, error.message, error.status, upstream_status=error.upstream_status)
+                    raise error from None
+            self.wait(wait)
 
 
 def invalid(message: str = "资料格式或期间无法核对") -> StockError:
@@ -141,6 +255,7 @@ class StockSource:
     root: Path
     daily_at: str | None = None
     hosts: tuple[str, ...] = ()
+    before_send: Callable[[str], None] | None = None
 
     def __post_init__(self):
         location(self.root, directory=True)
@@ -407,45 +522,80 @@ class StockSource:
                 raise invalid("净值请求与基金产品页来源不符")
             headers.update({"User-Agent": "TheWolf/1.0", "Accept": "application/json", "Referer": source_page})
         request = Request(url, headers=headers, data=body)
+        if self.before_send:
+            self.before_send(target.hostname)
         try:
             with build_opener(_NoRedirect).open(request, timeout=15) as response:
                 deadline = None if total_timeout_seconds is None else monotonic() + total_timeout_seconds
+                length = getattr(response, "length", None)
                 raw = bytearray()
                 while len(raw) <= limit:
                     if deadline is not None and monotonic() > deadline:
-                        raise invalid("来源响应超过本次时限")
+                        raise StockError("stock_material_unavailable", "来源响应超过本次时限", transient=True)
                     chunk = response.read1(min(65536, limit + 1 - len(raw)))
                     if not chunk:
                         break
                     raw.extend(chunk)
+                if type(length) is int and len(raw) < min(length, limit + 1):
+                    raise IncompleteRead(b"", length - len(raw))
                 if not raw or len(raw) > limit:
                     raise invalid("来源原件为空或超过允许的大小")
             return bytes(raw)
-        except HTTPError as exc:
-            raise StockError("stock_material_unavailable", f"来源返回 HTTP {exc.code}", upstream_status=exc.code) from exc
-        except (OSError, URLError) as exc:
-            cause = exc.reason if isinstance(exc, URLError) else exc
-            reason = type(cause).__name__ if isinstance(cause, BaseException) else "网络连接失败"
-            raise StockError("stock_material_unavailable", f"来源文件暂时无法取得（{reason}）") from exc
+        except (OSError, URLError, IncompleteRead) as exc:
+            raise network_error(exc) from None
 
     @staticmethod
-    def read_exchange_browser(url: str, limit: int) -> bytes:
-        return StockSource.read_browser_document("stock_exchange_read.cjs", "交易所官网", url, limit)
+    def read_exchange_browser(url: str, limit: int, *, before_send=None) -> bytes:
+        return StockSource.read_browser_document("stock_exchange_read.cjs", "交易所官网", url, limit,
+                                                 before_send=before_send)
 
     @staticmethod
-    def read_browser_document(reader: str, provider: str, url: str, limit: int) -> bytes:
+    def read_browser_document(reader: str, provider: str, url: str, limit: int, *, before_send=None) -> bytes:
         script = Path(__file__).resolve().parents[5] / "tools" / reader
-        try:
-            result = subprocess.run(["node", str(script), url, str(limit)], capture_output=True, timeout=65)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise StockError("stock_material_unavailable", provider + "浏览器不可用或读取超时") from exc
-        if result.returncode:
-            status = re.fullmatch(rb"HTTP ([0-9]{3})\s*", result.stderr)
-            reason = f"{provider}返回 HTTP {status[1].decode()}" if status else provider + "未能读取指定资料"
-            raise StockError("stock_material_unavailable", reason, upstream_status=int(status[1]) if status else None)
-        if not 0 < len(result.stdout) <= limit:
-            raise invalid("交易所响应为空或超过本次大小范围")
-        return result.stdout
+        args = ["node", str(script), url, str(limit)]
+        if before_send:
+            args.append("--meter")
+        deadline = monotonic() + 65
+        message = b""
+        with TemporaryFile() as output:
+            try:
+                process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.PIPE, bufsize=0)
+            except OSError:
+                raise StockError("stock_material_unavailable", provider + "浏览器不可用") from None
+            with process:
+                try:
+                    while True:
+                        if not select([process.stderr], [], [], max(0, deadline - monotonic()))[0]:
+                            raise TimeoutError
+                        line = process.stderr.readline(256)
+                        if not line:
+                            break
+                        if line == b"SEND\n" and before_send:
+                            before_send()
+                            process.stdin.write(b"1")
+                        else:
+                            message = line.strip()
+                    process.wait(timeout=max(0, deadline - monotonic()))
+                except (TimeoutError, subprocess.TimeoutExpired):
+                    raise StockError("stock_material_unavailable", provider + "读取超时", transient=True) from None
+                finally:
+                    if process.poll() is None:
+                        process.stdin.close()
+                        try:
+                            process.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+            if process.returncode:
+                status = re.fullmatch(rb"HTTP ([0-9]{3})(?: RETRY (.{1,50}))?", message)
+                if status:
+                    headers = {"Retry-After": status[2].decode("ascii")} if status[2] else {}
+                    raise network_error(HTTPError("", int(status[1]), "", headers, None), label=provider)
+                raise StockError("stock_material_unavailable", provider + "未能读取指定资料", transient=message == b"TEMPORARY")
+            output.seek(0)
+            raw = output.read(limit + 1)
+        if not 0 < len(raw) <= limit:
+            raise invalid("来源响应为空或超过本次大小范围")
+        return raw
 
     def fetch(self, stock_id: str, spec: dict) -> bytes:
         """旧清单继续使用已固定大小和摘要的本地文件或网络对象。"""

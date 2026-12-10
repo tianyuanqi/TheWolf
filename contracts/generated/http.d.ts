@@ -3398,15 +3398,33 @@ export interface components {
             return_estimated?: boolean;
             return_issue?: string | null;
         };
+        EtfQueryMetricWindow: {
+            start: string;
+            end: string;
+        };
         EtfQueryPerformance: {
             fund: number | null;
             benchmark: number | null;
             difference: number | null;
             drawdown: number | null;
             fund_estimated?: boolean;
+            periods?: {
+                fund?: components["schemas"]["EtfQueryMetricWindow"];
+                benchmark?: components["schemas"]["EtfQueryMetricWindow"];
+                difference?: components["schemas"]["EtfQueryMetricWindow"];
+                drawdown?: components["schemas"]["EtfQueryMetricWindow"];
+            };
+            difference_estimated?: boolean;
             drawdown_estimated?: boolean;
         };
         EtfQueryTotal: {
+            latest_complete?: {
+                start: string;
+                end: string;
+                value: number;
+                currency: string;
+                estimated: boolean;
+            };
             days: number;
             value: number | null;
             start?: string | null;
@@ -3471,6 +3489,11 @@ export interface components {
             source: string;
         };
         EtfQueryView: {
+            latest_rows?: {
+                quote?: components["schemas"]["EtfQueryRow"];
+                shares?: components["schemas"]["EtfQueryRow"];
+                flow?: components["schemas"]["EtfQueryRow"];
+            };
             /** @enum {string} */
             stock_holdings_status?: "none_held" | "inapplicable";
             stock: components["schemas"]["StockIdentity"];

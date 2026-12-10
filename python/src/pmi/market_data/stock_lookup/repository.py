@@ -38,10 +38,10 @@ class StockRepository:
         self._etf_by_id = {}
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, wait_seconds=WRITE_WAIT_SECONDS):
         """写入前等待其他写者，已开始的事务只执行一次。"""
         with ExitStack() as lease:
-            deadline = monotonic() + WRITE_WAIT_SECONDS
+            deadline = monotonic() + wait_seconds
             while True:
                 try:
                     lease.enter_context(self.db.writer(wait_seconds=max(0, deadline - monotonic())))
@@ -52,6 +52,26 @@ class StockRepository:
                     sleep(0.035)
             with self.db.transaction() as connection:
                 yield connection
+
+    def save_response(self, save, stop=None):
+        """只重放已经取得的响应。SQLite 已回滚或尚未取得写锁才可重试。"""
+        for attempt in range(3):
+            if stop is not None and stop.is_set():
+                raise InterruptedError("下载已取消")
+            try:
+                with self.transaction(wait_seconds=2) as c:
+                    c.execute("PRAGMA busy_timeout=2000")
+                    return save(c)
+            except (StorageError, sqlite3.OperationalError) as exc:
+                busy = (str(exc) == "storage_writer_busy" or
+                        (getattr(exc, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
+                if not busy or attempt == 2:
+                    raise
+            delay = 0.25 * (attempt + 1)
+            if stop is None:
+                sleep(delay)
+            elif stop.wait(delay):
+                raise InterruptedError("下载已取消")
 
     @staticmethod
     def ensure_domain(c: sqlite3.Connection) -> None:

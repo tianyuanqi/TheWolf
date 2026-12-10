@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
+
 from collections import defaultdict
 from datetime import date, timedelta
 from html import unescape
@@ -12,11 +14,11 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 from pdfminer.psexceptions import PSException
 from pdfplumber.utils.exceptions import PdfminerException
 
-from pmi.market_data.index_catalog import ETF_DAY_K
+from pmi.market_data.index_catalog import ETF_DAY_K, ETF_MANUAL_DAY_K
 from .history import PRICE_FIELDS, checkpoints, months, needs_period, trading_dates
 from . import daily, manager, pcf
 from .performance import MISSING_RETURN_SERIES, currency_code
-from pmi.market_data.stock_lookup.sources import StockSource, StockError
+from pmi.market_data.stock_lookup.sources import SourceRequests, StockSource, StockError
 from pmi.market_data.stock_lookup.szse import (
     ANNOUNCEMENTS, ARCHIVE, ARCHIVE_END, CURRENT, CURRENT_QUERY_DAYS, SzseReports, announcement_pdf_url,
 )
@@ -49,7 +51,7 @@ def benchmark_index(url: str) -> str | None:
     u = urlsplit(url)
     if u.scheme != "https" or u.netloc != "yunhq.sse.com.cn:32042" or u.fragment:
         return None
-    for index in ETF_DAY_K.values():
+    for index in ETF_MANUAL_DAY_K.values():
         if u.path == "/v1/sh1/dayk/" + index.code:
             return index.index_id
     return None
@@ -140,7 +142,7 @@ def _nav_currency_proof(facts, sid, on, public):
 
 
 def pcf_rows(raw, code, start, end, clicked, url, evidence=(), *, bound_public=None):
-    doc = json.loads(raw)
+    doc = raw if isinstance(raw, dict) else json.loads(raw)
     if doc.get("sqlId") != PCF or doc.get("actionErrors") or doc.get("fieldErrors"):
         raise ValueError("申赎清单来源不符")
     result = []
@@ -624,6 +626,12 @@ class OfficialSources:
                 currency_evidence.extend(r for r in out if r["kind"] in ("profile","daily"))
                 version = QUARTERLY_VERSION if "季度报告" in title else PARSER_VERSION
                 stamp = dict(url=url,period=period,public=public,title=title,version=version)
+                if period and ("年度报告" in title or "中期报告" in title):
+                    from .payouts import report_evidence
+                    try:
+                        stamp["payout_evidence"] = report_evidence(raw)
+                    except (ValueError, KeyError, OSError, PSException, PdfminerException):
+                        pass  # 分配段落缺失只影响待定位的分红。
                 return Batch(out, raw, stamp)
 
             for url, item in sorted(local_reports.items(), key=lambda x: x[1]["public"], reverse=True):
@@ -644,15 +652,48 @@ class OfficialSources:
 
             with store.db.read() as c:
                 segments = checkpoints(c, sid)
-            old_notices = {r["source"]: {"notice"} for r in old if r["kind"] == "notice"}
+            indexed = {r["source"]:r for r in old if r["kind"] == "notice"}
+            old_notices = {url: {"notice"} for url in indexed}
             seen_notices = {(r["source"], r["public"], r["data"].get("title")) for r in old if r["kind"] == "notice"}
             feed = "reports" if kinds else "notices"
-            from .share_review import index_reviews, review_ranges
-            notice_reviews = [r for r in review_ranges([r for r in old if r["kind"] == "share_review"])
-                              if r["basis"] == "notices"]
-            reviewed = {r["start"]: r["end"] for r in notice_reviews if r["status"] == "checked"}
-            pending_splits = {r["start"] for r in notice_reviews if r.get("pending_from")}
+            from .share_review import index_reviews, read_event, review_ranges
+            if not kinds:
+                # 旧目录完整时只读确实缺参数、仍可能影响近期结果的实施文件。
+                from .payouts import payout_bounds
+                from .view import payout_documents
+                with store.db.read() as c:
+                    documents = payout_documents(c, sid, clicked)
+                limits = payout_bounds(old, documents=documents, database=store.db)
+                recent = trading_dates(max(listed, (date.fromisoformat(end)-timedelta(days=400)).isoformat()), end)
+                recent_start = recent[-251:][0] if recent else end
+                active_events = set()
+                for review in review_ranges([r for r in old if r["kind"] == "share_review"]):
+                    for public, url, title in review.get("income_pending", ()):
+                        bound, located = limits.get(url, (end, False))
+                        if not located and bound >= recent_start:
+                            active_events.add((url, public, title))
+                    pending = review.get("pending_from")
+                    if pending and review.get("pending_until", end) >= recent_start:
+                        from .share_review import SPLIT, _title
+                        active_events.update((url, pending, row["data"]["title"]) for url,row in indexed.items()
+                                             if row["public"] == pending and SPLIT.search(_title(row["data"]["title"])))
+                for url, public, title in sorted(active_events, key=lambda item:item[1], reverse=True):
+                    if (url, public, title) in saved_events:
+                        continue
+                    if stop.is_set():
+                        raise InterruptedError
+                    try:
+                        event = read_event(get, sid, public, title, url)
+                        saved_events[url, public, title] = sha256(event.raw).hexdigest()
+                        yield event, ""
+                    except InterruptedError:
+                        raise
+                    except (StockError, ValueError, KeyError, OSError, PSException, PdfminerException) as error:
+                        yield Batch([], None).problem("event", url, public, public, "已登记的事件原件待补", error=error)
+                        if getattr(error, "upstream_status", None) in (401,403,429):
+                            break
             failures = 0
+            resumed = False
             # 先核对足够覆盖60个交易日的最近公告，再进入长历史逐日回补。
             recent = (date.fromisoformat(end)-timedelta(days=110)).isoformat()
             for left, right in months(start, clicked):
@@ -662,16 +703,45 @@ class OfficialSources:
                 if right < start:
                     break  # 本轮产品资料可能刚核实了成立日。
                 left = max(start, left)
-                needs_review = not kinds and (left in pending_splits or
-                                              right >= recent and reviewed.get(left, "") < min(right, end))
-                if not needs_review and not needs_period(segments, feed, left, right, clicked, old_notices):
+                month_start = left
+                prior = segments.get((feed, left))
+                pending_docs = set(prior[3].get("documents", ())) if prior else set()
+                for url in sorted(pending_docs.copy(), key=lambda u:indexed.get(u,{}).get("public",""), reverse=True):
+                    if stop.is_set():
+                        raise InterruptedError
+                    notice = indexed.get(url)
+                    if not notice:
+                        continue
+                    if url not in saved:
+                        public, title = notice["public"], notice["data"]["title"]
+                        try:
+                            yield parse(get(url), dict(url=url,period=report_period(title),public=public,title=title)), ""
+                            saved.add(url)
+                        except InterruptedError:
+                            raise
+                        except (StockError, ValueError, KeyError, OSError, PSException, PdfminerException) as error:
+                            yield Batch([], None).problem("holdings", url, public, public, "已登记的产品文件待补", error=error)
+                            continue
+                    pending_docs.discard(url)
+                if not needs_period(segments, feed, left, right, clicked, old_notices):
+                    if prior and pending_docs != set(prior[3].get("documents", ())):
+                        receipt = Batch([], None)
+                        receipt.checkpoint = (feed, left, prior[0], {}, {"documents": sorted(pending_docs)} if pending_docs else {})
+                        yield receipt, ""
                     continue
+                if (prior and not (prior[3].keys() - {"documents"}) and prior[0]
+                        and all(url in old_notices for url in prior[2].get("notice", ()))):
+                    # 上次在最后一个披露日内查的目录须包括该日后来发布的公告。
+                    after = date.fromisoformat(prior[0])
+                    if prior[1][:10] > prior[0]:
+                        after += timedelta(days=1)
+                    left = min(right, max(left, after.isoformat()))
                 pages, disclosed = [], []
-                failed = False
                 try:
                     for page in checked_notice_pages(get, sid, left, right):
                         pages.append(page)
                         _, index_raw, entries, _ = page
+                        new_notices = Batch([], index_raw)
                         for public, title, url in entries:
                             if stop.is_set():
                                 raise InterruptedError
@@ -680,7 +750,7 @@ class OfficialSources:
                                 continue
                             product = "基金产品资料概要" in title and not any(
                                 w in title for w in ("提示性", "摘要", "关于", "更正公告"))
-                            if ((period or product and kinds is None) and url not in saved
+                            if ((period or product and kinds is None) and url not in saved and url not in pending_docs
                                     and urlsplit(url).path.lower().endswith(".pdf")):
                                 try:
                                     batch = parse(get(url), dict(url=url, period=period, public=public, title=title))
@@ -690,7 +760,7 @@ class OfficialSources:
                                 except InterruptedError:
                                     raise
                                 except (StockError, ValueError, KeyError, OSError, PSException, PdfminerException) as error:
-                                    failed = True
+                                    pending_docs.add(url)
                                     yield Batch([], None).problem("holdings" if period else "profile", url,
                                         period or public, period or public, "产品文件原表待补", error=error)
                             if (period or public) >= start:
@@ -698,14 +768,17 @@ class OfficialSources:
                                 if (url, public, title) not in seen_notices:
                                     notice = fact("notice", period or public, public, url,
                                                   {"title":title, "type":"定期报告" if period else "基金公告"})
-                                    yield Batch([notice], index_raw), ""
+                                    new_notices.append(notice)
+                                    seen_notices.add((url, public, title))
+                        if new_notices:
+                            yield new_notices, ""
                     if not kinds and left <= end:
                         for batch in index_reviews(get, sid, left, min(right, end), clicked, pages, saved_events=saved_events):
                             yield batch, ""
-                    if not failed:
-                        receipt = Batch([], None)
-                        receipt.checkpoint = (feed, left, right, {"notice":disclosed}, {})
-                        yield receipt, ""
+                    receipt = Batch([], None)
+                    receipt.checkpoint = (feed, month_start, right, {"notice":disclosed},
+                                          {"documents": sorted(pending_docs)} if pending_docs else {})
+                    yield receipt, ""
                     failures = 0
                 except InterruptedError:
                     raise
@@ -713,8 +786,16 @@ class OfficialSources:
                     source = SSE if sid.endswith(".SH") else ANNOUNCEMENTS
                     yield Batch([], None).problem(feed, source, left, right, f"{left} 至 {right} 公告及定期报告索引待补", error=error)
                     failures += 1
-                    if failures >= 3:
+                    if isinstance(error, StockError) and error.upstream_status in (401, 403, 429):
                         break
+                    if failures >= 3:
+                        if resumed or job.get("slot"):
+                            break
+                        if not daily_read:
+                            yield from read_daily()
+                            daily_read = True
+                        resumed = True
+                        failures = 0
         if not daily_read:
             yield from read_daily()
 
@@ -722,20 +803,26 @@ class OfficialSources:
         from . import benchmark
 
         sid = fund["id"]
-        reader = StockSource(store.db.root, hosts=HOSTS)
+        reader = StockSource(store.db.root, hosts=HOSTS, before_send=job.get("reserve"))
+        requests = SourceRequests(stop, store=store if job.get("reserve") else None, check_writes=job.get("check_writes"))
         source = manager.for_company(fund.get("manager"))
 
         def get(url, body=None, *, benchmark=False, form=None):
             if stop.is_set():
                 raise InterruptedError
+            key = (url, json.dumps(body or form, sort_keys=True))
             if source and urlsplit(url).hostname in manager.HOSTS and not benchmark and body is None:
-                return manager.read_request(reader, source, sid, url, form)
+                return requests.run(urlsplit(url).hostname, lambda: manager.read_request(reader, source, sid, url, form), key=key)
             is_kline = sid.endswith(".SH") and daily.kline_matches(url, sid)
-            if form is not None or not (benchmark_index(url) if benchmark else official_url(url, sid) or is_kline or pcf.file_matches(url, sid)):
+            if benchmark:
+                allowed = benchmark_index(url) in (ETF_MANUAL_DAY_K if job.get("manual_benchmark") else ETF_DAY_K)
+            else:
+                allowed = official_url(url, sid) or is_kline or pcf.file_matches(url, sid)
+            if form is not None or not allowed:
                 raise ValueError("来源地址不属于该交易所")
-            return reader.read_url(
+            return requests.run(urlsplit(url).hostname, lambda: reader.read_url(
                 url, 20 * 1024 * 1024 if url.lower().endswith(".pdf") else 4 * 1024 * 1024, json_body=body
-            )
+            ), key=key)
 
         known = list(old)
         nav_failures = set()
@@ -753,7 +840,7 @@ class OfficialSources:
         sessions = trading_dates(begin, job["end"]) if begin <= job["end"] else ()
         if sid.endswith(".SZ"):
             files = {r["date"] for r in old if r["kind"]=="pcf"}
-            for batch, note in pcf.history(get,store,sid,begin,job["clicked"][:10],old,stop):
+            for batch, note in pcf.history(get,store,sid,begin,job["clicked"][:10],old,stop,manual=not job.get("slot")):
                 known.extend(batch)
                 files.update(r["date"] for r in batch if r["kind"]=="pcf")
                 yield batch, note

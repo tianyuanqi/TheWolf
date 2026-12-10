@@ -211,7 +211,7 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
         elif operation == "stockEtfQuery":
             from pmi.market_data.etf_query.view import read_view
             value = read_view(stock, paths["stock_id"], manager_coverage=paths["etf_manager"],
-                              estimates=paths["etf_estimates"], availability=paths["etf_availability"], report_sources=paths["etf_reports"], as_of=query.get("as_of"),
+                              estimates=paths["etf_estimates"], dated_metrics=paths["etf_dated"], availability=paths["etf_availability"], report_sources=paths["etf_reports"], as_of=query.get("as_of"),
                               report=query.get("report"), window=int(query.get("days", "60")),
                               nav_page=int(query["nav_page"]) if "nav_page" in query else None)
             if not paths["etf_shares"]:

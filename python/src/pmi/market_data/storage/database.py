@@ -343,6 +343,8 @@ class Database:
                 try:
                     _commit(connection)
                 except (sqlite3.Error, OSError) as error:
+                    if connection.in_transaction and (getattr(error, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                        raise StorageError("storage_writer_busy") from error
                     raise CommitUncertain('storage_commit_uncertain') from error
         except BaseException:
             if nested:

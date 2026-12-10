@@ -126,7 +126,8 @@ function Valuation({value}: {value:Research["valuation"]}) {
       <h3 title={item.period}>{labels[item.key]}</h3>
       <div><ValuationMultiple item={item}/></div>
       {item.base != null && (item.key !== "pe" || item.value == null) &&
-        <p>{item.key === "pe" ? "滚动归母净利润" : item.key === "pb" ? "普通股净资产" : "滚动营业收入"}　{num(item.base,1e8)} 亿元</p>}
+        <p>{item.key === "pe" ? "滚动归母净利润" : item.key === "ps" ? "滚动营业收入" :
+          item.proof?.includes("以同期合并归母净资产近似") ? "归母净资产（估算分母）" : "普通股净资产"}　{num(item.base,1e8)} 亿元</p>}
     </article>)}</div></section>;
 }
 

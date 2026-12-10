@@ -1,9 +1,10 @@
 """正式个股入口。一次任务发布接口事实和披露链接，读取不依赖原件池。"""
 
 import base64
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 from time import time
+from urllib.parse import urlsplit
 
 from pmi.market_data.storage.database import StorageError, digest, location
 from pmi.market_data.storage.documents import Documents
@@ -23,7 +24,7 @@ from .peer_quotes import latest_closed
 from .price_update import prepare_prices, price_status, publish_prices, read_price_progress
 from .repository import DOMAIN
 from .service import ACTIVE, StockLookup, parts_for
-from .sources import SHANGHAI, StockError, day, invalid, decode, local_bytes
+from .sources import SHANGHAI, SourceRequests, StockError, day, invalid, decode, local_bytes
 from .sse_reports import SseReports, latest_editions
 from .structured_view import read_page
 from .szse import SzseReports
@@ -242,7 +243,8 @@ class StructuredStockLookup(StockLookup):
                 earlier = self.store.read(c, "download:" + saved_id) or {}
             plan["listing_dates"] = earlier.get("listing_dates", {})
         market = MarketDownload(self.source, plan, listing_folder=folder)
-        inputs = ExchangeInputs(self.store, self.source, plan, change or (lambda kind, fn: self._update(sid, token, kind, fn)), self.check_writes)
+        inputs = ExchangeInputs(self.store, self.source, plan, change or (lambda kind, fn: self._update(sid, token, kind, fn)),
+                                self.check_writes, plan.get("stop", self.stop_event))
         market.inputs = inputs
         market.remote = {"SH": SseReports, "SZ": SzseReports, "BJ": BseReports}[plan["market"]](sid, day(plan["as_of"]), inputs)
         return market
@@ -338,21 +340,22 @@ class StructuredStockLookup(StockLookup):
                 if "count_mairui" in plan:
                     plan["count_mairui"](c)
 
-        client = MairuiClient(certificate.secret, reserve)
+        client = MairuiClient(certificate.secret, reserve, plan.get("stop", self.stop_event),
+                              store=self.store, check_writes=self.check_writes)
         issues = []
         for table, first in pending:
             try:
                 lower = first
                 previous = existing[table] or {}
                 if (previous.get("checked") and previous.get("requested") and previous.get("windows")
-                        and previous["requested"][0] <= first
-                        and not plan.get("refresh_sources")):
-                    lower = max(first, f"{day(previous['requested'][1]).year - 1}-01-01")
+                        and previous["requested"][0] <= first):
+                    # 保留最近报告期的迟到披露；旧更正按公告指出的报告期回补。
+                    lower = max(first, (day(previous["requested"][1]) - timedelta(days=125)).isoformat())
                     if revised:
                         lower = max(first, min(lower, *revised))
                 raw = client.fetch(sid, table, lower, end)
                 payload, invalid_rows = selected_receipt(raw, table, sid)
-                with self.store.transaction() as c:
+                def save(c):
                     current = self.store.read(c, "api-mairui:" + sid + ":" + table) or {}
                     windows = list(current.get("windows", []))
                     if payload not in windows:
@@ -363,7 +366,8 @@ class StructuredStockLookup(StockLookup):
                                           rejected=invalid_rows, click=plan.get("first_click_at")))
                     if not invalid_rows and "finish_table" in plan:
                         plan["finish_table"](c, table)
-                tables[table] = windows
+                    return windows
+                tables[table] = self.store.save_response(save, client.requests.stop)
                 if invalid_rows:
                     issues.append(f"{table} 有 {invalid_rows} 行身份或报告期待核")
             except StockError as exc:
@@ -372,15 +376,23 @@ class StructuredStockLookup(StockLookup):
                     if "quota_pause" in plan:
                         plan["quota_pause"].append(exc.message)
                     break
+                if exc.upstream_status in (401, 403, 429):
+                    break
+            except InterruptedError:
+                raise
             except OSError:
                 issues.append(f"{table} · 请求或本地读写失败")
         return tables, "；".join(issues) or None
 
     def _download(self, sid, token, plan):
+        stop = plan.get("stop", self.stop_event)
+        cancelled = False
         def update(kind, fn):
             return self._update(sid, token, kind, fn)
 
         def failed(kind, note, exc):
+            if isinstance(exc, InterruptedError) or stop.is_set():
+                raise InterruptedError("下载已取消")
             local = isinstance(exc, StorageError)
             if local:
                 note = (f"截至 {plan['price_day']} · 本地资料库正忙，已提交资料保留"
@@ -454,12 +466,14 @@ class StructuredStockLookup(StockLookup):
                     update(None, lambda c, job, part: job.update(peer_note=peer["note"]))
                 except StockError as exc:
                     update(None, lambda c, job, part: job.update(peer_note=exc.message))
+        except InterruptedError:
+            cancelled = True
         finally:
             def finish(c, job, _):
                 view = read_page(self.store, c, sid, for_job=True)
                 for part in job["materials"]:
                     if part["state"] in ACTIVE:
-                        part.update(state="failed", note="此项接口未完成，可补取")
+                        part.update(state="failed", note="下载已取消，已存资料保留" if cancelled else "此项接口未完成，可补取")
                 set_page_result(job, view)
                 job["lease"] = 0
             update(None, finish)
@@ -467,19 +481,28 @@ class StructuredStockLookup(StockLookup):
     def update_finance(self, sid, token, plan, market, *, change=None):
         if "finance" not in plan["parts"]:
             raise invalid(plan["issues"].get("finance") or "交易所披露目录尚未配置")
-        index_issue = None
+        index_issue, checked_through = None, None
         links = []
+        with self.store.db.read() as c:
+            previous_links = self.store.read(c, "api-links:" + sid) or []
+            through = self.store.read(c, "api-index-through:" + sid)
         if plan["parts"]["finance"].get("provider") == "mairui":
             index_issue = "交易所公告索引尚未配置"
         else:
             try:
-                links, _ = market.remote.disclosures("finance", Material(b"", {}))
+                spec = {}
+                if through and through <= plan["as_of"] and not plan.get("review_periods"):
+                    spec["index_since"] = through
+                links, _ = market.remote.disclosures("finance", Material(b"", spec))
                 links = market.remote.editions or links
                 index_issue = market.remote.history_issue
+                if not index_issue and not any(row.get("issue") for row in links):
+                    checked_through = plan["as_of"]
+            except InterruptedError:
+                raise
             except (ValueError, OSError, KeyError, StockError) as exc:
                 index_issue = exc.message if isinstance(exc, StockError) else "交易所公告未能读取"
         with self.store.db.read() as c:
-            previous_links = self.store.read(c, "api-links:" + sid) or []
             saved_editions = self.store.read(c, "api-finance:" + sid) or []
             bank_proofs = self.store.read(c, "bank-net-income-proof:" + sid) or {}
             share_checks = [*(self.store.read(c, "share-verification:" + sid) or []),
@@ -504,7 +527,7 @@ class StructuredStockLookup(StockLookup):
             share_checks=share_checks, distribution_coverage=distributions["coverage"])
         editions = with_archived_ratios(self.source.root, sid, editions, saved_editions)
         self._publish_finance(sid, token, editions, links, source_issue, index_issue,
-                              partial=bool(source_issue), distributions=distributions, change=change)
+                              partial=bool(source_issue), distributions=distributions, change=change, checked_through=checked_through)
 
     def _refresh_business(self, sid, token, plan):
         key = "api-f10-business:" + sid
@@ -512,10 +535,11 @@ class StructuredStockLookup(StockLookup):
             cached = self.store.read(c, key) or {}
             links = self.store.read(c, "api-links:" + sid) or []
 
+        requests = SourceRequests(self.stop_event, store=self.store, check_writes=self.check_writes)
         def fetch(url):
             self.source.check_url(url)
-            self._update(sid, token, None, lambda c, job, part: count_request(job, plan))
-            data, body, fingerprint = business_response(self.source, url)
+            data, body, fingerprint = requests.run(urlsplit(url).hostname, lambda: business_response(self.source, url),
+                reserve=lambda: self._update(sid, token, None, lambda c, job, part: count_request(job, plan)))
             raw_key = f"api-f10-response:{sid}:{digest(url)}:{fingerprint}"
             self._update(sid, token, None, lambda c, job, part: self.store.write(
                 c, raw_key, dict(url=url, sha256=fingerprint, body=body)))
@@ -551,7 +575,7 @@ class StructuredStockLookup(StockLookup):
                     part["note"] = "本次接口未返回该类报告的收入分项"
         self._update(sid, token, None, publish)
 
-    def _publish_finance(self, sid, token, editions, links, source_issue, index_issue, *, partial, distributions=None, change=None):
+    def _publish_finance(self, sid, token, editions, links, source_issue, index_issue, *, partial, distributions=None, change=None, checked_through=None):
         def publish(c, job, part):
             previous = self.store.read(c, "api-finance:" + sid) or []
             moment = datetime.now(SHANGHAI)
@@ -560,6 +584,8 @@ class StructuredStockLookup(StockLookup):
             self.store.write(c, "api-finance:" + sid, combined)
             if links_now:
                 self.store.write(c, "api-links:" + sid, links_now)
+            if checked_through:
+                self.store.write(c, "api-index-through:" + sid, checked_through)
             observed = moment.isoformat()
             log_key = "api-finance-observations:" + sid
             old_log = self.store.read(c, log_key) or {}

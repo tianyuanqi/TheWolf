@@ -32,6 +32,53 @@ class HistorySyncTest(TestCase):
             self.store.ensure_domain(c)
             self.store.write(c,"etf-catalog",dict(funds=[FUND]))
 
+    def test_manual_continues_unattempted_share_dates_under_the_same_fund(self):
+        from urllib.parse import parse_qs, urlsplit
+        dates = trading_dates("2026-10-26","2026-11-06")
+        calls = []
+        def send(url):
+            q = parse_qs(urlsplit(url).query)
+            self.assertEqual(q["SEC_CODE"], [FUND["code"]])
+            on = q["STAT_DATE"][0]
+            calls.append(on)
+            if len(calls) <= 3:
+                raise TimeoutError()
+            return json.dumps(dict(sqlId=q["sqlId"][0],result=[
+                dict(SEC_CODE=FUND["code"],STAT_DATE=on,TOT_VOL="2")])).encode()
+        job = dict(start=dates[0],end=dates[-1],clicked=dates[-1])
+        batches=list(daily.sync(self.store,FUND,job,[],Event(),send,dates[0],dates[0],{"shares"}))
+        self.assertEqual(calls,list(reversed(dates)))
+        self.assertEqual({r["date"] for batch,_ in batches for r in batch}, set(dates[:-3]))
+
+    def test_busy_save_reuses_the_received_response(self):
+        from pmi.market_data.etf_query.download import save_batch
+        real_save=save_batch
+        requests, writes=[],[]
+        on="2026-11-30"
+        class Provider:
+            def collect(self, store, fund, job, old, stop):
+                requests.append(fund["id"])
+                yield Batch([fact("daily",on,on,URL,{"shares":"120"})],b"saved-response"), ""
+        def save(*args, **kwargs):
+            writes.append(args[3].raw)
+            result = real_save(*args, **kwargs)
+            if len(writes)==1:
+                raise StorageError("storage_writer_busy")
+            return result
+        downloads=EtfDownloads(self.store,lambda:None,provider=Provider(),
+            clock=lambda:datetime(2026,12,3,16,tzinfo=SHANGHAI))
+        self.addCleanup(downloads.close)
+        with patch("pmi.market_data.etf_query.download.save_batch", side_effect=save):
+            downloads.start(SID,str(uuid4()))
+            for _ in range(200):
+                if not downloads.status(SID)["active"]:
+                    break
+                sleep(.01)
+        self.assertEqual(requests,[SID])
+        self.assertEqual(writes,[b"saved-response"]*2)
+        with self.store.db.read() as c:
+            self.assertEqual([r["data"] for r in read_facts(self.store,c,SID)],[{"shares":"120"}])
+
     def test_calendar_targets_and_late_disclosure_keys(self):
         at = datetime(2026,12,7,8,tzinfo=SHANGHAI)
         self.assertEqual(window(at,None),("2016-12-04","2026-12-04"))
@@ -52,6 +99,11 @@ class HistorySyncTest(TestCase):
         self.assertFalse(needs_period(state,"huaxia",receipt[1],receipt[2],"2026-12-20",{d:{"nav"} for d in days}))
         self.assertTrue(needs_period({("reports",receipt[1]):state[("huaxia",receipt[1])]},
                                     "reports",receipt[1],receipt[2],"2026-12-20",{}))
+        for feed in ("notices", "reports"):
+            with self.store.transaction() as c:
+                save_checkpoint(c,SID,(feed,"2026-09-01","2026-09-30",{"notice":[]},{}),"2026-10-01")
+                empty_month = checkpoints(c,SID)
+            self.assertFalse(needs_period(empty_month,feed,"2026-09-01","2026-09-30","2026-12-20",{}))
 
     def test_shanghai_raw_versions_never_mix_high_low_or_volume_with_totals(self):
         code=FUND["code"]
@@ -93,6 +145,38 @@ class HistorySyncTest(TestCase):
             self.assertEqual(append_facts(c,SID,added,last),1)
         list(daily.sync(self.store,FUND,job,old+added,Event(),get,first,first,{"price"}))
         get.assert_called_once()
+
+        partial = json.dumps(dict(code=FUND["code"], begin=1, end=3, total=3,
+            kline=[[20261201,2,3,1,2,10,20],[20261203,2,3,1,2,10,20]])).encode()
+        first_download = Mock(side_effect=[partial, raw])
+        batches = list(daily.sync(self.store,FUND,job,[],Event(),first_download,first,first,{"price"}))
+        self.assertEqual([call.args[0] for call in first_download.call_args_list], [daily.kline_url(FUND["code"]), url])
+        self.assertEqual([r["date"] for batch,_ in batches for r in batch], [first, last, hole])
+
+    def test_shanghai_manual_prices_continue_at_untouched_dates_after_an_outage(self):
+        dates = trading_dates("2026-11-16", "2026-11-27")
+        complete = dict(open="2", high="3", low="1", close="2", volume="10", amount="20")
+        old = [fact("kline", on, on, daily.kline_url(FUND["code"]), complete) for on in dates[::2]]
+        holes = list(reversed(dates[1::2]))
+        job = dict(start=dates[0], end=dates[-1], clicked=dates[-1])
+        for slot in (None, "scheduled"):
+            with self.subTest(slot=slot):
+                calls = []
+                def send(url):
+                    from urllib.parse import parse_qs, urlsplit
+                    params = parse_qs(urlsplit(url).query)
+                    on = datetime.strptime(params["begin"][0], "%Y%m%d").date().isoformat()
+                    self.assertEqual(params["begin"], params["end"])
+                    calls.append(on)
+                    if on in holes[:3]:
+                        raise TimeoutError()
+                    return json.dumps(dict(code=FUND["code"], begin=0, end=1, total=1,
+                        kline=[[int(params["begin"][0]),2,3,1,2,10,20]])).encode()
+                batches = daily.sync(self.store, FUND, dict(job, slot=slot), old, Event(), send,
+                                     dates[0], dates[0], {"price"})
+                added = [row["date"] for batch, _ in batches for row in batch]
+                self.assertEqual(calls, holes[:3] if slot else holes)
+                self.assertEqual(added, [] if slot else holes[3:])
 
     def test_scheduler_resumes_long_outage_repairs_hole_and_reuses_settled_days(self):
         moment = datetime(2026,12,4,18,tzinfo=SHANGHAI)

@@ -77,19 +77,22 @@ try {
         }
         if(state.gapCase==='conversion') Object.assign(sample,{flow:null,change:null,change_issue:'公告请求失败',flow_issue:'公告请求失败'});
         if(state.gapCase==='zero-flow') Object.assign(sample,{raw_change:0,flow:0,change:0,conversion_status:'estimated'});
+        if(state.gapCase==='dated') sample.flow=null;
         const historyDays=state.showHistory && loaded ? ['2026-08-27','2026-08-26','2026-08-25','2026-08-24',
           '2026-08-21','2026-08-20','2026-08-19','2026-08-18','2026-08-17','2026-08-14','2024-03-31'] : [];
         const historyRows=historyDays.map((date,i)=>({date,source:i===10?'基金定期报告':'管理人官网',nav:2,
           cumulative_nav:null,nav_currency:'CNY',premium:i===10?null:2,size:i===10?null:2200000,
           shares:i===10?null:1100000,raw_change:i===10?null:100000,change:i===10?null:100000,flow:i===10?null:200000,flow_issue:null}));
         return {stock:identity(id),as_of:obs||disclosed,latest:disclosed,dates:[date,disclosed],trade_date:loaded?date:null,job:getJob(id),
+          ...(loaded && state.gapCase==='dated' && {latest_rows:{quote:sample,shares:sample,flow:previous}}),
           ...(historyRows.length && {nav_history:{page:navPage,pages:2,total:11,latest:historyRows[0],rows:historyRows.slice((navPage-1)*10,navPage*10)}}),
           issues:[],currency:'HKD',profile:[{name:'基金类型',value:id===sid?'股票型':'债券型'}],benchmark_name:'模拟基准',
           rows:loaded?[previous,sample]:[],totals:[5,20,60].map(days=>state.gapCase==='conversion'?
             {days,value:null,start:'2026-08-03',end:date,base_date:'2026-07-31',valid_days:days-1,gaps:[date+' 公告请求失败']}:
             state.gapCase==='zero-flow'?{days,value:0,status:'partial',currency:'CNY',valid_days:days-1,estimated_dates:[date]}:{days,value:null}),
           performance:{fund:loaded?-1:null,benchmark:loaded?2:null,difference:loaded?-3:null,drawdown:loaded?10:null,
-            fund_estimated:loaded,drawdown_estimated:loaded},
+            fund_estimated:loaded,drawdown_estimated:loaded,
+            periods:loaded?{fund:{start:'2026-08-03',end:previous.date},benchmark:{start:'2026-08-04',end:date}}:{}},
           periods:hasReport?[notice.date]:[],portfolio:hasReport?{period:notice.date,public:disclosed,source:notice.source,
             positions:[{name:'模拟股票',code:'999999',rank:1,group:'指数投资',sector:null,weight:4},
               {name:'示例长名称股份有限公司',code:'990001',rank:3,group:'指数投资',sector:'信息传输、软件和信息技术服务业',weight:2.5}],
@@ -202,6 +205,11 @@ try {
   assert.match(await flow.locator('.eq-flow-value').textContent(),/0\.00 元/);
   await flow.getByText('近 60 日小计（59/60 日）',{exact:true}).waitFor();
   assert.equal(await flow.getByText('含估算',{exact:true}).count(),3);
+  await page.evaluate(()=>{window.check.gapCase='dated';});
+  await page.getByRole('button',{name:'20日',exact:true}).click();
+  await flow.locator('header').getByText('2026-08-28',{exact:true}).waitFor();
+  await flow.getByText(/净申赎估算 · 2026-08-27/).waitFor();
+  assert.match(await flow.locator('.eq-flow-value').textContent(),/万元/);
   await page.evaluate(()=>{window.check.gapCase=null;});
 
   assert.equal(await page.evaluate(()=>window.check.afterClose),true);
@@ -243,6 +251,8 @@ try {
   await page.evaluate(()=>document.getElementById('app').dataset.theme='dark');
   await page.getByRole('tab',{name:'跟踪表现'}).click();await page.getByText('-3.00 个百分点',{exact:true}).waitFor();
   await page.getByText('区间基金收益 · 估算',{exact:true}).waitFor();
+  await page.locator('.eq-track-stats > div').filter({hasText:'区间基金收益'}).getByText('2026-08-03 至 2026-08-27').waitFor();
+  await page.locator('.eq-track-stats > div').filter({hasText:'区间基准收益'}).getByText('2026-08-04 至 2026-08-28').waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await page.evaluate(()=>window.check.sent),1);
   await page.evaluate(()=>{window.check.workerFailed=true;});

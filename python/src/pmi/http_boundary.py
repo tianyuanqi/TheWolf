@@ -174,7 +174,8 @@ class Boundary:
         operation = item[method]["operationId"]
         if operation in {"stockEtfQuery", "startStockEtfDownload"}:
             profile = request.headers.get("accept")
-            paths["etf_estimates"] = profile == "application/json;profile=etf-estimates-v1"
+            paths["etf_dated"] = profile == "application/json;profile=etf-estimates-v2"
+            paths["etf_estimates"] = paths["etf_dated"] or profile == "application/json;profile=etf-estimates-v1"
             paths["etf_reports"] = paths["etf_estimates"] or profile == "application/json;profile=etf-report-fields-v1"
             paths["etf_availability"] = paths["etf_reports"] or profile == "application/json;profile=etf-availability-v1"
             paths["etf_manager"] = paths["etf_availability"] or profile == "application/json;profile=etf-manager-v1"

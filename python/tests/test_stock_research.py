@@ -322,6 +322,15 @@ class StockResearchTest(TestCase):
                 self.assertIsNone(result["cap"])
                 self.assertEqual(result["cap_note"], result["share_note"])
 
+    def test_parent_equity_estimate_stops_at_known_other_equity(self):
+        previous = report("2025-06-30", "2025-08-25", dict(other_equity=15))
+        current = report("2025-09-30", "2025-10-25", dict(parent_equity=100))
+        current.data.update(scope="合并", currency="CNY", inapplicable={"ps":"收入列报不同"})
+        self.assertEqual(current.ordinary_equity().method, "估算")
+        self.assertIsNone(current.ordinary_equity([previous]).value)
+        current.facts.update(current.parse_fields({"other_equity":dict(value="12", proof="优先股及永续工具")}))
+        self.assertEqual(current.ordinary_equity([previous]).value, 88)
+
     def test_closed_day_ordinary_equity_and_peers(self):
         shares = [
             dict(

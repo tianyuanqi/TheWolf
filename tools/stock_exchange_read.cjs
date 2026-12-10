@@ -1,4 +1,5 @@
 // Use ordinary Chrome on the exchange's own site. No persistent profile, background quotes or bulk search.
+const {beforeSend, httpFailure, fail} = require('./stock_browser_meter.cjs');
 const { homedir } = require('node:os');
 const { join } = require('node:path');
 
@@ -20,11 +21,12 @@ async function readShanghai(page, address, limit) {
           }
           if (responseStatusCode >= 300) {
             await client.send('Fetch.failRequest', {requestId, errorReason: 'Aborted'});
-            reject(Error('HTTP ' + responseStatusCode));
+            reject(httpFailure(responseStatusCode, responseHeaders.find(h=>h.name.toLowerCase()==='retry-after')?.value));
             return;
           }
           const isPdf = responseHeaders.some(h => h.name.toLowerCase() === 'content-type' && /^application\/pdf\b/i.test(h.value));
           if (responseStatusCode !== 200 || !isPdf) {
+            if (responseStatusCode === undefined) beforeSend();
             await client.send('Fetch.continueRequest', {requestId});
             return;
           }
@@ -87,15 +89,17 @@ async function readReport(address, limit) {
         const entry = request.resourceType() === 'document' && request.url() === landing && request.method() === 'GET';
         const data = request.resourceType() === 'fetch' && request.url() === target &&
           (form ? request.method() === 'POST' && request.postData() === form : request.method() === 'GET');
-        return entry || data ? route.continue() : route.abort();
+        if (!entry && !data) return route.abort();
+        beforeSend();
+        return route.continue();
       });
       const entry = await page.goto(landing, {waitUntil: 'domcontentloaded', timeout: 15000});
-      if (!entry?.ok() || page.url() !== landing) throw Error('HTTP ' + (entry?.status() || 503));
+      if (!entry?.ok() || page.url() !== landing) throw httpFailure(entry?.status() || 503, entry?.headers()['retry-after']);
     }
     const data = await page.evaluate(async ({target, form, limit}) => {
       const response = await fetch(target, {redirect: 'error', signal: AbortSignal.timeout(35000),
         ...(form ? {method:'POST', body:new URLSearchParams(form)} : {})});
-      if (!response.ok) return {status: response.status};
+      if (!response.ok) return {status: response.status, retry: response.headers.get('retry-after')};
       const reader = response.body.getReader();
       const chunks = [];
       let size = 0;
@@ -114,7 +118,7 @@ async function readReport(address, limit) {
       });
       return {content};
     }, {target, form, limit});
-    if (data.status) throw Error('HTTP ' + data.status);
+    if (data.status) throw httpFailure(data.status, data.retry);
     return Buffer.from(data.content, 'base64');
   } finally { await browser.close(); }
 }
@@ -122,8 +126,5 @@ async function readReport(address, limit) {
 if (require.main === module) {
   readReport(process.argv[2], Number(process.argv[3]))
     .then(bytes => process.stdout.write(bytes))
-    .catch(err => {
-      console.error(/^HTTP [0-9]{3}$/.test(err.message) ? err.message : 'official browser read failed');
-      process.exitCode = 1;
-    });
+    .catch(fail);
 }

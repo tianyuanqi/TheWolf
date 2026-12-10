@@ -485,7 +485,7 @@ class CloseDataTests(unittest.TestCase):
             self.clock += timedelta(days=1)
             self.assertEqual(update_stock_daily(app, self.clock), update_result(exchange_sessions("SH", day(listed), self.clock.date())))
             self.assertEqual(next(p["state"] for p in app.details(sid)["materials"] if p["kind"] == "prices"), "ready")
-        self.assertEqual(windows, [(listed, "2026-11-25"), ("2026-11-24", "2026-11-24"), ("2026-11-26", "2026-11-26")])
+        self.assertEqual(windows, [(listed, "2026-11-25"), ("2026-11-26", "2026-11-26"), ("2026-11-24", "2026-11-24")])
 
     def test_beijing_first_download_and_following_gaps(self):
         """北市首次核对换码、上市日并截取日 K；以后缺日逐项列出，整段请求为零。"""
@@ -495,7 +495,9 @@ class CloseDataTests(unittest.TestCase):
                   "<tr><td>1</td><td>北地研究</td><td>2026/11/24</td><td>830234</td><td>920234</td></tr></table>"
         calls = []
         mismatch = True
-        def fetch(url, limit):
+        def fetch(url, limit, *, before_send=None):
+            if before_send:
+                before_send()
             calls.append(url)
             if url == MAPPING:
                 return mapping.encode()

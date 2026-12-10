@@ -9,13 +9,14 @@ import logging
 import sqlite3
 from threading import Event, Thread, RLock
 from time import time
+from urllib.parse import urlsplit
 
 from pmi.market_data.storage import Database, StorageError
 from pmi.market_data.storage.database import digest, now
 from pmi.market_data.storage.documents import Documents
 from pmi.market_data.storage.originals import Originals
 from .repository import StockRepository
-from .sources import SHANGHAI, StockError, StockSource, day, decode, exchange_sessions, invalid, price_start, verify_material
+from .sources import SHANGHAI, SourceRequests, StockError, StockSource, day, decode, exchange_sessions, invalid, price_start, verify_material
 from .market_sources import MarketDownload, Material, market_scope
 from .exchange_inputs import UNLIMITED, ExchangeInputs, count_request
 from .sse_reports import SseReports
@@ -511,6 +512,7 @@ class StockLookup:
         listing_folder = self.catalog_root / plan["listing_catalog_date"] if self.catalog_root and plan.get("listing_catalog_date") else None
         market = MarketDownload(self.source, plan, listing_folder=listing_folder) if "market" in plan else None
         local_kind = plan.get("local_report_kind")
+        requests = SourceRequests(self.stop_event, store=self.store, check_writes=self.check_writes)
         if market and not plan.get("local_report_kind") and not {"finance", "annual", "interim"}.issubset(kinds):
             def index_checked(channel, index):
                 added = self._reconcile_reports(sid, request_id, market, channel, index)
@@ -518,7 +520,7 @@ class StockLookup:
             market.index_checked = index_checked
         if market and any(p.get("provider") for p in plan["parts"].values()):
             market.inputs = ExchangeInputs(self.store, self.source, plan,
-                                    lambda kind, update: self._change(sid, request_id, kind, update), self.check_writes)
+                                    lambda kind, update: self._change(sid, request_id, kind, update), self.check_writes, self.stop_event)
             reader = {"BJ": BseReports, "SH": SseReports, "SZ": SzseReports}[plan["market"]]
             market.remote = reader(plan["stock_id"], day(plan["as_of"]), market.inputs)
             market.remote.review_periods = plan.get("review_periods", ())
@@ -536,8 +538,6 @@ class StockLookup:
                     raise StockError("stock_part_missing", plan["issues"].get(kind, "来源尚未提供此项资料"))
 
                 def reserve(c, record, part):
-                    if "url" in spec:
-                        count_request(record, plan)
                     part["state"] = "downloading"
 
                 if not self._change(sid, request_id, kind, reserve):
@@ -552,7 +552,15 @@ class StockLookup:
                         self._restore_finance(sid, market)
                     material = market.read(kind)
                 else:
-                    material = Material(self.source.fetch(plan["stock_id"], spec), spec)
+                    if "file" in spec:
+                        raw = self.source.fetch(sid, spec)
+                    else:
+                        self.source.check_url(spec["url"])
+                        def count():
+                            if not self._change(sid, request_id, kind, lambda c, job, part: count_request(job, plan)):
+                                raise invalid("当前下载任务已变更")
+                        raw = requests.run(urlsplit(spec["url"]).hostname, lambda: self.source.fetch(sid, spec), reserve=count)
+                    material = Material(raw, spec)
                 raw, spec = material.raw, material.spec
 
                 def checking(c, record, part):

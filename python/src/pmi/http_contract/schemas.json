@@ -6929,6 +6929,22 @@
       ],
       "type": "object"
     },
+    "EtfQueryMetricWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "end": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "type": "object"
+    },
     "EtfQueryNotice": {
       "additionalProperties": false,
       "properties": {
@@ -6976,6 +6992,9 @@
             }
           ]
         },
+        "difference_estimated": {
+          "type": "boolean"
+        },
         "drawdown": {
           "anyOf": [
             {
@@ -7001,6 +7020,24 @@
         },
         "fund_estimated": {
           "type": "boolean"
+        },
+        "periods": {
+          "additionalProperties": false,
+          "properties": {
+            "benchmark": {
+              "$ref": "#/$defs/EtfQueryMetricWindow"
+            },
+            "difference": {
+              "$ref": "#/$defs/EtfQueryMetricWindow"
+            },
+            "drawdown": {
+              "$ref": "#/$defs/EtfQueryMetricWindow"
+            },
+            "fund": {
+              "$ref": "#/$defs/EtfQueryMetricWindow"
+            }
+          },
+          "type": "object"
         }
       },
       "required": [
@@ -7442,6 +7479,34 @@
           },
           "type": "array"
         },
+        "latest_complete": {
+          "additionalProperties": false,
+          "properties": {
+            "currency": {
+              "type": "string"
+            },
+            "end": {
+              "type": "string"
+            },
+            "estimated": {
+              "type": "boolean"
+            },
+            "start": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "start",
+            "end",
+            "value",
+            "currency",
+            "estimated"
+          ],
+          "type": "object"
+        },
         "start": {
           "anyOf": [
             {
@@ -7535,6 +7600,21 @@
         },
         "latest": {
           "type": "string"
+        },
+        "latest_rows": {
+          "additionalProperties": false,
+          "properties": {
+            "flow": {
+              "$ref": "#/$defs/EtfQueryRow"
+            },
+            "quote": {
+              "$ref": "#/$defs/EtfQueryRow"
+            },
+            "shares": {
+              "$ref": "#/$defs/EtfQueryRow"
+            }
+          },
+          "type": "object"
         },
         "manager_coverage": {
           "$ref": "#/$defs/EtfManagerCoverage"

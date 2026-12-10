@@ -245,6 +245,7 @@ def read_szse_prices(inputs, sid, last, material, previous=None, *, prior_gap=No
             window.accept([r for r in picked if r['date'] not in disputed], wanted, url, raw, 'application/json', cached=True)
 
     failures = {ARCHIVE: 0, CURRENT: 0}
+    deferred = []
 
     def read(catalog, dates):
         nonlocal cutoff, checked_boundary
@@ -259,6 +260,8 @@ def read_szse_prices(inputs, sid, last, material, previous=None, *, prior_gap=No
             if boundary is not None:
                 cutoff, checked_boundary = boundary, True
             window.accept(rows, dates, url, raw, 'application/json')
+        except InterruptedError:
+            raise
         except StorageError as exc:
             exc.price_range = dict(attempt, code="save_failed", stage="save", reason=str(exc))
             raise
@@ -277,7 +280,7 @@ def read_szse_prices(inputs, sid, last, material, previous=None, *, prior_gap=No
         failures[catalog] = 0
         return True
 
-    def fetch(span):
+    def fetch(span, *, resuming=False):
         stop = len(span.dates)
         while stop:
             position = stop - 1
@@ -289,7 +292,11 @@ def read_szse_prices(inputs, sid, last, material, previous=None, *, prior_gap=No
             dates = span.dates[position:stop]
             stop = position
             # 与 ETF 的分段读取一致，连续三段失败暂停该报表，另一报表独立补缺。
-            if failures[catalog] >= 3 or not read(catalog, dates):
+            if failures[catalog] >= 3:
+                if not resuming:
+                    deferred.append(dates)
+                continue
+            if not read(catalog, dates):
                 continue
             absent = [on for on in dates if on not in window.rows]
             if absent and catalog == CURRENT and failures[ARCHIVE] < 3:
@@ -316,4 +323,12 @@ def read_szse_prices(inputs, sid, last, material, previous=None, *, prior_gap=No
                 delayed.add(on)
         return [*reversed(window.gaps(delayed)), *reversed(window.gaps(pending - delayed))]
 
-    return window.collect(fetch, recover=recover_reports, order_gaps=order_gaps)
+    def resume():
+        from ..index_history_calendar import TradingRange
+        failures.update({ARCHIVE: 0, CURRENT: 0})
+        for dates in deferred:
+            pending = tuple(on for on in dates if on not in window.rows)
+            if pending:
+                fetch(TradingRange(pending), resuming=True)
+
+    return window.collect(fetch, recover=recover_reports, order_gaps=order_gaps, resume=resume)

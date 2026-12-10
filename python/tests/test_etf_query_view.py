@@ -55,9 +55,36 @@ class ViewTests(TestCase):
         job = dict(start=DAYS[0], end=DAYS[-1], clicked=DAYS[-1]+"T18:00")
         for name in ("上证50指数", "中证500指数"):
             rows = [fact("profile", DAYS[1], {"benchmark_name":name})]
-            batches = list(history(lambda *_: self.fail("样本许可没有开放正式下载"), FUND, job, rows, Event()))
+            batches = list(history(lambda *_: self.fail("自动更新不请求仅获手动许可的指数"), FUND, job, rows, Event()))
             self.assertEqual([(b.issues[0]["code"], b.issues[0]["first"], b.issues[0]["last"]) for b,_ in batches],
                              [("missing_input", DAYS[0], DAYS[0]), ("source_not_connected", DAYS[1], DAYS[-1])])
+
+    def test_manual_benchmark_only_fills_missing_disclosed_price_days(self):
+        import json
+        from threading import Event
+        from urllib.parse import parse_qs, urlsplit
+        from pmi.market_data.etf_query.benchmark import _index, history
+        for name, code in (("上证50指数","000016"), ("中证500指数","000905")):
+            dates = ["2026-12-01","2026-12-02","2026-12-03","2026-12-04"]
+            identity = _index(name).index_id
+            rows = [fact("profile",dates[1],{"benchmark_name":name}),
+                    fact("daily",dates[2],{"benchmark":"101","benchmark_id":identity,"benchmark_currency":"CNY"})]
+            job = dict(start=dates[0],end=dates[-1],clicked=dates[-1],manual_benchmark=True)
+            requests = []
+            def get(url):
+                parsed = urlsplit(url)
+                self.assertEqual(parsed.path, "/v1/sh1/dayk/"+code)
+                query = parse_qs(parsed.query)
+                self.assertEqual(query["begin"],query["end"])
+                stamp = query["begin"][0]
+                requests.append(stamp)
+                return json.dumps(dict(code=code,begin=0,end=1,total=1,kline=[[int(stamp),100,102,98,101,0,0]])).encode()
+            batches = list(history(get, FUND, job, rows, Event()))
+            self.assertEqual(requests,["20261204","20261202"])
+            saved = [r for batch,_ in batches for r in batch]
+            self.assertEqual({r["data"]["benchmark_id"] for r in saved},{identity})
+            self.assertTrue(all(not batch for batch,_ in history(lambda _: self.fail("完整日期不重取"),
+                                FUND, job, [*rows,*saved], Event())))
 
     def test_benchmark_change_does_not_join_two_ends_across_different_scope(self):
         points = [fact("daily", d, dict(close=1, benchmark=100+i, benchmark_id="csi:000300:price")) for i,d in enumerate(DAYS)]

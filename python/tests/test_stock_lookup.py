@@ -191,6 +191,43 @@ def states(detail):
 
 
 class StockTests(TestCase):
+    def test_transient_disconnect_accounting_cancel_and_retry_after(self):
+        from http.client import RemoteDisconnected
+        from unittest.mock import Mock
+        from urllib.error import HTTPError
+        from pmi.market_data.stock_lookup.sources import SourceRequests, network_error
+        stop=Mock()
+        stop.is_set.return_value=False
+        stop.wait.return_value=False
+        sends=Mock(side_effect=[RemoteDisconnected() for _ in range(4)]+[b"ok"])
+        reserve=Mock()
+        policy=SourceRequests(stop)
+        self.assertEqual(policy.run("test-disconnect",sends,reserve=reserve),b"ok")
+        self.assertEqual((sends.call_count,reserve.call_count),(5,5))
+        self.assertEqual([a.args[0] for a in stop.wait.call_args_list],[.5,1,2,4])
+        stop.wait.return_value=True
+        with self.assertRaises(InterruptedError):
+            policy.run("test-cancel",Mock(side_effect=TimeoutError()))
+        deny=Mock(side_effect=network_error(HTTPError("",403,"",{},None)))
+        with self.assertRaises(StockError):
+            policy.run("test-denied",deny)
+        self.assertEqual(deny.call_count,1)
+        with patch.dict(SourceRequests._cooldowns,{},clear=True):
+            limited=Mock(side_effect=network_error(HTTPError("",429,"",{"Retry-After":"120"},None)))
+            with self.assertRaises(StockError):
+                policy.run("test-limit",limited)
+            with self.assertRaises(StockError):
+                SourceRequests().run("test-limit",limited)
+            self.assertEqual(limited.call_count,1)
+        with patch("pmi.market_data.stock_lookup.sources.time",return_value=100), patch.object(
+                policy,"retry_deadline",side_effect=[102,120]):
+            stop.wait.return_value=False
+            unsent=Mock()
+            with self.assertRaises(StockError) as blocked:
+                policy.run("extended",unsent,reserve=unsent)
+            self.assertEqual(blocked.exception.retry_after,20)
+            unsent.assert_not_called()
+
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)

@@ -61,7 +61,7 @@ function sizeGap(row?: DailyRow) {
 }
 
 function Quotes({view, updateChecked}: {view:EtfView; updateChecked:boolean}) {
-  const row=view.rows.find(r=>r.date===view.trade_date);
+  const row=view.latest_rows?.quote ?? view.rows.find(r=>r.date===view.trade_date);
   const trade=etfCurrency(row?.trade_currency), nav=etfCurrency(row?.nav_currency);
   const latestNav = view.nav_history?.latest;
   const navRow = latestNav ?? (row?.nav != null ? row : view.rows.filter(r => r.nav != null).at(-1));
@@ -130,8 +130,8 @@ function totalGap(rows: DailyRow[], days: number) {
 }
 
 function FlowEvidence({view}: {view:EtfView}) {
-  const index=view.rows.findIndex(r=>r.date===view.trade_date);
-  const row=view.rows[index], previous=view.rows[index-1];
+  const row=view.latest_rows?.shares ?? view.rows.find(r=>r.date===view.trade_date);
+  const previous=view.rows[view.rows.findIndex(r=>r.date===row?.date)-1];
   return <section aria-label="份额与申赎核对"><h3>份额与申赎核对</h3>
     {row?.raw_change!=null && row.change==null && <p>原始份额差未剔除折算影响</p>}
     {row?.change!=null && row.conversion_status==="estimated" && <p>{row.date} 暂按折算比例 1 估算。</p>}
@@ -147,17 +147,19 @@ function FlowEvidence({view}: {view:EtfView}) {
 }
 
 function Flow({view}: {view:EtfView}) {
-  const row=view.rows.find(r=>r.date===view.trade_date);
+  const current=view.rows.find(r=>r.date===view.trade_date);
+  const shares=view.latest_rows?.shares ?? current;
+  const row=view.latest_rows?.flow ?? shares;
   const series=view.rows.slice(-20);
   const comparable = (r: EtfView["rows"][number]) => r.nav_currency && r.nav_currency === row?.nav_currency;
   const maximum=Math.max(1,...series.filter(comparable).map(r=>Math.abs(r.flow??0)));
   const money=etfCurrency(row?.nav_currency);
   const latestNav=view.nav_history?.latest;
-  return <article className="eq-card eq-flow"><header><h2>份额与申赎</h2><small>{row?.date}</small></header>
-    <div className="eq-shares"><div><small>日终总份额</small><b>{etfQuantity(row?.shares,"份")}</b></div>
-      <div><small>原始份额差</small><b className={tone(row?.raw_change)} title={row?.raw_change!=null?row.raw_change+" 份":undefined}>{etfQuantity(row?.raw_change,"份",true)}</b></div>
-      <div><small>可比份额差</small><b className={tone(row?.change)} title={row?.change!=null?row.change+" 份":undefined}>{etfQuantity(row?.change,"份",true)}</b></div></div>
-    <small>当日净申赎估算{row?.change!=null && row.conversion_status==="estimated" && " · 暂按比例 1"}</small><div className={"eq-flow-value "+tone(row?.flow)} title={row?.flow!=null?row.flow+" "+money:undefined}>{etfQuantity(row?.flow,money,true)}</div>
+  return <article className="eq-card eq-flow"><header><h2>份额与申赎</h2><small>{shares?.date}</small></header>
+    <div className="eq-shares"><div><small>日终总份额</small><b>{etfQuantity(shares?.shares,"份")}</b></div>
+      <div><small>原始份额差</small><b className={tone(shares?.raw_change)} title={shares?.raw_change!=null?shares.raw_change+" 份":undefined}>{etfQuantity(shares?.raw_change,"份",true)}</b></div>
+      <div><small>可比份额差</small><b className={tone(shares?.change)} title={shares?.change!=null?shares.change+" 份":undefined}>{etfQuantity(shares?.change,"份",true)}</b></div></div>
+    <small>净申赎估算{row && " · "+row.date}{row?.change!=null && row.conversion_status==="estimated" && " · 暂按比例 1"}</small><div className={"eq-flow-value "+tone(row?.flow)} title={row?.flow!=null?row.flow+" "+money:undefined}>{etfQuantity(row?.flow,money,true)}</div>
     {row?.flow==null && latestNav?.flow!=null && <p className="eq-prior">{latestNav.date} 净申赎估算　{etfQuantity(latestNav.flow,etfCurrency(latestNav.nav_currency),true)}</p>}
     {series.length>0 && <><div className="eq-bars" role="img" aria-label="近20个交易日净申赎估算">{series.map(r=>
       <span key={r.date} title={r.date+"　"+etfQuantity(r.flow,etfCurrency(r.nav_currency),true)}><i className={tone(r.flow)}
@@ -168,8 +170,12 @@ function Flow({view}: {view:EtfView}) {
       const unit=etfCurrency(total.currency??row?.nav_currency);
       const label=partial ? `近 ${total.days} 日小计（${total.valid_days}/${total.days} 日）` : `近 ${total.days} 日累计`;
       return [label,<span title={total.value!=null?total.value+" "+unit:undefined}>{etfQuantity(total.value,unit,true)}
+        {total.end && total.end!==view.rows.at(-1)?.date && <small> 截至 {total.end}</small>}
         {total.status==="history_incomplete" ? <small> 上市历史不足</small> : null}
-        {!!total.estimated_dates?.length && <small> 含估算</small>}</span>];
+        {!!total.estimated_dates?.length && <small> 含估算</small>}
+        {total.latest_complete && <small className="eq-prior">{total.latest_complete.start} 至 {total.latest_complete.end}
+         　完整 {total.days} 日 {etfQuantity(total.latest_complete.value,etfCurrency(total.latest_complete.currency),true)}
+          {total.latest_complete.estimated && "（含估算）"}</small>}</span>];
     })}/>
 
   </article>;
@@ -389,11 +395,15 @@ export function EtfQueryDetail({id,client,favorites,favoriteDisabled,toggle,sele
           <EtfQueryChart view={view} theme={theme} volume={volume} changeVolume={setVolume} openNotice={selectNotice}/></article><Flow view={view}/></div>}
         {tab===1 && <Portfolio view={view} change={setReport}/>}
         {tab===2 && <article className="eq-card"><header><h2>基金与基准收益</h2><Days days={days} change={setDays}/></header>
-          <div className="eq-track-stats">{[["区间基金收益",etfPct(view.performance.fund,true),view.performance.fund_estimated],
-            ["区间基准收益",etfPct(view.performance.benchmark,true),false],
-            ["收益差",signedPoints(view.performance.difference),view.performance.difference!=null && view.performance.fund_estimated],
-            ["区间最大回撤",etfPct(view.performance.drawdown),view.performance.drawdown_estimated]].map(([label,val,estimated])=>
-              <div key={String(label)}><small>{label}{estimated && " · 估算"}</small><b>{val}</b></div>)}</div>
+          <div className="eq-track-stats">{(["fund", "benchmark", "difference", "drawdown"] as const).map(metric=>{
+            const label = {fund:"区间基金收益", benchmark:"区间基准收益", difference:"收益差", drawdown:"区间最大回撤"}[metric];
+            const perf = view.performance, period = perf.periods?.[metric];
+            const estimated = metric==="fund" ? perf.fund_estimated : metric==="drawdown" ? perf.drawdown_estimated :
+              metric==="difference" && (perf.difference_estimated ?? perf.fund_estimated);
+            return <div key={metric}><small>{label}{estimated && " · 估算"}</small>
+              <b>{metric==="difference" ? signedPoints(perf.difference) : etfPct(perf[metric],metric!=="drawdown")}</b>
+              {period && <small>{period.start} 至 {period.end}</small>}</div>;
+          })}</div>
           <EtfQueryChart view={view} theme={theme} tracking openNotice={selectNotice}/></article>}
         {tab===3 && <Holders view={view} open={selectNotice}/>}
         {tab===4 && <article className="eq-card"><header><h2>基金档案</h2>{currency && <small>{currency}</small>}</header><Facts profile items={view.profile.map(p=>[p.name,p.value || "资料待补"])}/></article>}

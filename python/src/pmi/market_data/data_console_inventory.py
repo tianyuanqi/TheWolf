@@ -1,4 +1,5 @@
 """数据控制台的本地目录与覆盖。没有资料的日期只由已有日历或披露证据确定。"""
+from contextlib import nullcontext
 from datetime import date
 import os
 import stat
@@ -7,7 +8,7 @@ from .etf_query.history import PRICE_FIELDS, checkpoints, trading_dates
 from .etf_query.manager import BY_COMPANY, SOURCES as MANAGER_SOURCES
 from .etf_query.nav_coverage import coverage as manager_coverage
 from .etf_query import legacy
-from .etf_query.download import RETRY_CODES, display_facts, issue_text, read_facts, window
+from .etf_query.download import RETRY_CODES, display_facts, issue_text, load_fact_rows, window
 from .etf_query.identity import public_identity
 from .stock_lookup.finance_results import current_reports, released_inputs
 from .stock_lookup.peer_quotes import latest_closed
@@ -153,16 +154,28 @@ def last_saved(stamps):
 
 def etf_materials(store, c, sid, fund, moment, *, facts=None, projected=None):
     today = moment.date().isoformat()
+    with (store.db.read() if c is None else nullcontext(c)) as connection:
+        if facts is None:
+            load = load_fact_rows(store, connection, sid, today)
+        receipts = checkpoints(connection, sid)
+        job = store.read(connection, "etf-job:" + sid) or {}
+        saved_at = store.read(connection, "etf-saved:" + sid)
     if facts is None:
-        facts = read_facts(store, c, sid, today)
-    job = store.read(c, "etf-job:" + sid) or {}
+        facts = load()
+    projected = projected if projected is not None else display_facts(facts, sid, today)
+    parts = etf_coverage_materials(fund, moment, facts, projected, job, receipts)
+    usable = any(r["kind"] != "share_review" or r["data"].get("status") != "failed" for r in facts)
+    return parts, saved_at, usable
+
+
+def etf_coverage_materials(fund, moment, facts, projected, job, receipts, *, nav_coverage=None):
     start, end = window(moment, None, job.get("start"))
     daily = {}
     portfolios = set()
     reports = set()
     established = fund.get("established")
     listed = fund.get("listed_on")
-    for row in projected if projected is not None else display_facts(facts, sid, today):
+    for row in projected:
         values = row["data"]
         if row["kind"] == "daily":
             daily.setdefault(row["date"], {}).update(values)
@@ -174,13 +187,13 @@ def etf_materials(store, c, sid, fund, moment, *, facts=None, projected=None):
             established = values.get("established") or established
             listed = values.get("listed") or listed
     result = {}
+    calendars = {}
     for kind, columns in ETF_FIELDS.items():
         observed = {on for on, fields in daily.items() if any(fields.get(k) is not None for k in columns)}
         complete = {on for on, fields in daily.items() if all(fields.get(k) is not None for k in columns)}
         inception = established if kind == "nav" else listed
         first = max(inception or start, start)
         if kind == "nav":
-            receipts = checkpoints(c, sid)
             reported = {d for (feed,_), (_,_,fields,_) in receipts.items()
                         if feed == "1833" or feed in MANAGER_SOURCES for d in fields.get("nav", ())}
             source = BY_COMPANY.get(fund.get("manager"))
@@ -193,10 +206,13 @@ def etf_materials(store, c, sid, fund, moment, *, facts=None, projected=None):
                 missing.add(end)
             issue = ""
             if missing or end not in complete:
-                nav = next(r for r in manager_coverage(fund, receipts, facts, first, end) if r.kind == "nav")
+                nav = nav_coverage[2] if nav_coverage and nav_coverage[:2] == (first, end) else next(
+                    r for r in manager_coverage(fund, receipts, facts, first, end) if r.kind == "nav")
                 issue = "管理人单位净值 · " + nav.description()
         else:
-            missing = set(trading_dates(first, end)) - complete
+            if first not in calendars:
+                calendars[first] = set(trading_dates(first, end))
+            missing = calendars[first] - complete
             issue = ""
         result[kind] = material(observed, missing, issue)
     result["holdings"] = material(portfolios, reports - portfolios)
@@ -214,24 +230,26 @@ def etf_materials(store, c, sid, fund, moment, *, facts=None, projected=None):
         part = result[kind]
         if part["gaps"] or not part["count"]:
             part["issue"] = "；".join(filter(None, (part["issue"], "最近尝试 · " + issue_text(attempt))))
-    usable = any(r["kind"] != "share_review" or r["data"].get("status") != "failed" for r in facts)
-    return result, store.read(c, "etf-saved:" + sid), usable
+    return result
 
 
-def inventory(store, c, moment):
-    stocks, funds, stock_saved, etf_saved = directory(store, c)
+def inventory(store, c, moment, *, selected_sid=None):
+    with (store.db.read() if c is None else nullcontext(c)) as connection:
+        stocks, funds, stock_saved, etf_saved = directory(store, connection)
     assets = []
     for kind, directory_rows in (("stock", stocks), ("etf", funds)):
         for sid, row in directory_rows.items():
-            if kind == "stock" and sid in funds:
+            if selected_sid and sid != selected_sid or kind == "stock" and sid in funds:
                 continue
             name = (public_identity(row) if kind == "etf" else row).get("name") or sid
             asset = dict(id=sid, name=name, kind=kind, saved_at=None, cached=False, materials={})
             if sid in (stock_saved if kind == "stock" else etf_saved):
                 try:
-                    materials, saved_at, extra = (
-                        etf_materials(store, c, sid, row, moment) if kind == "etf"
-                        else stock_materials(store, c, sid, stock_saved[sid], moment))
+                    if kind == "etf":
+                        materials, saved_at, extra = etf_materials(store, c, sid, row, moment)
+                    else:
+                        with (store.db.read() if c is None else nullcontext(c)) as connection:
+                            materials, saved_at, extra = stock_materials(store, connection, sid, stock_saved[sid], moment)
                     cached = extra or any(value["count"] for value in materials.values())
                     asset.update(cached=cached, saved_at=saved_at, materials=materials)
                 except (StockError, ValueError):

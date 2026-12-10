@@ -120,12 +120,10 @@ def needs_period(saved, feed, first, last, checked_day, fields_by_day, *, expect
     missing = any(not set(required) <= fields_by_day.get(on, set()) for on in expected)
     if feed in ("shares", "sz_price") and expected:
         return missing
-    if not prior or prior[0] < last or prior[3]:
+    if not prior or prior[0] < last or (set(prior[3]) - ({"documents"} if feed in ("notices", "reports") else set())):
         return True
-    if feed in ("notices", "reports") and (
-        last >= (date.fromisoformat(checked_day) - timedelta(days=29)).isoformat()
-        or (date.fromisoformat(checked_day) - date.fromisoformat(prior[1][:10])).days >= 30
-    ):
+    # 检查当日可能还有晚间新披露。已经完整返回的旧区间（含零条）没有过期日。
+    if feed in ("notices", "reports") and (last == checked_day or last == prior[1][:10]):
         return True
-    return missing or not prior[2] or any(field not in fields_by_day.get(on, set())
+    return missing or any(field not in fields_by_day.get(on, set())
                                          for field, days in prior[2].items() for on in days)

@@ -462,13 +462,31 @@ class ShareFlowTests(TestCase):
         self.assertEqual([r["conversion_status"] for r in out["rows"][-3:]],["verified","estimated","estimated"])
         self.assertEqual(out["totals"][0]["value"],0)
 
+    def test_metrics_use_their_own_latest_window_and_keep_current_subtotal(self):
+        days = DAYS[-25:]
+        data = [fact("daily",on,dict(close=2,shares=100+i,nav=100+i,benchmark=100+2*i)) for i,on in enumerate(days)]
+        data[-1]["data"].pop("nav")
+        data[-2]["data"].pop("nav")
+        page = view(data,window=20,estimates=True,dated_metrics=True)
+        snaps = page["latest_rows"]
+        self.assertEqual([snaps[k]["date"] for k in ("quote","shares","flow")],[days[-1],days[-1],days[-3]])
+        perf = page["performance"]
+        self.assertEqual(perf["periods"]["benchmark"],dict(start=days[-20],end=days[-1]))
+        same = dict(start=days[-22],end=days[-3])
+        self.assertEqual([perf["periods"][k] for k in ("fund","drawdown","difference")],[same]*3)
+        self.assertAlmostEqual(perf["difference"],(122/103-144/106)*100)
+        total = page["totals"][0]
+        self.assertEqual((total["valid_days"],total["end"]),(3,days[-1]))
+        self.assertEqual(total["latest_complete"]["end"],days[-3])
+
     def test_return_inputs_independent_benchmark_and_official_reinvestment(self):
         days=DAYS[-4:]
         daily=[fact("daily",on,dict(nav=nav,benchmark=100+i,cumulative_nav=1000+i*100))
                for i,(on,nav) in enumerate(zip(days,(1,1.1,1,1.05)))]
         indexed=period(days[0],END)
         no_events=view(daily,estimates=True)["performance"]
-        self.assertIsNone(no_events["fund"])
+        self.assertAlmostEqual(no_events["fund"],5)
+        self.assertTrue(no_events["fund_estimated"])
         self.assertEqual(no_events["benchmark"],3)
         known=view([*daily,indexed],estimates=True)
         self.assertAlmostEqual(known["performance"]["fund"],5)
@@ -476,10 +494,15 @@ class ShareFlowTests(TestCase):
         self.assertAlmostEqual(known["performance"]["drawdown"],100/11)
         dividend=fact("event",days[2],dict(type="dividend",per_unit=".1"),public=days[1])
         gaps=view([*daily,indexed,dividend],estimates=True)
-        self.assertIn(days[2],str(gaps["issues"]))
-        self.assertIn("再投资",gaps["rows"][2]["return_issue"])
-        self.assertIsNone(gaps["performance"]["drawdown"])
+        self.assertAlmostEqual(gaps["performance"]["fund"],15.5)
+        self.assertTrue(gaps["performance"]["fund_estimated"])
+        self.assertAlmostEqual(gaps["performance"]["drawdown"],0)
         self.assertEqual(gaps["performance"]["benchmark"],3)
+        dividend["data"]["deferred_reinvestment"]=True
+        deferred=view([*daily,indexed,dividend],estimates=True)
+        self.assertIsNone(deferred["performance"]["fund"])
+        self.assertIn("再投资",deferred["rows"][2]["return_issue"])
+        del dividend["data"]["deferred_reinvestment"]
         for f in daily:
             f["data"].pop("benchmark")
         corrected=fact("event",days[2],dict(type="dividend",per_unit=".1",reinvest_nav=1,correction=True),public=END)
@@ -513,7 +536,10 @@ class ShareFlowTests(TestCase):
         data=[fact("daily",on,dict(nav=2,shares=100)) for on in days]
         receipt=period(days[0],days[-1])
         out=view([*data,missing,reported,receipt],estimates=True)
-        self.assertIsNone(out["rows"][3]["fund_return"])
+        self.assertEqual(out["rows"][3]["fund_return"],50)
+        self.assertTrue(out["rows"][3]["return_estimated"])
+        unlocated=view([*data,missing,receipt],estimates=True)
+        self.assertIsNone(unlocated["performance"]["fund"])
         self.assertIsNone(out["rows"][-1]["return_issue"])
         self.assertEqual(out["rows"][-1]["flow"],0)
         self.assertEqual(_statement("本基金本报告期实施利润分配1次"),(True,set()))

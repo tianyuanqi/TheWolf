@@ -5,6 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from hashlib import sha256
 import json
 import logging
@@ -51,11 +52,15 @@ def has_facts(store, c, sid: str) -> bool:
 def read_facts(store, c, sid: str, as_of: str | None = None, *, include_local_pcf: bool = True,
                review_saved_indexes: bool = False) -> list[dict]:
     """按实际可知日期交给视图合并；同一日后续更正按追加顺序可回放。"""
-    from .share_review import review_saved_indexes as replay_reviews
+    return load_fact_rows(store, c, sid, as_of, include_local_pcf=include_local_pcf,
+                          review_saved_indexes=review_saved_indexes)()
 
+
+def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_saved_indexes=False):
+    """先取得同一版本的行与原件标识，旧原件补读可在释放读锁后执行。"""
     existing = [r for r in legacy.facts(c, sid) if as_of is None or r["public"] <= as_of]
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='etf_query_fact'").fetchone():
-        return sorted(existing, key=lambda r: r["public"])
+        return lambda: sorted(existing, key=lambda r: r["public"])
     where, args = "fund=?", [sid]
     if as_of is not None:
         date.fromisoformat(as_of)
@@ -79,6 +84,16 @@ def read_facts(store, c, sid: str, as_of: str | None = None, *, include_local_pc
                 originals.setdefault(doc,(ordinal,p))
             elif k == "daily" and "nav_currency" in data:
                 checked.add(doc)
+    return lambda: _restore_rows(store, sid, ranked, originals, checked, locator, reviews)
+
+
+@lru_cache(maxsize=128)
+def _saved_pcf(database, doc):
+    return json.loads(Originals(database).get(doc))
+
+
+def _restore_rows(store, sid, ranked, originals, checked, locator, reviews):
+    from .share_review import review_saved_indexes as replay_reviews
     replay_reviews(store.db, sid, reviews)
     # 已绑定的旧清单可以重读。按原证据的披露日及版本顺序合并，更新时仍要实际入库。
     evidence = [row for _,row in ranked]
@@ -91,8 +106,7 @@ def read_facts(store, c, sid: str, as_of: str | None = None, *, include_local_pc
         if doc in checked:
             continue
         try:
-            raw = Originals(store.db).get(doc)
-            restored = pcf_rows(raw,sid[:6],"1990-01-01",public,public,locator,evidence,bound_public=public)
+            restored = pcf_rows(_saved_pcf(store.db, doc),sid[:6],"1990-01-01",public,public,locator,evidence,bound_public=public)
         except (ValueError,TypeError,KeyError,OSError):
             continue
         for row in restored:
@@ -381,7 +395,7 @@ def save_batch(store, c, sid: str, batch, records: list[dict], stamp: str, *, do
     mapping = getattr(batch, "mapping", None)
     original = Originals(store.db).put(raw, media_type(raw)) if raw and (records or document or mapping) else None
     changes = {}
-    added = append_facts(c, sid, records, stamp[:10], original, changes=changes, fetched_at=stamp)
+    added = append_facts(c, sid, records, stamp[:10], original, changes=changes, fetched_at=stamp) if records else 0
     if checkpoint := getattr(batch, "checkpoint", None):
         save_checkpoint(c, sid, checkpoint, stamp)
     if changes:
@@ -409,6 +423,18 @@ class EtfDownloads:
         self.owner = uuid4().hex
         self.console_updates = set()
         self.running = set()
+
+    def request_meter(self, sid, request, stop):
+        def reserve(host):
+            def count(c):
+                self.check_writes()
+                c.execute("""CREATE TABLE IF NOT EXISTS etf_query_usage(
+                    fund TEXT, request TEXT, host TEXT, sends INTEGER NOT NULL,
+                    PRIMARY KEY(fund,request,host))""")
+                c.execute("""INSERT INTO etf_query_usage VALUES(?,?,?,1)
+                    ON CONFLICT(fund,request,host) DO UPDATE SET sends=sends+1""", (sid, request, host))
+            self.store.save_response(count, stop)
+        return reserve
 
     def status(self, sid: str) -> dict:
         with self.store.db.read() as c:
@@ -538,13 +564,14 @@ class EtfDownloads:
         last_status = monotonic()
         try:
             with self.store.db.read() as c:
-                rows = read_facts(self.store, c, sid, include_local_pcf=False, review_saved_indexes=True)
+                load_rows = load_fact_rows(self.store, c, sid, include_local_pcf=False, review_saved_indexes=True)
                 available = has_facts(self.store, c, sid)
                 cat = self.store.read(c, "etf-catalog") or {}
                 fund = next(
                     (f for f in cat.get("funds", []) if f["id"] == sid),
                     dict(id=sid, code=sid[:6], market=sid[-2:]),
                 )
+            rows = load_rows()
             for row in rows:
                 if row["kind"] == "profile" and row["data"].get("established"):
                     job["start"] = max(job["start"], row["data"]["established"])
@@ -553,7 +580,9 @@ class EtfDownloads:
             current_daily = {}
             daily_changes(current_daily, rows)
             stage, source = "request", "基金已配置来源"
-            for batch, message in self.provider.collect(self.store, fund, dict(job), rows, self.stop):
+            request = dict(job, manual_benchmark=not job.get("slot"), check_writes=self.check_writes,
+                           reserve=self.request_meter(sid, job["request"], self.stop))
+            for batch, message in self.provider.collect(self.store, fund, request, rows, self.stop):
                 if self.stop.is_set():
                     raise InterruptedError
                 problems = getattr(batch, "issues", ())
@@ -575,17 +604,20 @@ class EtfDownloads:
                     elif checkpoint := getattr(batch, "checkpoint", None):
                         source, first, last = checkpoint[:3]
                         kind = source
-                    with self.store.transaction() as c:
+                    publish_status = monotonic() - last_status >= 2
+                    def save(c):
                         self.check_writes()
                         added, _ = save_batch(self.store, c, sid, batch, records, stamp, document=document)
-                        if monotonic() - last_status >= 2:
+                        if publish_status:
                             self.store.write(
                                 c,
                                 "etf-job:" + sid,
                                 dict(job, note=f"正在下载 {sid}，已保存 {inserted + added} 条新增字段或资料版本"),
                             )
-                            last_status = monotonic()
-                    inserted += added
+                        return added
+                    inserted += self.store.save_response(save, self.stop)
+                    if publish_status:
+                        last_status = monotonic()
                     stage, kind, source, first, last = "request", "fund", "基金已配置来源", job["start"], job["end"]
             note = f"已新增 {inserted} 条字段或资料版本。目标 {job['start']} 至 {job['end']}。"
             if not available and not inserted and not issues:
@@ -613,7 +645,7 @@ class EtfDownloads:
         if notes:
             note += "\n" + "\n".join(dict.fromkeys(notes))
         retry = result == "interrupted" or any(issue["code"] in RETRY_CODES for issue in issues)
-        with self.store.transaction() as c:
+        def finish(c):
             current = self.store.read(c, "etf-job:" + sid) or {}
             if current.get("request") == job["request"]:
                 current.update(start=job["start"], active=False, note=note,
@@ -623,6 +655,7 @@ class EtfDownloads:
                 elif not retry and job.get("slot"):
                     current["completed_slot"] = job["slot"]
                 self.store.write(c, "etf-job:" + sid, current)
+        self.store.save_response(finish)
 
     def close(self) -> None:
         self.stop.set()

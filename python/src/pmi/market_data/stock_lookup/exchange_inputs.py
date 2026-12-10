@@ -3,21 +3,15 @@
 from collections.abc import Callable
 from datetime import datetime
 from hashlib import sha256
-from time import sleep
+import json
 from urllib.parse import urlsplit
 
 from pmi.market_data.storage.database import digest, now
 from pmi.market_data.storage.originals import Originals
 from .repository import StockRepository
-from .sources import SHANGHAI, StockError, StockSource, day, invalid
+from .sources import SHANGHAI, SourceRequests, StockError, StockSource, day, invalid
 
 UNLIMITED = "unlimited"
-
-
-def retryable(error):
-    if error.code != "stock_material_unavailable":
-        return False
-    return error.upstream_status in (None, 408, 502, 503, 504)
 
 
 def count_request(record: dict, plan: dict) -> None:
@@ -34,10 +28,11 @@ class ExchangeInputs:
     """对固定股票、截至日和渠道保存完整分页或通过身份核对的 PDF，查询页面不调用此类。"""
 
     def __init__(self, store: StockRepository, source: StockSource, plan: dict,
-                 change: Callable, check_writes: Callable[[], None]):
+                 change: Callable, check_writes: Callable[[], None], stop=None):
         self.store, self.source, self.plan = store, source, plan
         self._apply, self.check_writes = change, check_writes
         self.originals = Originals(store.db)
+        self.requests = SourceRequests(stop, store=store, check_writes=check_writes)
 
     def change(self, kind, action):
         def checked(conn, record, part):
@@ -49,28 +44,29 @@ class ExchangeInputs:
         if self.plan.get("local_report_kind"):
             raise StockError("stock_material_unavailable", "本地尚缺这一段已核验目录或报告原件")
         self.source.check_url(url)
-        attempts = 3 if self.plan.get("structured") and self.plan.get("manual") else 1
-        for attempt in range(attempts):
+        if json_body is not None and url != "https://www.szse.cn/api/disc/announcement/annList":
+            raise invalid("该来源未登记公告查询请求")
+        def reserve():
+            if self.requests.stop is not None and self.requests.stop.is_set():
+                raise InterruptedError("下载已取消")
             if not self.change(kind, lambda c, record, part: count_request(record, self.plan)):
                 raise invalid("当前下载任务已变更")
-            try:
-                if json_body is not None:
-                    return self.source.read_url(url, limit, json_body=json_body)
-                if self.plan["max_requests"] == UNLIMITED and urlsplit(url).hostname in ("www.bse.cn", "static.sse.com.cn"):
-                    return self.source.read_exchange_browser(url, limit)
-                return self.source.read_url(url, limit)
-            except StockError as exc:
-                if attempt + 1 == attempts or not retryable(exc):
-                    raise
-                sleep(0.5 * (attempt + 1))
+        host = urlsplit(url).hostname
+        if json_body is None and self.plan["max_requests"] == UNLIMITED and host in ("www.bse.cn", "static.sse.com.cn"):
+            return self.requests.run(host, lambda: self.source.read_exchange_browser(url, limit, before_send=reserve), key=url)
+        def send():
+            if json_body is not None:
+                return self.source.read_url(url, limit, json_body=json_body)
+            return self.source.read_url(url, limit)
+        return self.requests.run(host, send, reserve=reserve, key=(url, json.dumps(json_body, sort_keys=True)))
 
     def key(self, locator: str, as_of=None) -> str:
         channel = {"BJ": "bse-periodic", "SH": "sse-periodic", "SZ": "szse-periodic"}[self.plan["market"]]
         return "report-input:" + digest([self.plan["stock_id"], as_of or self.plan["as_of"], channel, locator])
 
     def historical(self, locator, through, *, price=False):
-        """仅复用较早订单已完整核过、查询参数完全相同的历史行情窗口。"""
-        if not self.plan.get("structured") or self.plan.get("refresh_sources") and not price:
+        """复用早前订单按同一地址完整保存的公告或行情分页。"""
+        if not self.plan.get("structured"):
             return None
         with self.store.db.read() as c:
             if not hasattr(self, "_previous_days"):
@@ -82,7 +78,8 @@ class ExchangeInputs:
                 if previous <= through:
                     break
                 saved = self.store.read(c, self.key(locator, previous))
-                if saved and saved.get("reusable") and len(saved.get("files", [])) == 1 and saved["files"][0]["url"] == locator:
+                if (saved and saved.get("reusable") and saved.get("files") and saved["files"][0]["url"] == locator
+                        and (not price or len(saved["files"]) == 1)):
                     return saved["files"]
         return None
 

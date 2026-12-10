@@ -5,7 +5,7 @@ from pmi.market_data.storage.originals import Originals
 from .research import read_peers
 from .business_f10 import read_business
 from .filing_coverage import period_checks
-from .mairui_finance import before_close
+from .mairui_finance import before_close, closing_capital, table_rows
 from .finance_results import RULE, at_close, close_reports, current_reports, projection, report_set
 from .dividends import dividend_yield
 from .sources import day
@@ -62,9 +62,7 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None, for_job=False)
              current_reports(editions, links, cutoff or "9999-12-31"))
     manifest = store.read(c,"api-finance-results:"+finance_id) or {}
     slot = None
-    legacy_current = (not as_of and manifest.get("rule") in {f"stock-finance-2026-12-01.{v}" for v in range(1, 6)}
-                      and not any("eps" in e["supplement"].get("conflicts", {}) for e in editions))
-    if manifest.get("rule") == RULE or legacy_current:
+    if manifest.get("rule") == RULE:
         if as_of:
             boundary = max((d for d in manifest["closes"] if d <= cutoff), default=None)
             slot = manifest["closes"].get(boundary)
@@ -72,6 +70,17 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None, for_job=False)
             slot = manifest["current"]
     result = store.read(c, slot) if slot else None
     if result is None:
+        # 旧版本可能已保存有效的股本回执，却因 A 股明细不全丢弃了归一化股数。
+        # 当前页复用本地回执。过去观察日只使用其已发布的财务版本。
+        if not as_of and any(r.field("shares").value is None for r in trend.values()):
+            record = material("api-mairui:", ":capital")[1] or {}
+            history = table_rows(record.get("windows", []), "capital", cutoff or "9999-12-31", keep_all_windows=True)
+            for report in trend.values():
+                if report.field("shares").value is None and not any(k.removeprefix("facts.") == "shares"
+                        for k in report.data.get("conflicts", {})):
+                    cell = closing_capital(history, report.period, report.published)
+                    if cell:
+                        report.facts.update(report.parse_fields({"shares": cell}))
         result = projection(trend)  # 旧库尚未同步，只读本地旧披露值；下次手动同步发布测算。
     peers = read_peers(store, c, current) if not as_of else None
     target = close if as_of else job.get("price_day") or close

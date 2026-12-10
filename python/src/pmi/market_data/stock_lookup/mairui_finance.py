@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from http.client import IncompleteRead
 import json
 import re
 from urllib.error import HTTPError, URLError
@@ -12,7 +13,7 @@ from urllib.request import Request, build_opener
 from pmi.market_data.storage.database import digest
 from .quarter_eps import add_share_intervals
 from .research_finance import merge_annual_ratios, suitable_ratio_cell
-from .sources import SHANGHAI, STOCK_ID, StockError, _NoRedirect, day, invalid
+from .sources import SHANGHAI, STOCK_ID, SourceRequests, StockError, _NoRedirect, day, invalid, network_error
 from .sources import source_number as number
 
 TABLES = ("income", "pershareindex", "cashflow", "capital", "balance", "dividends")
@@ -174,6 +175,30 @@ def complete_capital_row(row):
     return shares is not None and shares > 0 and restricted is not None and floating is not None and restricted + floating == shares
 
 
+def closing_capital(history, period, public):
+    """总股本取截至报告披露时可知、期末已经生效的最后一条变动。明细可只覆盖 A 股。"""
+    if not public:
+        return None
+    for effective in sorted((on for on in history if on <= period), reverse=True):
+        records = history[effective]
+        eligible = [d for d, _ in records if d <= public]
+        if not eligible:
+            continue
+        released = max(eligible)
+        row = version(records, released)
+        count = number(row.get("zgb"))
+        if (not released or count is None or count <= 0 or count != count.to_integral_value()
+                or any(number(r.get("zgb")) != count for d, r in records if not d)):
+            return None
+        parts = [number(row.get(k)) for k in ("xsltgf", "ysltag")]
+        if any(n < 0 or n > count for n in parts if n is not None) or sum(n for n in parts if n is not None) > count:
+            return None
+        basis = "期末记录" if effective == period else "按最近已生效变动估算期末股数"
+        return dict(value=str(int(count)), table="capital", column="zgb", unit="股", capital_effective=effective,
+                    capital_published=released, proof=f"麦蕊 capital.zgb，{effective} 生效，{released} 披露，{basis}")
+    return None
+
+
 def capital_since_year_start(history, period, public):
     """保留上年末至本期末、该披露日已知的股本记录，供单季与累计分别核算。"""
     opening = f"{int(period[:4])-1}-12-31"
@@ -319,9 +344,12 @@ def finance_editions(sid, links, tables, cutoff, *, issuer=None, bank_proofs=Non
             if d == effective and (n := number(capital_row.get("zgb"))) is not None:
                 candidates.add(n)
         share_conflict = len(candidates) > 1
-        if not share_conflict and complete_capital_row(capital):
-            add("shares", capital, "zgb", "capital")
-            facts["shares"]["capital_published"] = effective
+        closing = closing_capital(capital_history, period, public)
+        if closing and candidates and number(closing["value"]) not in candidates:
+            candidates.add(number(closing["value"]))
+            share_conflict = True
+        if closing and not share_conflict:
+            facts["shares"] = closing
         net, incoming, outgoing = (number(cash.get(k)) for k in ("jyhdcsdxjlxj", "jyhdxjlrxj", "jyhdxjlcxj"))
         add("cash_in", cash, "jyhdxjlrxj", "cashflow")
         add("cash_out", cash, "jyhdxjlcxj", "cashflow")
@@ -442,10 +470,11 @@ def capital_release(data, period):
     if cell.get("table") != "capital":
         return ""
     if cell.get("capital_published"):
-        return cell["capital_published"]
+        return (cell.get("capital_effective", period), cell["capital_published"])
     # 兼容尚未记录股本披露日的旧财报版本。
-    return max((p["published"] for p in data.get("eps_capital", ()) if p["day"] == period
-                and number(p["shares"]) == number(cell["value"]) and p["published"]), default="")
+    disclosed = max((p["published"] for p in data.get("eps_capital", ()) if p["day"] == period
+                     and number(p["shares"]) == number(cell["value"]) and p["published"]), default="")
+    return (period, disclosed) if disclosed else ""
 
 
 def combine_editions(previous, incoming, *, partial):
@@ -521,10 +550,11 @@ def combine_editions(previous, incoming, *, partial):
 
 class MairuiClient:
     """证书始终只发送给发布方。每次发送前由调用方在共用账本中预扣一次。"""
-    def __init__(self, certificate, reserve):
+    def __init__(self, certificate, reserve, stop=None, *, store=None, check_writes=None):
         self.certificate = certificate
         self.reserve = reserve
         self.client = build_opener(_NoRedirect())
+        self.requests = SourceRequests(stop, store=store, check_writes=check_writes)
 
     def fetch(self, sid, table, first, last):
         if not STOCK_ID.fullmatch(sid) or table not in TABLES or day(first) > day(last):
@@ -538,15 +568,17 @@ class MairuiClient:
         else:
             url = f"https://api.mairuiapi.com/{route}/financial/{table}/{sid}/{self.certificate}?{params}"
         req = Request(url, headers={"User-Agent": "TheWolf/1.0"})
-        self.reserve()
-        try:
-            with self.client.open(req, timeout=20) as response:
-                raw = response.read(8 * 1024 * 1024 + 1)
-        except HTTPError as exc:
-            reason = "服务端限流" if exc.code == 429 else f"HTTP {exc.code}"
-            raise StockError("stock_finance_source", "麦蕊财务接口未完成 · " + reason) from None
-        except (URLError, OSError):
-            raise StockError("stock_finance_source", "麦蕊财务接口连接失败") from None
+        def send():
+            try:
+                with self.client.open(req, timeout=20) as response:
+                    length = getattr(response, "length", None)
+                    raw = response.read(8 * 1024 * 1024 + 1)
+                    if type(length) is int and len(raw) < min(length, 8 * 1024 * 1024 + 1):
+                        raise IncompleteRead(b"", length - len(raw))
+                    return raw
+            except (URLError, OSError, IncompleteRead) as exc:
+                raise network_error(exc, "stock_finance_source", "麦蕊财务接口") from None
+        raw = self.requests.run("mairui", send, reserve=self.reserve)
         if len(raw) > 8 * 1024 * 1024 or self.certificate.lower().encode() in raw.lower():
             raise invalid("麦蕊财务接口响应无效")
         return raw

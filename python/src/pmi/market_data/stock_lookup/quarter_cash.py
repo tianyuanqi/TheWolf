@@ -1,4 +1,4 @@
-"""核对普通股期末股数，不用估算的股数计算每股经营现金流。"""
+"""按报告期的股数证据核算单季经营现金流。"""
 
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
@@ -50,5 +50,6 @@ def closing_shares(report, reports):
     if len(ranges) == 1 and ranges[0][0] == ranges[0][1]:
         sources = [(r.period,r.version,"shares") for r in reports if r is report or any(
             item["start"] <= report.period <= item["end"] for item in r.data.get("trend", {}).get("share_periods", ()))]
-        return Figure(ranges[0][0], proof, formula=f"期末[{report.period}].普通股数", inputs=tuple(sources))
+        return Figure(ranges[0][0], proof, formula=f"期末[{report.period}].普通股数", inputs=tuple(sources),
+                      method="估算" if "估算期末股数" in proof else "")
     return missing(f"缺少 {report.period} 唯一可核实的期末普通股股数")
