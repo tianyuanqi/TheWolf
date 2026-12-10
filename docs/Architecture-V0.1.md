@@ -96,7 +96,7 @@ ETF 与个股共用本地搜索、自选和最近浏览。ETF 全量目录由两
 
 下载按钮绑定页面已展示的单股资料清单。行情核对交易日历、单位和价格口径，财务核对已披露期次，年报和中报按证券、报告期、披露日和披露索引的原件摘要匹配。macOS 系统 PDF 读取器检查原件可读性。每项成功后在短事务中登记其原件、证据、取得时间及结果，原件请求核对证券、类别和版本。价格与财务页面显示本次原件的实际期间和最近一期原值。目录来源及真实启用条件归[数据源清单](Data-Sources-V0.1.md#stock-query-catalog-sources)。
 
-ETF 管理人登记包含公司全称、来源标识、请求入口、产品代码映射和已核实的数据类型。新增来源提供请求参数、分页和原表解析，结果沿用单只 ETF 同步的月回执、缺日重查、原件和版本入库。详情页按基金、来源和数据类型读取已有披露与缺口。手动下载和数据控制台共用同一批次入库函数。[管理人登记和适配器](../python/src/pmi/market_data/etf_query/manager.py) · [字段覆盖](../python/src/pmi/market_data/etf_query/nav_coverage.py)
+ETF 管理人登记包含公司、来源、产品映射和已核实的数据类型。下载与控制台共用按批入库和字段覆盖判断。任务回执记录本次尝试、已提交数量和分项原因。月检查点记录完整读取的区间，公告证据按完整版本及实际覆盖日期选用，指标另查计算所需的输入。已登记基金的定时线程按结果码重试。详情接口通过可选的 `etf-availability-v1` 响应返回更新结果及累计窗口缺项状态。[管理人适配器](../python/src/pmi/market_data/etf_query/manager.py) · [覆盖判断](../python/src/pmi/market_data/data_console_inventory.py)
 
 <a id="stock-query-page-storage"></a>
 

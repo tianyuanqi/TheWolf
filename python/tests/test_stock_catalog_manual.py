@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from pmi.market_data.stock_lookup import StockError, StockSource
-from pmi.market_data.stock_lookup.bse_prices import read_bse_prices
+from pmi.market_data.stock_lookup.bse_prices import price_url as bse_price_url, read_bse_prices
 from pmi.market_data.stock_lookup.bse_reports import BseReports
 from pmi.market_data.stock_lookup.market_sources import Material
 from pmi.market_data.stock_lookup.research import read_research
@@ -88,6 +88,14 @@ class ManualMarketTests(TestCase):
         self.assertEqual([row["date"] for row in quote["rows"]], ["2026-11-24", "2026-11-25"])
         self.assertIn("listing-pdf", material.retained)
         inputs.fetch.assert_called_once()
+        earlier = dict(quote, rows=quote["rows"][1:])
+        inputs.prior_price_files.return_value = [(bse_price_url(sid), "retained-bars")]
+        inputs.originals.get.return_value = inputs.fetch.return_value
+        inputs.fetch.reset_mock()
+        restored = decode(read_bse_prices(inputs, reader, sid, last, Material(b"", dict(material.spec)), earlier))
+        self.assertEqual(restored["rows"], quote["rows"])
+        self.assertTrue(inputs.save.call_args.kwargs["cached"])
+        inputs.fetch.assert_not_called()
 
     def test_click_download_and_retry_keep_new_listing_and_original_dates(self):
         put(self.market_file, {"markets":["SZ"]})
@@ -151,6 +159,48 @@ class ManualMarketTests(TestCase):
         row = dict(annId=123, secCode=["001234"], secName=["明河能源"], publishTime="2026-11-26 17:00:00",
                    title="2026年半年度报告", attachPath="/disc/disk01/finalpage/2026-11-26/sample.pdf")
         self.assertEqual(reader.entries("annual",row,"2026-01-01","2026-11-26")[0], [])
+
+    def test_shenzhen_archive_pause_keeps_recent_prices_and_resumes_untried_dates(self):
+        sid, end = "001234.SZ", day("2025-11-06")
+        inputs = Mock(source=self.app.source)
+        inputs.prior_price_files.return_value = []
+        inputs.saved_price_origin.return_value = {}
+        segments, requests = [], []
+        inputs.price_segments.side_effect = lambda *_: segments
+        def save(*args, price_segment, **kwargs):
+            _, rows, _, _, _ = price_segment
+            files = [dict(object_id="isolated")]
+            segments.append(dict(rows=rows, files=files))
+            return files
+        def fetch(_, url, limit):
+            q = parse_qs(urlsplit(url).query)
+            first, catalog = q["txtBeginDate"][0], q["CATALOGID"][0]
+            last = q.get("txtEndDate", [first])[0]
+            requests.append((first, last))
+            if first in unavailable:
+                raise StockError("stock_material_unavailable", "隔离源未返回该日")
+            return canonical(quote_table(sid[:6], first, last, catalog))
+        inputs.fetch.side_effect, inputs.save.side_effect = fetch, save
+        def run(prior_gap=None):
+            return read_szse_prices(inputs, sid, end, Material(b"", {"price_from":"2025-10-24"}), prior_gap=prior_gap)
+        unavailable = {"2025-10-29", "2025-10-30", "2025-10-31"}
+        with self.assertRaises(StockError) as caught:
+            run()
+        self.assertEqual(requests[0], ("2025-11-03", "2025-11-06"))
+        first_gap = caught.exception.preview
+        self.assertEqual(len(first_gap["missing"]), 6)
+        self.assertEqual(first_gap["failed_ranges"][-1]["stage"], "request")
+        requests.clear()
+        with self.assertRaises(StockError) as caught:
+            run(first_gap)
+        self.assertEqual(requests[0], ("2025-10-28", "2025-10-28"))
+        self.assertEqual(set(caught.exception.preview["missing"]), unavailable)
+        self.assertTrue(all(first < "2025-11-01" for first, _ in requests))
+        requests.clear()
+        unavailable.clear()
+        self.assertEqual(len(decode(run(caught.exception.preview))["rows"]), 10)
+        self.assertEqual([first for first, _ in requests], ["2025-10-31", "2025-10-30", "2025-10-29"])
+
     def test_structured_shenzhen_price_saves_only_verified_rows_when_close_is_late(self):
         sid, on = "001234.SZ", day("2026-11-25")
         table = quote_table(sid[:6], "2026-11-23", str(on))

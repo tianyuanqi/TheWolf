@@ -5,7 +5,7 @@ import { type Detail, type Kind, type PeerDownload, type ReportAction, type Rese
 const titles: Record<Kind,string> = { prices: "日行情", finance: "财务资料", annual: "年报", interim: "半年报", capital: "交易所总股数" };
 const states = { missing: "尚未下载", downloading: "下载中", checking: "整理与校验中", ready: "已就绪", failed: "未完成" };
 const active = (detail: Detail) => detail.job_active || detail.materials.some(p => p.state === "downloading" || p.state === "checking");
-const storeUnavailable = (e: unknown) => e instanceof StockApiError && e.code === "stock_store_unavailable";
+export const storeUnavailable = (e: unknown) => e instanceof StockApiError && e.code === "stock_store_unavailable";
 const readRetryMs = 2000;
 export const stockName = (s: Stock) => s.name ?? s.code;
 export const errorText = (e: unknown) => e instanceof Error ? e.message : "读取失败，请重试";
@@ -88,7 +88,8 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
           setReadError("本地资料库暂不可用，正在自动重新读取详情。");
           timer = window.setTimeout(read, readRetryMs);
         } else {
-          setResearch(undefined); setReadError(errorText(e));
+          setReadError(errorText(e));
+          if (e instanceof TypeError) timer = window.setTimeout(read, readRetryMs);
         }
       }
     }
@@ -118,6 +119,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
             timer = window.setTimeout(read, readRetryMs);
           } else {
             setError(errorText(e));
+            if (e instanceof TypeError) timer = window.setTimeout(read, readRetryMs);
           }
         }
       }
@@ -134,15 +136,16 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
     if (!pending.current || pending.current.kind !== kind) pending.current = {id: crypto.randomUUID(), kind};
     const requestId = pending.current.id;
     setSending(true); setError("");
-    const submit = async () => {
-      const current = kind ? detail : await client.details(id, signal);
+    const submit = async (current: Detail | undefined) => {
       signal.throwIfAborted();
       const plan = kind && kind !== "finance_index" ? current?.local_plan_id : current?.plan_id;
       return client.details(id, signal, requestId, plan, kind);
     };
     try {
-      const data = await submit().catch(e => {
-        if (!kind && !signal.aborted && e instanceof StockApiError && e.code === "stock_plan_changed") return submit();
+      const data = await submit(detail).catch(async e => {
+        if (!kind && !signal.aborted && e instanceof StockApiError && e.code === "stock_plan_changed") {
+          return submit(await client.details(id, signal));
+        }
         throw e;
       });
       if (signal.aborted) return;
@@ -156,6 +159,8 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
   if (!detail) return <div className="sq-placeholder">{problem || <p role="status">正在读取 {id}…</p>}</div>;
   const index = favorites?.findIndex(s => s.id === detail.stock.id) ?? -1;
   const parts = detail.materials;
+  const capital = parts.find(p => p.kind === "capital");
+  const shares = capital?.values?.find(v => v.label === "交易所总股数" && v.unit === "股");
   const ready = parts.filter(p => p.state === "ready");
   const failed = parts.filter(p => p.state === "failed");
   const busy = sending || active(detail);
@@ -194,7 +199,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
       <div className="sq-section-title"><h2 aria-live="polite">{state}</h2><small>截至 {detail.as_of}</small></div>
       <dl className="sq-scope">
         <div><dt>日 K</dt><dd>近 3 年，上市不足三年从上市日开始，含成交量、成交额</dd><dd>{parts.find(p => p.kind === "prices")?.period.split("（")[0]}</dd></div>
-        {parts.some(p => p.kind === "capital") && <div><dt>{titles.capital}</dt><dd>{parts.find(p => p.kind === "capital")?.period}</dd></div>}
+        {capital && <div><dt>{titles.capital}</dt><dd>{capital.period}{shares && ` · ${shares.value} 股`}</dd></div>}
         <div><dt>财务资料</dt><dd>近 5 个完整年度及本年已披露各期</dd><dd>{parts.find(p => p.kind === "finance")?.period}</dd></div>
         <div><dt>经营分析</dt><dd>一季报、半年报、三季报和年报</dd><dd>各维度显示最新有数据的报告</dd></div>
       </dl>

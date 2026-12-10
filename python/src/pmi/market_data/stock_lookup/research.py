@@ -101,9 +101,7 @@ def business(part: dict, extract: dict) -> dict:
 
 def read_peers(store, c, sid: str, cutoff: str | None = None) -> dict | None:
     """在相同 SQLite 读事务内固定归属、名单和两组已保存 F10 批次。"""
-    aliases = store.catalog_data(c).get("aliases", {})
-    canonical = aliases.get(sid, sid)
-    target_ids = [canonical, *(old for old, current in aliases.items() if current == canonical)]
+    target_ids = store.stock_ids(c, sid)
     industry = next((value for k in target_ids if (value := store.read(c, "f10-industry:" + k))), None)
     if not industry:
         return None

@@ -30,14 +30,18 @@ try {
   await page.addScriptTag({content:script});
   await page.evaluate(()=>{
     const stock = {id:'000001.SZ', code:'000001', market:'SZ', name:'模拟公司'};
-    const base = {stock, enabled:true, materials:[{kind:'prices',state:'missing',period:'模拟区间'}]};
+    const base = {stock, enabled:true, plan_id:'visible-plan', materials:[{kind:'prices',state:'missing',period:'模拟区间'}]};
     window.downloads = 0;
+    let readOnce = false;
     window.recoverStatus = false;
     window.recoverResearch = false;
     window.mount({id:stock.id, theme:'light', client:{
-      async details(id, signal, token) {
-        if (token) { window.downloads++; return {...base, request_id:token, job_active:true}; }
-        if (!window.downloads) return base;
+      async details(id, signal, token, plan) {
+        if (token) {
+          if (plan !== base.plan_id) throw Error('未使用页面已读的下载范围');
+          window.downloads++; return {...base, request_id:token, job_active:true};
+        }
+        if (!readOnce) { readOnce = true; return base; }
         if (!window.recoverStatus) throw window.unavailable();
         return {...base, request_id:'complete', page_complete:true, reason:'模拟下载结束'};
       },

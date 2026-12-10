@@ -433,12 +433,14 @@ class StockTests(TestCase):
         )
         price = Material((self.folder / "prices.json").read_bytes(), self.plan["parts"]["prices"])
         monitor = SimpleNamespace(editions=[], history_issue=None, disclosures=lambda kind, material: ([], set()))
-        with patch.object(service, "_market", return_value=SimpleNamespace(remote=monitor, read=lambda kind: price)):
+        inputs = SimpleNamespace(plan={"stock_id": SID}, fetch=lambda *_: b"{}")
+        with patch.object(service, "_market", return_value=SimpleNamespace(remote=monitor, inputs=inputs, read=lambda kind: price)):
             resp = client.request(route + "/download", "POST", headers=headers,
                                   body=json.dumps({"plan_id": detail["plan_id"]}).encode())
             self.assertEqual(resp.status, 202, resp.body)
             result = settled(service)
             self.assertEqual(states(result)["prices"], "ready")
+            self.assertEqual(states(result)["capital"], "failed")
             self.assertEqual(states(result)["finance"], "failed")
             self.assertFalse(result["page_complete"])
         self.assertEqual(

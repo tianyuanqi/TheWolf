@@ -811,7 +811,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 */
+        /** @description 只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 etf-report-fields-v1 提供逐字段的报告期。etf-estimates-v1 另含普通日估算标记、收益资料缺项以及同币种小计的有效日、目标日和估算日期。 */
         get: operations["stockEtfQuery"];
         put?: never;
         post?: never;
@@ -832,7 +832,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description 为所选 ETF 启动或续做下载。相同请求标识和相同操作返回该基金的任务状态。新任务可用 after_close 设置单只盘后更新登记。显式传入 after_close，或在 Accept 中使用 application/json 的 etf-history-v1、etf-shares-v1、etf-manager-v1 任一 profile 时，回执包含 after_close。 */
+        /** @description 为所选 ETF 启动或续做下载。相同请求标识和相同操作返回该基金的任务状态。新任务可用 after_close 设置单只盘后更新登记。显式传入 after_close，或在 Accept 中使用 application/json 的 etf-history-v1、etf-shares-v1、etf-manager-v1 任一 profile 时，回执包含 after_close。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 */
         post: operations["startStockEtfDownload"];
         delete?: never;
         options: operations["preflightstartStockEtfDownload"];
@@ -3366,6 +3366,7 @@ export interface components {
             after_close?: boolean;
             attempted: boolean;
             note: string;
+            result?: components["schemas"]["EtfDownloadResult"];
         };
         EtfQueryRow: {
             date: string;
@@ -3392,12 +3393,18 @@ export interface components {
             raw_issue?: string | null;
             change_issue?: string | null;
             flow_issue?: string | null;
+            /** @enum {string} */
+            conversion_status?: "verified" | "estimated" | "uncertain";
+            return_estimated?: boolean;
+            return_issue?: string | null;
         };
         EtfQueryPerformance: {
             fund: number | null;
             benchmark: number | null;
             difference: number | null;
             drawdown: number | null;
+            fund_estimated?: boolean;
+            drawdown_estimated?: boolean;
         };
         EtfQueryTotal: {
             days: number;
@@ -3407,6 +3414,10 @@ export interface components {
             base_date?: string | null;
             valid_days?: number;
             gaps?: string[];
+            /** @enum {string} */
+            status?: "covered" | "missing_input" | "history_incomplete" | "partial" | "incompatible";
+            estimated_dates?: string[];
+            currency?: string | null;
         };
         EtfQueryLabel: {
             name: string;
@@ -3417,13 +3428,22 @@ export interface components {
             weight: number | null;
         };
         EtfQueryPosition: {
+            rank?: number;
             name: string;
             code: string;
             group: string;
             weight: number | null;
             sector: string | null;
         };
+        EtfReportFieldSource: {
+            /** @enum {string} */
+            field: "positions" | "assets" | "industries" | "personal" | "institution" | "shares";
+            period: string;
+            public: string;
+            source: string;
+        };
         EtfQueryPortfolio: {
+            field_sources?: components["schemas"]["EtfReportFieldSource"][];
             period: string;
             public: string;
             source: string;
@@ -3434,6 +3454,7 @@ export interface components {
             top_weight: number | null;
         };
         EtfQueryHolders: {
+            field_sources?: components["schemas"]["EtfReportFieldSource"][];
             period: string;
             public: string;
             source: string;
@@ -3450,6 +3471,8 @@ export interface components {
             source: string;
         };
         EtfQueryView: {
+            /** @enum {string} */
+            stock_holdings_status?: "none_held" | "inapplicable";
             stock: components["schemas"]["StockIdentity"];
             as_of: string;
             latest: string;
@@ -3505,6 +3528,8 @@ export interface components {
             change: number | null;
             flow: number | null;
             flow_issue: string | null;
+            /** @enum {string} */
+            conversion_status?: "verified" | "estimated" | "uncertain";
         };
         EtfNavHistory: {
             total: number;
@@ -3512,6 +3537,23 @@ export interface components {
             pages: number;
             latest: components["schemas"]["EtfNavHistoryRow"] | null;
             rows: components["schemas"]["EtfNavHistoryRow"][];
+        };
+        EtfDownloadResult: {
+            /** @enum {string} */
+            state: "updated" | "current" | "partial" | "failed" | "interrupted";
+            saved?: number;
+            issues?: components["schemas"]["EtfDownloadIssue"][];
+        };
+        EtfDownloadIssue: {
+            asset: components["schemas"]["StockLookupId"];
+            kind: string;
+            source: string;
+            first: components["schemas"]["Day"];
+            last: components["schemas"]["Day"];
+            stage: string;
+            /** @enum {string} */
+            code: "source_not_connected" | "mapping_missing" | "request_failed" | "save_failed" | "interrupted" | "not_published" | "missing_input" | "history_incomplete" | "inapplicable";
+            reason: string;
         };
     };
     responses: never;

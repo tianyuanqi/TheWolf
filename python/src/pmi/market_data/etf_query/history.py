@@ -73,11 +73,22 @@ def checkpoints(c, sid):
     if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_gap'").fetchone():
         return {(feed, first): (last, checked, json.loads(keys), {}) for feed, first, last, checked, keys in
                 c.execute("SELECT feed,first,last,checked_at,disclosed FROM etf_query_segment WHERE fund=?", (sid,))}
-    return {(feed, first): (last, checked, json.loads(keys), json.loads(pending) if pending else {})
+    def pending_fields(raw):
+        pending = json.loads(raw) if raw else {}
+        # 读旧版月账时一次转换历史键名。
+        if "未取得披露记录" in pending:
+            pending["no_disclosure"] = pending.pop("未取得披露记录")
+        return pending
+    return {(feed, first): (last, checked, json.loads(keys), pending_fields(pending))
             for feed, first, last, checked, keys, pending in c.execute("""
             SELECT s.feed, s.first, s.last, s.checked_at, s.disclosed, g.pending
             FROM etf_query_segment s LEFT JOIN etf_query_gap g USING(fund,feed,first)
-            WHERE s.fund=?""", (sid,))}
+            WHERE s.fund=?
+            UNION ALL
+            SELECT g.feed,g.first,'',g.checked_at,'{}',g.pending FROM etf_query_gap g
+            WHERE g.fund=? AND NOT EXISTS (
+                SELECT 1 FROM etf_query_segment s WHERE (s.fund,s.feed,s.first)=(g.fund,g.feed,g.first)
+            )""", (sid,sid))}
 
 
 def save_checkpoint(c, sid, checkpoint, stamp):
@@ -89,10 +100,12 @@ def save_checkpoint(c, sid, checkpoint, stamp):
     keys = json.loads(previous[0]) if previous else {}
     for field, dates in disclosed.items():
         keys[field] = sorted(set(keys.get(field, ())) | set(dates))
-    c.execute("""INSERT INTO etf_query_segment VALUES(?,?,?,?,?,?)
-        ON CONFLICT(fund,feed,first) DO UPDATE SET last=MAX(last,excluded.last),
-        checked_at=excluded.checked_at,disclosed=excluded.disclosed""",
-        (sid, feed, first, last, stamp, json.dumps(keys)))
+    failed = any(k.partition(":")[0] in ("request_failed", "mapping_missing") for k in pending)
+    if not failed:
+        c.execute("""INSERT INTO etf_query_segment VALUES(?,?,?,?,?,?)
+            ON CONFLICT(fund,feed,first) DO UPDATE SET last=MAX(last,excluded.last),
+            checked_at=excluded.checked_at,disclosed=excluded.disclosed""",
+            (sid, feed, first, last, stamp, json.dumps(keys)))
 
     c.execute("""CREATE TABLE IF NOT EXISTS etf_query_gap(
         fund TEXT NOT NULL, feed TEXT NOT NULL, first TEXT NOT NULL, last TEXT NOT NULL,
@@ -104,13 +117,15 @@ def save_checkpoint(c, sid, checkpoint, stamp):
 
 def needs_period(saved, feed, first, last, checked_day, fields_by_day, *, expected=(), required=()):
     prior = saved.get((feed, first))
+    missing = any(not set(required) <= fields_by_day.get(on, set()) for on in expected)
+    if feed in ("shares", "sz_price") and expected:
+        return missing
     if not prior or prior[0] < last or prior[3]:
         return True
-    if last >= (date.fromisoformat(checked_day) - timedelta(days=29)).isoformat():
+    if feed in ("notices", "reports") and (
+        last >= (date.fromisoformat(checked_day) - timedelta(days=29)).isoformat()
+        or (date.fromisoformat(checked_day) - date.fromisoformat(prior[1][:10])).days >= 30
+    ):
         return True
-    if (date.fromisoformat(checked_day) - date.fromisoformat(prior[1][:10])).days >= 30:
-        return True
-    if any(not set(required) <= fields_by_day.get(on, set()) for on in expected):
-        return True
-    return not prior[2] or any(field not in fields_by_day.get(on, set())
-                                for field, days in prior[2].items() for on in days)
+    return missing or not prior[2] or any(field not in fields_by_day.get(on, set())
+                                         for field, days in prior[2].items() for on in days)

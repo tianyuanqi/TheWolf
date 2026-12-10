@@ -210,7 +210,8 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
             value = stock.store.search(query.get("query", ""), int(query.get("offset", "0")), include_etf=mixed)
         elif operation == "stockEtfQuery":
             from pmi.market_data.etf_query.view import read_view
-            value = read_view(stock, paths["stock_id"], manager_coverage=paths["etf_manager"], as_of=query.get("as_of"),
+            value = read_view(stock, paths["stock_id"], manager_coverage=paths["etf_manager"],
+                              estimates=paths["etf_estimates"], availability=paths["etf_availability"], report_sources=paths["etf_reports"], as_of=query.get("as_of"),
                               report=query.get("report"), window=int(query.get("days", "60")),
                               nav_page=int(query["nav_page"]) if "nav_page" in query else None)
             if not paths["etf_shares"]:
@@ -232,6 +233,8 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
             status, value = 202, stock.etf_downloads.start(sid, paths["request_id"], after_close=paths["stock_body"].get("after_close"))
             if not paths["etf_history"] and "after_close" not in paths["stock_body"]:
                 value.pop("after_close", None)
+            if not paths["etf_availability"]:
+                value.pop("result", None)
         elif operation == "stockFavorites":
             value = stock.favorites()
         elif operation == "stockRecent":
@@ -283,7 +286,7 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
             else:
                 value = stock.peers.status(paths["stock_id"])
         elif operation == "startStockDownload":
-            boundary.config.check_write_paths()
+            # start 在取得同一写租约后检查维护状态，并原子登记请求与订单。
             body = paths["stock_body"]
             status, value = 202, stock.start(paths["stock_id"], paths["request_id"], body["plan_id"], body.get("report_kind"))
         else:
@@ -304,6 +307,8 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
         varies = any(key in paths for key in ("filing_coverage", "quarter_series", "etf_history"))
         return JSONResponse(value, status_code=status, headers={"Vary":"Accept"} if varies else None)
     except StockError as error:
+        if operation == "startStockDownload":
+            _LOGGER.info("个股订单 %s %s：%s", paths["stock_id"], paths["request_id"], error.code)
         return JSONResponse({"detail": {"code": error.code, "message": error.message}}, status_code=error.status)
     except (StorageError, ReadUnavailable, sqlite3.Error) as error:
         message = "本地资料库暂不可用，请重试读取当前状态"
@@ -312,6 +317,10 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
                 message = "本地资料库正忙，请稍后重试"
             elif str(error) == "storage_maintenance_failed":
                 message = "本地资料库维护检查失败，请检查本地服务状态"
+        if operation == "startStockDownload":
+            detail = str(error) if isinstance(error, StorageError) else type(error).__name__
+            _LOGGER.warning("个股订单 %s %s：%s", paths["stock_id"], paths["request_id"], detail)
+            message += f"（请求 {paths['request_id']}）"
         return JSONResponse({"detail": {"code": "stock_store_unavailable", "message": message}}, status_code=409)
 
 

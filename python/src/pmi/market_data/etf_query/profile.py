@@ -3,6 +3,7 @@
 from collections import defaultdict
 from io import BytesIO
 import re
+import unicodedata
 
 import pdfplumber
 
@@ -36,27 +37,39 @@ CODE_LABEL = re.compile(r"(?:基金主代码|基金代码|交易代码)[:：]?(\
 COMPACT = re.compile(r"\s+")
 
 
+def compact(text):
+    return COMPACT.sub("", unicodedata.normalize("NFKC", str(text or "")))
+
+
 def profile_tables(
     pages: list[tuple[str, list]], sid: str, public: str, url: str, title: str = ""
 ) -> list[dict]:
     """只认本基金产品资料概要和带单位的费率。多档或含糊的费率留空。"""
-    texts = [COMPACT.sub("", raw or "").replace("％", "%") for raw, _ in pages]
+    texts = [compact(raw) for raw, _ in pages]
     if not texts or not any("产品资料概要" in text for text in texts[:2]):
         return []
     pages_data = defaultdict(dict)
     fee_values = defaultdict(set)
     has_id = False
+    main_codes, traded_codes = set(), set()
     annual_table = False
     for page, ((_, tables), text) in enumerate(zip(pages, texts), 1):
         has_id |= sid[:6] in CODE_LABEL.findall(text)
+        main_codes.update(re.findall(r"基金主代码:?(\d{6})(?!\d)", text))
+        traded_codes.update(re.findall(r"交易代码:?(\d{6})(?!\d)", text))
         for table in tables:
             is_rate = any("年费率" in COMPACT.sub("", str(c or "")) for row in table[:3] for c in row)
             if is_rate:
                 annual_table = True
             for raw in table:
-                cells = [COMPACT.sub("", str(c or "")).replace("％", "%") for c in raw]
+                cells = [compact(c) for c in raw]
                 for i, label in enumerate(cells[:-1]):
                     val = cells[i + 1]
+                    if re.fullmatch(r"[0-9]{6}", val):
+                        if label.rstrip(":") == "基金主代码":
+                            main_codes.add(val)
+                        if label.rstrip(":") in ("场内交易代码", "交易代码"):
+                            traded_codes.add(val)
                     if label.rstrip("：:") in {"基金代码", "基金主代码", "交易代码"} and val == sid[:6]:
                         has_id = True
                     key = LABELS.get(label.rstrip("：:"))
@@ -79,7 +92,10 @@ def profile_tables(
         bench = re.search(r"业绩比较基准(?:为|是|[:：])([^。；;]{1,120})[。；;]", text)
         if bench:
             pages_data[page].setdefault("benchmark_name", bench[1])
-    if not has_id:
+        tracking = re.search(r"(?:本基金(?:的)?)?标的指数(?:为|是|[:：])([^。；;]{1,100})[。；;]", text)
+        if tracking:
+            pages_data[page].setdefault("tracking_index", tracking[1])
+    if not has_id or len(main_codes) > 1 or main_codes and sid[:6] not in main_codes | traded_codes:
         return []
     for key, observed in fee_values.items():
         if len({v for v, _ in observed}) == 1:

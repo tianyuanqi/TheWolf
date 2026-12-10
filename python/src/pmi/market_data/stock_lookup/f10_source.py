@@ -87,7 +87,8 @@ def member_table(raw, stock, catalog):
     page = FieldPage(raw)
     if not issuer_title(page.title, stock):
         raise invalid("F10 行业页的公司与所选股票不一致")
-    match = re.search(r"([^（）\n]*--[^（）\n]*--[^（）\n]*)\s*（共\s*(\d+)\s*家）", page.scope)
+    scope = re.sub(r"[\s\u00a0]+", " ", page.scope).strip()
+    match = re.search(r"([^（）()]+?--[^（）()]+?--[^（）()]+?)\s*[（(]共\s*(\d+)\s*家[）)]", scope)
     tables = page.tables.get("hy3_table_1", [])
     if not match:
         raise invalid("F10 三级行业无法核对")
@@ -133,22 +134,22 @@ def metric_url(code, key):
 
 
 def decimal_value(value):
-    if value is None:
+    if value in (None, "", "-", "--", "—"):
         return None
     try:
-        if isinstance(value, str) and Decimal(value).is_finite():
-            return value
+        if type(value) in (int, str, Decimal) and Decimal(value).is_finite():
+            return str(value).strip()
     except InvalidOperation:
         pass
     raise invalid("F10 指标值或行业中值格式无法核对")
 
 
 def metric_batch(raw, key, stock, membership, catalog, cutoff):
-    data = json.loads(raw)
+    data = json.loads(raw, parse_float=Decimal)
     rank = data["data"]["rank"]
     meta, group, owner, source = rank["index"], rank["industry"], rank["that"], rank["version"]["that"]
     if (
-        data.get("status_code") != 0
+        str(data.get("status_code")) != "0"
         or meta["key"] != key
         or owner["code"] != stock["code"]
         or compact_name(owner["name"]) != compact_name(stock["name"])
@@ -194,12 +195,16 @@ def metric_batch(raw, key, stock, membership, catalog, cutoff):
         names[sid] = item["name"].strip()
     ids = {r["id"] for r in rows}
     own = next((row for row in rows if row["id"] == stock["id"]), None)
+    owner_value = decimal_value(owner["value"])
+    own_value = own["value"] if own else None
     if (
         len(ids) != len(rows)
         or type(group["total"]) is not int or len(rows) != group["total"]
         or not own
         or compact_name(names[stock["id"]]) != compact_name(owner["name"])
-        or (own["value"], own["rank"]) != (owner["value"], owner["rank"])
+        or own["rank"] != owner["rank"]
+        or (Decimal(own_value) if own_value is not None else None) !=
+           (Decimal(owner_value) if owner_value is not None else None)
     ):
         raise invalid("F10 行业列表覆盖或本股读数待核")
     return dict(

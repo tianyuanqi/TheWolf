@@ -295,7 +295,7 @@ def valuation(prices: dict, reports: dict[str, Report], shares: list, peers: dic
                 day=1, month=day(period_key(latest.period, -3)).month - 2
             )
             period = latest.period if key == "pb" else str(start) + " 至 " + latest.period
-            if bases is not None:
+            if bases and key in bases:
                 b = bases[key]
                 base = Figure(Decimal(b["value"]) if b["value"] is not None else None, b["proof"], b["reason"])
             else:
@@ -312,7 +312,7 @@ def valuation(prices: dict, reports: dict[str, Report], shares: list, peers: dic
             reason = base.reason
         if base.value is not None and base.value <= 0:
             reason = label + ("为零" if base.value == 0 else "为负")
-        if price_issue:
+        if price_issue and not reason.startswith("不适用"):
             reason = price_issue
         proof = base.proof
         if issued is not None:

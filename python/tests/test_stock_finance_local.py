@@ -288,3 +288,35 @@ class LocalFinanceTest(TestCase):
                   dict(sdate="2026-10-25",rdate="2026-09-30",line="预案",cdate="",send="8")]
         self.assertEqual(Decimal(calculate([coverage("cash",cash),empty],receipts)["value"]),5)
         self.assertEqual(Decimal(calculate([coverage("cash",cash),coverage("adjustments",[event("a",a,factor=2)])])["value"]),4)
+
+    def test_provider_publication_without_link_and_partial_valuation_use_the_close_date(self):
+        from pmi.market_data.stock_lookup.finance_results import close_reports
+        from pmi.market_data.stock_lookup.research_finance import Figure
+        from pmi.market_data.stock_lookup.research_valuation import valuation
+
+        period, first, revised = "2025-12-31","2026-04-20","2026-04-23"
+        def income(public, profit):
+            return dict(jzrq=period,plrq=public,gsmgsyzzdjlr=profit,jbmgsy="0.126")
+        tables=dict(income=json.dumps([income(first,10),income(revised,12)]),
+                    pershareindex=json.dumps([dict(jzrq=period,plrq=first,jbmgsy="0.13")]))
+        editions=finance_editions(SID,[],tables,revised,issuer="合成公司")
+        self.assertFalse(close_reports(editions,[],first))
+        for on,expected in (("2026-04-21",10),(revised,10),("2026-04-24",12)):
+            known=close_reports(editions,[],on)
+            report=known[period]
+            self.assertEqual(report.field("parent").value,expected)
+            self.assertEqual(report.field("eps").value,Decimal("0.126"))
+            v=valuation({"daily":[dict(end=on,close="2")]},known,[],None,
+                        issued=Figure(Decimal(60),"合成股本"))
+            self.assertEqual(v["cap"],"120")
+            self.assertEqual([r["value"] for r in v["items"]],[str(120//expected),None,None])
+        original = editions[0]
+        supplement = deepcopy(original["supplement"])
+        precise=supplement["facts"].pop("eps")
+        other=dict(precise,table="pershareindex",value="0.13")
+        supplement["conflicts"]={"eps":[precise,other]}
+        self.assertEqual(Report(original["row"],supplement).field("eps").value,Decimal("0.126"))
+        other["value"]="0.19"
+        self.assertIsNone(Report(original["row"],supplement).field("eps").value)
+        missing=filing(period,"2026-04-25",title="年报更正")
+        self.assertIsNone(close_reports(editions,[missing],"2026-04-26")[period].field("parent").value)

@@ -11,11 +11,12 @@ from time import time
 
 from .data_console_inventory import ETF_FIELDS, ETF_KINDS, STOCK_KINDS, etf_materials, inventory, keys, storage_bytes
 from .etf_query.history import trading_dates, window
-from .etf_query.download import daily_changes, display_facts, read_facts, save_batch
+from .etf_query.download import RETRY_CODES, daily_changes, display_facts, issue_text, read_facts, save_batch
 from .stock_lookup.mairui_finance import edition_key
 from .stock_lookup.mairui_quota import legacy_used, read_certificates
 from .stock_lookup.price_update import price_fill_dates, publish_prices
 from .stock_lookup.sources import SHANGHAI, StockError
+from .storage import StorageError
 
 LOG = logging.getLogger(__name__)
 OPEN = {"queued", "running"}
@@ -104,10 +105,8 @@ class DataConsole:
         for asset in assets:
             for kind, part in asset["materials"].items():
                 item = latest.get((asset["id"], kind))
-                if item and item["status"] in UNFINISHED:
-                    part["issue"] = item["note"] or part["issue"]
-                elif item and item["status"] not in OPEN and (asset["kind"], kind) != ("etf", "nav"):
-                    part["issue"] = ""
+                if item and item["status"] in UNFINISHED and (part["gaps"] or not part["count"] or item["status"] == "paused"):
+                    part["issue"] = "；".join(dict.fromkeys(filter(None, (part["issue"], item["note"]))))
                 part["paused"] = bool(item and item["status"] == "paused")
         return assets
 
@@ -304,8 +303,12 @@ class DataConsole:
             self.pool.submit(self._execute, pending, current, now)
         return {"id": request_id}
 
+    @staticmethod
+    def _item_key(item):
+        return f"{ITEM}{item['run']}:{item['asset']}:{item['kind']}"
+
     def _write_item(self, c, item):
-        self.store.write(c, f"{ITEM}{item['run']}:{item['asset']}:{item['kind']}", item)
+        self.store.write(c, self._item_key(item), item)
 
     def _save_item(self, item):
         with self.store.transaction() as c:
@@ -333,7 +336,15 @@ class DataConsole:
                     item.update(status="paused" if error.code == "stock_budget" else "failed", note=error.message)
                 except Exception as error:
                     LOG.warning("数据控制台项目未完成 %s %s (%s)", item["asset"], item["kind"], type(error).__name__)
-                    item.update(status="failed", note="来源响应或本地保存未通过核对，可重试")
+                    local = isinstance(error, StorageError)
+                    note = "本地保存未完成，可重试" if local else "来源响应未通过核对，可重试"
+                    bounds = item.get("price_window") or {}
+                    dates = item.get("gaps") or [now.date().isoformat()]
+                    item.setdefault("issues", []).append(dict(asset=item["asset"], kind=item["kind"],
+                        first=bounds.get("first", min(dates)), last=bounds.get("last", max(dates)),
+                        source="本地资料库" if local else "标的已配置来源", stage="save" if local else "parse",
+                        code="save_failed" if local else "request_failed", reason=note))
+                    item.update(status="failed", note=note)
                 item["finished"] = self.clock().astimezone(SHANGHAI).isoformat()
                 self._save_item(item)
         finally:
@@ -370,8 +381,9 @@ class DataConsole:
             note = "本地行情已齐，检查无新增"
         with self.store.transaction() as c:
             publish_prices(self.store, c, sid, update)
-            item.update(dates=list(update.added_days), reused=update.reused, note=note)
-            self._write_item(c, item)
+            saved = dict(dates=list(update.added_days), reused=update.reused, note=note)
+            self._write_item(c, dict(item, **saved))
+        item.update(saved)
         if planned and planned["last"] != update.quote["through"]:
             raise StockError("console_price_date", "尚无本次目标日的已核实收盘价")
         bar = update.quote["data"]["rows"][-1]
@@ -388,15 +400,15 @@ class DataConsole:
                 revision = self.store.write(c, f"api-total-shares:{sid}:{bar['date']}", capital)
                 c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
                               ((revision, ref["object_id"]) for ref in capital["sources"]))
-                item.update(note="已补入同日交易所总股本")
-                self._write_item(c, item)
+                self._write_item(c, dict(item, note="已补入同日交易所总股本"))
+            item["note"] = "已补入同日交易所总股本"
         item["status"] = "updated" if capital else status
 
     def _update_finance(self, item, certificate, now):
         sid = item["asset"]
         plan, reason = self.lookup._plan(sid, now=now)
         if plan is None or "finance" not in plan["parts"]:
-            raise StockError("console_finance_unavailable", reason or plan["issues"].get("finance") or "尚未配置股票财报来源")
+            raise StockError("console_finance_unavailable", reason or (plan or {}).get("issues", {}).get("finance") or "尚未配置股票财报来源")
         if certificate is None:
             raise StockError("console_certificate_missing", "本次更新缺少已配置的麦蕊证书")
         cutoff = item["finance_cutoff"]
@@ -404,17 +416,19 @@ class DataConsole:
         meter = f"exchange-usage:{sid}:{cutoff}"
         quota_pause = []
         issue = ""
+        incomplete = False
+        key = self._item_key(item)
 
         def count(c):
-            item["used"] += 1
-            self._write_item(c, item)
+            current = self.store.read(c, key)
+            self._write_item(c, dict(current, used=current["used"] + 1))
 
         def complete(c, table):
-            item["completed_tables"] = sorted(set(item["completed_tables"]) | {table})
-            self._write_item(c, item)
+            current = self.store.read(c, key)
+            self._write_item(c, dict(current, completed_tables=sorted(set(current["completed_tables"]) | {table})))
 
         def change(kind, action):
-            nonlocal issue
+            nonlocal issue, incomplete
             self.lookup.check_writes()
             with self.store.transaction() as c:
                 spent = self.store.read(c, meter) or 0
@@ -428,20 +442,25 @@ class DataConsole:
                     self.store.write(c, meter, context["requests"])
                 if kind == "finance":
                     after = self.store.read(c, "api-finance:" + sid) or []
-                    item["dates"] = sorted({row["row"]["date"] for row in after
-                                            if before.get(edition_key(row)) != row})
+                    dates = sorted({row["row"]["date"] for row in after if before.get(edition_key(row)) != row})
                     issue = part.get("note") or ""
-                    self._write_item(c, item)
+                    incomplete = part.get("coverage") == "partial" or part.get("state") == "failed"
+                    self._write_item(c, dict(self.store.read(c, key), dates=dates))
             return True
 
         plan.update(certificate=certificate, first_click_at=now.isoformat(), refresh_sources=True,
                     completed_tables=item["completed_tables"], count_mairui=count, finish_table=complete,
                     quota_pause=quota_pause, billing_clock=self.clock)
         market = self.lookup._market(sid, None, plan, change=change)
-        self.lookup.update_finance(sid, None, plan, market, change=change)
+        try:
+            self.lookup.update_finance(sid, None, plan, market, change=change)
+        finally:
+            with self.store.db.read() as c:
+                committed = self.store.read(c, key)
+            item.update((field, committed[field]) for field in ("dates", "used", "completed_tables"))
         if quota_pause:
             item.update(status="paused", note=quota_pause[0])
-        elif issue:
+        elif incomplete:
             item.update(status="failed", note=issue)
         else:
             item.update(status="updated" if item["dates"] else "current",
@@ -475,37 +494,49 @@ class DataConsole:
                         observed.setdefault(row["date"], {}).update(row["data"])
                 item["reused"] = sum(all(values.get(field) is not None for field in ETF_FIELDS[kind])
                                      for values in observed.values())
-            notes = []
+            notes, problems = [], []
             if planned and not planned["missing"]:
                 item.update(status="current", note="所选范围已有资料，检查无新增")
                 return
             versions = {}
             daily_changes(versions, old)
             for batch, note in downloads.provider.collect(self.store, fund, job, old, self.stop):
-                if note:
+                batch_issues = getattr(batch, "issues", ())
+                problems.extend(dict(problem, asset=sid) for problem in batch_issues)
+                if note and not any(note == p["reason"] for p in batch_issues):
                     notes.append(note)
                 records = selected_etf_records(kind, batch)
+                document = getattr(batch, "document", None) if kind == "holdings" else None
+                if document and (not planned or document.get("period") in wanted):
+                    document = dict(document, selection="holdings")
+                else:
+                    document = None
                 if planned:
                     records = [row for row in records if row["date"] in wanted]
                 checkpoint = getattr(batch, "checkpoint", None)
                 stamp = self.clock().astimezone(SHANGHAI).isoformat()
                 records = daily_changes(versions, records, stamp[:10])
-                if not records and not checkpoint:
+                if not records and not checkpoint and not document and not getattr(batch, "mapping", None):
                     continue
-                self.lookup.check_writes()
                 with self.store.transaction() as c:
-                    _, changes = save_batch(self.store, c, sid, batch, records, stamp)
+                    self.lookup.check_writes()
+                    _, changes = save_batch(self.store, c, sid, batch, records, stamp, document=document)
                     if changes.get(kind):
-                        item["dates"] = sorted(set(item["dates"]) | changes[kind])
-                        self._write_item(c, item)
+                        dates = sorted(set(item["dates"]) | changes[kind])
+                        self._write_item(c, dict(item, dates=dates))
+                if changes.get(kind):
+                    item["dates"] = dates
             with self.store.db.read() as c:
                 covered, _, _ = etf_materials(self.store, c, sid, fund, now)
             current = covered[kind]
             remaining = set(current["gaps"])
             if planned:
                 remaining.intersection_update(planned["missing"])
-            state = "failed" if remaining or notes or not current["count"] else ("updated" if item["dates"] else "current")
-            item.update(status=state, note="；".join(dict.fromkeys(notes))[:1400] or current.get("issue", "") or
+            failed = any(problem["code"] in RETRY_CODES for problem in problems)
+            item["issues"] = problems
+            state = "failed" if remaining or failed or not current["count"] else ("updated" if item["dates"] else "current")
+            messages = [*(issue_text(p) for p in problems), *notes]
+            item.update(status=state, note="；".join(dict.fromkeys(messages))[:1400] or current.get("issue", "") or
                         ("仍有已知资料待补" if state == "failed" else "检查无新增" if state == "current" else ""))
         finally:
             with downloads.lock:

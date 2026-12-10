@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from pmi.market_data.etf_query.download import append_facts, read_facts
 from pmi.market_data.etf_query.official import Batch, OfficialSources, fact
+from pmi.market_data.etf_query.view import read_view
 from pmi.market_data.stock_lookup import StockError, StockSource
 from pmi.market_data.stock_lookup.mairui_quota import read_certificates, reserve
 from pmi.market_data.stock_lookup.price_update import PriceUpdate
@@ -104,10 +105,23 @@ class DataConsoleTest(unittest.TestCase):
         populate(self.lookup)
 
     def test_four_confirmed_examples_read_only(self):
+        sid = FUNDS[-1]
+        with self.lookup.store.transaction() as c:
+            issue = dict(kind="price", code="request_failed", stage="request", source="交易所日行情",
+                         first=TODAY, last=TODAY, reason="隔离来源超时")
+            self.lookup.store.write(c, "etf-job:" + sid, dict(start=TODAY, result=dict(state="failed", saved=0, issues=[issue])))
         with (patch.object(StockSource, "read_url", side_effect=AssertionError("读取不能联网")),
               patch.object(self.lookup.store, "transaction", side_effect=AssertionError("读取不能写库"))):
             snap = self.console.snapshot()
             rows = {row["id"]: row for row in snap["assets"]}
+            self.assertFalse(rows[sid]["cached"])
+            self.assertEqual(rows[sid]["materials"]["price"]["count"], 0)
+            self.assertIn("隔离来源超时", rows[sid]["materials"]["price"]["issue"])
+            self.lookup.etf_downloads.clock = lambda: NOW
+            page = read_view(self.lookup, sid, availability=True)
+            self.assertEqual(page["job"]["result"]["issues"][0]["reason"], "隔离来源超时")
+            gaps = rows[sid]["materials"]["price"]["gaps"]
+            self.assertTrue(any(f"日行情待补 {len(gaps)} 日" in note for note in page["issues"]))
             self.assertEqual(rows[STOCKS[3]]["materials"]["price"]["gaps"], ["2026-11-30", TODAY])
             self.assertEqual(rows[FUNDS[2]]["materials"]["shares"]["gaps"], [TODAY])
             self.assertEqual(rows[FUNDS[2]]["materials"]["holdings"]["gaps"], ["2026-09-30"])
@@ -210,6 +224,37 @@ class DataConsoleTest(unittest.TestCase):
         self.assertEqual([row["data"]["nav"] for row in facts if "nav" in row["data"]], ["2.1"] * 3)
         self.assertEqual(self._wait(self._start(FUNDS[2], ["shares"]))["items"][0]["status"], "current")
 
+    def test_selected_portfolio_keeps_report_original_for_other_fields(self):
+        from threading import Event
+        from pmi.market_data.etf_query.official import QUARTERLY_VERSION
+        sid, period, published = FUNDS[2], "2026-09-30", "2026-10-28"
+        report = dict(url=REPORT, period=period, public=published, title="合成基金2026年第三季度报告", version=QUARTERLY_VERSION)
+        rows = [fact("portfolio", period, published, REPORT, dict(positions=[], assets=[{"name":"股票","weight":"80"}])),
+                fact("daily", period, published, REPORT, dict(nav="1.25"))]
+        class Provider:
+            def collect(self, *_):
+                yield Batch(rows, b"%PDF-isolated", report), ""
+        self.lookup.etf_downloads.provider = Provider()
+        run = self._wait(self._start(sid, ["holdings"]))
+        self.assertEqual(run["items"][0]["status"], "updated")
+        store = self.lookup.store
+        with store.db.read() as c:
+            saved = store.read(c, "etf-documents:"+sid)[REPORT]
+            old = read_facts(store, c, sid)
+            fund = store.etf_catalog(c)[1][sid]
+        self.assertEqual(saved["selection"], "holdings")
+        self.assertFalse(any(r["date"] == period and r["kind"] == "daily" for r in old))
+        job = dict(start="2026-09-01", end=TODAY, clicked=NOW.isoformat())
+        with (patch("pmi.market_data.etf_query.official.daily.sync", return_value=()),
+              patch("pmi.market_data.etf_query.official.extract_report", return_value=rows.copy()) as parser):
+            full = OfficialSources()._collect(store, fund, job, old, Event(), lambda *_: self.fail("应先读本地原件"))
+            batch, note = next(full)
+            full.close()
+            parser.assert_called_once_with(b"%PDF-isolated", sid, period, published, REPORT)
+            self.assertFalse(note)
+            self.assertEqual(batch[1]["data"]["nav"], "1.25")
+            self.assertNotIn("selection", batch.document)
+
     def test_finance_pauses_and_retries_original_certificate(self):
         store = self.lookup.store
         certs, a1 = read_certificates(self.lookup.source)
@@ -240,6 +285,26 @@ class DataConsoleTest(unittest.TestCase):
             self.assertEqual((done["certificate"]["alias"], done["used"], send.call_count), ("证书 A1", 5, 6))
             self.assertEqual([cert["used"] for cert in self.console.snapshot()["certificates"]], [5, 0, 0])
             self.assertFalse(next(run["retry"] for run in self.console.snapshot()["runs"] if run["id"] == token))
+
+    def test_finance_rolled_back_table_is_still_pending_for_retry(self):
+        from pmi.market_data.storage import StorageError
+        store = self.lookup.store
+        plan = dict(parts={"finance":{}}, as_of=TODAY, max_requests=20)
+        def finance(sid, token, plan, market, *, change):
+            with store.transaction() as c:
+                plan["count_mairui"](c)
+            with store.transaction() as c:
+                plan["finish_table"](c,"income")
+                raise StorageError("storage_writer_busy")
+        with (patch.object(self.lookup,"_plan",return_value=(plan,None)), patch.object(self.lookup,"_market"),
+              patch.object(self.lookup,"update_finance",side_effect=finance)):
+            token = self._start(STOCKS[0],["finance"])
+            item, = self._wait(token)["items"]
+        self.assertEqual((item["status"],item["used"],item["dates"]),("failed",1,[]))
+        with store.db.read() as c:
+            saved = store.read(c,f"console-item:{token}:{STOCKS[0]}:finance")
+            self.assertEqual(saved["completed_tables"],[])
+            self.assertEqual(saved["issues"][-1]["code"],"save_failed")
 
     def test_changing_current_certificate_requires_new_preview(self):
         plan = self.console.preview(STOCKS[0], ["finance"])

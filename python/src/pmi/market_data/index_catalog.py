@@ -1,6 +1,7 @@
 """首批六个价格指数的固定身份注册表；仅用于指数业务域。"""
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from pmi.market_data import SnapshotError
@@ -48,6 +49,39 @@ INDICES = (
     IndexDefinition("sse:000688:price", "000688", "科创50", "上证科创板50成份指数", "csindex", "indices/sse000688", ("csindex", "eastmoney"), EXACT_POLICY, 2,
                     ("000688", "000688.SH", "科创50", "上证科创板50成份指数", "STAR 50", "SSE Science and Technology Innovation Board 50 Index"), "STAR 50", "SSE Science and Technology Innovation Board 50 Index", 1),
 )
+
+
+@dataclass(frozen=True)
+class IndexIdentity:
+    """产品文件可引用的身份。登记名称本身不赋予指数下载权限。"""
+    index_id: str
+    name: str
+    aliases: tuple[str, ...]
+
+
+DISCLOSED_INDICES = (
+    IndexIdentity("sse:000016:price", "上证50", ("000016", "000016.SH", "上证50", "上证50指数", "SSE 50", "SSE 50 Index")),
+    IndexIdentity("csi:000905:price", "中证500", ("000905", "000905.SH", "399905", "399905.SZ", "中证500",
+                  "中证500指数", "中证小盘500指数", "CSI 500", "CSI 500 Index")),
+    IndexIdentity("sse:H00016:total", "上证50全收益指数", ("H00016", "上证50全收益指数")),
+)
+
+# 标的查询沿用已准入的上交所日 K 范围。身份登记和一次性样本核验均不增加正式取数对象。
+ETF_DAY_K = {index.index_id: index for index in INDICES if index.index_id in (
+    "csi:000300:price", "csi:000852:price", "sse:000001:price", "sse:000688:price")}
+
+
+def _alias_key(value):
+    return "".join(unicodedata.normalize("NFKC", value).split()).casefold()
+
+
+_BENCHMARK_ALIASES = {_alias_key(alias): index for index in (*INDICES, *DISCLOSED_INDICES)
+                      for alias in (index.index_id, *index.aliases)}
+
+
+def benchmark_identity(value):
+    """基金文件中的指数名、简称或代码精确匹配，复合基准不会被拆成一个指数。"""
+    return _BENCHMARK_ALIASES.get(_alias_key(value)) if isinstance(value, str) else None
 
 
 def get_index(index_id: str) -> IndexDefinition:

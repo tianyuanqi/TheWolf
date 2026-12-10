@@ -3,10 +3,11 @@
 from datetime import datetime
 from decimal import Decimal
 import json
+import re
 from urllib.parse import urlencode
 
 from .price_segments import PriceWindow
-from .sources import day, invalid
+from .sources import day, invalid, source_number
 
 PRICE_HOST = "yunhq.sse.com.cn"
 FIELDS = ("date", "open", "high", "low", "close", "volume", "amount")
@@ -25,15 +26,20 @@ def price_rows(raw, sid, first, last):
             or not 0 <= data["begin"] < data["end"] <= data["total"] or data["end"] - data["begin"] != len(rows)):
         raise invalid("上交所日行情的股票、条数或返回区间不符")
     result = []
+    previous = None
     for row in rows:
-        if (not isinstance(row, list) or len(row) != len(FIELDS) or type(row[0]) is not int
-                or any(type(v) not in (int, Decimal) for v in row[1:])):
-            raise invalid("上交所日行情的日期、量额或价格字段不全")
+        if not isinstance(row, list) or not row or not re.fullmatch(r"[0-9]{8}", str(row[0])):
+            raise invalid("上交所日行情日期无法识别")
         stamp = datetime.strptime(str(row[0]), "%Y%m%d").date()
-        if not first <= stamp <= last or result and result[-1]["date"] >= stamp.isoformat():
+        if not first <= stamp <= last or previous and previous >= stamp:
             raise invalid("上交所日行情日期超出本次窗口或顺序有误")
-        result.append(dict(zip(FIELDS, [stamp.isoformat(), *(format(v, "f") if isinstance(v, Decimal)
-                                                               else str(v) for v in row[1:])])))
+        previous = stamp
+        values = [source_number(value) for value in row[1:]]
+        if len(row) != len(FIELDS) or None in values:
+            continue
+        result.append(dict(zip(FIELDS, [stamp.isoformat(), *(format(v, "f") for v in values)])))
+    if not result:
+        raise invalid("上交所日行情的量额或价格字段不全")
     return result
 
 

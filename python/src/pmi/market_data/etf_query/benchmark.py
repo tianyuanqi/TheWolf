@@ -3,41 +3,58 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
+from itertools import groupby
 import re
+import unicodedata
 
 from .history import trading_dates
-from pmi.market_data.index_catalog import INDICES
+from pmi.market_data.index_catalog import ETF_DAY_K, benchmark_identity
 from pmi.market_data.stock_lookup.sources import StockError
 from pmi.market_data.stock_lookup.sse_prices import price_rows, price_url
 
 
-def _normalized(name: str) -> str:
-    return "".join(name.split()).removesuffix("收益率")
-
-
-def _index(name: str | None):
-    if not isinstance(name, str):
+def _index(description, tracking=None):
+    if not isinstance(description, str):
         return None
-    plain = _normalized(name)
-    for index in INDICES:
-        if index.index_id.startswith("szse:"):
-            continue
-        if plain in {alias for alias in index.aliases if re.search("[一-龥]", alias)}:
-            return index
-    return None
+    text = "".join(unicodedata.normalize("NFKC", description).split()).strip("。.;；")
+    text = re.sub(r"^(?:本基金(?:的)?)?业绩比较基准(?:为|是|:)", "", text)
+    text = re.sub(r"^标的指数(?:收益率)?[。;；](?:本基金(?:的)?)?标的指数(?:为|是|:)", "", text)
+    if text in ("标的指数", "标的指数收益率"):
+        text = tracking if isinstance(tracking, str) else ""
+    text = re.sub(r"(?:同期)?收益率$", "", text).strip("“”「」《》\"")
+    text = re.sub(r"(?:同期)?收益率$", "", text)
+    match = re.fullmatch(r"(.+?)\((?:指数代码[:：]?)?([0-9A-Za-z.]+)\)", text)
+    if match:
+        index = benchmark_identity(match[1])
+        return index if index == benchmark_identity(match[2]) else None
+    return benchmark_identity(text)
 
 
-def _assignments(facts: list[dict], sessions: tuple[str, ...]) -> dict:
-    """按产品文件匹配已知的人民币价格指数。基金份额币种另用于判断收益是否可比。"""
-    changes = sorted((f for f in facts if f["kind"] == "profile"), key=lambda f: (f["date"], f["public"]))
-    result, profile, pos = {}, {}, 0
+def assignments(facts, sessions, cutoff):
+    """只将明确披露的基准分配到适用区间。仅在同一产品文件内解引用“标的指数”。"""
+    documents = {}
+    for row in facts:
+        if row["kind"] == "profile" and row["public"] <= cutoff:
+            key = (row["date"], row["public"], row["source"].partition("#")[0])
+            documents.setdefault(key, {}).update(row["data"])
+    disclosures = {}
+    for key, data in documents.items():
+        name = data.get("benchmark_name")
+        if isinstance(name, str) and name.strip():
+            identity = _index(name, data.get("tracking_index"))
+            disclosures.setdefault(key[:2], {})[identity.index_id if identity else name] = (name, identity)
+    changes = []
+    for (effective, _), choices in sorted(disclosures.items()):
+        value = next(iter(choices.values())) if len(choices) == 1 else ("、".join(name for name, _ in choices.values()), None)
+        changes.append((effective, value))
+    result, pos, current = {}, 0, None
     for on in sessions:
-        while pos < len(changes) and changes[pos]["date"] <= on:
-            profile.update(changes[pos]["data"])
+        while pos < len(changes) and changes[pos][0] <= on:
+            current = changes[pos][1]
             pos += 1
-        index = _index(profile.get("benchmark_name"))
-        if index:
-            result[on] = index
+        if current:
+            result[on] = current
     return result
 
 
@@ -47,10 +64,19 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
 
     first, end, received = job["start"], job["end"], job["clicked"][:10]
     sessions = trading_dates(first, end)
-    matches = _assignments(known_facts, sessions)
-    if not matches:
-        yield [], "缺可核实的基金业绩比较基准或适用日期。"
-        return
+    disclosed = assignments(known_facts, sessions, received)
+    matches = {}
+    for entry, dates in groupby(sessions, key=disclosed.get):
+        span = list(dates)
+        name, identity = entry or ("", None)
+        if identity and identity.index_id in ETF_DAY_K:
+            matches.update(dict.fromkeys(span, ETF_DAY_K[identity.index_id]))
+            continue
+        reason = ("缺基金比较基准的适用文件" if not name else
+                  f"{identity.name}已识别，正式历史点位来源未接入" if identity else
+                  f"产品文件披露“{name}”，该基准口径未接入")
+        yield Batch([], None).problem("benchmark", "基金产品文件", span[0], span[-1], reason,
+            code="source_not_connected" if name else "missing_input", stage="mapping" if name else "calculation")
     stored = {}
     for fact in sorted(known_facts, key=lambda row: row["public"]):
         if fact["kind"] == "daily":
@@ -65,6 +91,7 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
         ):
             needed.append(on)
     cursor = 0
+    positions = {on: i for i, on in enumerate(sessions)}
     while cursor < len(needed):
         if stop.is_set():
             raise InterruptedError
@@ -73,7 +100,7 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
         batch = []
         while cursor < len(needed) and matches[needed[cursor]] == index:
             on = needed[cursor]
-            if date.fromisoformat(on) > start + timedelta(days=90):
+            if date.fromisoformat(on) > start + timedelta(days=90) or batch and positions[on] != positions[batch[-1]] + 1:
                 break
             batch.append(on)
             cursor += 1
@@ -82,9 +109,7 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
         try:
             raw = get(url)
             parsed = price_rows(raw, index.code + ".SH", start, last)
-            selected = {r["date"]: r["close"] for r in parsed if r["date"] in batch}
-            if set(selected) != set(batch):
-                raise ValueError("本批交易日未全部返回")
+            selected = {r["date"]: r["close"] for r in parsed if r["date"] in batch and Decimal(r["close"]) > 0}
             output = [
                 dict(
                     kind="daily",
@@ -98,8 +123,15 @@ def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
                         "benchmark_currency": "CNY",
                     },
                 )
-                for on in batch
+                for on in batch if on in selected
             ]
             yield Batch(output, raw), ""
-        except (StockError, ValueError, TypeError, KeyError, OSError):
-            yield [], f"{index.name} {start} 至 {last} 比较基准缺少可核实的交易所点位。"
+            missing = sorted(set(batch) - selected.keys())
+            if missing:
+                yield Batch([], None).problem("benchmark", index.name, missing[0], missing[-1],
+                    "比较基准部分日期未返回", code="not_published", stage="coverage")
+        except InterruptedError:
+            raise
+        except (StockError, ValueError, TypeError, KeyError, OSError) as error:
+            yield Batch([], None).problem("benchmark", index.name, str(start), str(last),
+                f"{index.name} {start} 至 {last} 比较基准缺少可核实的交易所点位。", error=error)

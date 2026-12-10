@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from .history import trading_dates
+from .reports import shares_reconcile
 from pmi.market_data.etf_flow.model import FlowError
 
 
@@ -56,7 +57,7 @@ def _split_proof(text: str) -> bool:
             return False
         amounts.append(amount)
     first, purchases, redemptions, final = amounts
-    return first + purchases - redemptions == final
+    return shares_reconcile(final, first, purchases, -redemptions)
 
 
 class ReportEvents:
@@ -72,6 +73,7 @@ class ReportEvents:
         self.distributions: list[tuple[date, Decimal, int]] = []
         self.total: Decimal | None = None
         self.invalid_table = False
+        self.split_change_page: int | None = None
 
     def observe(self, page_no: int, page: Any, text: str) -> None:
         """复用 PDF 的文本层，仅读取利润分配表及其续页。"""
@@ -84,6 +86,11 @@ class ReportEvents:
                     self.periods.add((start, finish))
         if _split_proof(text):
             self.split_pages.append(page_no)
+        if "开放式基金份额变动" in compact:
+            for line in text.splitlines():
+                change = re.search(r"拆分变动份额(?:[（(][^）)]*[）)])?([-−]?[\d,.]+)$", _compact(line))
+                if change and _value(change[1].lstrip("-−")):
+                    self.split_change_page = page_no
         if _NONE.search(compact):
             self.no_dividend_pages.append(page_no)
         if _EX_NAV.search(compact):
@@ -140,14 +147,17 @@ class ReportEvents:
 
     def share_review(self, period: str, published: str, url: str) -> list[dict]:
         """份额变动表可独立证明本报告期的拆分情况，无需同时披露分红。"""
-        if len(self.periods) != 1 or len(self.split_pages) != 1:
+        if len(self.periods) != 1 or not self.split_change_page and len(self.split_pages) != 1:
             return []
         first, last = next(iter(self.periods))
         if last.isoformat() != period or published < period or (last-first).days > 366:
             return []
+        page = self.split_change_page or self.split_pages[0]
+        fields = dict(start=first.isoformat(), end=period, status="checked", basis="report")
+        if self.split_change_page:
+            fields.update(status="unresolved", split_change=True, detail="本期报告列有拆分变动份额")
         return [dict(kind="share_review", date=first.isoformat(), public=published,
-                     source=f"{url}#page={self.split_pages[0]}",
-                     data=dict(start=first.isoformat(), end=period, status="checked", basis="report"))]
+                     source=f"{url}#page={page}", data=fields)]
 
     def rows(self, period: str, published: str, url: str) -> list[dict]:
         """分红发生日和两种证据公开日各自保存。再投资价格未知时保留每份现金原值。"""
@@ -184,9 +194,10 @@ class ReportEvents:
             events[ex.isoformat()] = event
             facts.append(dict(kind="event", date=ex.isoformat(), public=published,
                               source=f"{url}#page={page_no}", data=event))
-        if len(self.split_pages) == 1:
-            for on in dates:
-                facts.append(dict(kind="daily", date=on, public=published, source=f"{url}#page={dividend_page}",
-                                  data={"events_verified": True, "verified_events": [events[on]] if on in events else [],
-                                        "split_evidence_page": self.split_pages[0]}))
+        for on in dates:
+            fields = {"income_verified": True}
+            if len(self.split_pages) == 1 and not self.split_change_page:
+                fields.update(events_verified=True, verified_events=[events[on]] if on in events else [],
+                              split_evidence_page=self.split_pages[0])
+            facts.append(dict(kind="daily", date=on, public=published, source=f"{url}#page={dividend_page}", data=fields))
         return facts

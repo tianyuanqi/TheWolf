@@ -56,6 +56,21 @@ def download(periods, *, em=None, cached=None, links=(), cutoff=CUTOFF, name="�
 
 
 class StockBusinessF10Tests(TestCase):
+    def test_units_period_and_numeric_levels_on_different_securities(self):
+        from pmi.market_data.stock_lookup.business_f10 import receipt
+        for sid in (SID, "000123.SZ", "920123.BJ"):
+            data = primary("2026/06/30", {"industry": ("2", [("甲", "1,000.5", "0.25"), ("乙", 8, None)])})
+            frame = data["data"][0]["time_operate_index_item_list"][0]
+            frame["index_total_list"][0]["index_unit"] = "亿元"
+            for item, unit in zip(frame["product_index_item_list"], ("万元","美元")):
+                item["level"] = 1
+                item["index_analysis_list"][0]["index_unit"] = unit
+            data["status_code"] = "0"
+            got = receipt(THS, sid, PERIOD, ths_url(sid,PERIOD), "fixture", data, CUTOFF)
+            group = got["groups"]["industry"]
+            self.assertEqual(group["rows"], [["甲","10005000","0.25"]])
+            self.assertEqual(group["total"], "200000000")
+
     def test_four_periods_without_filings_or_financial_statements(self):
         periods = ("2025-12-31", "2026-03-31", PERIOD, "2025-09-30")
         records, calls, issues = download({p: {"industry": ("120", [("甲", "130.00", "0.55")])} for p in periods})
@@ -101,6 +116,17 @@ class StockBusinessF10Tests(TestCase):
         failed, _, issues = download({PERIOD: StockError("offline", "来源超时")}, cached=current)
         self.assertEqual(failed, {})
         self.assertTrue(any("来源超时" in issue for issue in issues))
+
+    def test_one_source_failure_keeps_other_dimensions_with_their_original_receipt(self):
+        old, _, _ = download({PERIOD: {"product": ("25",[("原产品","25",None)]),
+                                      "area": ("30",[("原地区","30",None)])}})
+        updated, _, issues = download({PERIOD: StockError("offline","模拟断线")},
+                                      em=[alternate(name="更正产品",amount=40)], cached=old)
+        record = updated["interim"]
+        self.assertTrue(issues)
+        self.assertEqual([(r["name"],r["amount"]) for r in record["report"]["lines"]],
+                         [("更正产品","40"),("原地区","30")])
+        self.assertEqual(record["receipts"][THS],old["interim"]["receipts"][THS])
 
     def test_new_annual_not_available_refreshes_last_annual_and_never_replaces_newer_period(self):
         prior = "2025-12-31"

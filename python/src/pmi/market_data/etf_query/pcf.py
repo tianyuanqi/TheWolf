@@ -1,5 +1,5 @@
 """深市申赎清单。按公开目录绑定单只基金、清单日和原件，再读取原件中的上一净值日。"""
-from datetime import date, timedelta
+from datetime import date
 from hashlib import sha256
 import re
 from urllib.parse import urlencode
@@ -82,14 +82,12 @@ def history(get, store, sid, start, until, old, stop):
         try:
             files = index(get,sid[:6],first,last)
             prior = receipts.get(("sz_pcf",first))
-            stale = prior and (date.fromisoformat(until)-date.fromisoformat(prior[1][:10])).days >= 30
-            recent = (date.fromisoformat(until)-timedelta(days=29)).isoformat()
             pending = []
             last_file = None
             for on,url in sorted(files.items(),reverse=True):
                 if stop.is_set():
                     raise InterruptedError
-                if on not in known or on >= recent or stale:
+                if on not in known or known[on]["source"] != url:
                     try:
                         batch = parse(get(url),url,sid[:6],on,until,known.get(on))
                         if last_file is not None:
@@ -97,8 +95,9 @@ def history(get, store, sid, start, until, old, stop):
                         last_file = batch
                     except InterruptedError:
                         raise
-                    except SOURCE_ERRORS:
+                    except SOURCE_ERRORS as error:
                         pending.append(on)
+                        yield Batch([], None).problem("pcf", "深交所申赎清单", on, on, "清单原件待补", error=error)
                         if len(pending) >= 3:
                             break
             if pending:
@@ -116,8 +115,8 @@ def history(get, store, sid, start, until, old, stop):
             failures = 0
         except InterruptedError:
             raise
-        except SOURCE_ERRORS:
-            yield [], f"{first} 至 {last} 深交所申赎清单待补"
+        except SOURCE_ERRORS as error:
+            yield Batch([], None).problem("pcf", "深交所申赎清单索引", first, last, "深交所申赎清单待补", error=error)
             failures += 1
             if failures >= 3:
                 break

@@ -1,7 +1,7 @@
 """保存各交易所直接公布的股数合计，按实际收盘日和原始单位取值。"""
 
 from collections.abc import Callable
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 import json
 import re
 from urllib.parse import urlencode
@@ -10,7 +10,7 @@ from pmi.market_data.storage import StorageError
 
 from .exchanges import LIMIT
 from .research_finance import Figure, missing
-from .sources import StockError, decode, invalid
+from .sources import StockError, decode, invalid, source_number
 
 
 METHOD = "exchange-reported-total-v1"
@@ -19,12 +19,9 @@ SZ_CURRENT_SNAPSHOT_ONLY = "深交所当前股本快照不能用作历史收盘�
 
 
 def number(value):
-    try:
-        n = Decimal(str(value).replace(",", ""))
-        if n.is_finite() and n >= 0:
-            return n
-    except InvalidOperation:
-        pass
+    n = source_number(value)
+    if n is not None and n >= 0:
+        return n
     raise invalid("交易所股本或行情数值格式无效")
 
 
@@ -128,7 +125,7 @@ def beijing(raw: bytes, code: str, target: str) -> dict:
     wrapped = re.fullmatch(r"wolfInfo\((.*)\);?", body, re.DOTALL)
     if not wrapped:
         raise invalid("北交所证券信息未返回指定回调")
-    rows = json.loads(wrapped[1])
+    rows = json.loads(wrapped[1], parse_float=Decimal)
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise invalid("北交所证券信息未返回记录")
     # 官网在证券行之后可附一条是否存在旧代码的元数据。
@@ -167,9 +164,9 @@ def shenzhen(raw: bytes, code: str, target: str) -> dict:
 MARKET_TOTAL = {"SH": (shanghai_url, shanghai), "SZ": (shenzhen_url, shenzhen), "BJ": (beijing_url, beijing)}
 
 
-def read_total_shares(inputs, bar: dict) -> dict:
+def read_total_shares(inputs, target: str) -> dict:
     """请求同一证券和交易日的交易所股数，保存计算使用的原始响应。"""
-    sid, target = inputs.plan["stock_id"], bar["date"]
+    sid = inputs.plan["stock_id"]
     code, market = sid.split(".")
     url_for, parse = MARKET_TOTAL[market]
     url = url_for(code)

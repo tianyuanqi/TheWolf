@@ -49,7 +49,9 @@ class HistorySyncTest(TestCase):
             return needs_period(state,"huaxia",receipt[1],receipt[2],"2026-12-04",known)
         self.assertFalse(needed({d:{"nav"} for d in days}))
         self.assertTrue(needed({days[0]:{"nav"}}))
-        self.assertTrue(needs_period(state,"huaxia",receipt[1],receipt[2],"2026-12-20",{d:{"nav"} for d in days}))
+        self.assertFalse(needs_period(state,"huaxia",receipt[1],receipt[2],"2026-12-20",{d:{"nav"} for d in days}))
+        self.assertTrue(needs_period({("reports",receipt[1]):state[("huaxia",receipt[1])]},
+                                    "reports",receipt[1],receipt[2],"2026-12-20",{}))
 
     def test_shanghai_raw_versions_never_mix_high_low_or_volume_with_totals(self):
         code=FUND["code"]
@@ -73,7 +75,26 @@ class HistorySyncTest(TestCase):
         self.assertEqual(prices("2026-12-04")["close"],"2")
         self.assertEqual((prices("2026-12-05")["close"],prices("2026-12-05")["amount"]),("2.1","66"))
 
-    def test_scheduler_resumes_long_outage_repairs_hole_and_revises_prior_day(self):
+    def test_shanghai_daily_requests_only_the_hole_and_accepts_only_its_own_dated_url(self):
+        first, hole, last = "2026-12-01", "2026-12-02", "2026-12-03"
+        fields = dict(open="2",high="3",low="1",close="2",volume="10",amount="20",trade_currency="CNY")
+        old = [fact("kline",on,on,daily.kline_url(FUND["code"]),fields) for on in (first,last)]
+        job = dict(start=first,end=last,clicked=last)
+        raw = json.dumps(dict(code=FUND["code"],begin=0,end=1,total=1,kline=[[20261202,2,3,1,2,10,20]])).encode()
+        get = Mock(return_value=raw)
+        batches = list(daily.sync(self.store,FUND,job,old,Event(),get,first,first,{"price"}))
+        url = get.call_args.args[0]
+        get.assert_called_once()
+        self.assertTrue(daily.kline_matches(url,SID,hole))
+        self.assertFalse(daily.kline_matches(url,SID,first))
+        self.assertFalse(daily.kline_matches(url,"510002.SH",hole))
+        added = [r for batch, _ in batches for r in batch]
+        with self.store.transaction() as c:
+            self.assertEqual(append_facts(c,SID,added,last),1)
+        list(daily.sync(self.store,FUND,job,old+added,Event(),get,first,first,{"price"}))
+        get.assert_called_once()
+
+    def test_scheduler_resumes_long_outage_repairs_hole_and_reuses_settled_days(self):
         moment = datetime(2026,12,4,18,tzinfo=SHANGHAI)
         checked, returned = [], []
         on = moment.date().isoformat()
@@ -116,8 +137,9 @@ class HistorySyncTest(TestCase):
         self.assertEqual(checked[1]["start"],checked[0]["start"])
         with self.store.db.read() as c:
             rows=[r for r in read_facts(self.store,c,SID) if r["date"]==on]
-            self.assertEqual([r["data"]["shares"] for r in rows],["10000","20000"])
-            self.assertEqual([r["public"] for r in rows],[on,"2026-12-05"])
+            self.assertEqual([r["data"]["shares"] for r in rows],["10000"])
+            self.assertEqual([r["public"] for r in rows],[on])
+            self.assertEqual(returned.count(on), 1)
         etf.start(SID,str(uuid4()),after_close=False)
         wait()
         etf.run_due(moment+timedelta(days=2))
@@ -140,6 +162,75 @@ class HistorySyncTest(TestCase):
             pcf.parse(raw,url,"159002",on,"2026-12-04",None)
         with self.assertRaises(ValueError):
             manager.harvest_id(b'<input id="product_id" value="5"><h2 id="product_title">159002</h2>',"159001")
+
+    def test_live_scheduler_recovers_failed_commit_and_uses_codes_for_retry(self):
+        from pmi.market_data.etf_query.download import save_batch
+        now = datetime(2026,12,4,18,tzinfo=SHANGHAI)
+        days = ["2026-12-03","2026-12-04"]
+        calls = []
+        offline = False
+        saving = False
+        class Provider:
+            def collect(self, store, fund, job, old, stop):
+                nonlocal saving
+                missing = [on for on in days if not any(r["date"] == on for r in old)]
+                calls.append(missing)
+                if offline:
+                    yield Batch([], None).problem("notices", URL, days[0], days[-1],
+                        "模拟公告请求中断", error=TimeoutError())
+                    return
+                for on in missing:
+                    saving = True
+                    try:
+                        yield Batch([fact("daily",on,on,URL,{"shares":"150"})], b"{}"), ""
+                    finally:
+                        saving = False
+                yield [], "历史备注：此前请求失败"
+        def check_writes():
+            if saving:
+                with self.store.db.read() as c:
+                    self.assertEqual(c.execute("PRAGMA query_only").fetchone()[0], 0)
+        etf = EtfDownloads(self.store,check_writes,provider=Provider(),clock=lambda:now)
+        self.addCleanup(etf.close)
+        def wait():
+            deadline = monotonic()+5
+            while etf.status(SID)["active"] and monotonic()<deadline:
+                sleep(.01)
+            self.assertFalse(etf.status(SID)["active"])
+            return etf.status(SID)["result"]
+        def fail_last(*args, **kwargs):
+            result = save_batch(*args, **kwargs)
+            if args[3][0]["date"] == days[-1]:
+                raise StorageError("storage_writer_busy")
+            return result
+        with patch("pmi.market_data.etf_query.download.save_batch",side_effect=fail_last):
+            etf.start(SID,str(uuid4()),after_close=True)
+            first = wait()
+        self.assertEqual((first["state"],first["saved"]),("partial",1))
+        issue, = first["issues"]
+        self.assertEqual([issue[k] for k in ("asset","kind","first","last","source","stage","code")],
+                         [SID,"daily",days[-1],days[-1],URL,"save","save_failed"])
+        with self.store.db.read() as c:
+            self.assertEqual([r["date"] for r in read_facts(self.store,c,SID)],days[:1])
+        now += timedelta(minutes=29)
+        etf.run_due(now)
+        self.assertEqual(calls,[days])
+        now += timedelta(minutes=1)
+        etf.run_due(now)
+        self.assertEqual(wait(),dict(state="updated",saved=1,issues=[]))
+        etf.run_due(now+timedelta(minutes=40))
+        self.assertEqual(calls,[days,days[1:]])
+        # 时段已完成后手动更新断网，持续运行的同一实例仍会在原时段补更。
+        offline = True
+        etf.start(SID,str(uuid4()))
+        attempted = wait()
+        self.assertEqual((attempted["state"],attempted["saved"]),("partial",0))
+        self.assertEqual(attempted["issues"][0]["code"],"request_failed")
+        offline = False
+        now += timedelta(minutes=30)
+        etf.run_due(now)
+        self.assertEqual(wait(),dict(state="current",saved=0,issues=[]))
+        self.assertEqual(calls,[days,days[1:],[],[]])
 
     def test_midnight_and_reissued_public_date_do_not_change_past_observations(self):
         versions = {}
@@ -232,15 +323,31 @@ class HistorySyncTest(TestCase):
         downloads.provider = SimpleNamespace(collect=lambda *args: ())
         url = "/api/stocks/" + SID
         profile = {"accept":"application/json;profile=etf-history-v1"}
+        moment = datetime(2026,9,2,18,tzinfo=SHANGHAI)
+        service.console.clock = downloads.clock = lambda:moment
+        result = dict(state="partial",saved=1,issues=[dict(asset=SID,kind="price",source="合成行情",
+                      first="2026-09-01",last="2026-09-01",stage="request",code="request_failed",reason="模拟断线")])
         with self.store.transaction() as c:
             quote = fact("kline","2026-09-02","2026-09-02",daily.kline_url(FUND["code"]),
                          dict(open="2", high="3", low="1", close="2", amount="10", volume="5", trade_currency="CNY"))
             append_facts(c,SID,[quote],"2026-09-02")
+            self.store.write(c,"etf-job:"+SID,dict(active=False,result=result,note="模拟任务结束"))
         old = client.request(url + "/etf-query").json()
         new = client.request(url + "/etf-query",headers=profile).json()
         shares = client.request(url + "/etf-query",headers={"accept":"application/json;profile=etf-shares-v1"}).json()
         manager_profile = {"accept":"application/json;profile=etf-manager-v1"}
         manager_view = client.request(url + "/etf-query", headers=manager_profile).json()
+        availability = client.request(url + "/etf-query",headers={"accept":"application/json;profile=etf-availability-v1"})
+        self.assertEqual(availability.status,200)
+        current = availability.json()
+        self.assertEqual(current["job"]["result"],result)
+        self.assertNotIn("result",manager_view["job"])
+        self.assertNotIn("status",manager_view["totals"][0])
+        self.assertEqual(current["totals"][0]["status"],"history_incomplete")
+        assets = client.request("/api/data-console").json()["assets"]
+        price = next(a for a in assets if a["id"]==SID)["materials"]["price"]
+        self.assertEqual((price["count"],price["last"],price["gaps"]),(1,"2026-09-02",["2026-09-01"]))
+        self.assertIn("日行情待补 1 日（2026-09-01 至 2026-09-01）",current["issues"])
         self.assertNotIn("nav_history", manager_view)
         paged = client.request(url + "/etf-query?nav_page=1", headers=manager_profile)
         self.assertEqual(paged.status, 200)
@@ -273,7 +380,7 @@ class HistorySyncTest(TestCase):
             with self.store.db.read() as c:
                 self.assertEqual(SID in (self.store.read(c,"etf-scheduled") or []),bool(expected))
 
-    def test_failed_second_nav_page_keeps_old_value_then_retries_the_month(self):
+    def test_failed_second_nav_page_keeps_old_value_then_requests_only_missing_dates(self):
         from urllib.parse import parse_qs, urlsplit
         from pmi.market_data.etf_query.history import save_checkpoint
         fund = dict(id="159001.SZ", code="159001")
@@ -283,13 +390,16 @@ class HistorySyncTest(TestCase):
         def get(url):
             q = parse_qs(urlsplit(url).query)
             cat, page = q["CATALOGID"][0], int(q["PAGENO"][0])
-            if cat != "1833" or broken and page == 2:
+            if cat != "1833":
+                raise ValueError("无近期列表")
+            left, right = q["txtKsrq"][0], q["txtZzrq"][0]
+            pages.append((left, right, page))
+            if broken and page == 2:
                 raise ValueError("模拟来源中断")
-            pages.append(page)
-            days = list(range(1,23))[(page-1)*20:page*20]
+            days = [f"2026-11-{d:02d}" for d in range(1,23) if left <= f"2026-11-{d:02d}" <= right]
             return json.dumps([dict(metadata=dict(tabkey="tab1",catalogid=cat,pageno=page,
-                recordcount=22,pagecount=2,pagesize=20,cols=dict(c="基金代码",d="净值日期",v="单位净值(元)")),
-                data=[dict(c=fund["code"],d=f"2026-11-{d:02d}",v="1.20") for d in days])]).encode()
+                recordcount=len(days),pagecount=(len(days)+19)//20,pagesize=20,cols=dict(c="基金代码",d="净值日期",v="单位净值(元)")),
+                data=[dict(c=fund["code"],d=d,v="1.20") for d in days[(page-1)*20:page*20]])]).encode()
         def run():
             with self.store.db.read() as c:
                 old = read_facts(self.store,c,fund["id"])
@@ -308,11 +418,14 @@ class HistorySyncTest(TestCase):
             append_facts(c,fund["id"],[prior],job["clicked"])
         self.assertTrue(any("未通过核对" in n for n in run()))
         with self.store.db.read() as c:
-            self.assertEqual(read_facts(self.store,c,fund["id"]),[prior])
+            saved = read_facts(self.store,c,fund["id"])
+            self.assertEqual(len(saved),21)
+            self.assertIn(prior,saved)
             self.assertFalse(checkpoints(c,fund["id"]))
         broken = False
         run()
-        self.assertEqual(pages,[1,1,2])
+        self.assertEqual(pages,[("2026-11-02",job["end"],1),("2026-11-02",job["end"],2),
+                                (job["end"],job["end"],1)])
         with self.store.db.read() as c:
-            self.assertEqual(len(read_facts(self.store,c,fund["id"])),23)
+            self.assertEqual(len(read_facts(self.store,c,fund["id"])),22)
             self.assertEqual(len(checkpoints(c,fund["id"])[("1833",job["start"])][2]["nav"]),22)

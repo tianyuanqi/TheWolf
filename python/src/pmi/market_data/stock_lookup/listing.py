@@ -17,12 +17,15 @@ def listing_for(folder, sid, name):
     if ready["as_of"] != folder.name or ready["files"][catalog] != sha256(contents).hexdigest():
         raise invalid("上市日期所用的目录与已发布版本不符")
     catalog_data = decode(contents)
-    if not any(r["code"] == code and r["name"] == name and r["security_type"] == "普通A股"
-               for board in catalog_data["boards"].values() for page in board["pages"] for r in page["rows"]):
+    boards = {label for label, board in catalog_data["boards"].items() for page in board["pages"] for r in page["rows"]
+              if r["code"] == code and r["name"] == name and r["security_type"] == "普通A股"}
+    if not boards:
         return None
     raw = folder / "raw"
     if market == "SH":
-        board = "8" if code.startswith("688") else "1"
+        if len(boards) != 1 or not boards <= {"主板", "科创板"}:
+            raise invalid("上市日期所用的沪市板块无法核对")
+        board = {"主板": "1", "科创板": "8"}[boards.pop()]
         matches = []
         for path in sorted(raw.glob("sh-" + board + "-*.json")):
             rows = decode(local_bytes(path, LIMIT)).get("result", [])
@@ -34,7 +37,7 @@ def listing_for(folder, sid, name):
         if not path.is_file():
             return None
         sheet = iter(excel_rows(local_bytes(path, LIMIT)))
-        columns = {value[0]: col for col, value in next(sheet).items()}
+        columns = {"".join(value[0].split()): col for col, value in next(sheet).items()}
         code_col, name_col, date_col = (columns[k] for k in ("A股代码", "A股简称", "A股上市日期"))
         matches = [(day(row[date_col][0]), SZ, path) for row in sheet
                    if row.get(code_col, ("",))[0] == code and row.get(name_col, ("",))[0] == name and row.get(date_col)]

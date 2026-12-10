@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 from .price_segments import PriceWindow
 from .bse_reports import BASE
-from .sources import day, invalid, price_start
+from .sources import StockError, day, invalid, price_start, source_number, validate_price_row
 
 FIELDS = {"open": "jrkp", "high": "drzd", "low": "drzx", "close": "jrsp", "volume": "cjl", "amount": "cjje"}
 
@@ -47,12 +47,15 @@ def price_rows(raw, first, last, codes=()):
         previous = trade
         if not first <= trade <= last:
             continue
-        values = {key: row.get(field) for key, field in FIELDS.items()}
-        if any(type(v) not in (int, Decimal) or not Decimal(v).is_finite() for v in values.values()):
-            raise invalid("北交所日 K 缺少四价或成交量额")
-        if values["volume"] != int(values["volume"]):
-            raise invalid("北交所日 K 成交股数无法核对")
-        rows.append(dict(date=trade.isoformat(), **{k: format(Decimal(v), "f") for k, v in values.items()}))
+        values = {key: source_number(row.get(field)) for key, field in FIELDS.items()}
+        if None in values.values():
+            continue
+        bar = dict(date=trade.isoformat(), **{k: format(v, "f") for k, v in values.items()})
+        try:
+            validate_price_row(bar)
+        except StockError:
+            continue
+        rows.append(bar)
     if not rows:
         raise invalid("北交所指定三年窗口没有已核验的日行情")
     return rows
@@ -92,13 +95,36 @@ def read_bse_prices(inputs, reader, sid, last, material, previous=None):
         material.retained.add(version)
     window = PriceWindow(inputs, sid, last, material, previous, "bse_day_k", origin=origin)
 
+    url = price_url(sid)
+    codes = {sid[:6], material.spec.get("previous_code")} - {None}
+
+    def recover():
+        if not window.rows:
+            return
+        max_saved = max(window.rows)
+        missing = {on for on in window.expected if on <= max_saved and on not in window.rows}
+        if not missing:
+            return
+        for locator, version in inputs.prior_price_files(url):
+            if locator != url:
+                continue
+            raw = inputs.originals.get(version, limit=2 * 1024 * 1024)
+            try:
+                rows = price_rows(raw, day(min(missing)), day(max(missing)), codes)
+            except (StockError, ValueError, TypeError):
+                continue
+            found = [row for row in rows if row["date"] in missing]
+            if found:
+                window.accept(found, missing, url, raw, "application/javascript", cached=True)
+                missing.difference_update(row["date"] for row in found)
+            if not missing:
+                break
+
     def fetch(span):
         if previous or window.rows:
             raise invalid("北交所按缺日取数尚未核实，已保留原行情")
-        url = price_url(sid)
         raw = inputs.fetch("prices", url, 2 * 1024 * 1024)
-        codes = {sid[:6], material.spec.get("previous_code")} - {None}
         rows = price_rows(raw, day(window.expected[0]), last, codes)
         window.accept(rows, window.expected, url, raw, "application/javascript")
 
-    return window.collect(fetch)
+    return window.collect(fetch, recover=recover)

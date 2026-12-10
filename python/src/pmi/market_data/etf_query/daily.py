@@ -3,17 +3,18 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 import json
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from ..etf_flow.sources import SHARES_QUERY
 from ..stock_lookup.sources import StockError
-from ..stock_lookup.sse_prices import FIELDS, price_rows
+from ..stock_lookup.sse_prices import FIELDS, price_rows, price_url
+from ..index_history_calendar import TradingRange, missing_ranges
 from ..stock_lookup.szse import ARCHIVE, ARCHIVE_END, CURRENT, CURRENT_QUERY_DAYS
 from . import manager
 from .history import PRICE_FIELDS, months, needs_period, trading_dates
 from .nav_coverage import failure, pending_fields, reported_days
 
-SOURCE_ERRORS = (StockError, ValueError, KeyError, IndexError, TypeError, OSError)
+SOURCE_ERRORS = (StockError, ValueError, KeyError, IndexError, TypeError, AttributeError, OSError)
 SSE_SCALE = "COMMON_JJZWZ_JJLB_JJXQ_JJGM_CKLSGM_L"
 
 
@@ -22,14 +23,27 @@ def kline_url(code):
     return f"https://yunhq.sse.com.cn:32042/v1/sh1/dayk/{code}?" + query
 
 
+def kline_matches(url, sid, on=None):
+    if url == kline_url(sid[:6]):
+        return True
+    query = parse_qs(urlsplit(url).query)
+    try:
+        first, last = (date.fromisoformat(query[key][0]) for key in ("begin", "end"))
+    except (ValueError, KeyError, IndexError):
+        return False
+    return first <= last and (on is None or first.isoformat() <= on <= last.isoformat()) and url == price_url(sid, first, last)
+
+
 def sh_prices(get, fund, end, clicked, wanted=None):
     from .official import Batch, fact
-    url = kline_url(fund["code"])
+    first = date.fromisoformat(min(wanted)) if wanted else date.min
+    last = date.fromisoformat(max(wanted)) if wanted else date.fromisoformat(clicked)
+    url = price_url(fund["id"], first, last) if wanted else kline_url(fund["code"])
     raw = get(url)
     reply = json.loads(raw, parse_float=Decimal)
-    if reply.get("begin") != 0 or reply.get("end") != reply.get("total"):
+    if wanted is None and (reply.get("begin") != 0 or reply.get("end") != reply.get("total")):
         raise ValueError("上交所只返回了部分日 K")
-    rows = price_rows(raw, fund["id"], date.min, date.fromisoformat(clicked))
+    rows = price_rows(raw, fund["id"], first, last)
     result = []
     for row in rows:
         on = row.pop("date")
@@ -37,7 +51,7 @@ def sh_prices(get, fund, end, clicked, wanted=None):
             continue
         op, hi, lo, close, volume, amount = (Decimal(row[name]) for name in PRICE_FIELDS)
         if not (0 < lo <= min(op, close) <= max(op, close) <= hi and volume >= 0 and amount >= 0):
-            raise ValueError("上交所日 K 高低价或成交量额待核")
+            continue
         result.append(fact("kline", on, clicked, url, dict(row, trade_currency="CNY"), first_seen=True))
     return Batch(result, raw)
 
@@ -65,15 +79,18 @@ def sh_scale(get, code, first, last, observed):
     params = dict(FUND_CODE=code, START_DATE=first.replace("-", ""), END_DATE=last.replace("-", ""))
     seen = set()
     for url, raw, rows in _sse_list(get, SSE_SCALE, params):
-        facts = []
+        facts = Batch([], raw)
         for row in rows:
             on = _date(row["TRADE_DATE"])
-            value = _amount(row["SCALE"], 100_000_000)
-            if row["FUND_CODE"] != code or on in seen or not first <= on <= last or value is None:
-                raise ValueError("上交所规模的基金、日期或金额待核")
+            value = _amount(row.get("SCALE"), 100_000_000)
+            if row["FUND_CODE"] != code or on in seen or not first <= on <= last:
+                raise ValueError("上交所规模的基金或日期待核")
             seen.add(on)
+            if value is None:
+                facts.problem("scale", url, on, on, "上交所规模金额待核")
+                continue
             facts.append(fact("daily", on, observed, url, {"reported_size_cny":value}, first_seen=True))
-        yield Batch(facts, raw), ""
+        yield facts, ""
 
 
 def _dates_in_fields(batch, fields):
@@ -85,56 +102,75 @@ def _dates_in_fields(batch, fields):
     return disclosed
 
 
+def _missing_windows(first, last, sessions, required, known, prior):
+    """只请求缺少字段的日期。月索引已完整读过时，未披露的非交易日也可复用。"""
+    begin, end = date.fromisoformat(first), date.fromisoformat(last)
+    days = sessions or tuple((begin + timedelta(days=i)).isoformat() for i in range((end - begin).days + 1))
+    covered = {on for on in days if set(required) <= known.get(on, set())}
+    if prior and prior[0] and not sessions:
+        pending = {on for key, dates in prior[3].items() for on in dates
+                   if key in required or key.startswith(("not_published:", "history_incomplete:"))}
+        pending.update(reported_days(prior))
+        for field in required:
+            pending.update(prior[2].get(field, ()))
+        if "no_disclosure" not in prior[3] and not any(k.startswith("request_failed:") for k in prior[3]):
+            covered.update(on for on in days if on <= prior[0] and on not in pending)
+    return missing_ranges(TradingRange(tuple(days)), covered)
+
+
 def sync(store, fund, job, old, stop, get, start, listed, selections):
     from .history import checkpoints
-    from .official import Batch, _sz_records
+    from .identity import money_market
+    from .official import Batch, _sz_records, saved_sz_price_references
     sid, code = fund["id"], fund["code"]
     end, observed = job["end"], job["clicked"][:10]
     wanted = job.get("wanted_dates")
+    source = manager.for_company(fund.get("manager"))
     with store.db.read() as c:
         saved = checkpoints(c, sid)
+        product = manager.cached_product(store, c, source, sid) if "nav" in selections else None
     if "price" in selections and sid.endswith(".SH") and wanted != set():
-        try:
-            prices = sh_prices(get, fund, end, observed, wanted)
-            if wanted is None:
-                covered = {r["date"] for r in prices}
-                missing = sorted(set(trading_dates(listed,end)) - covered)
-                prices.checkpoint = ("sh_kline", listed, end, {"close":covered},
-                                     {"缺日 K":missing} if missing else {})
-            yield prices, ""
-        except InterruptedError:
-            raise
-        except SOURCE_ERRORS:
-            yield [], "上交所完整日 K 待补"
+        covered = {r["date"] for r in old if r["kind"] == "kline" and set(PRICE_FIELDS) <= r["data"].keys()}
+        sessions = trading_dates(listed, end)
+        present = covered if wanted is None else covered | (set(sessions) - wanted)
+        gaps = missing_ranges(TradingRange(sessions), present)
+        requests = [span.dates for span in gaps] if covered or wanted is not None else [None]
+        for dates in requests:
+            if stop.is_set():
+                raise InterruptedError
+            first, last = (dates[0], dates[-1]) if dates else (listed, end)
+            try:
+                prices = sh_prices(get, fund, end, observed, dates)
+                covered.update(r["date"] for r in prices)
+                yield prices, ""
+                missing = sorted(set(dates or sessions) - covered)
+                if missing:
+                    yield Batch([], None).problem("price", "上交所日 K", missing[0], missing[-1],
+                        f"{len(missing)} 个交易日缺有效日 K", code="not_published", stage="coverage")
+            except InterruptedError:
+                raise
+            except SOURCE_ERRORS as error:
+                yield Batch([], None).problem("price", "上交所日 K", first, last, "上交所完整日 K 待补", error=error)
 
     # 净值按实际披露日期审计。价格、份额可以另按上市后的交易日发现本地内缺。
-    source = manager.BY_COMPANY.get(fund.get("manager"))
     feeds = []
-    product = None
-    def failed_period(state, first, last):
+    def failed_period(state, first, last, attempted_first, attempted_last):
         receipt = Batch([], None)
         prior = saved.get((source.key, first))
         pending = {key: dates for key, dates in prior[3].items()
                    if key in manager.NAV_FIELDS or key.startswith("history_incomplete:")} if prior else {}
-        pending.update(failure(source, sid, state, first, last))
+        pending.update(failure(source, sid, state, attempted_first, attempted_last))
         receipt.checkpoint = (source.key, first, last, {}, pending)
         return receipt
 
     if "nav" in selections and start <= end:
         if sid.endswith(".SZ"):
             feeds.append(("1833", ("nav",), "exchange_nav"))
-        if source:
-            try:
-                product = source.product(get, sid)
-                feeds.append((source.key, source.fields(sid), "manager_nav"))
-            except InterruptedError:
-                raise
-            except manager.MappingMissing:
-                yield failed_period("mapping_missing", *next(months(start, end))), f"{source.label}净值产品映射缺失"
-            except SOURCE_ERRORS:
-                yield failed_period("request_failed", *next(months(start, end))), f"{source.label}产品页请求失败"
+        if source and not money_market(fund):
+            feeds.append((source.key, source.fields(sid), "manager_nav"))
         else:
-            yield [], "该基金的管理人历史净值来源未接入"
+            yield Batch([], None).problem("nav", "管理人官网", start, end,
+                "该份额类型的管理人历史净值来源未接入", code="source_not_connected", stage="mapping")
     if "price" in selections and sid.endswith(".SZ"):
         feeds.append(("sz_price", PRICE_FIELDS, "daily"))
     if "shares" in selections:
@@ -146,38 +182,84 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
         if row["kind"] == "manager_nav" and (not source or not source.matches(row["source"], sid)):
             continue
         existing[row["kind"]][row["date"]].update(k for k,v in row["data"].items() if v is not None)
+    if "price" in selections and sid.endswith(".SZ"):
+        missing_refs = {on for on, fields in existing["daily"].items()
+                        if listed <= on <= end and "close" in fields and "price_reference" not in fields
+                        and (wanted is None or on in wanted)}
+        yield from saved_sz_price_references(store, sid, missing_refs)
 
     def checked():
         if stop.is_set():
             raise InterruptedError
 
-    def read_period(feed, left, right, days, required, known, prior):
+    cached = product is not None
+
+    def verify_product():
+        nonlocal product, cached
+        url = source.identity_page(code)
+        raw = get(url)
+        product = source.parse_identity(raw, code)
+        receipt = Batch([], raw)
+        receipt.mapping = dict(source=source.key, url=url, product=product)
+        cached = False
+        return receipt
+
+    def read_period(feed, left, right, days):
+        nonlocal product, cached
         if source and feed == source.key:
-            yield from manager.nav_pages(get, feed, code, left, right, observed, product)
+            if product is None:
+                if source.identity_page:
+                    yield verify_product(), ""
+                else:
+                    product = source.product(get, sid)
+            try:
+                for batch, note in manager.nav_pages(get, feed, code, left, right, observed, product):
+                    if cached and not batch.disclosure_dates:
+                        previous = product
+                        yield verify_product(), ""
+                        if product != previous:
+                            yield from manager.nav_pages(get, feed, code, left, right, observed, product)
+                            return
+                    yield batch, note
+            except manager.ProductMismatch:
+                if not cached:
+                    raise
+                previous = product
+                yield verify_product(), ""
+                if previous == product:
+                    raise
+                yield from manager.nav_pages(get, feed, code, left, right, observed, product)
         elif feed == "sh_scale":
             yield from sh_scale(get, code, left, right, observed)
         elif feed == "1833" or (feed == "shares" and sid.endswith(".SZ")):
             catalog = "1833" if feed == "1833" else "scsj_fund_jjgm"
             yield from _sz_records(get, fund, catalog, left, right, observed)
         else:
-            # 逐日归档只重取缺项、近期或到期复查的记录。中断后从已提交的日期接续。
-            cutoff = (date.fromisoformat(observed) - timedelta(days=29)).isoformat()
-            audit = prior and (date.fromisoformat(observed) - date.fromisoformat(prior[1][:10])).days >= 30
-            # 回执缺失时复用历史已存行；到期复查不得跳过已存行。
-            due = [d for d in days if d >= cutoff or audit or not set(required) <= known.get(d, set())]
             if feed == "shares":
-                for on in reversed(due):
+                consecutive = 0
+                for on in reversed(days):
                     checked()
-                    yield sh_share(get, code, on, observed), ""
+                    try:
+                        batch = sh_share(get, code, on, observed)
+                    except InterruptedError:
+                        raise
+                    except SOURCE_ERRORS as error:
+                        consecutive += 1
+                        if consecutive >= 3:
+                            raise
+                        yield Batch([], None).problem("shares", "上交所日终份额", on, on, "该日份额待补", error=error)
+                        continue
+                    consecutive = 0
+                    yield batch, ""
                 return
-            recent = [on for on in due if on > ARCHIVE_END.isoformat()]
+            recent = [on for on in days if on > ARCHIVE_END.isoformat()]
             while recent:
                 checked()
                 last = (date.fromisoformat(recent[0]) + timedelta(days=CURRENT_QUERY_DAYS-1)).isoformat()
                 group = [d for d in recent if d <= last]
                 yield from _sz_records(get, fund, CURRENT, group[0], group[-1], observed)
                 recent = recent[len(group):]
-            for on in reversed(due):
+            for on in reversed(days):
                 if on <= ARCHIVE_END.isoformat():
                     checked()
                     yield from _sz_records(get, fund, ARCHIVE, on, on, observed)
@@ -200,37 +282,34 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
             if session_feed and not days:
                 continue
             known = existing[kind]
+            if kind == "manager_nav":
+                yield from manager.saved_fields(store, source, sid, known, left, month_last, observed)
             prior = saved.get((feed, left))
             expected_days = reported_days(prior) if kind == "manager_nav" else days
             if not needs_period(saved, feed, left, month_last, observed, known, expected=expected_days, required=required):
                 continue
-            last_part = None
+            request_first, request_last = left, month_last
             try:
                 disclosed = defaultdict(set)
                 reported_dates = set()
-                # 分页源先核对整个小区间，再提交每份原件；单日源逐日提交以便断点恢复。
-                parts = read_period(feed, left, month_last, days, required, known, prior)
-                if kind in ("manager_nav", "exchange_nav") or feed == "sh_scale" or feed == "shares" and sid.endswith(".SZ"):
-                    parts = list(parts)
-                for batch, note in parts:
-                    if kind in ("manager_nav", "exchange_nav"):
-                        nav_days.update(r["date"] for r in batch if r["data"].get("nav") is not None)
-                    if kind == "manager_nav":
-                        reported_dates.update(batch.disclosure_dates)
-                    for field, dates in _dates_in_fields(batch, required).items():
-                        disclosed[field].update(dates)
-                    if wanted is not None:
+                for span in _missing_windows(left, month_last, days, required, known, prior):
+                    checked()
+                    request_first, request_last = span.start, span.end
+                    for batch, note in read_period(feed, span.start, span.end, span.dates):
+                        if kind in ("manager_nav", "exchange_nav"):
+                            nav_days.update(r["date"] for r in batch if r["data"].get("nav") is not None)
+                        if kind == "manager_nav":
+                            reported_dates.update(getattr(batch, "disclosure_dates", ()))
+                        for field, dates in _dates_in_fields(batch, required).items():
+                            disclosed[field].update(dates)
                         yield batch, note
-                    else:
-                        if last_part is not None:
-                            yield last_part
-                        last_part = batch, note
                 if wanted is None:
-                    receipt, note = last_part if last_part is not None else (Batch([], None), "")
+                    receipt = Batch([], None)
                     expected = {field: days for field in required} if session_feed else {}
-                    if session_feed:
-                        for field in required:
-                            disclosed[field].update(on for on in days if field in known.get(on, ()))
+                    for on, fields in known.items():
+                        if left <= on <= month_last:
+                            for field in fields.intersection(required):
+                                disclosed[field].add(on)
                     if prior:
                         for field, dates in prior[2].items():
                             expected[field] = set(expected.get(field, ())) | set(dates)
@@ -252,23 +331,38 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
                         # 官网可报告整个区间为空。记住已查区间，按月回查新披露。
                         disclosed.setdefault("reported_size_cny", set())
                     elif not session_feed and not disclosed:
-                        pending["未取得披露记录"] = [left, month_last]
+                        pending["no_disclosure"] = [left, month_last]
+                    elif kind == "exchange_nav" and month_last == end and end not in disclosed.get("nav", ()):
+                        pending["not_published:nav"] = [end]
+                    for key, dates in pending.items():
+                        state, _, field = key.partition(":")
+                        field = field or (required[0] if key == "no_disclosure" else key)
+                        code = "not_published" if state in ("no_disclosure", "not_published") else "history_incomplete"
+                        label = manager.DATA_TYPES.get(field, field)
+                        receipt.problem(field, feed, min(dates), max(dates), f"{label}在本次检查中尚有缺项",
+                                        code=code, stage="coverage")
                     receipt.checkpoint = (feed, left, month_last, disclosed, pending)
-                    yield receipt, note
+                    yield receipt, ""
                 failures[feed] = 0
             except InterruptedError:
                 raise
-            except SOURCE_ERRORS:
-                if last_part is not None:
-                    yield last_part
+            except SOURCE_ERRORS as error:
                 failures[feed] += 1
                 labels = {"shares":"份额", "1833":"深交所单位净值", "sz_price":"深交所行情",
                           "sh_scale":"上交所人民币规模"}
                 label = source.label + "净值" if kind == "manager_nav" else labels[feed]
-                receipt = failed_period("request_failed", left, month_last) if kind == "manager_nav" else []
-                yield receipt, f"{left} 至 {month_last} {label}请求失败或响应未通过核对"
+                mapping = isinstance(error, manager.MappingMissing)
+                state = "mapping_missing" if mapping else "request_failed"
+                receipt = failed_period(state, left, month_last, request_first, request_last) if kind == "manager_nav" else Batch([], None)
+                reason = "产品映射缺失" if mapping else "请求失败或响应未通过核对"
+                locator, first, last = getattr(error, "requested_period", (feed, request_first, request_last))
+                yield receipt.problem(kind if kind != "daily" else feed, locator, first, last,
+                    f"{first} 至 {last} {label}{reason}", error=error, code=state,
+                    stage="mapping" if mapping else None)
+                if mapping or kind == "manager_nav" and product is None:
+                    failures[feed] = 3
                 if failures[feed] == 3:
-                    yield [], f"{label}连续三段失败，余下区间下次继续"
+                    yield [], f"{label}余下区间待后续检查"
     # 近期列表仅补当前尚未返回的净值，从不登记成历史区间的检查凭据。
     if "nav" in selections and sid.endswith(".SZ") and end not in nav_days:
         left = max(start, (date.fromisoformat(end) - timedelta(days=29)).isoformat())
@@ -276,5 +370,5 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
             yield from _sz_records(get, fund, "fund_jjjz", left, end, observed)
         except InterruptedError:
             raise
-        except SOURCE_ERRORS:
-            yield [], "深交所近期净值待补"
+        except SOURCE_ERRORS as error:
+            yield Batch([], None).problem("nav", "深交所近期净值", left, end, "深交所近期净值待补", error=error)

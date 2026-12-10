@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from .history import months, trading_dates
-from .manager import BY_COMPANY, DATA_TYPES, NAV_FIELDS, NavSource
+from .manager import for_company, DATA_TYPES, NAV_FIELDS, NavSource
+from .identity import money_market
 
 
 STATUS = {
@@ -87,7 +88,7 @@ class Coverage:
 
 def coverage(fund: dict, saved: dict, facts: list, start: str, end: str) -> list[Coverage]:
     """按目标窗口汇总原件对应的事实和检查凭据；交易所数据不会抬高管理人覆盖。"""
-    source, sid = BY_COMPANY.get(fund.get("manager")), fund["id"]
+    source, sid = for_company(fund.get("manager")), fund["id"]
     actual = defaultdict(set)
     if source:
         for row in facts:
@@ -100,7 +101,7 @@ def coverage(fund: dict, saved: dict, facts: list, start: str, end: str) -> list
     for kind in DATA_TYPES:
         dates = tuple(sorted(actual[kind]))
         reasons = defaultdict(set)
-        if not source or kind not in source.fields(sid):
+        if not source or kind not in source.fields(sid) or money_market(fund):
             reasons["source_not_connected"]
         elif not source.mapped(sid):
             reasons["mapping_missing"]
@@ -112,20 +113,20 @@ def coverage(fund: dict, saved: dict, facts: list, start: str, end: str) -> list
                 if not receipt:
                     unexamined.extend((first, last))
                     continue
-                if receipt[0] < last:
+                if receipt[0] and receipt[0] < last:
                     unexamined.extend(((date.fromisoformat(receipt[0]) + timedelta(days=1)).isoformat(), last))
-                checked = True
+                checked |= bool(receipt[0])
                 for key, values in receipt[3].items():
                     state, _, field = key.partition(":")
                     if field == kind and state in STATUS:
                         # 老回执只说明当时未登记。现已绑定的产品还需首次核对这个月。
-                        if state == "mapping_missing" and sid in (source.products or {}):
+                        if state == "mapping_missing" and not source.identity_page and source.mapped(sid):
                             state = "not_checked"
                         for on in values:
                             if start <= on <= end:
                                 reason = "history_incomplete" if state == "not_published" and on != end else state
                                 reasons[reason].add(on)
-                    elif key == kind or key == "未取得披露记录":  # 原两家已存回执
+                    elif key == kind or key == "no_disclosure":
                         for on in values:
                             if start <= on <= end:
                                 reasons["history_incomplete"].add(on)

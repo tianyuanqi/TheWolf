@@ -134,10 +134,12 @@ function FlowEvidence({view}: {view:EtfView}) {
   const row=view.rows[index], previous=view.rows[index-1];
   return <section aria-label="份额与申赎核对"><h3>份额与申赎核对</h3>
     {row?.raw_change!=null && row.change==null && <p>原始份额差未剔除折算影响</p>}
+    {row?.change!=null && row.conversion_status==="estimated" && <p>{row.date} 暂按折算比例 1 估算。</p>}
     {row?.flow==null && <p>{row?.date} {row?.flow_issue || row?.change_issue || row?.raw_issue || flowGap(row,previous)}</p>}
-    {view.totals.map(total=><details key={total.days}><summary>近 {total.days} 日累计{total.valid_days!=null && ` · ${total.valid_days}/${total.days} 日有效`}</summary>
+    {view.totals.map(total=><details key={total.days}><summary>近 {total.days} 日{total.value!=null && total.valid_days!=null && total.valid_days<total.days ? "小计" : "累计"}{total.valid_days!=null && ` · ${total.valid_days}/${total.days} 日有效`}</summary>
       {total.base_date && <p>基准份额 {total.base_date}</p>}
       {total.start && <p>{total.start} 至 {total.end}</p>}
+      {!!total.estimated_dates?.length && <p>按比例 1 估算的交易日　{total.estimated_dates.join("、")}</p>}
       {total.gaps?.map(gap=><p key={gap}>{gap}</p>)}
       {total.valid_days==null && total.value==null && <p>{totalGap(view.rows,total.days)}</p>}
     </details>)}
@@ -155,13 +157,20 @@ function Flow({view}: {view:EtfView}) {
     <div className="eq-shares"><div><small>日终总份额</small><b>{etfQuantity(row?.shares,"份")}</b></div>
       <div><small>原始份额差</small><b className={tone(row?.raw_change)} title={row?.raw_change!=null?row.raw_change+" 份":undefined}>{etfQuantity(row?.raw_change,"份",true)}</b></div>
       <div><small>可比份额差</small><b className={tone(row?.change)} title={row?.change!=null?row.change+" 份":undefined}>{etfQuantity(row?.change,"份",true)}</b></div></div>
-    <small>当日净申赎估算</small><div className={"eq-flow-value "+tone(row?.flow)} title={row?.flow!=null?row.flow+" "+money:undefined}>{etfQuantity(row?.flow,money,true)}</div>
+    <small>当日净申赎估算{row?.change!=null && row.conversion_status==="estimated" && " · 暂按比例 1"}</small><div className={"eq-flow-value "+tone(row?.flow)} title={row?.flow!=null?row.flow+" "+money:undefined}>{etfQuantity(row?.flow,money,true)}</div>
     {row?.flow==null && latestNav?.flow!=null && <p className="eq-prior">{latestNav.date} 净申赎估算　{etfQuantity(latestNav.flow,etfCurrency(latestNav.nav_currency),true)}</p>}
     {series.length>0 && <><div className="eq-bars" role="img" aria-label="近20个交易日净申赎估算">{series.map(r=>
       <span key={r.date} title={r.date+"　"+etfQuantity(r.flow,etfCurrency(r.nav_currency),true)}><i className={tone(r.flow)}
         style={r.flow==null || !comparable(r)?undefined:{height:Math.max(1,Math.abs(r.flow)/maximum*20),[r.flow<0?"top":"bottom"]:"50%"}}/></span>)}</div>
       <div className="eq-bar-label"><span>{series[0].date}</span><span>{series.at(-1)!.date}</span></div></>}
-    <Facts items={view.totals.map(total=>["近 "+total.days+" 日累计",<span title={total.value!=null?total.value+" "+money:undefined}>{etfQuantity(total.value,money,true)}</span>])}/>
+    <Facts items={view.totals.map(total=>{
+      const partial=total.value!=null && total.valid_days!=null && total.valid_days<total.days;
+      const unit=etfCurrency(total.currency??row?.nav_currency);
+      const label=partial ? `近 ${total.days} 日小计（${total.valid_days}/${total.days} 日）` : `近 ${total.days} 日累计`;
+      return [label,<span title={total.value!=null?total.value+" "+unit:undefined}>{etfQuantity(total.value,unit,true)}
+        {total.status==="history_incomplete" ? <small> 上市历史不足</small> : null}
+        {!!total.estimated_dates?.length && <small> 含估算</small>}</span>];
+    })}/>
 
   </article>;
 }
@@ -186,7 +195,8 @@ function NavHistoryDialog({history, changePage, close, readFailure}: {
           <td>{etfNumber(r.nav,4)} <small>{currency}/份</small></td><td>{etfNumber(r.cumulative_nav,4)}{r.cumulative_nav!=null && <small>{currency}/份</small>}</td>
           <td>{etfPct(r.premium,true)}</td><td>{etfQuantity(r.size,currency)}</td><td>{etfQuantity(r.shares,"份")}</td>
           <td>{etfQuantity(r.raw_change,"份",true)}</td><td>{etfQuantity(r.change,"份",true)}</td>
-          <td>{etfQuantity(r.flow,currency,true)}</td></tr>;
+          <td title={r.flow_issue??undefined}>{etfQuantity(r.flow,currency,true)}
+            {r.flow!=null && r.conversion_status==="estimated" && <small> 暂按比例 1</small>}</td></tr>;
       })}</tbody></table></div>}
   </DetailDialog>;
 }
@@ -200,6 +210,11 @@ function WeightedRows({items,empty}: {items: {name:string;weight:number|null}[];
   </div>)}</div>;
 }
 
+function ReportSource({report,field,label}: {report:EtfView["portfolio"]|EtfView["holders"];field:string;label:string}) {
+  const ref=report?.field_sources?.find(item=>item.field===field);
+  return ref ? <p className="eq-caption">{label}采用 {ref.period} 期报告 · {ref.public} 披露 <OfficialLink source={ref.source}/></p> : null;
+}
+
 function Portfolio({view,change}: {view:EtfView;change:(v:string)=>void}) {
   const report=view.portfolio;
   const grouped=new Map<string,NonNullable<EtfView["portfolio"]>["positions"]>();
@@ -207,18 +222,19 @@ function Portfolio({view,change}: {view:EtfView;change:(v:string)=>void}) {
     const name=row.group || "前十大重仓股";
     const group=grouped.get(name)??[]; group.push(row);grouped.set(name,group);
   }
-  const empty=report?.note || holdingsNote;
+  const empty=view.stock_holdings_status==="inapplicable" ? "货币市场基金的股票持仓不适用" : report?.note || holdingsNote;
   return <div className="eq-grid"><article className="eq-card eq-holdings"><header><h2>前十大重仓股</h2>
     {view.periods.length>0 && <select aria-label="投资组合报告期" value={report?.period??""} onChange={e=>change(e.target.value)}>
       {view.periods.map(p=><option key={p}>{p}</option>)}</select>}</header>
     {report && <div className="eq-caption"><span>期末 {report.period} · 披露 {report.public}</span><OfficialLink source={report.source} label="报告原文 ↗"/></div>}
+    <ReportSource report={report} field="positions" label="股票持仓"/>
     {grouped.size===0 && <p className="eq-muted">{empty}</p>}
     {Array.from(grouped,([name,positions])=><section key={name}>
       {name!=="前十大重仓股" && <h3>{name}</h3>}
       <table className="eq-holdings-table" aria-label={name}>
         <thead><tr><th scope="col">排名</th><th scope="col">股票名称 / 代码</th><th scope="col">行业</th><th scope="col">占基金净资产</th></tr></thead>
         <tbody>{positions.map((p,i)=><tr key={p.code+i}>
-          <td>{i+1}</td><td><div className="eq-stock-id"><span>{p.name}</span><small>{p.code}</small></div></td>
+          <td>{p.rank??"—"}</td><td><div className="eq-stock-id"><span>{p.name}</span><small>{p.code}</small></div></td>
           <td>{p.sector||"—"}</td><td>{etfPct(p.weight)}</td>
         </tr>)}</tbody>
       </table>
@@ -226,8 +242,10 @@ function Portfolio({view,change}: {view:EtfView;change:(v:string)=>void}) {
     {report?.top_weight!=null && <p className="eq-total">前十大合计 <b>{etfPct(report.top_weight)}</b></p>}
     {grouped.size>0 && report?.note && <p className="eq-foot">{report.note}</p>}
   </article><article className="eq-card"><header><h2>资产配置</h2><small>占基金净资产</small></header>
+    <ReportSource report={report} field="assets" label="资产配置"/>
     <WeightedRows items={report?.assets??[]} empty={report?"本期资产配置待补。":holdingsNote}/>
-    <h3 className="eq-subtitle">行业分布</h3><WeightedRows items={report?.industries??[]} empty={empty}/>
+    <h3 className="eq-subtitle">行业分布</h3><ReportSource report={report} field="industries" label="行业分布"/>
+    <WeightedRows items={report?.industries??[]} empty={view.stock_holdings_status ? empty : "本期行业分布待补。"}/>
   </article></div>;
 }
 
@@ -239,6 +257,9 @@ function Holders({view,open}: {view:EtfView; open:(n:Notice)=>void}) {
         <div><strong>机构投资者持有比例</strong><p className="eq-muted">较上期 {signedPoints(holder.points)}</p></div></div>
       <Facts items={[["个人投资者持有比例",etfPct(holder.personal)],["机构持有份额",etfQuantity(holder.shares,"份")],
         ["机构份额较上期",etfPct(holder.change,true)],["报告期末",holder.period],["报告披露日",holder.public]]}/>
+      <ReportSource report={holder} field="personal" label="个人持有比例"/>
+      <ReportSource report={holder} field="institution" label="机构持有比例"/>
+      <ReportSource report={holder} field="shares" label="机构持有份额"/>
       <OfficialLink source={holder.source}/>
     </>:<p className="eq-muted">截至观察日，本地暂无已公开的中报或年报持有人结构。</p>}
   </article><article className="eq-card"><header><h2>基金公告</h2><small>按披露日排列</small></header>
@@ -253,8 +274,9 @@ function Days({days,change}:{days:number;change:(v:number)=>void}) {
 }
 
 function downloadError(job: EtfJob) {
-  if (/^(?:上次下载中断|下载已中断)/.test(job.note)) return "本次下载已中断，可以点击更新补取。";
-  if (job.note.startsWith("下载未完成")) return "本次下载未完成，来源响应或本地保存未通过核对，可以点击更新重试。";
+  if (job.result?.state === "interrupted") return "本次下载已中断，可以点击更新补取。";
+  if (job.result?.state === "failed") return job.result.issues?.[0]?.reason || "本次下载未完成，可以点击更新重试。";
+  if (job.result?.state === "partial") return "部分资料可用，待补日期和原因见同步记录。";
   return "";
 }
 
@@ -367,8 +389,11 @@ export function EtfQueryDetail({id,client,favorites,favoriteDisabled,toggle,sele
           <EtfQueryChart view={view} theme={theme} volume={volume} changeVolume={setVolume} openNotice={selectNotice}/></article><Flow view={view}/></div>}
         {tab===1 && <Portfolio view={view} change={setReport}/>}
         {tab===2 && <article className="eq-card"><header><h2>基金与基准收益</h2><Days days={days} change={setDays}/></header>
-          <div className="eq-track-stats">{[["区间基金收益",etfPct(view.performance.fund,true)],["区间基准收益",etfPct(view.performance.benchmark,true)],
-            ["收益差",signedPoints(view.performance.difference)],["区间最大回撤",etfPct(view.performance.drawdown)]].map(([label,val])=><div key={label}><small>{label}</small><b>{val}</b></div>)}</div>
+          <div className="eq-track-stats">{[["区间基金收益",etfPct(view.performance.fund,true),view.performance.fund_estimated],
+            ["区间基准收益",etfPct(view.performance.benchmark,true),false],
+            ["收益差",signedPoints(view.performance.difference),view.performance.difference!=null && view.performance.fund_estimated],
+            ["区间最大回撤",etfPct(view.performance.drawdown),view.performance.drawdown_estimated]].map(([label,val,estimated])=>
+              <div key={String(label)}><small>{label}{estimated && " · 估算"}</small><b>{val}</b></div>)}</div>
           <EtfQueryChart view={view} theme={theme} tracking openNotice={selectNotice}/></article>}
         {tab===3 && <Holders view={view} open={selectNotice}/>}
         {tab===4 && <article className="eq-card"><header><h2>基金档案</h2>{currency && <small>{currency}</small>}</header><Facts profile items={view.profile.map(p=>[p.name,p.value || "资料待补"])}/></article>}

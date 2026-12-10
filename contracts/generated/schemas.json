@@ -4370,6 +4370,57 @@
       ],
       "type": "object"
     },
+    "EtfDownloadIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "asset": {
+          "$ref": "#/$defs/StockLookupId"
+        },
+        "code": {
+          "enum": [
+            "source_not_connected",
+            "mapping_missing",
+            "request_failed",
+            "save_failed",
+            "interrupted",
+            "not_published",
+            "missing_input",
+            "history_incomplete",
+            "inapplicable"
+          ],
+          "type": "string"
+        },
+        "first": {
+          "$ref": "#/$defs/Day"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/Day"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset",
+        "kind",
+        "source",
+        "first",
+        "last",
+        "stage",
+        "code",
+        "reason"
+      ],
+      "type": "object"
+    },
     "EtfDownloadRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4377,6 +4428,35 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "EtfDownloadResult": {
+      "additionalProperties": false,
+      "properties": {
+        "issues": {
+          "items": {
+            "$ref": "#/$defs/EtfDownloadIssue"
+          },
+          "type": "array"
+        },
+        "saved": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "updated",
+            "current",
+            "partial",
+            "failed",
+            "interrupted"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
       "type": "object"
     },
     "EtfError": {
@@ -6356,6 +6436,14 @@
             }
           ]
         },
+        "conversion_status": {
+          "enum": [
+            "verified",
+            "estimated",
+            "uncertain"
+          ],
+          "type": "string"
+        },
         "cumulative_nav": {
           "anyOf": [
             {
@@ -6731,6 +6819,12 @@
             }
           ]
         },
+        "field_sources": {
+          "items": {
+            "$ref": "#/$defs/EtfReportFieldSource"
+          },
+          "type": "array"
+        },
         "institution": {
           "anyOf": [
             {
@@ -6807,6 +6901,9 @@
         },
         "note": {
           "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/EtfDownloadResult"
         }
       },
       "required": [
@@ -6889,6 +6986,9 @@
             }
           ]
         },
+        "drawdown_estimated": {
+          "type": "boolean"
+        },
         "fund": {
           "anyOf": [
             {
@@ -6898,6 +6998,9 @@
               "type": "null"
             }
           ]
+        },
+        "fund_estimated": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -6914,6 +7017,12 @@
         "assets": {
           "items": {
             "$ref": "#/$defs/EtfQueryWeight"
+          },
+          "type": "array"
+        },
+        "field_sources": {
+          "items": {
+            "$ref": "#/$defs/EtfReportFieldSource"
           },
           "type": "array"
         },
@@ -6975,6 +7084,10 @@
         },
         "name": {
           "type": "string"
+        },
+        "rank": {
+          "minimum": 1,
+          "type": "integer"
         },
         "sector": {
           "anyOf": [
@@ -7058,6 +7171,14 @@
               "type": "null"
             }
           ]
+        },
+        "conversion_status": {
+          "enum": [
+            "verified",
+            "estimated",
+            "uncertain"
+          ],
+          "type": "string"
         },
         "cumulative_nav": {
           "anyOf": [
@@ -7202,6 +7323,19 @@
             }
           ]
         },
+        "return_estimated": {
+          "type": "boolean"
+        },
+        "return_issue": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "shares": {
           "anyOf": [
             {
@@ -7273,6 +7407,16 @@
             }
           ]
         },
+        "currency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "days": {
           "type": "integer"
         },
@@ -7285,6 +7429,12 @@
               "type": "null"
             }
           ]
+        },
+        "estimated_dates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "gaps": {
           "items": {
@@ -7301,6 +7451,16 @@
               "type": "null"
             }
           ]
+        },
+        "status": {
+          "enum": [
+            "covered",
+            "missing_input",
+            "history_incomplete",
+            "partial",
+            "incompatible"
+          ],
+          "type": "string"
         },
         "valid_days": {
           "type": "integer"
@@ -7421,6 +7581,13 @@
         },
         "stock": {
           "$ref": "#/$defs/StockIdentity"
+        },
+        "stock_holdings_status": {
+          "enum": [
+            "none_held",
+            "inapplicable"
+          ],
+          "type": "string"
         },
         "totals": {
           "items": {
@@ -7576,6 +7743,38 @@
         "refresh_revision",
         "status",
         "instance_id"
+      ],
+      "type": "object"
+    },
+    "EtfReportFieldSource": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "enum": [
+            "positions",
+            "assets",
+            "industries",
+            "personal",
+            "institution",
+            "shares"
+          ],
+          "type": "string"
+        },
+        "period": {
+          "type": "string"
+        },
+        "public": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "period",
+        "public",
+        "source"
       ],
       "type": "object"
     },

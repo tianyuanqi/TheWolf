@@ -7,6 +7,7 @@ from decimal import Decimal
 from html.parser import HTMLParser
 import json
 import re
+import unicodedata
 from typing import Callable
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -24,6 +25,10 @@ DATA_TYPES = {"nav": "单位净值", "cumulative_nav": "累计净值", "dividend
 
 class MappingMissing(ValueError):
     """基金代码没有绑定到该管理人的具体份额。"""
+
+
+class ProductMismatch(ValueError):
+    """净值响应反馈的份额身份与请求不一致，需重新核对产品页。"""
 
 
 def product_page(code):
@@ -75,7 +80,8 @@ def harvest_id(raw, code):
     if not page.product and "product_id" not in page.inputs:
         raise ValueError("嘉实产品页未返回预期的页面内容")
     product = page.inputs.get("product_id") or ""
-    if code not in page.product or not re.fullmatch(r"[0-9]+", product):
+    codes = set(re.findall(r"(?<!\d)\d{6}(?!\d)", "".join(page.product)))
+    if codes != {code} or not re.fullmatch(r"[0-9]+", product):
         raise MappingMissing("嘉实产品页代码与内部编号不符")
     return product
 
@@ -94,13 +100,20 @@ def _hx_rows(raw, code, product, first, last, page):
     if page_number("currentPage") != page or not 0 <= pages <= 2:
         raise ValueError("华夏净值页次不符")
     header, = html.rows["hoverBox1"]
-    day_col, nav_col, sum_col = (header.index(label) for label in ("净值日期", "单位净值", "累计净值"))
+    header = ["".join(unicodedata.normalize("NFKC", c).split()) for c in header]
+    day_col = header.index("净值日期")
+    def nav_col(names):
+        return next((i for i, val in enumerate(header)
+                     if re.sub(r"\((?:人民币)?元(?:/份)?\)$", "", val) in names), None)
+    cols = [nav_col(("单位净值", "基金份额净值")), nav_col(("累计净值", "基金份额累计净值"))]
+    if cols == [None, None]:
+        raise ValueError("华夏净值表缺少净值列")
     unit = next((i for i, label in enumerate(header) if label in ("净值币种", "基金份额计价币种", "币种")), None)
     rows = html.rows.get("hoverBox1_1", [])
     if (page < pages and len(rows) != 20) or len(rows) > 20 or (pages == 0 and rows):
         raise ValueError("华夏净值明细不完整")
-    return pages, None, [(row[day_col], row[nav_col], row[sum_col], row[unit] if unit is not None else None)
-                   for row in rows]
+    return pages, None, [(row[day_col], *(row[i] if i is not None and i < len(row) else None
+                                         for i in (*cols, unit))) for row in rows]
 
 
 def _js_rows(raw, code, product, first, last, page):
@@ -112,9 +125,9 @@ def _js_rows(raw, code, product, first, last, page):
             or not 0 <= count <= 31 or pages not in ({0,1} if not count else {(count + 19)//20})
             or len(rows) != min(20,max(0,count-(page-1)*20))):
         raise ValueError("嘉实净值明细或页次不符")
-    if any(str(row["product_id"]) != product for row in rows):
-        raise ValueError("嘉实净值的内部产品编号不符")
-    return pages, count, [(r["nav_date"], r["relate_price"], r.get("cumulative_net"), r.get("money_type")) for r in rows]
+    if any(str(row["product_id"]) != product or row.get("fundcode") not in (None, "", code) for row in rows):
+        raise ProductMismatch("嘉实净值的内部产品编号或份额代码不符")
+    return pages, count, [(r["nav_date"], r.get("relate_price"), r.get("cumulative_net"), r.get("money_type")) for r in rows]
 
 
 def _huatai_rows(raw, code, product, first, last, page):
@@ -127,7 +140,7 @@ def _huatai_rows(raw, code, product, first, last, page):
             or (count > 0 and (not rows or not page <= pages <= count))
             or any(r["fundcode"] != product for r in rows)):
         raise ValueError("华泰柏瑞净值的产品、类型或页数不符")
-    return pages, count, [(r["date"], r["netvalue"], r.get("totalnetvalue"), None) for r in rows]
+    return pages, count, [(r["date"], r.get("netvalue"), r.get("totalnetvalue"), None) for r in rows]
 
 
 def _southern_rows(raw, code, product, first, last, page):
@@ -146,7 +159,7 @@ def _southern_rows(raw, code, product, first, last, page):
         if (not isinstance(on, str) or row.get("fundCode") not in (None, "", product)
                 or row["fdate"] != on.replace("-", "")):
             raise ValueError("南方净值的产品或归属日不符")
-        result.append((on, row["fundNav"], row.get("ljfundNav"), None))
+        result.append((on, row.get("fundNav"), row.get("ljfundNav"), None))
     return 1, len(rows), result
 
 
@@ -186,15 +199,22 @@ class NavSource:
     method: str
     params: Callable
     parse: Callable
+    scope_params: tuple[str, str, str]
     products: dict[str, FundProduct] | None = None
     identity_page: Callable | None = None
     parse_identity: Callable | None = None
     capabilities: tuple[str, ...] = NAV_FIELDS
     reference: str | None = None
     product_field: str = "fundcode"
+    direct_code: bool = True
 
     def mapped(self, sid: str) -> bool:
-        return bool(re.fullmatch(r"[0-9]{6}\.(SH|SZ)", sid)) and (self.products is None or sid in self.products)
+        return bool(re.fullmatch(r"[0-9]{6}\.(SH|SZ)", sid) and
+                    (self.direct_code or self.identity_page or sid in (self.products or {})))
+
+    def code_for(self, sid: str) -> str:
+        registered = (self.products or {}).get(sid)
+        return registered.code if registered else sid[:6]
 
     def product(self, get: Callable, sid: str) -> str:
         """解析本次下载所选份额；产品页网络失败与成功页面缺映射分别上报。"""
@@ -203,7 +223,7 @@ class NavSource:
         if self.identity_page:
             code = sid[:6]
             return self.parse_identity(get(self.identity_page(code)), code)
-        return self.products[sid].code if self.products is not None else sid[:6]
+        return self.code_for(sid)
 
     def fields(self, sid: str) -> tuple[str, ...]:
         product = (self.products or {}).get(sid)
@@ -222,7 +242,7 @@ class NavSource:
         sep = "?" if self.method == "GET" else "#"
         base, marker, params = url.partition(sep)
         fields = parse_qs(params)
-        product = self.products[sid].code if self.products else sid[:6]
+        product = self.code_for(sid)
         bound = product if self.method == "GET" else sid[:6]
         if base != self.endpoint or not marker or fields.get("fundcode") != [bound]:
             return False
@@ -233,21 +253,49 @@ class NavSource:
 
 
 SOURCES = {s.key: s for s in (
-    NavSource("huaxia", "华夏基金管理有限公司", "华夏", HUAXIA, "POST", _hx_params, _hx_rows),
+    NavSource("huaxia", "华夏基金管理有限公司", "华夏", HUAXIA, "POST", _hx_params, _hx_rows,
+              ("beginDate", "endDate", "pageIndex")),
     NavSource("harvest", "嘉实基金管理有限公司", "嘉实", HARVEST, "POST", _js_params, _js_rows,
-              identity_page=product_page, parse_identity=harvest_id, product_field="product_id"),
+              ("start_date", "end_date", "curtpage"),
+              identity_page=product_page, parse_identity=harvest_id, product_field="product_id", direct_code=False),
     NavSource("huatai_pb", "华泰柏瑞基金管理有限公司", "华泰柏瑞", HUATAI, "GET", _huatai_params, _huatai_rows,
+              ("from", "to", "pages"),
               products={"510300.SH": FundProduct("510300", trading_daily=True)},
               reference="https://www.huatai-pb.com/products/zhishu/{code}/"),
     NavSource("southern", "南方基金管理股份有限公司", "南方", SOUTHERN, "POST", _southern_params, _southern_rows,
+              ("startDate", "endDate", "curPage"),
               products={"510500.SH": FundProduct("510500", trading_daily=True),
                         "512100.SH": FundProduct("512100", trading_daily=True)},
               reference="https://www.nffund.com/new/personal-financing/detail.html?fundCode={code}",
               product_field="fundCode"),
 )}
-BY_COMPANY = {s.company: s for s in SOURCES.values()}
+BY_COMPANY = {name: source for source in SOURCES.values()
+              for name in (source.company, source.label, source.label + "基金")}
 HOSTS = tuple(urlsplit(s.endpoint).netloc for s in SOURCES.values())
 FORM_ENDPOINTS = frozenset(s.endpoint for s in SOURCES.values() if s.method == "POST")
+
+
+def for_company(name):
+    if not isinstance(name, str):
+        return None
+    return BY_COMPANY.get("".join(unicodedata.normalize("NFKC", name).split()))
+
+
+def cached_product(store, c, source, sid):
+    """新映射绑定到官网产品页。旧库可复用当时已核对、且留有净值原件的内部编号。"""
+    if not source or not source.identity_page:
+        return None
+    saved = store.read(c, "etf-product:" + sid) or {}
+    if (saved.get("source") == source.key and saved.get("url") == source.identity_page(sid[:6])
+            and re.fullmatch(r"\d+", saved.get("product", ""))):
+        return saved["product"]
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
+        row = c.execute("""SELECT source FROM etf_query_fact WHERE fund=? AND kind='manager_nav'
+            AND original_id IS NOT NULL AND source LIKE ? ORDER BY ordinal DESC LIMIT 1""",
+                        (sid, source.endpoint + "#%")).fetchone()
+        if row and source.matches(row[0], sid):
+            return parse_qs(urlsplit(row[0]).fragment)[source.product_field][0]
+    return None
 
 
 def locator_ok(url: str, sid: str) -> bool:
@@ -273,9 +321,82 @@ def read_request(reader, source: NavSource, sid: str, url: str, form=None) -> by
     return reader.read_url(url, 4 * 1024 * 1024, **options)
 
 
+def _page_facts(source, rows, first, last, observed, url, raw):
+    from .official import Batch, fact
+
+    batch = Batch([], raw)
+    batch.disclosure_dates = set()
+    for on, nav, cumulative, unit in rows:
+        if date.fromisoformat(on).isoformat() != on or not first <= on <= last or on in batch.disclosure_dates:
+            raise ValueError("管理人净值日期越界或重复")
+        batch.disclosure_dates.add(on)
+        fields = {}
+        for key, value in zip(NAV_FIELDS, (nav, cumulative)):
+            if value is None or str(value).strip() in ("", "-", "--"):
+                continue
+            n = numeric(str(value))
+            if n is None or n <= 0 or "%" in unicodedata.normalize("NFKC", str(value)):
+                batch.problem(key, source.key, on, on, "管理人净值字段原值无效")
+                continue
+            fields[key] = format(n, "f")
+        if fields:
+            if explicit := currency_code(unit):
+                fields["nav_currency"] = explicit
+            batch.append(fact("manager_nav", on, observed, url, fields, first_seen=True))
+    return batch
+
+
+def saved_fields(store, source, sid, known, first, last, observed):
+    """只重读已知漏字段日期绑定的原页。使用与下载相同的身份、区间及字段解析器。"""
+    from ..storage.originals import Originals
+    from .official import Batch
+
+    required = set(source.fields(sid))
+    missing = {on for on, fields in known.items() if first <= on <= last and required - fields}
+    if not missing:
+        return
+    originals = {}
+    with store.db.read() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
+            return
+        for on, url, doc in c.execute("""SELECT as_of,source,original_id FROM etf_query_fact
+                WHERE fund=? AND kind='manager_nav' AND as_of BETWEEN ? AND ? AND original_id IS NOT NULL
+                ORDER BY public_day DESC,ordinal DESC""", (sid, first, last)):
+            if on in missing and source.matches(url, sid):
+                originals.setdefault((url, doc), set()).add(on)
+    for (url, doc), dates in originals.items():
+        if not missing.intersection(dates):
+            continue
+        try:
+            address = urlsplit(url)
+            params = parse_qs(address.query or address.fragment)
+            lower, upper, page_key = source.scope_params
+            left, right = (date.fromisoformat(params[k][0]).isoformat() for k in (lower, upper))
+            page = int(params[page_key][0].split("-")[0])
+            product = params[source.product_field][0]
+            if source.request(sid[:6], product, left, right, page)[0] != url:
+                continue
+            raw = Originals(store.db).get(doc)
+            _, _, rows = source.parse(raw, sid[:6], product, left, right, page)
+            batch = _page_facts(source, rows, left, right, observed, url, raw)
+            recovered = []
+            for row in batch:
+                on = row["date"]
+                if on in dates and required.intersection(row["data"]) - known[on]:
+                    fields = {k: v for k, v in row["data"].items() if k not in known[on]}
+                    recovered.append(dict(row, data=fields))
+                    known[on].update(fields)
+                    if not required - known[on]:
+                        missing.discard(on)
+            if recovered:
+                yield Batch(recovered, raw), ""
+        except (ValueError, KeyError, IndexError, OSError, TypeError) as error:
+            yield Batch([], None).problem("manager_nav", source.key, min(dates), max(dates),
+                "已有净值原页待核", error=error, stage="parse")
+
+
 def nav_pages(get, manager, code, first, last, observed, product=None):
     """将完整月段的来源页归一为单位／累计净值，日期按归属日，首次可知按取得日。"""
-    from .official import Batch, fact
     source = SOURCES[manager]
     span = (date.fromisoformat(last) - date.fromisoformat(first)).days + 1
     if not 1 <= span <= 31 or first[:7] != last[:7] or last > observed:
@@ -289,27 +410,12 @@ def nav_pages(get, manager, code, first, last, observed, product=None):
                 or previous not in (None, (pages, total)) or (page < pages and not rows)):
             raise ValueError("管理人净值分页发生变化")
         previous = pages, total
-        facts = []
-        for on, nav, cumulative, unit in rows:
-            if date.fromisoformat(on).isoformat() != on or not first <= on <= last or on in seen:
-                raise ValueError("管理人净值日期越界或分页重复")
-            seen.add(on)
-            fields = {}
-            for key, value in zip(NAV_FIELDS, (nav, cumulative)):
-                if value is None or str(value).strip() in ("", "-", "--"):
-                    continue
-                n = numeric(str(value))
-                if n is None or n <= 0 or "%" in str(value):
-                    raise ValueError("管理人份额净值原值待核")
-                fields[key] = format(n, "f")
-            if fields:
-                if explicit := currency_code(unit):
-                    fields["nav_currency"] = explicit
-                facts.append(fact("manager_nav", on, observed, url, fields, first_seen=True))
+        batch = _page_facts(source, rows, first, last, observed, url, raw)
+        if seen.intersection(batch.disclosure_dates):
+            raise ValueError("管理人净值分页重复")
+        seen.update(batch.disclosure_dates)
         if page >= pages and total is not None and len(seen) != total:
             raise ValueError("管理人净值总行数不符")
-        batch = Batch(facts, raw)
-        batch.disclosure_dates = {row[0] for row in rows}
         yield batch, ""
         if page >= pages:
             return

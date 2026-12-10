@@ -3962,16 +3962,6 @@ class EtfDownloadRequest(BaseModel):
     after_close: StrictBool | None = None
 
 
-class EtfQueryJob(BaseModel):
-    model_config = ConfigDict(
-        extra='forbid',
-    )
-    active: StrictBool
-    after_close: StrictBool | None = None
-    attempted: StrictBool
-    note: StrictStr
-
-
 class EtfQueryRow(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -4000,6 +3990,9 @@ class EtfQueryRow(BaseModel):
     raw_issue: StrictStr | None = None
     change_issue: StrictStr | None = None
     flow_issue: StrictStr | None = None
+    conversion_status: Literal['verified', 'estimated', 'uncertain'] | None = None
+    return_estimated: StrictBool | None = None
+    return_issue: StrictStr | None = None
 
 
 class EtfQueryPerformance(BaseModel):
@@ -4010,6 +4003,8 @@ class EtfQueryPerformance(BaseModel):
     benchmark: StrictFloat | None
     difference: StrictFloat | None
     drawdown: StrictFloat | None
+    fund_estimated: StrictBool | None = None
+    drawdown_estimated: StrictBool | None = None
 
 
 class EtfQueryTotal(BaseModel):
@@ -4023,6 +4018,14 @@ class EtfQueryTotal(BaseModel):
     base_date: StrictStr | None = None
     valid_days: StrictInt | None = None
     gaps: list[StrictStr] | None = None
+    status: (
+        Literal[
+            'covered', 'missing_input', 'history_incomplete', 'partial', 'incompatible'
+        ]
+        | None
+    ) = None
+    estimated_dates: list[StrictStr] | None = None
+    currency: StrictStr | None = None
 
 
 class EtfQueryLabel(BaseModel):
@@ -4045,6 +4048,7 @@ class EtfQueryPosition(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    rank: StrictInt | None = Field(None, ge=1)
     name: StrictStr
     code: StrictStr
     group: StrictStr
@@ -4052,10 +4056,23 @@ class EtfQueryPosition(BaseModel):
     sector: StrictStr | None
 
 
+class EtfReportFieldSource(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    field: Literal[
+        'positions', 'assets', 'industries', 'personal', 'institution', 'shares'
+    ]
+    period: StrictStr
+    public: StrictStr
+    source: StrictStr
+
+
 class EtfQueryPortfolio(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    field_sources: list[EtfReportFieldSource] | None = None
     period: StrictStr
     public: StrictStr
     source: StrictStr
@@ -4070,6 +4087,7 @@ class EtfQueryHolders(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    field_sources: list[EtfReportFieldSource] | None = None
     period: StrictStr
     public: StrictStr
     source: StrictStr
@@ -4122,6 +4140,7 @@ class EtfNavHistoryRow(BaseModel):
     change: StrictFloat | None
     flow: StrictFloat | None
     flow_issue: StrictStr | None
+    conversion_status: Literal['verified', 'estimated', 'uncertain'] | None = None
 
 
 class EtfNavHistory(BaseModel):
@@ -4133,6 +4152,30 @@ class EtfNavHistory(BaseModel):
     pages: StrictInt = Field(..., ge=0)
     latest: EtfNavHistoryRow | None
     rows: list[EtfNavHistoryRow] = Field(..., max_length=10)
+
+
+class EtfDownloadIssue(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    asset: StockLookupId
+    kind: StrictStr
+    source: StrictStr
+    first: Day
+    last: Day
+    stage: StrictStr
+    code: Literal[
+        'source_not_connected',
+        'mapping_missing',
+        'request_failed',
+        'save_failed',
+        'interrupted',
+        'not_published',
+        'missing_input',
+        'history_incomplete',
+        'inapplicable',
+    ]
+    reason: StrictStr
 
 
 class DataConsoleCoverage(BaseModel):
@@ -4609,6 +4652,15 @@ class EtfManagerDataTypeCoverage(BaseModel):
     reasons: list[EtfManagerCoverageReason]
 
 
+class EtfDownloadResult(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    state: Literal['updated', 'current', 'partial', 'failed', 'interrupted']
+    saved: StrictInt | None = Field(None, ge=0)
+    issues: list[EtfDownloadIssue] | None = None
+
+
 class MarketActivitySnapshot(
     RootModel[
         MarketActivityIndexSnapshot
@@ -4654,6 +4706,17 @@ class EtfHolderCatalog(BaseModel):
     reports: list[EtfHolderSummary]
     default_report_id: DefaultReportId | None
     reason: Literal['no_public_report'] | None
+
+
+class EtfQueryJob(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    active: StrictBool
+    after_close: StrictBool | None = None
+    attempted: StrictBool
+    note: StrictStr
+    result: EtfDownloadResult | None = None
 
 
 class EtfManagerCoverage(BaseModel):
@@ -4741,6 +4804,7 @@ class EtfQueryView(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
+    stock_holdings_status: Literal['none_held', 'inapplicable'] | None = None
     stock: StockIdentity
     as_of: StrictStr
     latest: StrictStr

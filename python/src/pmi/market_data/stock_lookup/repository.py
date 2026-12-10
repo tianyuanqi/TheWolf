@@ -44,7 +44,7 @@ class StockRepository:
             deadline = monotonic() + WRITE_WAIT_SECONDS
             while True:
                 try:
-                    lease.enter_context(self.db.writer())
+                    lease.enter_context(self.db.writer(wait_seconds=max(0, deadline - monotonic())))
                     break
                 except StorageError as exc:
                     if str(exc) != "storage_writer_busy" or monotonic() >= deadline:
@@ -105,11 +105,24 @@ class StockRepository:
                 self._etf_ref = reference
             return self._etf_batch, self._etf_by_id
 
-    def stock_keys(self, c, sid: str) -> tuple[str, str]:
-        """交易所正式换码后的显示 ID 和该证券本地资料的固定键。"""
+    def stock_ids(self, c, sid: str) -> list[str]:
+        """只沿交易所目录确认的换码关系读取同一证券。"""
         aliases = self.catalog_data(c).get("aliases", {})
         current = aliases.get(sid, sid)
-        for candidate in [current, *(old for old, new in aliases.items() if new == current)]:
+        return [current, *(old for old, new in aliases.items() if new == current and old != current)]
+
+    def stock_material(self, c, ids, prefix, suffix=""):
+        for candidate in ids:
+            record = self.read(c, prefix + candidate + suffix)
+            if record:
+                return candidate, record
+        return ids[0], None
+
+    def stock_keys(self, c, sid: str) -> tuple[str, str]:
+        """交易所正式换码后的显示 ID 和该证券本地资料的固定键。"""
+        candidates = self.stock_ids(c, sid)
+        current = candidates[0]
+        for candidate in candidates:
             if c.execute(
                 "SELECT 1 FROM state WHERE domain_id=? AND key IN (?,?)", (DOMAIN, "api-job:" + candidate, "download:" + candidate)
             ).fetchone():

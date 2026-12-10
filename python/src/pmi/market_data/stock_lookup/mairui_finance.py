@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import re
 from urllib.error import HTTPError, URLError
@@ -13,6 +13,7 @@ from pmi.market_data.storage.database import digest
 from .quarter_eps import add_share_intervals
 from .research_finance import merge_annual_ratios, suitable_ratio_cell
 from .sources import SHANGHAI, STOCK_ID, StockError, _NoRedirect, day, invalid
+from .sources import source_number as number
 
 TABLES = ("income", "pershareindex", "cashflow", "capital", "balance", "dividends")
 INCOME = {"revenue": "yyzsr", "sales": "yysr", "parent": "gsmgsyzzdjlr",
@@ -31,24 +32,15 @@ COLUMNS = {
 }
 
 
-def number(value):
-    if type(value) in (Decimal, int, str):
-        try:
-            n = Decimal(value)
-            if n.is_finite():
-                return n
-        except InvalidOperation:
-            pass
-    return None
-
-
 def finer_eps(first, second):
-    """同版同值的基本 EPS 保留更多披露小数位。"""
+    """同一累计基本 EPS 在披露精度内一致时保留更多小数位。"""
     return first if Decimal(first["value"]).as_tuple().exponent < Decimal(second["value"]).as_tuple().exponent else second
 
 
 def iso_day(value):
-    stamp = str(value or "")
+    stamp = str(value or "").strip()
+    if re.fullmatch(r"\d{4}[-/]\d{2}[-/]\d{2}(?:[ T]00:00:00(?:\.0+)?)?", stamp):
+        stamp = stamp[:10].replace("/", "-")
     if len(stamp) == 8 and stamp.isdecimal():
         stamp = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:]}"
     try:
@@ -68,11 +60,26 @@ def selected_receipt(raw, table, sid):
     fields = COLUMNS[table] | {"jzrq", "plrq", "stock_id", "dm", "zqdm"}
     valid, rejected = [], 0
     for r in rows:
-        if not isinstance(r, dict) or any(str(r[k]).upper() not in (sid, sid[:6]) for k in
-                                          ("stock_id", "dm", "zqdm") if k in r):
+        if not isinstance(r, dict):
             rejected += 1
             continue
-        if table != "dividends" and not iso_day(r.get("bdrq" if table == "capital" else "jzrq")):
+        normalized = {}
+        for key, value in r.items():
+            key = key.strip().lower()
+            if key not in fields:
+                continue
+            if key in normalized and normalized[key] != value:
+                normalized[key] = None
+            else:
+                normalized[key] = value
+        r = normalized
+        code, market = sid.split(".")
+        if any(str(r[k]).strip().upper() not in (sid, code, market + code, market + "." + code)
+               for k in ("stock_id", "dm", "zqdm") if k in r):
+            rejected += 1
+            continue
+        if (table != "dividends" and not iso_day(r.get("bdrq" if table == "capital" else "jzrq"))
+                or r.get("plrq") not in (None, "", "-") and not iso_day(r["plrq"])):
             rejected += 1
             continue
         valid.append({k: v for k, v in r.items() if k in fields and type(v) in (str, int, type(None))})
@@ -286,7 +293,7 @@ def finance_editions(sid, links, tables, cutoff, *, issuer=None, bank_proofs=Non
                 cell = dict(value=format(value, "f"), table=table, column=original, unit=unit,
                             precision=value.as_tuple().exponent, proof=f"麦蕊 {table}.{original} · {public or '披露日未核对'}")
                 if key == "eps" and key in facts:
-                    if Decimal(facts[key]["value"]) != value:
+                    if conflicting_cells(key, facts[key], cell):
                         conflicts[key] = [facts.pop(key), cell]
                         reasons[key] = "同一披露版本的两张来源表累计基本 EPS 不一致"
                         return
@@ -418,7 +425,15 @@ def edition_key(edition):
 
 
 def conflicting_cells(key, first, second):
-    return (Decimal(first["value"]) != Decimal(second["value"]) or key == "weighted_shares" and
+    a, b = Decimal(first["value"]), Decimal(second["value"])
+    if key == "eps" and a != b:
+        coarse, precise = sorted((a,b), key=lambda n:n.as_tuple().exponent, reverse=True)
+        if precise.as_tuple().exponent < coarse.as_tuple().exponent < 0:
+            try:
+                return precise.quantize(coarse, rounding=ROUND_HALF_UP) != coarse
+            except InvalidOperation:
+                return True
+    return (a != b or key == "weighted_shares" and
             any(first.get(k) and second.get(k) and first[k] != second[k] for k in ("weighting", "share_basis")))
 
 

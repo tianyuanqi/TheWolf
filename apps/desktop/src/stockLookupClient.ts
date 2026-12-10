@@ -30,10 +30,8 @@ export class StockClient {
     const headers: Record<string,string> = {
       "X-Wolf-Client": "1", "X-Wolf-Expected-Instance": instance, "X-Wolf-Expected-Config": expected.config_id,
     };
-    if (check === validate.EtfQueryView)
-      headers.Accept = "application/json;profile=etf-manager-v1";
-    if (check === validate.EtfQueryJob)
-      headers.Accept = "application/json;profile=etf-history-v1";
+    if (check === validate.EtfQueryView || check === validate.EtfQueryJob)
+      headers.Accept = "application/json;profile=etf-estimates-v1";
     if (check === validate.StockDetail && "StockFilingCoverage" in validate)
       headers.Accept = "application/json;profile=stock-structured-v1";
     if (check === validate.StockResearch && "StockBusinessSourceTotals" in validate)

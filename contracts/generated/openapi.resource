@@ -15325,7 +15325,7 @@
           }
         },
         "x-wolf-response-context": "绑定本地服务实例及其当前配置，沿用标的查询身份。",
-        "description": "只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。"
+        "description": "只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 etf-report-fields-v1 提供逐字段的报告期。etf-estimates-v1 另含普通日估算标记、收益资料缺项以及同币种小计的有效日、目标日和估算日期。"
       },
       "options": {
         "operationId": "preflightstockEtfQuery",
@@ -15701,7 +15701,7 @@
             }
           }
         },
-        "description": "为所选 ETF 启动或续做下载。相同请求标识和相同操作返回该基金的任务状态。新任务可用 after_close 设置单只盘后更新登记。显式传入 after_close，或在 Accept 中使用 application/json 的 etf-history-v1、etf-shares-v1、etf-manager-v1 任一 profile 时，回执包含 after_close。"
+        "description": "为所选 ETF 启动或续做下载。相同请求标识和相同操作返回该基金的任务状态。新任务可用 after_close 设置单只盘后更新登记。显式传入 after_close，或在 Accept 中使用 application/json 的 etf-history-v1、etf-shares-v1、etf-manager-v1 任一 profile 时，回执包含 after_close。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。"
       },
       "options": {
         "operationId": "preflightstartStockEtfDownload",
@@ -28813,6 +28813,9 @@
           },
           "note": {
             "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/EtfDownloadResult"
           }
         },
         "required": [
@@ -29057,6 +29060,27 @@
                 "type": "null"
               }
             ]
+          },
+          "conversion_status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "estimated",
+              "uncertain"
+            ]
+          },
+          "return_estimated": {
+            "type": "boolean"
+          },
+          "return_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -29118,6 +29142,12 @@
                 "type": "null"
               }
             ]
+          },
+          "fund_estimated": {
+            "type": "boolean"
+          },
+          "drawdown_estimated": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -29182,6 +29212,32 @@
             "items": {
               "type": "string"
             }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "covered",
+              "missing_input",
+              "history_incomplete",
+              "partial",
+              "incompatible"
+            ]
+          },
+          "estimated_dates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -29232,6 +29288,7 @@
       "EtfQueryPosition": {
         "type": "object",
         "properties": {
+          "rank": { "type": "integer", "minimum": 1 },
           "name": {
             "type": "string"
           },
@@ -29271,9 +29328,24 @@
         ],
         "additionalProperties": false
       },
+      "EtfReportFieldSource": {
+        "type": "object",
+        "properties": {
+          "field": { "type": "string", "enum": ["positions", "assets", "industries", "personal", "institution", "shares"] },
+          "period": { "type": "string" },
+          "public": { "type": "string" },
+          "source": { "type": "string" }
+        },
+        "required": ["field", "period", "public", "source"],
+        "additionalProperties": false
+      },
       "EtfQueryPortfolio": {
         "type": "object",
         "properties": {
+          "field_sources": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/EtfReportFieldSource" }
+          },
           "period": {
             "type": "string"
           },
@@ -29330,6 +29402,10 @@
       "EtfQueryHolders": {
         "type": "object",
         "properties": {
+          "field_sources": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/EtfReportFieldSource" }
+          },
           "period": {
             "type": "string"
           },
@@ -29429,6 +29505,7 @@
       "EtfQueryView": {
         "type": "object",
         "properties": {
+          "stock_holdings_status": { "type": "string", "enum": ["none_held", "inapplicable"] },
           "stock": {
             "$ref": "#/components/schemas/StockIdentity"
           },
@@ -29799,6 +29876,14 @@
                 "type": "null"
               }
             ]
+          },
+          "conversion_status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "estimated",
+              "uncertain"
+            ]
           }
         },
         "required": [
@@ -29856,6 +29941,86 @@
           "pages",
           "latest",
           "rows"
+        ],
+        "additionalProperties": false
+      },
+      "EtfDownloadResult": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "updated",
+              "current",
+              "partial",
+              "failed",
+              "interrupted"
+            ]
+          },
+          "saved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EtfDownloadIssue"
+            }
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "EtfDownloadIssue": {
+        "type": "object",
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/StockLookupId"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "first": {
+            "$ref": "#/components/schemas/Day"
+          },
+          "last": {
+            "$ref": "#/components/schemas/Day"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "source_not_connected",
+              "mapping_missing",
+              "request_failed",
+              "save_failed",
+              "interrupted",
+              "not_published",
+              "missing_input",
+              "history_incomplete",
+              "inapplicable"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset",
+          "kind",
+          "source",
+          "first",
+          "last",
+          "stage",
+          "code",
+          "reason"
         ],
         "additionalProperties": false
       }

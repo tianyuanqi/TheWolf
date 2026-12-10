@@ -10,7 +10,7 @@ from .research_valuation import trailing
 from .sources import day
 from .sse_reports import latest_editions
 
-RULE = "stock-finance-2026-12-01.5"
+RULE = "stock-finance-2026-12-09.1"
 PROFIT_FIELDS = {"parent", "ordinary", "preferred_distribution", "perpetual_distribution"}
 
 
@@ -257,6 +257,31 @@ def current_reports(editions, links, cutoff):
     return apply_comparatives(reports)
 
 
+def close_reports(editions, links, cutoff):
+    """收盘时已公开的版本。仅给披露日的供应商字段从次日可用。"""
+    eligible = [r for r in links if r["published_at"] < cutoff or r["published_at"] == cutoff and before_close(r)]
+    official = report_set(editions, eligible, keep_missing=True)
+    by_period = {}
+    linked = {(r["period_end"], r["published_at"]) for r in eligible}
+    unambiguous = {(r["period_end"], r["published_at"]) for r in unambiguous_filings(eligible)}
+    for e in editions:
+        period, public, url = edition_key(e)
+        if url or not public or not period <= public < cutoff:
+            continue
+        if (period, public) in linked and (period, public) not in unambiguous:
+            continue
+        by_period.setdefault(period, []).append(Report(e["row"], e["supplement"]))
+    for period, versions in by_period.items():
+        if period in official and (official[period].version or
+                                   not any(r.published == official[period].published for r in versions)):
+            versions.append(official[period])
+        combined = None
+        for report in sorted(versions, key=lambda r: r.published):
+            combined = join_reports(combined, report)
+        official[period] = combined
+    return apply_comparatives(official)
+
+
 def packed(f):
     return dict(value=f.text(), proof=f.proof, reason=f.reason, formula=f.formula or f.proof, inputs=[list(ref) for ref in f.inputs])
 
@@ -295,12 +320,13 @@ def publish_results(store, c, sid, editions, links, log, cutoff, observed):
     current = save(current_reports(editions, links, cutoff))
     boundaries = {r["published_at"] if before_close(r) else (day(r["published_at"])+timedelta(days=1)).isoformat()
                   for r in links}
+    boundaries.update((day(public) + timedelta(days=1)).isoformat() for _, public, url in map(edition_key, editions)
+                      if public and not url)
     for versions_for_key in log.values():
         for v in versions_for_key[1:]:
             stamp = v["observed"]
             d = day(stamp[:10])
             boundaries.add((d if stamp[11:19] <= "15:00:00" else d+timedelta(days=1)).isoformat())
     for close_day in sorted(boundaries):
-        known = report_set(at_close(log, close_day), links, close_day, keep_missing=True)
-        versions[close_day] = save(apply_comparatives(known))
+        versions[close_day] = save(close_reports(at_close(log, close_day), links, close_day))
     store.write(c,"api-finance-results:"+sid, dict(rule=RULE, current=current, closes=versions))

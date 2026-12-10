@@ -17096,7 +17096,7 @@
         }
       ],
       "post": {
-        "description": "为所选 ETF 启动或续做下载。相同请求标识和相同操作返回该基金的任务状态。新任务可用 after_close 设置单只盘后更新登记。显式传入 after_close，或在 Accept 中使用 application/json 的 etf-history-v1、etf-shares-v1、etf-manager-v1 任一 profile 时，回执包含 after_close。",
+        "description": "为所选 ETF 启动或续做下载。相同请求标识和相同操作返回该基金的任务状态。新任务可用 after_close 设置单只盘后更新登记。显式传入 after_close，或在 Accept 中使用 application/json 的 etf-history-v1、etf-shares-v1、etf-manager-v1 任一 profile 时，回执包含 after_close。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。",
         "operationId": "startStockEtfDownload",
         "parameters": [
           {
@@ -17353,7 +17353,7 @@
     },
     "/api/stocks/{stock_id}/etf-query": {
       "get": {
-        "description": "只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。",
+        "description": "只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 etf-report-fields-v1 提供逐字段的报告期。etf-estimates-v1 另含普通日估算标记、收益资料缺项以及同币种小计的有效日、目标日和估算日期。",
         "operationId": "stockEtfQuery",
         "parameters": [
           {
@@ -35944,6 +35944,6 @@
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options"
     }
   ],
-  "source_sha256": "b41252524ded488a449b802864ec4d542c1b7ebf2f2f6dbeb484ef3898de6d6f",
+  "source_sha256": "a2cda180696d28fd328bba6c92fe73d2599145c7987f84be57953fd518577fb4",
   "source_version": "4.0.0"
 }

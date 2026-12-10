@@ -265,8 +265,8 @@ export function DataConsolePage({ connection, navigate, error, reconnect }: {
               <tbody>{shown.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(asset => {
                 const issues = parts(asset).filter(([, part]) => part.issue);
                 const gaps = parts(asset).filter(([, part]) => part.gaps.length).length;
-                const state = !asset.cached ? "仅有目录" : issues.some(([, part]) => part.paused) ? "额度暂停"
-                  : issues.length ? "更新失败" : gaps ? "待补 " + gaps + " 项" : "已缓存";
+                const state = !asset.cached ? (issues.length ? "尚未入库" : "仅有目录") : issues.some(([, part]) => part.paused) ? "额度暂停"
+                  : issues.length ? "资料待核" : gaps ? "待补 " + gaps + " 项" : "已缓存";
                 return <Fragment key={asset.id}><tr><td><button className="dc-asset" onClick={() => setExpanded(expanded === asset.id ? "" : asset.id)}
                   aria-expanded={expanded === asset.id}><span aria-hidden="true">{expanded === asset.id ? "⌄" : "›"}</span>
                   <span><strong>{asset.name}</strong><small>{asset.id} · {kindName(asset)}</small></span></button></td>
@@ -277,7 +277,7 @@ export function DataConsolePage({ connection, navigate, error, reconnect }: {
                   <td>{stamped(asset.saved_at)}</td><td>{asset.cached
                     ? <button className="dc-link" disabled={polling || sending} onClick={() => openPlan(asset)}>更新</button> : "—"}</td></tr>
                   {expanded === asset.id && <tr className="dc-detail-row"><td colSpan={5}>
-                    {asset.cached ? <dl>{(asset.kind === "stock" ? ["price", "finance"] as const : ["price", "shares", "nav", "holdings"] as const).map(kind => (
+                    {asset.cached || issues.length > 0 ? <dl>{(asset.kind === "stock" ? ["price", "finance"] as const : ["price", "shares", "nav", "holdings"] as const).map(kind => (
                       <div key={kind}><dt>{labels[kind]}</dt><dd>{coverage(kind, asset.materials[kind])}</dd><dd>
                         {asset.materials[kind]?.gaps.length ? "待补 " + asset.materials[kind]?.gaps.length + (kind === "finance" || kind === "holdings" ? " 期" : " 日") : ""}
                         {asset.materials[kind]?.issue && <p className="m-warning">{asset.materials[kind]?.issue}</p>}</dd></div>))}</dl> : "尚无已入库资料"}

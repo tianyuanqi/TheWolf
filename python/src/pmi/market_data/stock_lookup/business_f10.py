@@ -9,7 +9,8 @@ from urllib.parse import urlencode
 
 from pmi.market_data.storage.database import digest
 from .f10_source import HOST as THS_HOST
-from .sources import SHANGHAI, STOCK_ID, StockError, day, decode, invalid
+from .mairui_finance import iso_day
+from .sources import SHANGHAI, STOCK_ID, StockError, day, decode, invalid, source_number
 from .sse_reports import latest_editions
 
 EM_HOST = "emweb.securities.eastmoney.com"
@@ -23,13 +24,8 @@ LIMIT = 2 * 1024 * 1024
 
 def decimal_text(value, *, shift=0):
     """保留原有效位数。只限制可展示的数字长度，防止科学记数法展开成巨串。"""
-    if type(value) not in (str, int, Decimal) or len(str(value)) > 128:
-        return None
-    try:
-        number = Decimal(value)
-    except InvalidOperation:
-        return None
-    if not number.is_finite() or abs(number.adjusted()) > 128:
+    number = source_number(value)
+    if number is None:
         return None
     sign, digits, exponent = number.as_tuple()
     if exponent < -128:
@@ -63,7 +59,7 @@ def response(source, url):
             raise invalid("F10 响应过大")
         data = decode(payload, parse_float=Decimal)
         if url.startswith(f"https://{THS_HOST}/"):
-            if data.get("status_code") != 0 or not isinstance(data.get("data"), list):
+            if str(data.get("status_code")) != "0" or not isinstance(data.get("data"), list):
                 raise invalid("同花顺 F10 没有返回经营分析")
         elif not isinstance(data.get("zygcfx"), list):
             raise invalid("东方财富 F10 没有返回经营分析")
@@ -93,7 +89,7 @@ def receipt(provider, sid, period, url, raw_hash, payload, observed):
         raise invalid("F10 证券或报告期无效")
     groups = {}
     if provider == THS and url == ths_url(sid, period):
-        if payload.get("status_code") != 0 or not isinstance(payload.get("data"), list):
+        if str(payload.get("status_code")) != "0" or not isinstance(payload.get("data"), list):
             raise invalid("同花顺 F10 没有返回经营分析")
         for group in payload["data"]:
             if not isinstance(group, dict):
@@ -103,27 +99,32 @@ def receipt(provider, sid, period, url, raw_hash, payload, observed):
             if dim is None or not isinstance(frames, list):
                 continue
             for frame in frames:
-                if not isinstance(frame, dict) or frame.get("time") != period:
+                if not isinstance(frame, dict) or iso_day(frame.get("time")) != period:
                     continue
                 bucket = groups.setdefault(dim, dict(rows=[], total=None))
-                total = _income(frame.get("index_total_list")).get("index_total")
-                if total is not None:
-                    bucket["total"] = decimal_text(total)
+                total = _income(frame.get("index_total_list"))
+                total_shift = {"元": 0, "万元": 4, "亿元": 8}.get(total.get("index_unit", "元"))
+                if total_shift is not None and total.get("index_currency", "CNY") in ("CNY", "人民币"):
+                    value = decimal_text(total.get("index_total"), shift=total_shift)
+                    if value is not None:
+                        bucket["total"] = value
                 items = frame.get("product_index_item_list")
                 if not isinstance(items, list):
                     continue
                 for item in items:
-                    if not isinstance(item, dict) or item.get("level") != "1":
+                    if not isinstance(item, dict) or str(item.get("level")) != "1":
                         continue
                     income = _income(item.get("index_analysis_list"))
-                    if (income.get("index_unit"), income.get("index_currency")) != ("元", "CNY"):
+                    shift = {"元": 0, "万元": 4, "亿元": 8}.get(income.get("index_unit"))
+                    if shift is None or income.get("index_currency") not in ("CNY", "人民币"):
                         continue
-                    row = _row(item.get("product_name"), income.get("index_value"), income.get("account"))
+                    amount = decimal_text(income.get("index_value"), shift=shift)
+                    row = _row(item.get("product_name"), amount, income.get("account"))
                     if row:
                         bucket["rows"].append(row)
     elif provider == EM and url == em_url(sid) and isinstance(payload, list):
         for item in payload:
-            if (not isinstance(item, dict) or item.get("REPORT_DATE") not in (period, period + " 00:00:00")
+            if (not isinstance(item, dict) or iso_day(item.get("REPORT_DATE")) != period
                     or (item.get("SECUCODE"), item.get("SECURITY_CODE")) != (sid, sid[:6])):
                 continue
             dim = {"1": "industry", "2": "product", "3": "region"}.get(str(item.get("MAINOP_TYPE")))
@@ -151,8 +152,9 @@ def _group_dimension(dim, rows, bank):
 def source_report(sid, kind, period, receipts, bank):
     """每个维度优先用同花顺本次返回的一整组。原始占比是小数，页面单位是百分数。"""
     lines, totals, sources, totals_only = [], {}, {}, {}
-    for provider in (THS, EM):
-        for raw_dim, group in receipts.get(provider, {}).get("groups", {}).items():
+    # 当前取得的主、备来源在前。保留的旧回执只补本轮没有返回的维度。
+    for provider, record in receipts.items():
+        for raw_dim, group in record["groups"].items():
             rows = group["rows"]
             dim = _group_dimension(raw_dim, rows, bank)
             if not rows:
@@ -173,7 +175,10 @@ def source_report(sid, kind, period, receipts, bank):
         if dim not in sources:
             sources[dim], totals[dim] = provider, value
     notes = {dim: sources.get(dim, "") for dim in TYPES}
-    version = digest([sid, period, {key: r["original_sha256"] for key, r in receipts.items()}])
+    basis = [sid, period, {key: r["original_sha256"] for key, r in receipts.items()}]
+    if list(receipts) != [key for key in (THS, EM) if key in receipts]:
+        basis.append(list(receipts))
+    version = digest(basis)
     source = "、".join(dict.fromkeys(sources.values()))
     report = dict(kind=kind, period=period, published="", version=version, source=source,
                   profile="", profile_page=None, total=None, source_totals=totals, lines=lines, notes=notes)
@@ -230,8 +235,12 @@ def collect(source, sid, name, links, cached, cutoff, *, fetch, issues):
                  if r and any(group["rows"] or group["total"] is not None for group in r["groups"].values())}
         if not fresh:
             return None
-        record = source_report(sid, kind, period, fresh, name.endswith("银行"))
         old = cached.get(kind, {})
+        for provider, prior in old.get("receipts", {}).items():
+            if (provider not in fresh and prior.get("stock_id") == sid and prior.get("period") == period
+                    and prior.get("currency") == "CNY" and prior.get("unit") == "元"):
+                fresh[provider] = prior
+        record = source_report(sid, kind, period, fresh, name.endswith("银行"))
         if old.get("profile_evidence"):
             record["profile_evidence"] = old["profile_evidence"]
         elif old.get("reference") and old["report"].get("profile"):
@@ -245,7 +254,7 @@ def collect(source, sid, name, links, cached, cutoff, *, fetch, issues):
             answer = try_source(EM, "", alternate)
             if answer:
                 em_rows, em_hash = answer
-                em_periods = {str(row.get("REPORT_DATE", ""))[:10] for row in em_rows
+                em_periods = {iso_day(row.get("REPORT_DATE")) for row in em_rows
                               if isinstance(row, dict) and row.get("SECUCODE") == sid}
         old_report = cached.get(kind, {}).get("report", {})
         old_period = old_report.get("period", "")

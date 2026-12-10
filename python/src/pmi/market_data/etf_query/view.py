@@ -10,8 +10,8 @@ from urllib.parse import parse_qs, urlsplit
 from .history import trading_dates
 from pmi.market_data.etf_flow.model import FlowError
 from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError, day
-from .identity import public_identity
-from .performance import apply_currencies, calculate, currency_code, daily_rows, missing_currency, number, percent
+from .identity import public_identity, money_market
+from .performance import MISSING_RETURN_SERIES, date_issues, apply_currencies, calculate, currency_code, daily_rows, missing_currency, number, percent
 
 
 def _share_units(fact, fund):
@@ -38,7 +38,7 @@ def _source_url(url: str, market: str) -> str:
     return url if parts.scheme == "https" and (host == suffix or host.endswith("." + suffix)) else ""
 
 
-def _portfolio(fact: dict | None, market: str) -> dict | None:
+def _portfolio(fact: dict | None, market: str, annotate=False) -> dict | None:
     if not fact:
         return None
     data = fact["data"]
@@ -49,6 +49,7 @@ def _portfolio(fact: dict | None, market: str) -> dict | None:
             group=p.get("group") or "报告披露持仓",
             weight=number(p.get("weight")),
             sector=p.get("sector"),
+            **({"rank": p["rank"]} if annotate and type(p.get("rank")) is int and p["rank"] > 0 else {}),
         )
         for p in data.get("positions", [])
     ]
@@ -87,17 +88,59 @@ def _portfolio(fact: dict | None, market: str) -> dict | None:
     )
 
 
-def _holders(reports: dict[str, dict], market: str) -> dict | None:
+def _reference(row, field, market):
+    source = row["source"]
+    rows = row["data"].get(field)
+    if isinstance(rows, list) and rows and type(rows[0].get("page")) is int:
+        source = source.partition("#")[0] + f"#page={rows[0]['page']}"
+    return dict(field=field, period=row["date"], public=row["public"], source=_source_url(source, market))
+
+
+def _portfolio_at(reports, chosen, market, *, latest, annotate):
+    history = sorted((r for r in reports if r["date"] == chosen or latest and r["date"] < chosen),
+                     key=lambda r: (r["date"], r["public"]), reverse=True)
+    if not history or history[0]["date"] != chosen:
+        return None, False
+    head = history[0]
+    result = _portfolio(head, market, annotate)
+    none_held = bool(head["data"].get("no_stocks"))
+    if not annotate:
+        return result, none_held
+    references = []
+    for key in ("positions", "assets", "industries"):
+        for row in history:
+            data = row["data"]
+            no_stocks = key != "assets" and data.get("no_stocks") is True
+            values = data.get(key) or []
+            usable = bool(values) if key == "positions" else any(item.get("weight") is not None for item in values)
+            if not usable and not no_stocks:
+                continue
+            if row is not head:
+                prior = _portfolio(row, market, annotate)
+                result[key] = prior[key]
+                if key == "positions":
+                    result.update(note=prior["note"], top_weight=prior["top_weight"])
+                references.append(_reference(row, key, market))
+            if key == "positions" and no_stocks:
+                none_held = True
+            break
+    if references:
+        result["field_sources"] = references
+    return result, none_held
+
+
+def _holders(reports: list, market: str, annotate=False) -> dict | None:
     if not reports:
         return None
-    period = max(reports)
-    fact, data = reports[period], reports[period]["data"]
+    reports = sorted(reversed(reports), key=lambda r: (r["date"], r["public"]), reverse=True)
+    fact = reports[0]
+    period, data = fact["date"], fact["data"]
     previous = (
         str(int(period[:4]) - 1) + "-12-31"
         if period.endswith("-06-30")
         else period[:4] + "-06-30" if period.endswith("-12-31") else ""
     )
-    old = reports.get(previous, {}).get("data", {})
+    old = next((r["data"] for r in reports if r["date"] == previous), {})
     comparable = old and (
         (data.get("scope") and data.get("scope") == old.get("scope"))
         or data.get("previous_period") == previous
@@ -107,7 +150,7 @@ def _holders(reports: dict[str, dict], market: str) -> dict | None:
     shares = number(data.get("institution_shares"))
     old_inst = number(old.get("institution")) if comparable else None
     old_shares = number(old.get("institution_shares")) if comparable else None
-    return dict(
+    result = dict(
         period=period,
         public=fact["public"],
         source=_source_url(fact["source"], market),
@@ -117,6 +160,22 @@ def _holders(reports: dict[str, dict], market: str) -> dict | None:
         points=inst - old_inst if inst is not None and old_inst is not None else None,
         change=percent(shares, old_shares),
     )
+    references = []
+    if annotate and data.get("scope"):
+        for field, source_field in (("personal", "personal"), ("institution", "institution"), ("shares", "institution_shares")):
+            if result[field] is not None:
+                continue
+            for row in reports[1:]:
+                if row["data"].get("scope") != data["scope"]:
+                    break
+                value = number(row["data"].get(source_field))
+                if value is not None:
+                    result[field] = value
+                    references.append(_reference(row, field, market))
+                    break
+    if references:
+        result["field_sources"] = references
+    return result
 
 
 _PROFILE = (
@@ -147,9 +206,9 @@ def _native(value):
     return value
 
 
-def _nav_history(page, daily, sources, fund, chart_rows, events, reviews):
+def _nav_history(page, daily, sources, fund, chart_rows, events, reviews, estimates):
     """按净值归属日翻页，保留休市日披露；历史指标只取同日计算。"""
-    from .manager import BY_COMPANY
+    from .manager import for_company
 
     days = sorted((on for on in sources if number(daily[on].get("nav"), positive=True) is not None), reverse=True)
     page_size = 10
@@ -165,11 +224,11 @@ def _nav_history(page, daily, sources, fund, chart_rows, events, reviews):
             sessions = trading_dates(start, max(older))
         except FlowError:
             sessions = ()
-        for row in daily_rows(sessions, daily, events, sessions, reviews):
+        for row in daily_rows(sessions, daily, events, sessions, reviews, estimates=estimates):
             if row["date"] in older:
                 metrics[row["date"]] = row
 
-    manager = BY_COMPANY.get(fund.get("manager"))
+    manager = for_company(fund.get("manager"))
     records = {}
     for on in needed:
         data, row, url = daily[on], metrics.get(on, {}), sources[on]
@@ -184,6 +243,8 @@ def _nav_history(page, daily, sources, fund, chart_rows, events, reviews):
                            premium=row.get("premium"), size=row.get("size"), shares=row.get("shares"),
                            raw_change=row.get("raw_change"), change=row.get("change"), flow=row.get("flow"),
                            flow_issue=row.get("flow_issue") if row else "缺同一交易日的行情与份额")
+        if estimates and row:
+            records[on]["conversion_status"] = row["conversion_status"]
     return dict(total=len(days), page=page, pages=pages, latest=records[days[0]] if days else None,
                 rows=[records[on] for on in selected])
 
@@ -198,6 +259,10 @@ def project(
     report: str | None = None,
     window: int = 60,
     nav_page: int | None = None,
+    report_sources: bool = False,
+    estimates: bool = False,
+    notice_segments=(),
+    payout_limits=None,
     today: date | None = None,
 ) -> dict:
     """每类事实用自己的披露时间。周末公告与上一收盘日可同时展示。"""
@@ -210,8 +275,9 @@ def project(
     if report:
         day(report)
     cutoff, market = observe.isoformat(), fund["market"]
-    dates, daily, portfolios, holders, notices = set(), defaultdict(dict), {}, {}, {}
+    dates, daily, portfolios, holders, notices = set(), defaultdict(dict), [], [], {}
     events = defaultdict(dict)
+    dated_sources = {}
     reviews = []
     nav_sources = {}
     identity = dict(code=fund["code"], exchange={"SH": "上海证券交易所", "SZ": "深圳证券交易所"}[market])
@@ -234,18 +300,24 @@ def project(
         update_profile(
             {**fund, "listed": fund.get("listed_on") or fund.get("listed")}, catalog_day, catalog_day
         )
-    for fact in facts:
+    for fact in sorted(facts, key=lambda r: r["public"]):
         on, public, kind = fact["date"], fact["public"], fact["kind"]
         if not public or public > today.isoformat():
             continue
         dates.add(public)
         if on <= today.isoformat() and kind == "daily":
             dates.add(on)
-        if public > cutoff or on > cutoff and kind != "notice":
+        if public > cutoff:
             continue
         data = fact["data"]
+        if kind == "event":
+            dated_sources[fact["source"]] = on
+        if on > cutoff and kind not in ("event", "notice"):
+            continue
         if kind == "daily":
             daily[on].update(data)
+            if data.get("events_verified") or data.get("income_verified"):
+                daily[on]["income_checked_on"] = public
             if nav_page is not None and "nav" in data:
                 nav_sources[on] = fact["source"]
             if data.get("shares") is not None:
@@ -253,32 +325,54 @@ def project(
         elif kind == "share_review":
             reviews.append(fact)
         elif kind == "event":
-            events[on][data.get("id") or data.get("type") or fact["source"]] = data
+            # 已明确生效日的取消或更正只处理同日、同基金的份额事项，分红独立保留。
+            if data.get("type") == "split_cancel" or data.get("correction"):
+                superseded = {"dividend"} if data.get("type") == "dividend" else {"split", "split_plan"}
+                for replaced in {on, data.get("replaces_date", on)}:
+                    events[replaced] = {key: value for key, value in events[replaced].items() if value.get("type") not in superseded}
+                    if "split" in superseded:
+                        daily[replaced].pop("share_factor", None)
+                    if "verified_events" in daily[replaced]:
+                        daily[replaced]["verified_events"] = [e for e in daily[replaced]["verified_events"] if e.get("type") not in superseded]
+                if data.get("correction") and "verified_events" in daily[on]:
+                    daily[on]["verified_events"].append(data)
+                if data["type"] == "split_cancel":
+                    continue
+            event_key = fact["source"] if estimates and data.get("type") == "dividend" else data.get("type")
+            events[on][data.get("id") or event_key or fact["source"]] = data
         elif kind == "profile":
             update_profile(data, on, public)
         elif kind == "portfolio":
-            portfolios[on] = fact
+            portfolios.append(fact)
         elif kind == "holders":
-            holders[on] = fact
+            holders.append(fact)
         elif kind == "notice":
             url = _source_url(fact["source"], market)
             notices[(public, url, data.get("title"))] = dict(
                 date=on, public=public, source=url, title=data["title"]
             )
+    market_fields = ("close", "nav", "shares", "volume", "amount")
+    if estimates:
+        market_fields += ("total_return_index",)
     market_dates = [
         on
         for on, item in daily.items()
-        if any(item.get(k) is not None for k in ("close", "nav", "shares", "volume", "amount"))
+        if any(item.get(k) is not None for k in market_fields)
     ]
+    if estimates and not market_dates:
+        market_dates = [on for on,item in daily.items() if number(item.get("benchmark"), positive=True) is not None]
+    listed = identity.get("listed") if estimates else None
+    listing_in_window = None
     end = max(market_dates, default=None)
     notes, sessions, flow_calendar = [], [], []
     if end:
-        start = max(min(market_dates), (date.fromisoformat(end) - timedelta(days=480)).isoformat())
+        start = max(listed or min(market_dates), (date.fromisoformat(end) - timedelta(days=480)).isoformat())
         try:
-            sessions = list(trading_dates(start, end))
+            sessions = list(trading_dates(max(start, listed or start), end))
             # 独立于图表和已有数据，定位60日的61个应有份额点。
             baseline = max("2016-01-01", (date.fromisoformat(end) - timedelta(days=120)).isoformat())
-            flow_calendar = list(trading_dates(baseline, end))[-61:]
+            listing_in_window = listed if listed and baseline <= listed <= end else None
+            flow_calendar = list(trading_dates(max(baseline, listed or baseline), end))[-61:]
         except FlowError:
             notes.append("交易日历尚未核实，区间计算待补。")
     fund_unit = identity.get("currency")
@@ -294,12 +388,37 @@ def project(
         else:
             fund_unit, currency_label = "CNY", "人民币（默认）"
     apply_currencies(daily, unit_history)
-    from .share_review import review_ranges
+    from .benchmark import assignments
+    declared = assignments(facts, sessions, cutoff)
+    for on, (name, index) in declared.items():
+        item = daily[on]
+        expected_id = index.index_id if index else name
+        if not index or item.get("benchmark_id") != expected_id:
+            item.pop("benchmark", None)
+        item["expected_benchmark_id"] = expected_id
+    from .share_review import event_ranges, review_ranges
     event_rows = {k: list(v.values()) for k, v in events.items()}
-    ranges = review_ranges(reviews)
-    rows, totals, performance = calculate(sessions, daily, event_rows, window, flow_calendar=flow_calendar, reviews=ranges)
+    if estimates:
+        from .payouts import payout_bounds
+        if payout_limits is None:
+            payout_limits = payout_bounds([r for r in facts if r["public"] <= cutoff])
+        ranges = event_ranges(reviews, notices, dated_sources, cutoff, payout_limits)
+        split_days = [on for on, entries in event_rows.items() if any(e.get("type") == "split" for e in entries)]
+        for r in ranges:
+            if r.get("split_change"):
+                r["located"] = any(r["start"] <= on <= r["end"] for on in split_days)
+        saved_notices = {url for _, url, _ in notices}
+        for start, end_date, checked, urls in notice_segments:
+            if checked <= cutoff and set(urls) <= saved_notices:
+                ranges.append(dict(basis="notices", start=start, end=end_date, status="indexed"))
+    else:
+        ranges = review_ranges(reviews)
+    rows, totals, performance = calculate(sessions, daily, event_rows, window, flow_calendar=flow_calendar, reviews=ranges,
+                                          estimates=estimates, listed=listing_in_window, fixed_nav=money_market(identity))
     if len(rows) < window and rows:
         notes.append(f"所选 {window} 个交易日中，本地行情覆盖 {len(rows)} 个交易日的区间。")
+    if estimates and job.get("attempted") and not market_dates and (not listed or listed <= cutoff):
+        notes.append(f"截至 {cutoff}，{MISSING_RETURN_SERIES}，基金收益和最大回撤待补。")
     if rows:
         last = rows[-1]
         labels = {
@@ -314,7 +433,11 @@ def project(
             notes.append(last["date"] + " 资料待补：" + "、".join(missing))
         if last["close"] is not None and last["nav"] is not None and last["premium"] is None:
             notes.append(last["date"] + " 收盘价与单位净值缺同币种依据，折溢价率待补。")
-        if performance["fund"] is None and len(rows) > 1:
+        if estimates and len(rows) > 1 and (performance["fund"] is None or performance["drawdown"] is None):
+            gaps = date_issues([(r["date"], r["return_issue"]) for r in rows])
+            if gaps:
+                notes.append("基金收益序列待补：" + "；".join(gaps))
+        elif performance["fund"] is None and len(rows) > 1:
             gaps = []
             for row in rows[1:]:
                 on = row["date"]
@@ -332,8 +455,16 @@ def project(
             notes.append("缺同期同币种的基金业绩比较基准序列。")
         elif performance["fund"] is not None and performance["difference"] is None:
             notes.append("基金与基准缺同币种依据，收益差待补。")
-    chosen = report or max(portfolios, default=None)
-    portfolio = _portfolio(portfolios.get(chosen), market)
+    periods = sorted({r["date"] for r in portfolios}, reverse=True)
+    chosen = report or next(iter(periods), None)
+    portfolio, none_held = _portfolio_at(reversed(portfolios), chosen, market, latest=report is None,
+                                         annotate=report_sources) if chosen else (None, False)
+    stock_status = "none_held" if none_held else None
+    if money_market(identity) and not (portfolio and portfolio["positions"]):
+        stock_status = "inapplicable"
+        notes.append("货币市场基金的股票重仓及股票行业分布不适用。")
+        if portfolio:
+            portfolio["note"] = "货币市场基金的股票持仓不适用"
     if report and not portfolio:
         notes.append("该报告期在观察日前没有可用的公开投资组合。")
     profile = []
@@ -357,25 +488,42 @@ def project(
             performance=performance,
             benchmark_name=identity.get("benchmark_name"),
             currency=fund_unit,
-            periods=sorted(portfolios, reverse=True),
+            periods=periods,
             portfolio=portfolio,
-            holders=_holders(holders, market),
+            **({"stock_holdings_status": stock_status} if report_sources and stock_status else {}),
+            holders=_holders(holders, market, report_sources),
             notices=sorted(notices.values(), key=lambda n: (n["public"], n["title"]), reverse=True),
-            **({"nav_history": _nav_history(nav_page, daily, nav_sources, fund, rows, event_rows, ranges)}
+            **({"nav_history": _nav_history(nav_page, daily, nav_sources, fund, rows, event_rows, ranges, estimates)}
                if nav_page is not None else {}),
         )
     )
 
 
-def read_view(service, sid: str, *, manager_coverage=False, **selection) -> dict:
+def notice_coverage(segments):
+    return [(first, last, checked[:10], disclosed["notice"])
+            for (feed, first), (last, checked, disclosed, _) in segments.items()
+            if feed == "notices" and last and "notice" in disclosed]
+
+
+def payout_documents(c, sid, cutoff):
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
+        return {}
+    return {source.partition("#")[0]: original for source, original in c.execute(
+        """SELECT source,original_id FROM etf_query_fact WHERE fund=? AND kind IN ('portfolio','holders')
+           AND original_id IS NOT NULL AND public_day<=? ORDER BY public_day,ordinal""", (sid, cutoff))}
+
+
+def read_view(service, sid: str, *, manager_coverage=False, availability=False, **selection) -> dict:
     """普通读不创建任务或表，目录和日度、披露事实从同一个本地读事务取得。"""
     from .download import display_facts, read_facts
     from .history import checkpoints, window as history_window
-    from .manager import BY_COMPANY
+    from .manager import for_company
     from .nav_coverage import coverage
 
     cutoff = selection.get("as_of")
     coverage_result, calendar_missing = None, False
+    materials = {}
+    documents = {}
     with service.store.db.read() as c:
         batch, by_id = service.store.etf_catalog(c)
         fund = by_id.get(sid)
@@ -387,6 +535,9 @@ def read_view(service, sid: str, *, manager_coverage=False, **selection) -> dict
         # 最新页可从原索引复核旧回执。回看过去时沿用当时已保存的核验结论。
         latest = not cutoff or cutoff == datetime.now(SHANGHAI).date().isoformat()
         facts = read_facts(service.store, c, sid, review_saved_indexes=latest)
+        segments = checkpoints(c, sid) if selection.get("estimates") or manager_coverage and not cutoff else {}
+        if selection.get("estimates"):
+            selection["notice_segments"] = notice_coverage(segments)
         if manager_coverage and not cutoff:
             job = service.store.read(c, "etf-job:" + sid) or {}
             try:
@@ -399,13 +550,37 @@ def read_view(service, sid: str, *, manager_coverage=False, **selection) -> dict
                 established = [r["data"]["established"] for r in facts
                                if r["kind"] == "profile" and r["data"].get("established")]
                 start = max([start, fund.get("established") or start, *established])
-                items = coverage(fund, checkpoints(c, sid), facts, start, end)
+                items = coverage(fund, segments, facts, start, end)
                 company = fund.get("manager")
-                source = BY_COMPANY.get(company)
+                source = for_company(company)
                 coverage_result = dict(company=company, source=source.key if source else None,
                                        start=start, end=end, fields=[item.as_dict() for item in items])
-    projected = list(display_facts(facts, sid, cutoff))
+        projected = list(display_facts(facts, sid, cutoff))
+        if selection.get("estimates") and any(r["kind"] == "notice" for r in projected):
+            documents = payout_documents(c, sid, cutoff or datetime.now(SHANGHAI).date().isoformat())
+        if availability and not cutoff and not calendar_missing and (facts or service.store.read(c, "etf-job:" + sid)):
+            from ..data_console_inventory import etf_materials
+            materials, _, _ = etf_materials(service.store, c, sid, fund, service.etf_downloads.clock(),
+                                            facts=facts, projected=projected)
+    if documents:
+        from .payouts import payout_bounds
+        selection["payout_limits"] = payout_bounds(projected, documents=documents, database=service.store.db)
     result = project(fund, batch.get("as_of"), projected, service.etf_downloads.status(sid), **selection)
+    if not availability:
+        result["job"].pop("result", None)
+    else:
+        first_daily = min((r["date"] for r in projected if r["kind"] == "daily"), default="9999")
+        for total in result["totals"]:
+            if "status" in total:
+                continue
+            total["status"] = ("covered" if total["value"] is not None else
+                               "history_incomplete" if not total["base_date"] or first_daily > total["base_date"]
+                               else "missing_input")
+        labels = {"price":"日行情", "shares":"日终份额", "nav":"单位净值", "holdings":"持仓"}
+        for kind, part in materials.items():
+            gaps = part["gaps"]
+            if gaps:
+                result["issues"].append(f"{labels[kind]}待补 {len(gaps)} {'期' if kind == 'holdings' else '日'}（{gaps[0]} 至 {gaps[-1]}）")
     if coverage_result is not None:
         result["manager_coverage"] = coverage_result
     if calendar_missing:

@@ -24,7 +24,7 @@ from pmi.market_data.stock_lookup.mairui_quota import read_certificates
 from pmi.market_data.stock_lookup.mairui_finance import TABLES, bank_income_lines, combine_editions, finance_editions
 from pmi.market_data.stock_lookup.research import peer_finance_known
 from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError, day, exchange_sessions
-from pmi.market_data.stock_lookup.sse_reports import latest_editions, PAY_SUPPLEMENT_URLS
+from pmi.market_data.stock_lookup.sse_reports import latest_editions, PAY_SUPPLEMENTS
 from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
 from pmi.market_data.stock_lookup.structured_view import report_set
 from sqlite_fixture import initialize
@@ -39,14 +39,94 @@ def filing(day, url, **other):
 
 
 class StockStructuredPageTest(unittest.TestCase):
+    def test_same_finance_fields_accept_supplier_formats_and_reject_other_market(self):
+        from pmi.market_data.stock_lookup.mairui_finance import selected_receipt
+        for sid in ("600123.SH", "920123.BJ"):
+            code, market = sid.split(".")
+            raw = dict(STOCK_ID=market+"."+code, JZRQ="20260331", PLRQ="2026/04/20 00:00:00",
+                       YYZSR="１,２３４.50", GSMGSYZZDJLR="—")
+            selected, rejected = selected_receipt(json.dumps([raw,dict(raw, STOCK_ID="sz."+code)]).encode(), "income", sid)
+            self.assertEqual(rejected, 1)
+            link = dict(filing("2026-04-20", "https://example.invalid/fixture.pdf"), stock_id=sid)
+            edition, = finance_editions(sid, [link], {"income":selected}, "2026-04-25")
+            report = report_set([edition], [link])[link["period_end"]]
+            self.assertEqual(report.field("revenue").value, Decimal("1234.50"))
+            self.assertIsNone(report.field("parent").value)
+
+    def test_new_code_failed_job_preserves_data_bound_to_official_previous_code(self):
+        old, new, other, on = "830123.BJ", "920123.BJ", "920124.BJ", "2026-11-27"
+        def stock(sid):
+            return dict(id=sid, code=sid[:6], market="BJ", name=sid, pinyin=None)
+        bar = dict(date=on, open="10", close="10", high="10", low="10", volume="100", amount="1000")
+        with TemporaryDirectory() as tmp, closing(StructuredStockLookup(initialize(Path(tmp).resolve(),activity=False),None)) as app:
+            with app.store.transaction() as c:
+                app.store.ensure_domain(c)
+                app.store.write(c,"catalog",dict(stocks=[stock(new),stock(other)], aliases={old:new}))
+                app.store.write(c,"api-job:"+new,dict(as_of=on, price_day=on, materials=[
+                    dict(kind="prices",state="failed",note="本次请求超时",coverage="partial")]))
+                app.store.write(c,"api-prices:"+old,dict(data=dict(stock_id=old,price_type="不复权",rows=[bar])))
+                app.store.write(c,f"api-total-shares:{old}:{on}",dict(method=LEGACY_METHOD,stock_id=old,date=on,
+                                shares=10000,proof="北交所 xxzgb",sources=[dict(object_id="隔离回执")]))
+            for query in (new,old):
+                view = app.research(query)
+                self.assertEqual((view["prices"]["daily"][0]["end"], view["valuation"]["cap"]), (on,"100000"))
+                self.assertIn("超时", view["issues"]["prices"])
+            self.assertFalse(app.research(other)["prices"]["daily"])
+
     def test_verified_pay_notice_keeps_prior_annual_but_other_notice_blocks(self):
-        for period, url in PAY_SUPPLEMENT_URLS.items():
-            original = dict(stock_id="000001.SZ", kind="annual", period_end=period,
+        for sid, period, url in PAY_SUPPLEMENTS:
+            original = dict(stock_id=sid, kind="annual", period_end=period,
                             published_at=str(int(period[:4])+1)+"-03-15", evidence="original", title="年报")
             notice = dict(original, evidence=url, published_at=url.split("/")[-2], title="年度报告补充公告", issue="待核")
             self.assertEqual(latest_editions([original, notice]), [original])
             unknown = dict(notice, evidence=url+".other")
             self.assertEqual(latest_editions([original, notice, unknown]), [unknown])
+
+    def test_finance_uses_its_own_source_when_exchange_hosts_are_unconfigured(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            fixture = seed(root)
+            fixture.close()
+            source = root / "finance-only"
+            put(source / "markets" / "manual.json", {"markets":["SH"]})
+            with closing(StructuredStockLookup(fixture.store.db, StockSource(source, hosts=()))) as app:
+                moment = datetime(2026,12,1,16,tzinfo=SHANGHAI)
+                self.assertIsNone(app._plan("601232.SH", now=moment)[0])
+                certificate = source / "mairui.licence"
+                certificate.write_text("isolated-test-credential")
+                certificate.chmod(0o600)
+                plan, _ = app._plan("601232.SH", now=moment)
+                self.assertEqual(set(plan["parts"]), {"finance"})
+                self.assertEqual(plan["parts"]["finance"]["provider"], "mairui")
+                self.assertIsNone(app._plan("920234.BJ", now=moment)[0])
+
+    def test_capital_commits_when_same_day_price_fetch_fails(self):
+        sid, on = "601232.SH", "2026-12-01"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            fixture = seed(root)
+            fixture.close()
+            source = root / "capital-only"
+            put(source / "markets" / "manual.json", {"markets":["SH"]})
+            def fetch(url, *args, **kwargs):
+                if url != shanghai_url(sid[:6]):
+                    raise StockError("fixture_offline", "模拟缺行情或公告")
+                return json.dumps(dict(result=[dict(COMPANY_CODE=sid[:6], TRADE_DATE="20261201",
+                                                    TOTAL_DOMESTIC_VOL="2.5")])).encode()
+            with (closing(StructuredStockLookup(fixture.store.db, StockSource(source, hosts=(
+                    "www.sse.com.cn", "query.sse.com.cn", "yunhq.sse.com.cn")))) as app,
+                  patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as clock,
+                  patch.object(StockSource, "read_url", side_effect=fetch)):
+                clock.now.return_value = datetime(2026,12,1,16,tzinfo=SHANGHAI)
+                app.start(sid,str(uuid4()),app.details(sid)["plan_id"])
+                done = states(settled(app,sid))
+                self.assertEqual((done["prices"],done["capital"]), ("failed","ready"))
+                with app.store.db.read() as c:
+                    self.assertEqual(app.store.read(c,f"api-total-shares:{sid}:{on}")["shares"], 25000)
+                capital = next(p for p in app.details(sid)["materials"] if p["kind"] == "capital")
+                self.assertIn(on, capital["period"])
+                self.assertEqual(capital["values"], [dict(label="交易所总股数", value="25000", unit="股")])
+                self.assertIsNone(app.research(sid)["valuation"]["cap"])
 
     def test_cash_per_share_requires_matching_dated_share_count_and_ratio(self):
         link = filing("2026-04-20", "https://www.sse.com.cn/report.pdf")
@@ -569,7 +649,7 @@ class StockStructuredPageTest(unittest.TestCase):
             self.assertEqual(business_requests.count(em_url(sid)), 6)
             self.assertEqual(price_requests, ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-27"])
             self.assertEqual(price_starts[1:], price_requests[1:])
-            self.assertEqual(share_requests, ["2026-11-25"] * 3 + ["2026-11-26", "2026-11-27"])
+            self.assertEqual(share_requests, ["2026-11-25", "2026-11-26", "2026-11-27"])
 
     def test_first_f10_download_retries_and_reopens_offline_without_other_sources(self):
         from test_stock_business_f10 import primary

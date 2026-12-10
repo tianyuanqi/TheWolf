@@ -17,7 +17,7 @@ UNLIMITED = "unlimited"
 def retryable(error):
     if error.code != "stock_material_unavailable":
         return False
-    return "HTTP" not in error.message or error.message.endswith(("502", "503", "504", "408"))
+    return error.upstream_status in (None, 408, 502, 503, 504)
 
 
 def count_request(record: dict, plan: dict) -> None:
@@ -36,8 +36,14 @@ class ExchangeInputs:
     def __init__(self, store: StockRepository, source: StockSource, plan: dict,
                  change: Callable, check_writes: Callable[[], None]):
         self.store, self.source, self.plan = store, source, plan
-        self.change, self.check_writes = change, check_writes
+        self._apply, self.check_writes = change, check_writes
         self.originals = Originals(store.db)
+
+    def change(self, kind, action):
+        def checked(conn, record, part):
+            self.check_writes()
+            return action(conn, record, part)
+        return self._apply(kind, checked)
 
     def fetch(self, kind: str, url: str, limit: int, *, json_body: dict | None = None) -> bytes:
         if self.plan.get("local_report_kind"):
@@ -45,7 +51,6 @@ class ExchangeInputs:
         self.source.check_url(url)
         attempts = 3 if self.plan.get("structured") and self.plan.get("manual") else 1
         for attempt in range(attempts):
-            self.check_writes()
             if not self.change(kind, lambda c, record, part: count_request(record, self.plan)):
                 raise invalid("当前下载任务已变更")
             try:
@@ -90,8 +95,6 @@ class ExchangeInputs:
 
     def recheck(self, kind: str, locator: str) -> None:
         """索引范围缺期时保存原响应作为证据，下次手动补缺重新请求这一段。"""
-        self.check_writes()
-
         def mark(c, record, part):
             key = self.key(locator)
             saved = self.store.read(c, key)
@@ -105,7 +108,6 @@ class ExchangeInputs:
 
     def failed_page(self, kind: str, locator: str, raw: bytes, details: dict) -> None:
         """将失败响应单独关联到本股订单。正式目录读取只查已通过整段校验的键。"""
-        self.check_writes()
         def retain(c, record, part):
             key = "report-page-failure:" + digest([self.plan["stock_id"], self.plan["as_of"], locator])
             if self.plan.get("structured"):
@@ -126,7 +128,6 @@ class ExchangeInputs:
 
     def remember_split(self, kind: str, locator: str, total: int | None) -> None:
         """固定截至日的拆段线索只用于重试，子段仍逐页核验。"""
-        self.check_writes()
         if not self.change(kind, lambda c, record, part: self.store.write(c, "split:" + self.key(locator), total)):
             raise invalid("当前下载任务已变更")
 
@@ -184,7 +185,6 @@ class ExchangeInputs:
 
     def save(self, kind: str, locator: str, files: list[tuple[str, bytes]], media: str,
              *, reusable: bool = True, price_segment=None, cached=False) -> list[dict]:
-        self.check_writes()
         refs = []
 
         def save(c, record, part):

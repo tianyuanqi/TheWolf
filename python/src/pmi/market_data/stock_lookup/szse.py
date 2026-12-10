@@ -6,6 +6,7 @@ import json
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from ..storage.database import StorageError
 from .price_segments import PriceWindow
 from .sources import SHANGHAI, StockError, day, decode, invalid, validate_price_row
 from .sse_reports import INDEX_LIMIT, RejectedPage, SseReports, filings_for_title
@@ -185,7 +186,7 @@ def report_prices(raw, sid, catalog, begin, end):
     return rows, boundary
 
 
-def read_szse_prices(inputs, sid, last, material, previous=None):
+def read_szse_prices(inputs, sid, last, material, previous=None, *, prior_gap=None):
     window = PriceWindow(inputs, sid, last, material, previous, REPORT_BASIS)
     cutoff = ARCHIVE_END
     checked_boundary = False
@@ -243,36 +244,76 @@ def read_szse_prices(inputs, sid, last, material, previous=None):
         for picked, wanted, url, raw in batches:
             window.accept([r for r in picked if r['date'] not in disputed], wanted, url, raw, 'application/json', cached=True)
 
+    failures = {ARCHIVE: 0, CURRENT: 0}
+
     def read(catalog, dates):
         nonlocal cutoff, checked_boundary
         begin, end = day(dates[0]), day(dates[-1])
         url = url_for(catalog, begin, end)
-        raw = inputs.fetch('prices', url, INDEX_LIMIT)
-        rows, boundary = report_prices(raw, sid, catalog, begin, end)
-        if boundary is not None:
-            cutoff, checked_boundary = boundary, True
-        window.accept(rows, dates, url, raw, 'application/json')
+        attempt = dict(source=catalog, first=dates[0], last=dates[-1])
+        stage = "request"
+        try:
+            raw = inputs.fetch('prices', url, INDEX_LIMIT)
+            stage = "parse"
+            rows, boundary = report_prices(raw, sid, catalog, begin, end)
+            if boundary is not None:
+                cutoff, checked_boundary = boundary, True
+            window.accept(rows, dates, url, raw, 'application/json')
+        except StorageError as exc:
+            exc.price_range = dict(attempt, code="save_failed", stage="save", reason=str(exc))
+            raise
+        except (StockError, ValueError, TypeError, KeyError, OSError) as exc:
+            code = exc.code if isinstance(exc, StockError) else stage + "_failed"
+            reason = exc.message if isinstance(exc, StockError) else type(exc).__name__
+            window.failed_ranges.append(dict(attempt, code=code, stage=stage, reason=reason))
+            # 额度、权限、任务变更继续停止整单的行情请求。
+            if isinstance(exc, StockError) and (stage == "request" and code != "stock_material_unavailable"
+                                                or exc.upstream_status in (401, 403, 429)):
+                raise
+            failures[catalog] += 1
+            if failures[catalog] == 3:
+                window.failed_ranges[-1]["paused"] = True
+            return False
+        failures[catalog] = 0
+        return True
 
     def fetch(span):
-        position = 0
-        while position < len(span.dates):
-            start = day(span.dates[position])
-            stop = position + 1
-            catalog = ARCHIVE if start <= cutoff else CURRENT
+        stop = len(span.dates)
+        while stop:
+            position = stop - 1
+            end = day(span.dates[position])
+            catalog = ARCHIVE if end <= cutoff else CURRENT
             if catalog == CURRENT:
-                while stop < len(span.dates) and (day(span.dates[stop]) - start).days < CURRENT_QUERY_DAYS:
-                    stop += 1
+                while position and day(span.dates[position-1]) > cutoff and (end - day(span.dates[position-1])).days < CURRENT_QUERY_DAYS:
+                    position -= 1
             dates = span.dates[position:stop]
-            read(catalog, dates)
+            stop = position
+            # 与 ETF 的分段读取一致，连续三段失败暂停该报表，另一报表独立补缺。
+            if failures[catalog] >= 3 or not read(catalog, dates):
+                continue
             absent = [on for on in dates if on not in window.rows]
-            if absent and catalog == CURRENT:
+            if absent and catalog == CURRENT and failures[ARCHIVE] < 3:
                 if not checked_boundary:
                     read(ARCHIVE, [absent.pop(0)])
                 for on in absent:
-                    if on not in window.rows and day(on) <= cutoff:
+                    if on not in window.rows and day(on) <= cutoff and failures[ARCHIVE] < 3:
                         read(ARCHIVE, [on])
-            elif absent and start > cutoff:
+            elif absent and catalog == ARCHIVE and end > cutoff and failures[CURRENT] < 3:
                 read(CURRENT, dates)
-            position = stop
 
-    return window.collect(fetch, recover=recover_reports)
+    def order_gaps(gaps):
+        # 续单仍先查新增日。上次连续失败而暂停的报表先向前补其余缺日，再回查已尝试段。
+        prior = prior_gap or {}
+        pauses = {r["source"]: r["first"] for r in prior.get("failed_ranges", ()) if r.get("paused")}
+        through = prior.get("target") or ""
+        if not pauses or through > str(last):
+            return reversed(gaps)
+        pending = {on for span in gaps for on in span.dates}
+        delayed = set()
+        for on in pending:
+            catalog = ARCHIVE if on <= str(cutoff) else CURRENT
+            if catalog in pauses and pauses[catalog] <= on <= through:
+                delayed.add(on)
+        return [*reversed(window.gaps(delayed)), *reversed(window.gaps(pending - delayed))]
+
+    return window.collect(fetch, recover=recover_reports, order_gaps=order_gaps)

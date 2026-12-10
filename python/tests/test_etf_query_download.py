@@ -131,10 +131,39 @@ class EtfDownloadTest(TestCase):
         simple = [["机构投资者", "个人投资者"], ["50", "2", "75", "75", "—", "—"]]
         self.assertEqual(_holder_table(simple, Decimal(100), SID, 1)["institution"], "75")
         self.assertNotIn("personal", _holder_table(simple, Decimal(100), SID, 1))
+        rows[-1] = ["—", "—", "70.00", "70", "24.99", "25", "5.00", "5"]
+        self.assertEqual(_holder_table(rows, Decimal("100.00"), SID, 1)["institution_shares"], "75.00")
+        rows[-1][4] = "24.00"
+        self.assertNotIn("institution_shares", _holder_table(rows, Decimal("100.00"), SID, 1))
+        sparse = [["机构投资者","个人投资者"], ["","","10","10","","25.1"]]
+        self.assertEqual(_holder_table(sparse, None, SID, 1)["personal"], "25.1")
         base = period_columns(["资产", "附注", "2024年12月31日", "2025年12月31日"], "2025-12-31")
         self.assertEqual(period_value(["净资产合计", "8.5.2", "80", "100"], base), Decimal(100))
+        self.assertEqual(period_value(["净资产合计", "8.5.2", "尚未披露", "100"], base), Decimal(100))
+        self.assertIsNone(period_value(["净资产合计", "8.5.2", "80", ""], base))
+        self.assertIsNone(period_value(["净资产合计", "8.5.2", "80"], base))
         self.assertIsNone(period_value(["净资产合计", "80", "100"], None))
         self.assertEqual(report_period("某基金2026年第3季度报告"), "2026-09-30")
+
+    def test_reordered_report_columns_units_and_listed_share_class(self):
+        from pmi.market_data.etf_query.reports import amount_scale, holding_columns, holding_row
+
+        header = ["排 名", "证券名称", "占基金资产净值比例(%)", "股票代码", "公允价值(万元)"]
+        table = [[c.replace(" ","") for c in header], ["2", "样本股票", "3.1%", "000123", "1,234.50"]]
+        kind, columns = holding_columns(table, "基金期末股票投资明细")
+        scale = amount_scale(header[-1], "金额单位：元")
+        row = holding_row(table[1], kind, columns, scale, "指数投资", 3)
+        self.assertEqual((row["rank"], row["weight"], Decimal(row["amount"])), (2, "3.1", Decimal("12345000")))
+        self.assertIsNone(holding_row([*table[1][:-1],"—"], kind, columns, scale, "指数投资", 3)["amount"])
+        self.assertIsNone(amount_scale("公允价值(美元)", ""))
+        self.assertIsNone(holding_columns([["序号","证券名称","占基金资产净值比例","证券代码"]], "债券投资明细"))
+        self.assertEqual(report_period("样本基金２０２５年 年 度 报 告（更新）"), "2025-12-31")
+        self.assertEqual(report_period("样本基金2026年半年度报告"), "2026-06-30")
+        holder = [["份额类别","户数","户均","个人投资者","","机构投资者",""],
+                  ["123456","10","10","10","10","90","90"], [SID[:6],"10","10","25","25","75","75"]]
+        parsed = _holder_table(holder, Decimal(100), SID, 2)
+        self.assertEqual((parsed["institution"], parsed["personal"]), ("75", "25"))
+        self.assertFalse(_holder_table(holder, Decimal(100), "510999.SH", 2))
 
     def test_official_sh_adapter_sources_match_date_and_units(self):
         from urllib.parse import parse_qs, urlsplit
@@ -411,7 +440,7 @@ class EtfDownloadTest(TestCase):
             self.assertEqual(len(nav(read_facts(self.store,c,SID,include_local_pcf=False))),1)
             self.assertEqual(len(nav(read_facts(self.store,c,SID))),1)
 
-    def test_sse_shares_old_hole_and_recent_revision(self):
+    def test_sse_shares_fetches_only_missing_recent_and_historical_days(self):
         from urllib.parse import parse_qs, urlsplit
         from pmi.market_data.etf_query.official import OfficialSources
         from pmi.market_data.etf_flow.sources import SHARES_QUERY
@@ -427,8 +456,8 @@ class EtfDownloadTest(TestCase):
             requests.append(on)
             return json.dumps(dict(sqlId=SHARES_QUERY,result=[dict(SEC_CODE=SID[:6],STAT_DATE=on,TOT_VOL="8.32")])).encode()
         rows=[r for batch,_ in OfficialSources()._collect(self.store,fund,job,stored,Event(),get) for r in batch]
-        self.assertEqual(requests,["2026-12-03","2026-12-02","2026-12-01"])
-        self.assertEqual([r["data"]["shares"] for r in rows],["83200.00"]*3)
+        self.assertEqual(requests,["2026-12-03","2026-12-02"])
+        self.assertEqual([r["data"]["shares"] for r in rows],["83200.00"]*2)
         later=dict(job, clicked="2026-12-20T17:00:00+08:00",start="2026-10-12",end="2026-10-14")
         history=[fact("daily",on,on,URL,{"shares":"50000"}) for on in ("2026-10-12","2026-10-14")]
         requests.clear()
@@ -445,9 +474,11 @@ class EtfDownloadTest(TestCase):
         table=MagicMock()
         table.bbox=(0,20,90,60)
         page.find_tables.return_value=[table]
-        def run(as_of):
-            table.extract.return_value=[
-                ["主要财务指标","报告期（2026年7月1日 - "+as_of+"）"],["基金主代码",SID[:6]],
+        def run(as_of, split=False):
+            header = [["主要财务指标","报告期（2026年7月1日 - "+as_of+"）"]]
+            if split:
+                header = [["","报告期（2026年7月1日 - "+as_of[:-1]], ["主要财务指标",None], [None,as_of[-1]+"）"]]
+            table.extract.return_value=[*header, ["基金主代码",SID[:6]],
                 ["4.期末基金资产净值","7000"],["5.期末基金份额净值","4.4312"],
                 ["注：5.期末基金份额净值","91"]]
             with patch("pmi.market_data.etf_query.reports.pdfplumber.open") as opened:
@@ -455,6 +486,8 @@ class EtfDownloadTest(TestCase):
                 return [r for r in extract_report(b"fixture",SID,"2026-09-30","2026-10-27",URL) if r["kind"]=="daily"]
         self.assertEqual(run("2026年9月30日")[0]["data"],dict(nav="4.4312",nav_currency="CNY"))
         self.assertEqual(run("2026年6月30日"),[])
+        self.assertEqual(run("2026年9月30日", split=True)[0]["data"]["nav"], "4.4312")
+        self.assertEqual(run("2026年6月30日", split=True), [])
 
     def test_same_pcf_list_correction_first_seen_date_and_raw_version(self):
         from pmi.market_data.etf_query.download import daily_changes

@@ -119,13 +119,12 @@ try {
   await stop(service); await page.getByRole('button', { name: '重新读取', exact: true }).click();
   await page.getByRole('button', { name: '重新读取', exact: true }).waitFor();
   await page.waitForFunction(() => !Array.from(document.querySelectorAll('button')).find(button => button.textContent === '重新读取').disabled);
-  assert.deepEqual(await page.locator('.m-metric-value').allTextContents(), values);
-  await page.locator('.m-table tbody tr').first().getByText(/上次数据/).waitFor();
-  assert.equal(await page.locator('.m-price-chart canvas').count(),0);
+  await page.getByText('版本核对失败，已暂停显示资料', {exact:true}).waitFor();
+  await emptyOfA();
   service = startService('a'); await ready(api + '/api/session/ready', { 'X-Wolf-Client': '1' }); await reconnect(); await loaded();
   assert.deepEqual(await page.locator('.m-metric-value').allTextContents(), values);
   assert.doesNotMatch(await page.locator('.m-table tbody').innerText(),/上次数据/);
-  record.cases.push('same-root-offline-keeps-labelled-snapshot-and-reconnect-recovers');
+  record.cases.push('same-root-version-check-failure-clears-and-reconnect-recovers');
 
   // 只延迟真实响应的正文完成时机，不改fetch、响应内容或数据来源。
   await page.evaluate(api => {
@@ -141,7 +140,7 @@ try {
   await page.getByRole('button', { name: '重新读取', exact: true }).click();
   await page.waitForFunction(() => window.__scopeHeld.length === 4);
   await switchRoot('b', 'missing'); assert.notEqual(record.a_scope, record.b_scope);
-  await page.locator('.m-connection').getByText('指数连接未配置', { exact: true }).waitFor();
+  await page.getByText('指数连接未配置', { exact: true }).waitFor();
   await emptyOfA(); await page.evaluate(() => window.__scopeRelease());
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); await emptyOfA();
   record.cases.push('new-root-missing-v2-clears-all-a-display-and-rejects-four-late-bodies');
@@ -162,13 +161,13 @@ try {
   await page.getByRole('button', { name: '重新读取', exact: true }).click();
   await page.waitForFunction(() => window.__scopeHeld.length === 1);
   await switchRoot('b', 'missing');
-  await page.locator('.m-connection').getByText('指数连接未配置', { exact: true }).waitFor();
+  await page.getByText('指数连接未配置', { exact: true }).waitFor();
   await emptyOfA(); await page.evaluate(() => window.__scopeRelease());
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))); await emptyOfA();
   record.cases.push('late-range-body-cannot-repopulate-new-root');
   await switchRoot('a', 'valid'); await loaded(); assert.equal(await page.locator('.m-metric-value').count(), 4);
   await switchRoot('b', 'mismatch');
-  await page.locator('.m-connection').getByText('指数服务实例或冻结配置不匹配，请重新连接', { exact: true }).waitFor(); await emptyOfA();
+  await page.locator('.m-startup-status').filter({hasText:'指数服务实例或冻结配置不匹配，请重新连接'}).waitFor(); await emptyOfA();
   record.cases.push('new-root-v2-ready-mismatch-clears-all-a-display');
   await page.screenshot({ path: root + '/cross-root-ready-mismatch.png', fullPage: true });
   await switchRoot('a', 'valid'); await loaded(); assert.equal(await page.locator('.m-metric-value').count(), 4);
@@ -187,7 +186,7 @@ try {
   await stop(service); service = startService('b'); await ready(api + '/api/session/ready', { 'X-Wolf-Client': '1' });
   const newInstance = (await (await fetch(api + '/api/session/ready', { headers: { 'X-Wolf-Client': '1' } })).json()).instance_id;
   assert.notEqual(oldInstance, newInstance); await page.evaluate(() => window.__scopeReadyRelease());
-  await page.locator('.m-connection').getByText('指数服务实例或冻结配置不匹配，请重新连接', { exact: true }).waitFor(); await emptyOfA();
+  await page.locator('.m-startup-status').filter({hasText:'指数服务实例或冻结配置不匹配，请重新连接'}).waitFor(); await emptyOfA();
   record.cases.push('new-root-v1-v2-instance-change-clears-all-a-display');
   await switchRoot('b', 'valid'); await loaded(); await emptyOfA();
   assert.equal(await page.locator('.m-table .m-metric-value').count(),0);assert.match(await page.locator('.m-empty').innerText(),/暂无数据/);

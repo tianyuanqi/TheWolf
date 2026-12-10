@@ -18,12 +18,16 @@ class PriceGap(StockError):
         data.update(coverage_start=rows[0]['date'] if rows else None, coverage_end=rows[-1]['date'] if rows else None)
         self.preview = dict(note=f"目标收盘日 {window.end} · {self.message}", target=str(window.end), missing=missing, data=data,
                             source=window.material.spec.get('source', ''))
+        if window.failed_ranges:
+            self.preview['failed_ranges'] = window.failed_ranges
 
 
 class PriceWindow:
     def __init__(self, inputs, sid, end, material, previous, basis, *, origin=None):
         self.inputs, self.sid, self.end, self.material, self.basis = inputs, sid, end, material, basis
         self.rows = {r['date']: r for r in (previous or {}).get('rows', [])}
+        self.invalid_row = None
+        self.failed_ranges = []
         requested = material.spec.get("price_from")
         start = day(requested) if requested else price_start(end)
         self.first = min(start, day(min(self.rows))) if self.rows else start
@@ -61,16 +65,24 @@ class PriceWindow:
                     self.rows[on] = row
             material.retained.update(r['object_id'] for r in part['files'])
 
-    def gaps(self):
-        return missing_ranges(TradingRange(self.expected), self.rows)
+    def gaps(self, defer=()):
+        return missing_ranges(TradingRange(self.expected), self.rows.keys() | set(defer))
 
     def accept(self, rows, requested, url, raw, media, *, cached=False):
         rows = sorted(rows, key=lambda r: r['date'])
         received = {r['date'] for r in rows}
         if len(received) != len(rows) or received - set(requested):
             raise invalid('交易所返回了重复日期或所请求区间以外的行情')
+        valid = []
         for row in rows:
-            validate_price_row(row)
+            try:
+                validate_price_row(row)
+            except (StockError, KeyError) as exc:
+                self.invalid_row = f"{row['date']} · {exc}"
+                continue
+            valid.append(row)
+        rows = valid
+        received = {r['date'] for r in rows}
         if rows:
             refs = self.inputs.save('prices', url, [(url, raw)], media, reusable=received == set(requested), cached=cached,
                                     price_segment=(self.basis, rows, self.first, self.history(), self.material))
@@ -87,11 +99,14 @@ class PriceWindow:
                     volume_unit='股', amount_unit='元', coverage_start=str(self.first), coverage_end=str(self.end),
                     rows=[self.rows[on] for on in sorted(self.rows)], **self.history())
 
-    def collect(self, fetch, *, recover=None):
+    def collect(self, fetch, *, recover=None, order_gaps=None):
         try:
             if recover:
                 recover()
-            for gap in self.gaps():
+            gaps = self.gaps()
+            if order_gaps is not None:
+                gaps = order_gaps(gaps)
+            for gap in gaps:
                 fetch(gap)
         except StockError as exc:
             raise PriceGap(self, exc.message) from exc
@@ -100,5 +115,9 @@ class PriceWindow:
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             raise PriceGap(self, '交易所返回的行或字段无法核实') from exc
         if self.gaps():
-            raise PriceGap(self, '交易所未返回全部应有日期')
+            reason = self.invalid_row or '交易所未返回全部应有日期'
+            if self.failed_ranges:
+                issue = self.failed_ranges[-1]
+                reason = f"{issue['source']} {issue['first']} 至 {issue['last']} · {issue['reason']}"
+            raise PriceGap(self, reason)
         return canonical(self.data())

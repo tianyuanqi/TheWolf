@@ -8,6 +8,7 @@ from typing import Any
 
 ONE = Decimal(1)
 HUNDRED = Decimal(100)
+MISSING_RETURN_SERIES = "缺单位净值及可用的分红再投资收益序列"
 
 
 def currency_code(value) -> str | None:
@@ -106,41 +107,107 @@ def _event_terms(
     return factor, tail, reinvest
 
 
-def _flow_totals(rows, calendar):
+def date_issues(problems):
+    gaps = []
+    for issue, group in groupby(problems, key=lambda item: item[1]):
+        dates = [day for day, _ in group]
+        if issue:
+            span = dates[0] if len(dates) == 1 else f"{dates[0]} 至 {dates[-1]}"
+            gaps.append(span + " " + issue)
+    return gaps
+
+
+def _flow_totals(rows, calendar, estimates=False, listed=None):
     lookup = {r["date"]: r for r in rows}
     totals = []
     for n in (5, 20, 60):
         days = calendar[-n:]
         base = calendar[-n-1] if len(calendar) > n else None
-        values, units, problems = [], set(), []
+        values, units, scopes, problems, estimated_days = [], set(), set(), [], []
         for on in days:
             row = lookup.get(on)
             if row and row["flow"] is not None:
                 values.append(row["flow"])
                 units.add(row["nav_currency"])
+                scopes.add(row["share_scope"])
+                if row.get("conversion_status") == "estimated":
+                    estimated_days.append(on)
                 problems.append((on, ""))
             else:
                 problems.append((on, row["flow_issue"] if row else "缺日终份额和同日净值"))
-        gaps = []
-        for issue, group in groupby(problems, key=lambda item: item[1]):
-            dates = [day for day, _ in group]
-            if issue:
-                span = dates[0] if len(dates) == 1 else f"{dates[0]} 至 {dates[-1]}"
-                gaps.append(span + " " + issue)
+        gaps = date_issues(problems)
+        short = bool(listed and not base and days)
         if base is None:
-            gaps.append(f"缺 {n} 日窗口的前一交易日基准")
+            gaps.append(f"上市历史不足以计算完整 {n} 日" if short else f"缺 {n} 日窗口的前一交易日基准")
         if len(units) > 1:
-            gaps.append("区间内有不同币种的净值：" + "、".join(on for on in days if lookup.get(on, {}).get("flow") is not None
-                            and lookup[on]["nav_currency"] != lookup[days[-1]].get("nav_currency")))
-        totals.append(dict(days=n, value=sum(values) if base and len(values) == n and len(units) == 1 else None,
+            gaps.append("区间内有不同币种的净值")
+        if len(scopes) > 1:
+            gaps.append("区间内挂牌份额类别或统计范围不同")
+        compatible = len(units) == 1 and len(scopes) == 1
+        complete = bool(base and len(values) == n and compatible)
+        value = sum(values) if complete or (estimates and values and compatible) else None
+        totals.append(dict(days=n, value=value,
                            start=days[0] if days else None, end=days[-1] if days else None, base_date=base,
                            valid_days=len(values), gaps=gaps))
+        if estimates:
+            status = ("covered" if complete else "incompatible" if values and not compatible else
+                      "history_incomplete" if short else "partial" if value is not None else "missing_input")
+            totals[-1].update(status=status, estimated_dates=estimated_days,
+                              currency=next(iter(units)) if compatible else None)
     return totals
 
 
-def daily_rows(dates, daily, events, calendar, reviews):
+def _nav_step(item, prior, events, ratio, conversion_status, split_issue, coverage, risks, fixed_nav):
+    """只在相邻同币种净值上复算，真实特殊事件的参数优先于普通日假设。"""
+    nav = number(item.get("nav"), positive=True)
+    prev = number(prior.get("nav"), positive=True)
+    if nav is None or prev is None:
+        return None, False, "缺当日单位净值" if nav is None else "缺前一交易日单位净值"
+    if not item.get("nav_currency") or prior.get("nav_currency") != item["nav_currency"]:
+        return None, False, "相邻净值的币种不同或待核"
+    if item.get("share_scope") and prior.get("share_scope") and item["share_scope"] != prior["share_scope"]:
+        return None, False, "相邻日期的份额类别或统计范围不同"
+    if ratio is None:
+        return None, False, split_issue
+    verified = item.get("events_verified") is True
+    income_verified = verified or item.get("income_verified") is True
+    if risks and (not income_verified or item.get("income_checked_on", "") < risks):
+        return None, False, "收益分配公告的除息日或实施条款待核"
+    if any(e.get("type") not in ("dividend", "split", "split_plan", "minimum_lot_change", "split_cancel") for e in events):
+        return None, False, "特殊收益事件的实施条款待核"
+    dividends = [e for e in events if e.get("type") == "dividend"]
+    reinvest = ONE
+    if dividends:
+        if len({e["effective"] for e in dividends if "effective" in e}) > 1:
+            return None, False, "两次净值之间有多次分红，缺各次再投资序列"
+        units = {currency_code(e.get("currency") or "CNY") for e in dividends if e.get("per_unit") is not None}
+        price_units = {currency_code(e.get("reinvest_currency") or item["nav_currency"]) for e in dividends if e.get("reinvest_nav") is not None}
+        if units - {item["nav_currency"]} or price_units - {item["nav_currency"]}:
+            return None, False, "分红金额、再投资价格与单位净值缺同币种依据"
+        amounts = {number(e["per_unit"]) for e in dividends if e.get("per_unit") is not None}
+        prices = {number(e["reinvest_nav"], positive=True) for e in dividends if e.get("reinvest_nav") is not None}
+        if any(e.get("reinvest_at_ex_nav") is True for e in dividends):
+            prices.add(nav)
+        if len(amounts) != 1 or None in amounts or min(amounts) < 0:
+            return None, False, "缺明确的每份分红金额或金额冲突"
+        if ratio != ONE or any(e.get("type") == "split" for e in events):
+            return None, False, "同日分红与折算的执行顺序待核"
+        if len(prices) != 1 or None in prices or any(e.get("deferred_reinvestment") for e in dividends):
+            return None, False, "缺适用的分红再投资净值或再投资日期"
+        reinvest += amounts.pop() / prices.pop()
+    elif fixed_nav:
+        return None, False, "缺固定净值基金的收益分配资料"
+    documented = income_verified or any(r.get("income_reviewed") is True or r.get("total") == 0 for r in coverage)
+    if not (documented or coverage or dividends or any(e.get("type") == "split" for e in events)):
+        return None, False, "缺当日适用的分红及收益分配资料"
+    if not documented and not dividends and abs(nav * ratio / prev - ONE) >= Decimal("0.25"):
+        return None, False, "可比净值显著跳变，缺解释该变动的事件资料"
+    return nav * ratio * reinvest / prev, not documented or conversion_status == "estimated", None
+
+
+def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixed_nav=False):
     """按实际相邻交易日计算逐日原值、折溢价、规模和申赎。"""
-    from .share_review import share_factor
+    from .share_review import conversion
 
     rows = []
     previous_dates = dict(zip(calendar[1:], calendar))
@@ -150,10 +217,10 @@ def daily_rows(dates, daily, events, calendar, reviews):
         if position >= len(dates):
             continue
         trading_day = dates[position]
-        prev_day = dates[position-1] if position else previous_dates.get(trading_day)
+        prev_day = previous_dates.get(trading_day, dates[position-1] if position else None)
         if trading_day == effective or (prev_day and prev_day < effective):
             split_dates[trading_day].extend(dict(e, effective=effective) for e in entries
-                                            if e.get("type") in ("split", "split_plan"))
+                                            if estimates or e.get("type") in ("split", "split_plan"))
     previous: dict = {}
     for i, on in enumerate(dates):
         item = daily.get(on, {})
@@ -161,9 +228,13 @@ def daily_rows(dates, daily, events, calendar, reviews):
         nav = number(item.get("nav"), positive=True)
         nav_unit, trade_unit = item.get("nav_currency"), item.get("trade_currency")
         shares = number(item.get("shares"))
-        prior_date = dates[i-1] if i else previous_dates.get(on)
+        if shares is not None and shares < 0:
+            shares = None
+        prior_date = previous_dates.get(on, dates[i-1] if i else None)
         prior = daily.get(prior_date, {})
         prior_shares = number(prior.get("shares"))
+        if prior_shares is not None and prior_shares < 0:
+            prior_shares = None
         evidence = item.get("events_verified") is True
         day_events = item.get("verified_events", events.get(on, []))
         factor, tail, reinvest = _event_terms(day_events, evidence, nav)
@@ -177,7 +248,17 @@ def daily_rows(dates, daily, events, calendar, reviews):
         elif (item["share_unit"] != "份" or prior["share_unit"] != "份" or item["share_scope"] != prior["share_scope"]):
             raw_issue = "两日份额的单位或统计范围不一致"
         raw_delta = None if raw_issue else shares - prior_shares
-        ratio, review_issue = share_factor(on, item, [*split_dates[on], *day_events], reviews, prior_date)
+        nav_ratio = share_ratio = None
+        prior_nav = number(prior.get("nav"), positive=True)
+        if estimates and nav and prior_nav and item.get("nav_currency") == prior.get("nav_currency"):
+            nav_ratio = nav / prior_nav
+        if raw_delta is not None and prior_shares > 0:
+            share_ratio = shares / prior_shares
+        anomaly = (nav_ratio is not None and share_ratio is not None and abs(nav_ratio - ONE) >= Decimal("0.25")
+                   and (nav_ratio - ONE) * (share_ratio - ONE) < 0 and abs(nav_ratio * share_ratio - ONE) <= Decimal("0.15"))
+        all_events = [*split_dates[on], *day_events]
+        ratio, status, review_issue = conversion(on, item, all_events, reviews, prior_date,
+                                                estimates=estimates, anomaly=anomaly)
         delta = shares - ratio * prior_shares if raw_delta is not None and ratio is not None else None
         change_issue = raw_issue or review_issue or None
         nav_issue = "缺同日原始单位净值" if nav is None else ("净值币种待核" if not nav_unit else None)
@@ -186,7 +267,7 @@ def daily_rows(dates, daily, events, calendar, reviews):
         if (
             ref is None
             and evidence
-            and not day_events
+            and not day_events and not split_dates[on]
             and trade_unit
             and trade_unit == previous.get("trade_currency")
         ):
@@ -199,6 +280,15 @@ def daily_rows(dates, daily, events, calendar, reviews):
             and None not in (nav, prev_nav, factor, reinvest)
         ):
             multiplier = (nav * factor * reinvest[0]) / (prev_nav * reinvest[1])
+        extra = {}
+        if estimates:
+            coverage = [r for r in reviews if r["basis"] == "notices" and r["status"] in ("checked", "unresolved", "indexed")
+                        and r["start"] <= on <= r["end"]]
+            risks = max((r["start"] for r in reviews if r.get("risk") == "income" and r["start"] <= on
+                         and (on <= r["end"] or prior_date and prior_date < r["end"])), default="")
+            multiplier, estimated, issue = _nav_step(item, prior, all_events, ratio, status, review_issue,
+                                                       coverage, risks, fixed_nav)
+            extra = dict(conversion_status=status, step_estimated=estimated, return_issue=issue)
         rows.append(
             dict(
                 date=on,
@@ -216,15 +306,17 @@ def daily_rows(dates, daily, events, calendar, reviews):
                 flow=delta * nav if delta is not None and nav is not None and nav_unit else None,
                 price_change=percent(close, ref),
                 premium=percent(close, nav) if trade_unit and trade_unit == nav_unit else None,
-                size=shares * nav if shares is not None and nav is not None and nav_unit else None,
+                size=shares * nav if shares is not None and nav is not None and nav_unit and
+                     (not estimates or item.get("share_unit") == "份" and item.get("share_scope")) else None,
                 reported_size_cny=number(item.get("reported_size_cny")),
                 trade_currency=trade_unit,
                 nav_currency=nav_unit,
+                share_scope=item.get("share_scope"),
                 benchmark=number(item.get("benchmark"), positive=True),
                 benchmark_currency=item.get("benchmark_currency"),
                 benchmark_id=item.get("benchmark_id"),
                 index=number(item.get("total_return_index"), positive=True),
-                step=multiplier,
+                step=multiplier, **extra,
             )
         )
         previous = item
@@ -232,11 +324,11 @@ def daily_rows(dates, daily, events, calendar, reviews):
 
 
 def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], window: int,
-              *, flow_calendar=None, reviews=()) -> tuple[list, list, dict]:
+              *, flow_calendar=None, reviews=(), estimates=False, listed=None, fixed_nav=False) -> tuple[list, list, dict]:
     """图窗与累计额复用同一套逐日计算，历史缺口保持为空。"""
     calendar = dates if flow_calendar is None else flow_calendar
-    rows = daily_rows(dates, daily, events, calendar, reviews)
-    totals = _flow_totals(rows, calendar)
+    rows = daily_rows(dates, daily, events, calendar, reviews, estimates=estimates, fixed_nav=fixed_nav)
+    totals = _flow_totals(rows, calendar, estimates, listed)
     visible = rows[-window:]
     performance = dict(fund=None, benchmark=None, difference=None, drawdown=None)
     if not visible:
@@ -244,6 +336,8 @@ def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], wind
     first = visible[0]
     base_index, base_benchmark = first["index"], first["benchmark"]
     identifiers = {r["benchmark_id"] for r in visible if r["benchmark"] is not None}
+    identifiers.update(daily[r["date"]]["expected_benchmark_id"] for r in visible
+                       if "expected_benchmark_id" in daily.get(r["date"], {}))
     benchmark_units = {r["benchmark_currency"] for r in visible if r["benchmark"] is not None}
     nav_units = {r["nav_currency"] for r in visible if r["nav"] is not None or r["index"] is not None}
     if len(identifiers) > 1 or len(benchmark_units) != 1 or None in benchmark_units:
@@ -251,14 +345,22 @@ def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], wind
     base_value = ONE if first["nav"] is not None or base_index is not None else None
     peak, max_loss, complete = ONE, Decimal(0), True
     prior_value = base_value
+    prior_index, prior_unit = None, None
+    estimated_path = estimated_drawdown = False
     for i, row in enumerate(visible):
         value = None
         if base_index is not None and row["index"] is not None:
-            value = row["index"] / base_index
+            if row["nav_currency"] and row["nav_currency"] == first["nav_currency"]:
+                value = row["index"] / base_index
+            estimated_path = False
         elif i == 0:
             value = base_value
+        elif (estimates and prior_value is not None and row["index"] is not None and prior_index is not None
+              and row["nav_currency"] and row["nav_currency"] == prior_unit):
+            value = prior_value * row["index"] / prior_index
         elif prior_value is not None and row["step"] is not None:
             value = prior_value * row["step"]
+            estimated_path = estimated_path or row.get("step_estimated", False)
         row["fund_return"] = percent(value, ONE)
         row["benchmark_return"] = percent(row["benchmark"], base_benchmark)
         if value is None:
@@ -266,9 +368,17 @@ def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], wind
         else:
             peak = max(peak, value)
             max_loss = max(max_loss, (ONE - value / peak) * HUNDRED)
+            estimated_drawdown = estimated_drawdown or estimated_path
         prior_value = value
-        for key in ("step", "index", "benchmark", "benchmark_id", "benchmark_currency"):
-            del row[key]
+        prior_index, prior_unit = row["index"], row["nav_currency"]
+        if estimates:
+            row["return_estimated"] = value is not None and estimated_path
+            if value is not None:
+                row["return_issue"] = None
+            elif i == 0:
+                row["return_issue"] = "缺区间起点净值或再投资收益序列"
+        for key in ("step", "step_estimated", "share_scope", "index", "benchmark", "benchmark_id", "benchmark_currency"):
+            row.pop(key, None)
     end = visible[-1]
     if len(visible) >= 2:
         performance.update(
@@ -276,4 +386,7 @@ def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], wind
         )
         if nav_units == benchmark_units and None not in (performance["fund"], performance["benchmark"]):
             performance["difference"] = performance["fund"] - performance["benchmark"]
+        if estimates:
+            performance.update(fund_estimated=performance["fund"] is not None and estimated_path,
+                               drawdown_estimated=complete and estimated_drawdown)
     return visible, totals, performance

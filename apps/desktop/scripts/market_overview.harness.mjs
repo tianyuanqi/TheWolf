@@ -45,7 +45,9 @@ try {
       assert.equal(await page.getByRole('alert').count(), 0);
       await screenshot('overview-empty.png');
     } else {
-      await page.locator('.m-connection').getByText('指数连接未配置', { exact: true }).waitFor();
+      await page.getByText('指数连接未配置', { exact: true }).waitFor();
+      await page.getByRole('alert').filter({hasText:'版本核对失败，已暂停显示资料'}).waitFor();
+      assert.equal(await page.locator('.m-metric-value, .m-price-chart canvas').count(), 0);
       assert.equal(apiCalls(), 0);
       assert.equal(await page.getByRole('button', { name: /沪深300资料|002245资料/ }).count(),0);
     }
@@ -187,15 +189,19 @@ try {
   await page.getByRole('button', { name: '关闭导航', exact: true }).click();
   await screenshot('overview-420.png');
   await page.setViewportSize({ width: 1440, height: 1080 });
+  const priorValues = await page.locator('.m-table .m-metric-value').allTextContents();
+  assert.equal(priorValues.length, 4);
   await context.setOffline(true); await page.getByRole('button', { name: '重新读取', exact: true }).click();
-  await page.locator('.m-table tbody tr').first().getByText(/上次数据/).waitFor();
+  await page.getByText('版本核对失败，已暂停显示资料', { exact: true }).waitFor();
+  assert.equal(await page.locator('.m-table .m-metric-value').count(), 0);
   assert.equal(await page.locator('.m-price-chart canvas').count(),0);
-  await screenshot('overview-offline-preserved.png');
+  await screenshot('overview-offline.png');
   await context.setOffline(false); await page.getByRole('button', { name: '重新读取', exact: true }).click(); await waitLoaded();
-  records.cases.push('narrow-layout-and-offline-old-snapshot-preserved');
+  assert.deepEqual(await page.locator('.m-table .m-metric-value').allTextContents(), priorValues);
+  await page.locator('.m-price-chart canvas').waitFor();
+  records.cases.push('narrow-layout-and-version-failure-clears-and-recovers');
 
   // 合并视图失败时必须保留同一旧价格/计算，不允许新价格配旧计算或部分成功。
-  const priorValues = await page.locator('.m-metric-value').allTextContents();
   await page.route('**/api/index-series/*/view?*', route => route.abort('failed'));
   await page.getByRole('button', { name: '重新读取', exact: true }).click(); await waitLoaded();
   assert.deepEqual(await page.locator('.m-metric-value').allTextContents(), priorValues);
@@ -217,7 +223,9 @@ try {
   await rename(held, original); movedIndex = undefined;
   await page.getByRole('button', { name: '重新读取', exact: true }).click(); await waitLoaded();
   await page.locator('.m-price-chart canvas').waitFor();
-  assert.equal(await page.locator('button:not([disabled])').filter({hasText:/沪深300资料|002245资料|标的查询/}).count(),0);
+  assert.equal(await page.locator('button:not([disabled])').filter({hasText:/沪深300资料|002245资料/}).count(),0);
+  assert.equal(await page.getByRole('navigation', {name:'市场研究',exact:true})
+    .getByRole('button', {name:'标的查询',exact:true}).isEnabled(), true);
   await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('button',{name:'大资金动向',exact:true}).click();
   await page.locator('.etf-app').getByRole('alert').filter({hasText:'未配置大资金动向服务'}).waitFor();
   assert.equal(await page.locator('.etf-app').getByRole('button',{name:'更新数据',exact:true}).isDisabled(),true);

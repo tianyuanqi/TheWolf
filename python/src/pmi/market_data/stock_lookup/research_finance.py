@@ -168,6 +168,14 @@ class Report:
     """只接受当前正式报告对应的提取列；没有补充提取时保留原有经核验的指标。"""
 
     def __init__(self, row: dict, supplement: dict):
+        pair = supplement.get("conflicts", {}).get("eps")
+        if isinstance(pair, list) and len(pair) == 2 and all(isinstance(cell, dict) and cell.get("unit") == "元/股"
+                and cell.get("column") == "jbmgsy" and cell.get("proof") for cell in pair):
+            from .mairui_finance import conflicting_cells, finer_eps
+            if {cell.get("table") for cell in pair} == {"income","pershareindex"} and not conflicting_cells("eps", *pair):
+                supplement = dict(supplement, facts={**supplement.get("facts", {}), "eps":finer_eps(*pair)},
+                                  reasons={k:v for k,v in supplement.get("reasons", {}).items() if k != "eps"},
+                                  conflicts={k:v for k,v in supplement["conflicts"].items() if k != "eps"})
         self.period, self.published = row["date"], row["published_at"]
         self.version = row.get("sha256")
         self.facts: dict[str, Figure] = {}

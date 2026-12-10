@@ -66,22 +66,33 @@ class ShareFlowTests(TestCase):
         def get(url, *args, **kwargs):
             params = parse_qs(urlsplit(url).query)
             if params.get("sqlId") == [ANN] and params["START_DATE"] == ["2026-12-01"]:
-                return json.dumps(dict(sqlId=ANN,pageHelp=dict(pageNo=1,pageCount=0,pageSize=100,total=0),result=[])).encode()
+                return json.dumps(dict(sqlId=ANN,pageHelp=dict(pageNo=1,pageCount=0,pageSize=1,total=0),result=[])).encode()
+            if params.get("sqlId") == [ANN] and params["pageHelp.pageNo"] == ["1"]:
+                row = dict(SECURITY_CODE=FUND["code"], SSEDATE="2026-11-20", TITLE="合成董事变更公告",
+                           URL="/disclosure/fund/announcement/first.pdf")
+                return json.dumps(dict(sqlId=ANN,pageHelp=dict(pageNo=1,pageCount=2,pageSize=1,total=2),
+                                       result=[row])).encode()
             raise StockError("fixture_failure","合成断线")
 
-        with tempfile.TemporaryDirectory() as t, patch("pmi.market_data.etf_query.daily.sync", return_value=()):
+        with (tempfile.TemporaryDirectory() as t, patch("pmi.market_data.etf_query.daily.sync", return_value=()),
+              patch("pmi.market_data.etf_query.official.PAGE", 1)):
             store=StockRepository(initialize(Path(t).resolve()))
             job=dict(start="2026-11-19",end=END,clicked=END+"T18:30:00+08:00")
+            failures = []
             for batch,_ in OfficialSources()._collect(store,FUND,job,[],Event(),get):
-                records=[r for r in batch if r["kind"]=="share_review"]
+                failures.extend(getattr(batch, "issues", ()))
+                records=[r for r in batch if r["kind"] in ("share_review","notice")]
                 if records:
                     with store.transaction() as c:
                         oid=Originals(store.db).put(batch.raw,media_type(batch.raw)) if batch.raw else None
                         append_facts(c,FUND["id"],records,END,oid)
             with store.db.read() as c:
-                reviews=read_facts(store,c,FUND["id"])
-            self.assertEqual([(r["date"],r["data"]["status"]) for r in reviews],
-                             [("2026-12-01","checked"),("2026-11-19","failed")])
+                facts=read_facts(store,c,FUND["id"])
+            self.assertEqual([r["data"]["title"] for r in facts if r["kind"]=="notice"],["合成董事变更公告"])
+            self.assertEqual([(r["date"],r["data"]["status"]) for r in facts if r["kind"]=="share_review"],
+                             [("2026-12-01","checked")])
+            self.assertTrue(any(r["first"] == "2026-11-19" and r["code"] == "request_failed"
+                                and r["stage"] == "request" for r in failures))
 
     def test_raw_and_window_baselines_do_not_depend_on_chart_window(self):
         facts = [fact("daily", on, dict(shares=str(100+i),nav=str(i+1))) for i,on in enumerate(DAYS)]
@@ -190,7 +201,8 @@ class ShareFlowTests(TestCase):
         from pmi.market_data.storage.originals import Originals
 
         first, last = "2026-11-01", "2026-11-30"
-        titles = ["样本基金管理有限公司关于旗下基金投资关联方承销期内承销证券的公告",
+        titles = ["样本基金管理有限公司董事变更情况的公告", "样本基金管理有限公司高级管理人员变更公告",
+                  "样本基金管理有限公司关于旗下基金投资关联方承销期内承销证券的公告",
                   "样本交易型开放式指数证券投资基金基金产品资料概要更新",
                   "样本交易型开放式指数证券投资基金基金产品资料概要（更新）",
                   "样本交易型开放式指数证券投资基金招募说明书（更新）"]
@@ -231,6 +243,42 @@ class ShareFlowTests(TestCase):
             self.assertEqual(result["status"], "unresolved")
             self.assertIn(ambiguous, result["detail"])
             titles.pop()
+
+    def test_159919_two_review_rounds_and_new_evidence_scope(self):
+        from pmi.market_data.etf_query.share_review import review_ranges, share_factor
+        first, end = "2026-12-01", "2026-12-08"
+        def receipt(last, status, public, **fields):
+            return dict(kind="share_review", date=first, public=public, data=dict(
+                basis="notices", fund="159919.SZ", start=first, end=last, status=status, **fields))
+        initial = receipt(end, "checked", end, version="complete")
+        failed = receipt("2026-12-09", "failed", "2026-12-09")
+        incomplete = receipt("2026-12-10", "checked", "2026-12-10", page=1, pages=2, version="new")
+        for later in ([failed], [incomplete], [failed, incomplete]):
+            ranges = review_ranges([initial, *later])
+            self.assertEqual(share_factor(end, {}, [], ranges)[0], 1)
+            self.assertIsNone(share_factor("2026-12-09", {}, [], ranges)[0])
+        evidence = receipt("2026-12-10", "unresolved", "2026-12-10", detail="待辨公告",
+                           unclassified_dates=["2026-12-08"], version="identified")
+        ranges = review_ranges([initial, failed, incomplete, evidence])
+        self.assertIsNone(share_factor(end, {}, [], ranges)[0])
+        self.assertEqual(share_factor("2026-12-07", {}, [], ranges)[0], 1)
+        self.assertEqual(share_factor("2026-12-09", {}, [], ranges, previous_day=end)[0], 1)
+
+    def test_explicit_split_correction_and_cancellation_follow_publication_time(self):
+        name = "样本交易型开放式指数证券投资基金"
+        on, old = notice_event("基金代码510300。份额拆分日为2026年12月2日。基金份额拆分比例为2。",
+                               "510300", "关于" + name + "份额拆分结果的公告")
+        _, corrected = notice_event("基金代码510300。份额拆分日为2026年12月2日。更正后：基金份额拆分比例为3。",
+                                    "510300", "关于" + name + "份额拆分结果的更正公告")
+        _, cancelled = notice_event("基金代码510300。份额拆分日为2026年12月2日。取消本次基金份额拆分。",
+                                    "510300", "关于" + name + "取消份额拆分的公告")
+        base = [fact("daily","2026-12-01",dict(shares=10,nav=1)), fact("daily",on,dict(shares=30,nav=1)),
+                dict(period("2026-12-01",on),public=on), fact("event",on,dict(old,id="first"),public=on),
+                fact("event",on,dict(corrected,id="second"),public="2026-12-03"),
+                fact("event",on,cancelled,public="2026-12-04")]
+        for cutoff, change in ((on,10),("2026-12-03",0),("2026-12-04",20)):
+            row = next(r for r in view(base,as_of=cutoff)["rows"] if r["date"]==on)
+            self.assertEqual(row["change"],change)
 
     def test_actual_event_text_binds_date_ratio_and_fund(self):
         text="基金代码 510300 基金份额折算基准日为2026年12月2日。基金份额折算比例为2.35。"
@@ -355,3 +403,140 @@ class ShareFlowTests(TestCase):
             self.assertEqual(replay([*august,*other])[:2], [None]*2)
             gap = month("2026-09-02","2026-09-30",[("2026-09-05",result)])
             self.assertEqual(replay([*august,*gap])[:2], [None]*2)
+
+    def test_estimated_ordinary_days_partial_totals_and_late_nav(self):
+        facts = [fact("daily", on, dict(shares=100+i, nav=2, close=3, volume=9, amount=27))
+                 for i,on in enumerate(DAYS)]
+        late = DAYS[-3]
+        del facts[-3]["data"]["nav"]
+        # 大额申赎本身不会造成折算。净值未到的当天仍可比较份额。
+        facts[-1]["data"]["shares"] = 400
+        out = view(facts, estimates=True, nav_page=1)
+        self.assertEqual([(t["valid_days"], t["status"], len(t["estimated_dates"])) for t in out["totals"]],
+                         [(4,"partial",4), (19,"partial",19), (59,"partial",59)])
+        self.assertEqual(out["totals"][-1]["value"], (400-100-1)*2)
+        row = out["rows"][-3]
+        self.assertEqual([row[k] for k in ("close","shares","volume","amount","conversion_status","change")],
+                         [3,158,9,27,"estimated",1])
+        self.assertTrue(all(row[k] is None for k in ("size","premium","flow")))
+        updated = facts+[fact("daily", late, {"nav":2}, public="2026-12-07")]
+        self.assertEqual(view(updated, estimates=True)["totals"][-1]["valid_days"],60)
+        self.assertEqual(view(updated, estimates=True, as_of=END)["totals"][-1]["valid_days"],59)
+        for f in facts:
+            f["data"]["shares"] = 100
+        short = project(dict(FUND, listed_on=DAYS[-4]), DAYS[-4], facts[-4:], JOB, today=date(2026,12,7),
+                        estimates=True)["totals"][-1]
+        self.assertEqual((short["value"],short["valid_days"],short["status"]), (0,2,"history_incomplete"))
+        self.assertEqual(view([], estimates=True)["totals"][0]["value"],None)
+        for field, changed in (("nav_currency","USD"), ("share_scope","另一份额")):
+            sample = [fact("daily",on,dict(shares=100+i,nav=1)) for i,on in enumerate(DAYS[-6:])]
+            for f in sample[-2:]:
+                f["data"][field]=changed
+            t=view(sample,estimates=True)["totals"][0]
+            self.assertTrue(t["valid_days"]>=3)
+            self.assertEqual((t["status"],t["value"]),("incompatible",None))
+
+    def test_estimate_risk_receipts_and_corrections_keep_their_dates(self):
+        days=trading_dates("2026-08-27","2026-09-04")
+        rows=[fact("daily",on,dict(shares=100 if i<3 else 200,nav=2 if i<3 else 1))
+              for i,on in enumerate(days)]
+        before=view(rows,estimates=True)["rows"]
+        self.assertEqual((before[3]["raw_change"],before[3]["change"],before[3]["conversion_status"]),
+                         (100,None,"uncertain"))
+        self.assertEqual((before[4]["flow"],before[4]["conversion_status"]),(0,"estimated"))
+        rows.append(fact("event",days[3],dict(type="split_plan"),public=days[0]))
+        rows.append(fact("event",days[3],dict(type="split",factor=2),public=days[4]))
+        self.assertIsNone(view(rows,estimates=True,as_of=days[3])["rows"][-1]["flow"])
+        actual=view(rows,estimates=True)["rows"][3]
+        self.assertEqual((actual["change"],actual["flow"],actual["conversion_status"]),(0,0,"verified"))
+        rows.append(fact("event",days[3],dict(type="split",factor=".5",correction=True),public=days[5]))
+        self.assertEqual(view(rows,estimates=True)["rows"][3]["change"],150)
+        rows.append(fact("event",days[3],dict(type="split_cancel"),public=days[6]))
+        self.assertEqual(view(rows,estimates=True)["rows"][3]["raw_change"],100)
+        reviews=[fact("share_review",days[0],dict(start=days[0],end=days[4],status="checked",basis="notices"),
+                      public=days[4]),
+                 fact("share_review",days[0],dict(start=days[0],end=days[-1],status="failed",basis="notices"),
+                      public=days[-1])]
+        only_ordinary = [fact("daily",on,dict(shares=100, nav=2)) for on in days]
+        out=view(only_ordinary+reviews,estimates=True)
+        self.assertEqual([r["conversion_status"] for r in out["rows"][-3:]],["verified","estimated","estimated"])
+        self.assertEqual(out["totals"][0]["value"],0)
+
+    def test_return_inputs_independent_benchmark_and_official_reinvestment(self):
+        days=DAYS[-4:]
+        daily=[fact("daily",on,dict(nav=nav,benchmark=100+i,cumulative_nav=1000+i*100))
+               for i,(on,nav) in enumerate(zip(days,(1,1.1,1,1.05)))]
+        indexed=period(days[0],END)
+        no_events=view(daily,estimates=True)["performance"]
+        self.assertIsNone(no_events["fund"])
+        self.assertEqual(no_events["benchmark"],3)
+        known=view([*daily,indexed],estimates=True)
+        self.assertAlmostEqual(known["performance"]["fund"],5)
+        self.assertTrue(known["performance"]["drawdown_estimated"])
+        self.assertAlmostEqual(known["performance"]["drawdown"],100/11)
+        dividend=fact("event",days[2],dict(type="dividend",per_unit=".1"),public=days[1])
+        gaps=view([*daily,indexed,dividend],estimates=True)
+        self.assertIn(days[2],str(gaps["issues"]))
+        self.assertIn("再投资",gaps["rows"][2]["return_issue"])
+        self.assertIsNone(gaps["performance"]["drawdown"])
+        self.assertEqual(gaps["performance"]["benchmark"],3)
+        for f in daily:
+            f["data"].pop("benchmark")
+        corrected=fact("event",days[2],dict(type="dividend",per_unit=".1",reinvest_nav=1,correction=True),public=END)
+        full=view([*daily,indexed,dividend,corrected],estimates=True)
+        self.assertAlmostEqual(full["performance"]["fund"],15.5)
+        self.assertEqual(full["performance"]["drawdown"],0)
+        self.assertIsNone(full["performance"]["benchmark"])
+        self.assertIsNone(full["performance"]["difference"])
+        # 正式再投资指数能直接连接首尾，但中间缺点不能据此给出完整回撤。
+        daily[0]["data"]["total_return_index"]=10
+        daily[-1]["data"]["total_return_index"]=12
+        del daily[1]["data"]["nav"]
+        direct=view([*daily,indexed,dividend],estimates=True)["performance"]
+        self.assertEqual((direct["fund"],direct["fund_estimated"],direct["drawdown"]),(20,False,None))
+        index_only=view([fact("daily",d,dict(benchmark=100+i)) for i,d in enumerate(days)],estimates=True)
+        self.assertEqual((index_only["performance"]["fund"],index_only["performance"]["benchmark"]),(None,3))
+        missing_start=project(dict(FUND,listed_on=DAYS[0]),DAYS[0],
+                              [fact("daily",d,dict(total_return_index=100+i)) for i,d in enumerate(days)],
+                              JOB, today=date(2026,12,7), estimates=True)
+        self.assertEqual(len(missing_start["rows"]),60)
+        self.assertIsNone(missing_start["performance"]["drawdown"])
+
+    def test_unlocated_payout_needs_a_matching_completed_distribution(self):
+        from pmi.market_data.etf_query.payouts import _statement, payout_bounds
+        days=DAYS[-6:]
+        missing=dict(fact("notice",days[1],{"title":"合成基金分红公告"}),source="https://www.sse.com.cn/payout.pdf")
+        reported=dict(fact("event",days[3],{"type":"dividend","per_unit":"1"},public=days[-1]),
+                      source="https://www.sse.com.cn/annual.pdf#page=12")
+        self.assertEqual(payout_bounds([missing]),{})
+        self.assertEqual(payout_bounds([reported,missing]),{missing["source"]:(days[3], True)})
+        data=[fact("daily",on,dict(nav=2,shares=100)) for on in days]
+        receipt=period(days[0],days[-1])
+        out=view([*data,missing,reported,receipt],estimates=True)
+        self.assertIsNone(out["rows"][3]["fund_return"])
+        self.assertIsNone(out["rows"][-1]["return_issue"])
+        self.assertEqual(out["rows"][-1]["flow"],0)
+        self.assertEqual(_statement("本基金本报告期实施利润分配1次"),(True,set()))
+        self.assertEqual(_statement("本基金于2026年7月15日进行分配，每10份派发红利。")[1],{"2026-07-15"})
+        self.assertFalse(_statement("本基金计划于2026年7月15日进行分配。")[1])
+
+    def test_result_without_effective_date_protects_prior_session_and_correction_moves_once(self):
+        days = DAYS[-5:]
+        shares = [fact("daily",d,dict(nav=2,shares=100)) for d in days]
+        terminal = fact("notice",days[3],{"title":"关于样本交易型开放式指数证券投资基金份额合并结果的公告"})
+        history = dict(period(days[0],days[0]),public=days[0])
+        history["data"]["basis"]="report"
+        out=view([*shares,history,terminal],estimates=True)
+        self.assertIsNone(out["rows"][2]["change"])
+        self.assertEqual(out["rows"][2]["raw_change"],0)
+        self.assertEqual(out["rows"][-1]["change"],0)
+        raw="基金代码510300。更正前：份额合并日为2026年12月1日。更正后：份额合并日为2026年12月2日。基金份额合并比例为0.5。"
+        on, new=notice_event(raw,"510300","基金份额合并结果的更正公告")
+        self.assertEqual((on,new["replaces_date"]),("2026-12-02","2026-12-01"))
+        first=fact("event",new["replaces_date"],dict(type="split",factor=2))
+        fixed=fact("event",on,new,public=days[-1])
+        old_view=view([*shares,first,fixed],as_of=days[-2],estimates=True)
+        now=view([*shares,first,fixed],estimates=True)
+        self.assertEqual(next(r["change"] for r in old_view["rows"] if r["date"]==first["date"]),-100)
+        self.assertEqual(next(r["change"] for r in now["rows"] if r["date"]==first["date"]),0)
+        self.assertEqual(next(r["change"] for r in now["rows"] if r["date"]==on),50)

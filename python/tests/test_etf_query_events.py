@@ -45,8 +45,10 @@ class ReportEventTests(unittest.TestCase):
         self.assertTrue(all(r["public"] == "2026-08-29" and r["data"]["verified_events"] == [] for r in records))
         self.assertTrue(all(r["source"].endswith("#page=11") and r["data"]["split_evidence_page"] == 54 for r in records))
         self.assertFalse(parse([(11, "本基金根据需要进行利润分配。", [])]))
-        self.assertFalse(parse([(11, NO_DIV, [])], SPLITS.replace(" 335,000", " 335,001")))
-        self.assertFalse(parse([(11, NO_DIV, [])], SPLITS.replace("份额 -", "份额 15")))
+        for split_table in (SPLITS.replace(" 335,000", " 335,001"), SPLITS.replace("份额 -", "份额 15")):
+            income_only = parse([(11, NO_DIV, [])], split_table)
+            self.assertEqual(len(income_only), 116)
+            self.assertTrue(all(r["data"] == {"income_verified":True} for r in income_only))
         self.assertFalse(parse([(11, NO_DIV, [])], period="上年度可比期间为2026年1月1日至6月30日"))
 
     def test_complete_cash_table_paid_per_ten_and_report_time(self):
@@ -59,7 +61,9 @@ class ReportEventTests(unittest.TestCase):
         self.assertEqual(len(daily), 116)
         self.assertEqual([r["date"] for r in daily if r["data"]["verified_events"]], ["2026-01-19"])
         self.assertEqual(parse([(32, DIV_HEAD, [[HEADER, PAYOUT, TOTAL]])], "")[0]["kind"], "event")
-        self.assertFalse(parse([(32, DIV_HEAD, [[HEADER, PAYOUT, TOTAL]])], "")[1:])
+        income = parse([(32, DIV_HEAD, [[HEADER, PAYOUT, TOTAL]])], "")[1:]
+        self.assertEqual(len(income),116)
+        self.assertTrue(all(r["data"] == {"income_verified":True} for r in income))
 
     def test_missing_or_conflicting_table_is_not_proof(self):
         self.assertFalse(parse([(30, DIV_HEAD, [[HEADER, PAYOUT]])]))

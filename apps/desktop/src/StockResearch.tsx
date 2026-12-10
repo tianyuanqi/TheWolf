@@ -121,14 +121,12 @@ function PeerPanel({peers,issue,stock,metric:key,selectMetric,visit,action,note}
 
 function Valuation({value}: {value:Research["valuation"]}) {
   const labels: Record<string,string>={pe:"市盈率 PE-TTM（归母净利润）",pb:"市净率 PB",ps:"市销率 PS-TTM（营业收入）"};
-  if(!value.date) return <section className="sd-panel" id="sd-valuation" aria-label="估值参考"><h2>估值参考</h2>
-    <p className="sd-empty">缺少估值日的 A 股收盘价，暂无法计算总市值、PE、PB 和 PS。</p></section>;
-  return <section className="sd-panel" id="sd-valuation" aria-label="估值参考"><div className="sd-heading"><h2>估值参考</h2><small>估值日 {value.date}</small></div>
+  return <section className="sd-panel" id="sd-valuation" aria-label="估值参考"><div className="sd-heading"><h2>估值参考</h2><small>{value.date ? "估值日 "+value.date : "缺 A 股收盘价"}</small></div>
     <div className="sd-values">{value.items.map(item=><article key={item.key}>
       <h3 title={item.period}>{labels[item.key]}</h3>
       <div><ValuationMultiple item={item}/></div>
-      {item.key !== "pe" && item.base != null &&
-        <p>{item.key === "pb" ? "普通股净资产" : "滚动营业收入"}　{num(item.base,1e8)} 亿元</p>}
+      {item.base != null && (item.key !== "pe" || item.value == null) &&
+        <p>{item.key === "pe" ? "滚动归母净利润" : item.key === "pb" ? "普通股净资产" : "滚动营业收入"}　{num(item.base,1e8)} 亿元</p>}
     </article>)}</div></section>;
 }
 

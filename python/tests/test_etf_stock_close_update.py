@@ -300,11 +300,11 @@ class CloseDataTests(unittest.TestCase):
             result = update_stock_daily(app, self.clock)
             self.assertEqual(result["result"], "failed")
             self.assertIn("高低价", result["failure_reason"])
-            self.assertEqual(calls, [(listed, "2026-11-20"), ("2026-11-23", "2026-11-25")])
+            self.assertEqual(calls, [("2026-11-23", "2026-11-25"), (listed, "2026-11-20")])
             with app.store.db.read() as c:
                 self.assertEqual(app.store.read(c, "api-prices:" + sid), old)
                 pending = app.store.read(c, "price-gap:" + sid)
-                self.assertEqual(pending["missing"], ["2026-11-23", "2026-11-24", "2026-11-25"])
+                self.assertEqual(pending["missing"], ["2026-11-23"])
             self.assertEqual(app.research(sid)["prices"]["daily"][0]["volume"], "100")
         resumed = StructuredStockLookup(app.store.db, app.source, catalog_root=app.catalog_root)
         self.addCleanup(resumed.close)
@@ -317,10 +317,10 @@ class CloseDataTests(unittest.TestCase):
             self.assertEqual(update_stock_daily(resumed, self.clock), update_result())
             view = resumed.research(sid)["prices"]
             self.assertEqual([(r["volume"], r["amount"]) for r in view["daily"]], [("32100.00", "293200.00")] * len(all_days))
-            self.assertEqual(calls[2:], [("2026-11-23", "2026-11-26")])
+            self.assertEqual(calls[2:], [("2026-11-26", "2026-11-26"), ("2026-11-23", "2026-11-23")])
             self.clock += timedelta(days=1)
             self.assertEqual(update_stock_daily(resumed, self.clock), update_result(["2026-11-27"]))
-            self.assertEqual(calls[3:], [("2026-11-27", "2026-11-27")])
+            self.assertEqual(calls[4:], [("2026-11-27", "2026-11-27")])
         with app.store.db.read() as c:
             self.assertIsNone(app.store.read(c, "price-gap:" + sid))
             self.assertEqual(app.store.read(c, "api-prices:" + sid)["data"]["turnover_basis"], REPORT_BASIS)
@@ -401,8 +401,8 @@ class CloseDataTests(unittest.TestCase):
                 "pmi.market_data.stock_lookup.listing.listing_for", return_value=(listed, "https://www.szse.cn/test/listing", document)):
             price = app.prepare_daily_price(sid, self.clock)
             self.assertEqual(price.days, tuple(exchange_sessions("SZ", listed, self.clock.date())))
-        self.assertEqual(seen, [(CURRENT, "2025-11-03", "2025-11-07"), (ARCHIVE, "2025-11-03", "2025-11-03"),
-                                (ARCHIVE, "2025-11-04", "2025-11-04"), (CURRENT, "2025-11-10", "2025-11-10")])
+        self.assertEqual(seen, [(CURRENT, "2025-11-06", "2025-11-10"), (CURRENT, "2025-11-03", "2025-11-05"),
+                                (ARCHIVE, "2025-11-03", "2025-11-03"), (ARCHIVE, "2025-11-04", "2025-11-04")])
 
     def test_shenzhen_bad_legacy_receipt_can_be_corrected(self):
         """旧报表有坏值或同日两份原件不一致，两次重试都能请求缺日，正确的旧行继续复用。"""
@@ -465,12 +465,23 @@ class CloseDataTests(unittest.TestCase):
             detail = app.research(sid)
             self.assertEqual([r["end"] for r in detail["prices"]["daily"]], [listed, "2026-11-25"])
             self.assertIsNone(detail["prices"]["daily"][-1]["change"])
-            self.assertIsNone(detail["valuation"]["date"])
+            # 日 K 的整段发布仍待补。同日收盘原值可用，股数和各估值分母各自判断。
+            self.assertEqual((detail["valuation"]["date"], detail["valuation"]["close"]), ("2026-11-25", "10"))
+            self.assertIsNone(detail["valuation"]["cap"])
+            self.assertTrue(all(item["value"] is None for item in detail["valuation"]["items"]))
             with app.store.db.read() as c:
                 self.assertIsNone(app.store.read(c, "api-prices:" + sid))
             # 模拟写完分段、还未记下失败提示时退出。盘后名单按实际行情判断。
             with app.store.transaction() as c:
                 c.execute("DELETE FROM state WHERE domain_id=? AND key=?", ("stock-lookup-v1", "price-gap:" + sid))
+            recovered = app.research(sid)
+            self.assertEqual(recovered["prices"]["daily"], detail["prices"]["daily"])
+            self.assertEqual(recovered["valuation"]["close"], "10")
+            self.assertEqual(app.research(sid, as_of="2026-11-22")["prices"]["daily"], [])
+            price = next(p for p in app.details(sid)["materials"] if p["kind"] == "prices")
+            self.assertEqual((price["count"], price["coverage"]), (2, "partial"))
+            with app.store.db.read() as c:
+                self.assertIsNone(app.store.read(c, "api-prices:" + sid))
             self.clock += timedelta(days=1)
             self.assertEqual(update_stock_daily(app, self.clock), update_result(exchange_sessions("SH", day(listed), self.clock.date())))
             self.assertEqual(next(p["state"] for p in app.details(sid)["materials"] if p["kind"] == "prices"), "ready")

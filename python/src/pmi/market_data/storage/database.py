@@ -271,7 +271,7 @@ class Database:
             self._mutex.release()
 
     @contextmanager
-    def writer(self) -> Iterator[sqlite3.Connection]:
+    def writer(self, *, wait_seconds: float = 0) -> Iterator[sqlite3.Connection]:
         """后端整项任务租约；跨线程/进程排他，调用者另用transaction定义提交边界。"""
         self.check()
         leases = _LOCAL.leases
@@ -281,7 +281,7 @@ class Database:
         if key in leases:
             yield leases[key]['connection']
             return
-        if not self._mutex.acquire(blocking=False):
+        if not self._mutex.acquire(timeout=wait_seconds):
             raise StorageError('storage_writer_busy')
         descriptor = None
         connection = None

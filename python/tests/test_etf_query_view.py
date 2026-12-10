@@ -28,6 +28,73 @@ def result(data, **selection):
 
 
 class ViewTests(TestCase):
+    def test_benchmark_descriptions_share_identity_without_changing_source_roles(self):
+        from threading import Event
+        from pmi.market_data.etf_query.benchmark import _index, assignments, history
+
+        for description, expected in (
+            ("本基金的业绩比较基准为“上证 ５０ 指数”收益率。", "sse:000016:price"),
+            ("标的指数收益率。本基金的标的指数为中证500指数。", "csi:000905:price"),
+            ("中证500指数（指数代码：399905.SZ）", "csi:000905:price"),
+            ("上证50全收益指数收益率", "sse:H00016:total"),
+            ("沪深300指数同期收益率", "csi:000300:price"),
+        ):
+            with self.subTest(description=description):
+                self.assertEqual(_index(description).index_id, expected)
+        for description in ("中证500指数（000016）", "95%×上证50指数收益率＋5%×存款利率", "某境外指数"):
+            self.assertIsNone(_index(description))
+
+        generic = fact("profile", DAYS[0], {"benchmark_name":"标的指数收益率"})
+        tracking = fact("profile", DAYS[0], {"tracking_index":"中证500指数"})
+        other = dict(tracking, source=URL.replace("test.pdf","second.pdf"))
+        self.assertIsNone(assignments([generic, other], DAYS, DAYS[-1])[DAYS[0]][1])
+        assigned = assignments([generic, dict(tracking, source=URL+"#page=4")], DAYS, DAYS[-1])
+        self.assertEqual(assigned[DAYS[0]][1].index_id, "csi:000905:price")
+        conflict = dict(other, data={"benchmark_name":"上证50指数"})
+        self.assertIsNone(assignments([generic, tracking, conflict], DAYS, DAYS[-1])[DAYS[0]][1])
+        job = dict(start=DAYS[0], end=DAYS[-1], clicked=DAYS[-1]+"T18:00")
+        for name in ("上证50指数", "中证500指数"):
+            rows = [fact("profile", DAYS[1], {"benchmark_name":name})]
+            batches = list(history(lambda *_: self.fail("样本许可没有开放正式下载"), FUND, job, rows, Event()))
+            self.assertEqual([(b.issues[0]["code"], b.issues[0]["first"], b.issues[0]["last"]) for b,_ in batches],
+                             [("missing_input", DAYS[0], DAYS[0]), ("source_not_connected", DAYS[1], DAYS[-1])])
+
+    def test_benchmark_change_does_not_join_two_ends_across_different_scope(self):
+        points = [fact("daily", d, dict(close=1, benchmark=100+i, benchmark_id="csi:000300:price")) for i,d in enumerate(DAYS)]
+        rows = [fact("profile", d, {"benchmark_name": name}, public=DAYS[-1]) for d,name in
+                zip(DAYS, ("沪深300指数", "中证500指数", "沪深300指数"))]
+        self.assertIsNotNone(result(points+rows[:1])["performance"]["benchmark"])
+        self.assertIsNone(result(points+rows)["performance"]["benchmark"])
+        self.assertNotIn("中证500", str(result(points+rows, as_of=DAYS[1])["benchmark_name"]))
+
+    def test_report_fields_keep_their_period_and_disclosure_and_explicit_empty_holding(self):
+        older, latest = "2025-12-31", "2026-06-30"
+        old = fact("portfolio", older, dict(assets=[dict(name="股票", weight="61", page=9)],
+                   positions=[dict(name="样本", code="000123", rank=2, group="指数投资", weight=4)]), public="2026-03-30")
+        new = fact("portfolio", latest, dict(industries=[dict(name="制造业", weight=50)]), public="2026-08-28")
+        holders = [fact("holders", older, dict(personal=30, institution=70, scope="挂牌份额"), public="2026-03-30"),
+                   fact("holders", latest, dict(personal=25, scope="挂牌份额"), public="2026-08-28")]
+        rows = [old, new, *holders]
+        read = result(rows, report_sources=True)
+        portfolio, own = read["portfolio"], read["holders"]
+        self.assertEqual((portfolio["period"], portfolio["positions"][0]["rank"]), (latest, 2))
+        sources = {r["field"]:r for r in portfolio["field_sources"]}
+        self.assertEqual((sources["assets"]["period"], sources["assets"]["public"], sources["assets"]["source"]),
+                         (older, "2026-03-30", URL+"#page=9"))
+        self.assertEqual((own["personal"], own["institution"], own["points"]), (25, 70, None))
+        self.assertEqual(own["field_sources"][0]["period"], older)
+        self.assertFalse(result(rows, report=latest, report_sources=True)["portfolio"]["positions"])
+        self.assertEqual(result(rows, as_of="2026-08-27", report_sources=True)["portfolio"]["period"], older)
+        revised = fact("portfolio", latest, dict(no_stocks=True), public="2026-08-30")
+        revised_view = result([*rows, revised], report_sources=True)
+        cleared = revised_view["portfolio"]
+        self.assertEqual((cleared["positions"], cleared["industries"], revised_view["stock_holdings_status"]), ([], [], "none_held"))
+        self.assertNotIn("field_sources", result(rows)["portfolio"])
+        cash = project(dict(FUND, fund_type="交易型货币基金"), DAYS[0], [], JOB, report_sources=True,
+                       today=date(2026, 9, 4))
+        self.assertEqual(cash["stock_holdings_status"], "inapplicable")
+        self.assertNotIn("stock_holdings_status", result([], report_sources=True))
+
     def test_missing_etf_currency_defaults_to_cny_and_disclosed_usd_is_preserved(self):
         for nav_unit, unit, premium, size in (("美元", "USD", None, 1000), (None, "CNY", 2, 1000)):
             rows = [
@@ -220,6 +287,17 @@ class ViewTests(TestCase):
             full_name = "合成全市场交易型开放式证券投资基金"
             with service.store.transaction() as c:
                 append_facts(c, FUND["id"], [fact("profile", DAYS[0], {"full_name": full_name})], DAYS[0])
+                append_facts(c, FUND["id"], [fact("daily",d,dict(nav=2,shares=100)) for d in DAYS], DAYS[-1])
+            path = url + FUND["id"] + "/etf-query?as_of=" + DAYS[-1] + "&nav_page=1"
+            updated = client.request(path, headers={"accept":"application/json;profile=etf-estimates-v1"})
+            self.assertEqual(updated.status, 200, updated.body[:200])
+            total = updated.json()["totals"][0]
+            self.assertEqual((total["value"],total["status"],total["valid_days"],total["estimated_dates"]),
+                             (0,"partial",2,DAYS[1:]))
+            self.assertEqual(updated.json()["nav_history"]["latest"]["conversion_status"],"estimated")
+            older = client.request(path, headers={"accept":"application/json;profile=etf-report-fields-v1"}).json()
+            self.assertIsNone(older["totals"][0]["value"])
+            self.assertNotIn("conversion_status",older["rows"][-1])
             query = urlencode({"include_etf": "1", "query": full_name})
             named = client.request(url + "catalog?" + query)
             self.assertEqual([item["id"] for item in named.json()["items"]], [FUND["id"]])

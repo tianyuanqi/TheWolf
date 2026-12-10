@@ -15,6 +15,10 @@ _MANAGER_BRANDS = {
 }
 
 
+def money_market(fund: dict) -> bool:
+    return fund.get("fund_type") in ("交易型货币基金", "货币市场基金", "货币型基金")
+
+
 def display_name(fund: dict) -> str:
     """按管理人、产品主题、ETF 排列交易所扩位简称，保留增强、主动等产品特征。"""
     name = fund["name"]

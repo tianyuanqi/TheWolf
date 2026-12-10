@@ -6,29 +6,30 @@ from .research import read_peers
 from .business_f10 import read_business
 from .filing_coverage import period_checks
 from .mairui_finance import before_close
-from .finance_results import RULE, apply_comparatives, at_close, current_reports, projection, report_set
+from .finance_results import RULE, at_close, close_reports, current_reports, projection, report_set
 from .dividends import dividend_yield
 from .sources import day
 from .research_prices import price_history
-from .price_update import price_status, quote_basis
+from .price_update import price_status, quote_basis, read_price_progress
 from .research_valuation import valuation
 from .exchange_capital import a_share_figure, issued_figure
 
 
-def read_page(store, c, sid, *, quarter_series=False, as_of=None):
+def read_page(store, c, sid, *, quarter_series=False, as_of=None, for_job=False):
     if as_of:
         day(as_of)
-    current, saved = store.stock_keys(c, sid)
-    if current != saved and not store.read(c, "api-job:" + current) and store.read(c, "api-job:" + saved):
-        current = saved
-    job = store.read(c, "api-job:" + current) or {}
+    ids = store.stock_ids(c, sid)
+    current = ids[0]
+    def material(prefix, suffix=""):
+        return store.stock_material(c, ids, prefix, suffix)
+    _, job = material("api-job:")
+    job = job or {}
     issues = {k: "" for k in ("prices", "finance", "annual", "interim", "peers")}
     issues.update({p["kind"]: p["note"] for p in job.get("materials", [])
                    if p["kind"] in issues and p.get("note") and (p["state"] == "failed" or p.get("coverage") == "partial")})
-    quote = store.read(c, "api-prices:" + current) or {}
-    progress = store.read(c, "price-gap:" + current)
-    if progress and progress.get("base") != quote.get("version"):
-        progress = None
+    price_id, quote = material("api-prices:")
+    quote = quote or {}
+    progress = read_price_progress(store, c, ids, price_id, quote, job) if quote or not as_of else None
     if not as_of:
         status = price_status(quote, progress, job.get("price_day", ""), job=job)
         if status:
@@ -44,22 +45,26 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None):
         expected = set(progress["missing"]).union(r["date"] for r in progress["data"]["rows"])
         gaps_in_quote = sorted(on for on in expected - observed if first < on < last)
     prices = price_history(raw_prices, quote.get("version"), quote.get("source", ""), issues["prices"], missing=gaps_in_quote)
-    links = store.read(c, "api-links:" + current) or []
-    editions = store.read(c, "api-finance:" + current) or []
+    if progress and not quote and not as_of:
+        prices = price_history(progress["data"], None, progress["source"], issues["prices"], missing=progress["missing"])
+    links = material("api-links:")[1] or []
+    finance_id, editions = material("api-finance:")
+    editions = editions or []
     close = prices["daily"][-1]["end"] if prices["daily"] else None
     cutoff = (close or as_of) if as_of else job.get("as_of")
     if as_of:
         links = [r for r in links if r["published_at"] < cutoff or r["published_at"] == cutoff and before_close(r)]
-        log = store.read(c,"api-finance-observations:"+current)
+        log = store.read(c,"api-finance-observations:"+finance_id)
         if log:
             editions = at_close(log, cutoff)
     reports = report_set(editions, links)
-    trend = (apply_comparatives(report_set(editions, links, cutoff, keep_missing=True)) if as_of else
+    trend = (close_reports(editions, links, cutoff) if as_of else
              current_reports(editions, links, cutoff or "9999-12-31"))
-    manifest = store.read(c,"api-finance-results:"+current) or {}
+    manifest = store.read(c,"api-finance-results:"+finance_id) or {}
     slot = None
-    if manifest.get("rule") in (RULE, "stock-finance-2026-12-01.1", "stock-finance-2026-12-01.2",
-                                "stock-finance-2026-12-01.3", "stock-finance-2026-12-01.4"):
+    legacy_current = (not as_of and manifest.get("rule") in {f"stock-finance-2026-12-01.{v}" for v in range(1, 6)}
+                      and not any("eps" in e["supplement"].get("conflicts", {}) for e in editions))
+    if manifest.get("rule") == RULE or legacy_current:
         if as_of:
             boundary = max((d for d in manifest["closes"] if d <= cutoff), default=None)
             slot = manifest["closes"].get(boundary)
@@ -74,18 +79,17 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None):
     if not peers or len(peers["metrics"]) != 6 or target and peer_day < target:
         issues["peers"] = job.get("peer_note") or "同花顺三级行业名单和六项来源数据尚未核齐" + (f"（行情目标日 {target}）" if target else "")
     aligned_peers = read_peers(store, c, current, close) if close and close == target and peers else None
-    share_record = store.read(c, f"api-total-shares:{current}:{close}") if close else None
+    share_id, share_record = material("api-total-shares:", ":" + close) if close else (current, None)
     share_issue = next((p["note"] for p in job.get("materials", [])
                         if p["kind"] == "capital" and p.get("source") == "所属交易所总股数"
                         and job.get("price_day") == close and p.get("note")), "")
-    issued = issued_figure(share_record, current, close, share_issue, read_original=Originals(store.db).get)
-    a_shares = a_share_figure(share_record, current, close, share_issue)
+    issued = issued_figure(share_record, share_id, close, share_issue, read_original=Originals(store.db).get)
+    a_shares = a_share_figure(share_record, share_id, close, share_issue)
     valuations = valuation(prices, trend, [], aligned_peers, issued=issued, a_shares=a_shares, current=True,
                            bases=result["bases"].get(max(trend)) if trend else None)
-    valuations["dividend"] = dividend_yield(store.read(c,"api-dividends:"+current) or {}, close, valuations["close"], cutoff=cutoff if as_of else None)
-    f10_business = store.read(c, "api-f10-business:" + current) or {}
-    business = read_business(f10_business,
-                             store.read(c, "api-business:" + current) or [], links, reports)
+    valuations["dividend"] = dividend_yield(material("api-dividends:")[1] or {}, close, valuations["close"], cutoff=cutoff if as_of else None)
+    f10_business = material("api-f10-business:")[1] or {}
+    business = read_business(f10_business, material("api-business:")[1] or [], links, reports)
     if as_of:
         business = []  # 当前经营资料及行业名单未建立收盘历史版本。
     for report in business:
@@ -103,10 +107,10 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None):
     history = [r for r in result["history"] if r["period"] >= first]
     if not quarter_series:
         history = [{k:v for k,v in r.items() if k != "quarter_series"} for r in history]
-    chart = prices
-    if progress and not quote and not as_of:
-        chart = price_history(progress["data"], None, progress["source"], issues["prices"], missing=progress["missing"])
-    return {"requested_id": sid, "prices": chart, "finance": history,
+    return {"requested_id": sid, "prices": prices, "finance": history,
+            **({"inapplicable": {end: tuple(report.data.get("inapplicable", {})) for end, report in trend.items()},
+                "peers_current": bool(peers and len(peers["metrics"]) == 6 and (not target or peer_day >= target))}
+               if for_job else {}),
             "business": business, "peers": peers, "valuation": valuations, "issues": issues,
             "finance_gaps": [{"period": p, "reason": reason} for p, reason in gaps.items()],
             "filings": [{"period": r["period_end"], "published": r["published_at"], "title": r["title"], "url": r["evidence"]}

@@ -87,6 +87,10 @@ class BseSupplementTests(TestCase):
         for invalid_rows in ([bar, bar], [last, bar], [dict(bar, cjl=1.5)], [dict(bar, cjje=None)]):
             with self.assertRaises(StockError):
                 price_rows(body(invalid_rows), start, end)
+        partial = price_rows(body([dict(bar, cjje=None), dict(last, jrsp="6.0", cjl="2,309")]), start, end)
+        self.assertEqual([(r["date"], r["volume"]) for r in partial], [(str(end), "2309")])
+        with self.assertRaises(StockError):
+            price_rows(body([dict(bar, companyCode="920002"), last]), start, end, {"920001"})
         with TemporaryDirectory(dir="/private/tmp") as root:
             source = StockSource(Path(root))
             spec = {"provider": "bse-prices"}

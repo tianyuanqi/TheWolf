@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 from time import monotonic
 import re
+import unicodedata
 from urllib.error import URLError, HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -31,8 +32,9 @@ RETIRED_SZSE_CHART_PATH = "/api/market/ssjjhq/getHistoryData"
 class StockError(Exception):
     """可向页面公开的错误，不暴露私有输入路径。"""
 
-    def __init__(self, code: str, message: str, status: int = 409):
+    def __init__(self, code: str, message: str, status: int = 409, *, upstream_status: int | None = None):
         self.code, self.message, self.status = code, message, status
+        self.upstream_status = upstream_status
         super().__init__(message)
 
 
@@ -420,9 +422,11 @@ class StockSource:
                     raise invalid("来源原件为空或超过允许的大小")
             return bytes(raw)
         except HTTPError as exc:
-            raise StockError("stock_material_unavailable", f"来源返回 HTTP {exc.code}") from exc
+            raise StockError("stock_material_unavailable", f"来源返回 HTTP {exc.code}", upstream_status=exc.code) from exc
         except (OSError, URLError) as exc:
-            raise StockError("stock_material_unavailable", "来源文件暂时无法取得") from exc
+            cause = exc.reason if isinstance(exc, URLError) else exc
+            reason = type(cause).__name__ if isinstance(cause, BaseException) else "网络连接失败"
+            raise StockError("stock_material_unavailable", f"来源文件暂时无法取得（{reason}）") from exc
 
     @staticmethod
     def read_exchange_browser(url: str, limit: int) -> bytes:
@@ -438,7 +442,7 @@ class StockSource:
         if result.returncode:
             status = re.fullmatch(rb"HTTP ([0-9]{3})\s*", result.stderr)
             reason = f"{provider}返回 HTTP {status[1].decode()}" if status else provider + "未能读取指定资料"
-            raise StockError("stock_material_unavailable", reason)
+            raise StockError("stock_material_unavailable", reason, upstream_status=int(status[1]) if status else None)
         if not 0 < len(result.stdout) <= limit:
             raise invalid("交易所响应为空或超过本次大小范围")
         return result.stdout
@@ -470,6 +474,23 @@ PRICE_FIELDS = [
     ("volume", "成交量", "股"),
     ("amount", "成交额", "元"),
 ]
+
+
+def source_number(value):
+    """供应商的数值或数字文本，支持明确的千分位格式。"""
+    if type(value) not in (Decimal, int, str) or len(str(value)) > 128:
+        return None
+    if isinstance(value, str):
+        value = unicodedata.normalize("NFKC", value).strip()
+        if re.fullmatch(r"[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?", value):
+            value = value.replace(",", "")
+    try:
+        result = Decimal(value)
+        if result.is_finite() and abs(result.as_tuple().exponent) <= 128 and abs(result.adjusted()) <= 128:
+            return result
+    except InvalidOperation:
+        pass
+    return None
 
 
 def validate_price_row(row: dict) -> None:

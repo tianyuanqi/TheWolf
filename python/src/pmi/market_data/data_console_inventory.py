@@ -7,10 +7,11 @@ from .etf_query.history import PRICE_FIELDS, checkpoints, trading_dates
 from .etf_query.manager import BY_COMPANY, SOURCES as MANAGER_SOURCES
 from .etf_query.nav_coverage import coverage as manager_coverage
 from .etf_query import legacy
-from .etf_query.download import display_facts, read_facts, window
+from .etf_query.download import RETRY_CODES, display_facts, issue_text, read_facts, window
 from .etf_query.identity import public_identity
 from .stock_lookup.finance_results import current_reports, released_inputs
 from .stock_lookup.peer_quotes import latest_closed
+from .stock_lookup.price_update import saved_price_segments
 from .stock_lookup.repository import DOMAIN
 from .stock_lookup.sources import SHANGHAI, StockError, exchange_sessions, price_start
 from .storage.documents import Documents
@@ -66,6 +67,7 @@ def directory(store, c):
                 record = store.read(c, "api-job:" + saved) or store.read(c, "download:" + saved) or {}
                 stocks[sid] = record.get("stock") or {"id": sid, "name": sid}
     etf_saved = set(legacy.members(c))
+    etf_saved.update(key.removeprefix("etf-job:") for key in keys(c, "etf-job:"))
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='etf_query_fact'").fetchone():
         etf_saved.update(row[0] for row in c.execute("SELECT DISTINCT fund FROM etf_query_fact"))
     for sid in etf_saved - funds.keys():
@@ -101,8 +103,7 @@ def stock_materials(store, c, sid, saved_ids, moment):
         if progress and progress.get("base") == quote.get("version"):
             rows.update(r["date"] for r in progress["data"]["rows"])
             price_missing.update(progress["missing"])
-        for key in keys(c, "price-segment:" + saved + ":"):
-            segment = store.read(c, key)
+        for segment in saved_price_segments(c, saved):
             rows.update(r["date"] for r in segment["rows"])
             if segment.get("saved_at"):
                 stamps.append(segment["saved_at"])
@@ -150,17 +151,18 @@ def last_saved(stamps):
     return max((datetime.fromisoformat(stamp).astimezone(SHANGHAI).isoformat() for stamp in stamps), default=None)
 
 
-def etf_materials(store, c, sid, fund, moment):
+def etf_materials(store, c, sid, fund, moment, *, facts=None, projected=None):
     today = moment.date().isoformat()
-    facts = read_facts(store, c, sid, today)
+    if facts is None:
+        facts = read_facts(store, c, sid, today)
     job = store.read(c, "etf-job:" + sid) or {}
     start, end = window(moment, None, job.get("start"))
     daily = {}
     portfolios = set()
     reports = set()
-    established = None
+    established = fund.get("established")
     listed = fund.get("listed_on")
-    for row in display_facts(facts, sid, today):
+    for row in projected if projected is not None else display_facts(facts, sid, today):
         values = row["data"]
         if row["kind"] == "daily":
             daily.setdefault(row["date"], {}).update(values)
@@ -187,6 +189,8 @@ def etf_materials(store, c, sid, fund, moment):
                     if feed == source.key:
                         reported.update(pending.get("history_incomplete:nav", ()))
             missing = {d for d in reported - complete if first <= d <= end}
+            if first <= end and end not in complete:
+                missing.add(end)
             issue = ""
             if missing or end not in complete:
                 nav = next(r for r in manager_coverage(fund, receipts, facts, first, end) if r.kind == "nav")
@@ -196,7 +200,22 @@ def etf_materials(store, c, sid, fund, moment):
             issue = ""
         result[kind] = material(observed, missing, issue)
     result["holdings"] = material(portfolios, reports - portfolios)
-    return result, store.read(c, "etf-saved:" + sid), bool(facts)
+    attempts = (job.get("result") or {}).get("issues", ())
+    fields = {"sz_price": "price", "kline": "price", "exchange_nav": "nav", "manager_nav": "nav",
+              "reports": "holdings", "notices": "holdings", "portfolio": "holdings"}
+    # 每个有缺口的栏目只列一条最近失败。已发布的记录继续决定覆盖与缓存状态。
+    latest = {}
+    for attempt in attempts:
+        kind = fields.get(attempt["kind"], attempt["kind"])
+        if kind in result and attempt["code"] in RETRY_CODES:
+            if kind not in latest or attempt["last"] >= latest[kind]["last"]:
+                latest[kind] = attempt
+    for kind, attempt in latest.items():
+        part = result[kind]
+        if part["gaps"] or not part["count"]:
+            part["issue"] = "；".join(filter(None, (part["issue"], "最近尝试 · " + issue_text(attempt))))
+    usable = any(r["kind"] != "share_review" or r["data"].get("status") != "failed" for r in facts)
+    return result, store.read(c, "etf-saved:" + sid), usable
 
 
 def inventory(store, c, moment):

@@ -7,15 +7,15 @@ from datetime import date, timedelta
 from html import unescape
 import json
 import re
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 from pdfminer.psexceptions import PSException
 from pdfplumber.utils.exceptions import PdfminerException
 
-from pmi.market_data.index_catalog import INDICES
+from pmi.market_data.index_catalog import ETF_DAY_K
 from .history import PRICE_FIELDS, checkpoints, months, needs_period, trading_dates
 from . import daily, manager, pcf
-from .performance import currency_code
+from .performance import MISSING_RETURN_SERIES, currency_code
 from pmi.market_data.stock_lookup.sources import StockSource, StockError
 from pmi.market_data.stock_lookup.szse import (
     ANNOUNCEMENTS, ARCHIVE, ARCHIVE_END, CURRENT, CURRENT_QUERY_DAYS, SzseReports, announcement_pdf_url,
@@ -40,8 +40,8 @@ HOSTS = (
     "reportdocs.static.szse.cn",
 ) + manager.HOSTS
 PAGE = 100
-PARSER_VERSION = 2
-QUARTERLY_VERSION = 3
+PARSER_VERSION = 4
+QUARTERLY_VERSION = 6
 
 
 def benchmark_index(url: str) -> str | None:
@@ -49,9 +49,8 @@ def benchmark_index(url: str) -> str | None:
     u = urlsplit(url)
     if u.scheme != "https" or u.netloc != "yunhq.sse.com.cn:32042" or u.fragment:
         return None
-    for index in INDICES:
-        if (not index.index_id.startswith("szse:") and index.index_id.endswith(":price")
-                and u.path == "/v1/sh1/dayk/" + index.code):
+    for index in ETF_DAY_K.values():
+        if u.path == "/v1/sh1/dayk/" + index.code:
             return index.index_id
     return None
 
@@ -80,7 +79,7 @@ def _date(value) -> str:
 
 def _amount(value, multiplier=1, *, positive=False):
     v = numeric(str(value))
-    if v is None or v < 0 or positive and v <= 0:
+    if v is None or any(mark in str(value) for mark in ("%", "％")) or v < 0 or positive and v <= 0:
         return None
     return format(v * multiplier, "f")
 
@@ -100,6 +99,17 @@ class Batch(list):
         self.raw = raw
         self.document = document
         self.checkpoint = None
+        self.issues = []
+
+    def problem(self, kind, source, first, last, reason, *, error=None, code="request_failed", stage=None):
+        if stage is None:
+            stage = "request" if isinstance(error, OSError) or isinstance(error, StockError) and error.code != "stock_input_invalid" else "parse"
+        if error is not None:
+            detail = error.message if isinstance(error, StockError) else str(error) if isinstance(error, ValueError) else type(error).__name__
+            reason = f"{reason}（{detail[:160]}）"
+        self.issues.append(dict(kind=kind, source=source, first=first, last=last,
+                                code=code, stage=stage, reason=reason))
+        return self, reason
 
 
 def _clean(text):
@@ -271,6 +281,58 @@ def _sz_rows(raw, code, catalog, page):
     return cols, rows, n, pages
 
 
+def _sz_items(row, cols, code):
+    items = {label: _clean(row.get(k, "")) for k, label in cols.items()}
+    codes = [v for k, v in items.items() if k in ("基金代码", "证券代码", "交易代码", "代码")]
+    if codes != [code]:
+        raise ValueError("深交所记录与所选基金不符")
+    dates = [v for k, v in items.items()
+             if k in ("净值日期", "净值归属日期", "估值日期", "交易日期", "交易日", "日期", "统计日期")]
+    if len(dates) != 1:
+        raise ValueError("日期字段待核")
+    return _date(dates[0]), items
+
+
+def _sz_price_reference(items):
+    for label in ("前收", "前收(元)", "前收盘价", "前收盘价(元)"):
+        if label in items:
+            return _amount(items[label], positive=True)
+    return None
+
+
+def saved_sz_price_references(store, sid, missing):
+    """只补已存行情漏读的交易所前收，沿用该原页最初可见的日期。"""
+    if not missing:
+        return
+    originals = defaultdict(dict)
+    with store.db.read() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
+            return
+        for on, public, url, doc in c.execute("""SELECT as_of,public_day,source,original_id FROM etf_query_fact
+                WHERE fund=? AND kind='daily' AND as_of BETWEEN ? AND ? AND source LIKE ?
+                AND original_id IS NOT NULL ORDER BY public_day,ordinal""",
+                (sid, min(missing), max(missing), SZ + "?%")):
+            if on in missing:
+                originals[url, doc].setdefault(on, public)
+    for (url, doc), dates in originals.items():
+        query = parse_qs(urlsplit(url).query)
+        if (query.get("CATALOGID") not in ([CURRENT], [ARCHIVE]) or query.get("TABKEY") != ["tab2"]
+                or query.get("txtDMorJC") != [sid[:6]]):
+            continue
+        try:
+            raw = Originals(store.db).get(doc)
+            cols, rows, _, _ = _sz_rows(raw, sid[:6], query["CATALOGID"][0], int(query["PAGENO"][0]))
+            recovered = Batch([], raw)
+            for row in rows:
+                on, items = _sz_items(row, cols, sid[:6])
+                if on in dates and (value := _sz_price_reference(items)) is not None:
+                    recovered.append(fact("daily", on, dates[on], url, {"price_reference": value}))
+            if recovered:
+                yield recovered, ""
+        except daily.SOURCE_ERRORS as error:
+            yield Batch([], None).problem("price", url, min(dates), max(dates), "已存深交所行情前收待核", error=error, stage="parse")
+
+
 def _sz_records(get, fund, catalog, start, end, clicked):
     """只按返回表头识别日期、基金代码、单位和币种；缺少单位的列不入库。"""
     code = fund["code"]
@@ -290,25 +352,18 @@ def _sz_records(get, fund, catalog, start, end, clicked):
         else:
             args.update(TABKEY="tab1", txtDm=code)
         url = SZ + "?" + urlencode(args)
-        raw = get(url)
-        cols, rows, n, pages = _sz_rows(raw, code, catalog, page)
+        try:
+            raw = get(url)
+            cols, rows, n, pages = _sz_rows(raw, code, catalog, page)
+        except daily.SOURCE_ERRORS as error:
+            error.requested_period = (url, start, end)
+            raise
         if count not in (None, n):
             raise ValueError("深交所总数变化")
         count = n
-        out = []
+        out = Batch([], raw)
         for row in rows:
-            items = {label: _clean(row.get(k, "")) for k, label in cols.items()}
-            codes = [v for label, v in items.items() if label in ("基金代码", "证券代码", "交易代码", "代码")]
-            if codes != [code]:
-                raise ValueError("深交所记录与所选基金不符")
-            date_values = [
-                v
-                for label, v in items.items()
-                if label in ("净值日期", "净值归属日期", "估值日期", "交易日期", "交易日", "日期", "统计日期")
-            ]
-            if len(date_values) != 1:
-                raise ValueError("日期字段待核")
-            on = _date(date_values[0])
+            on, items = _sz_items(row, cols, code)
             if on in seen:
                 raise ValueError("深交所分页重叠")
             seen.add(on)
@@ -348,21 +403,30 @@ def _sz_records(get, fund, catalog, start, end, clicked):
             if all(k in data for k in ("open", "high", "low", "close")):
                 op, hi, lo, close = (numeric(data[k]) for k in ("open","high","low","close"))
                 if not lo <= min(op,close) <= max(op,close) <= hi:
-                    raise ValueError("深交所行情高低价不符")
+                    for field in ("open", "high", "low", "close"):
+                        del data[field]
+                    out.problem("price", catalog, on, on, "深交所行情高低价不符")
+            if catalog in (ARCHIVE, CURRENT) and "close" in data:
+                if (value := _sz_price_reference(items)) is not None:
+                    data["price_reference"] = value
             if "close" in data or "amount" in data:
                 data["trade_currency"] = currency_code(items.get("交易币种") or items.get("交易货币")) or "CNY"
             if "nav" in data:
                 if unit := currency_code(items.get("净值币种") or items.get("净值计价币种")):
                     data["nav_currency"] = unit
             if not data:
-                raise ValueError("报表字段或单位待核")
+                out.problem("nav" if catalog in ("1833", "fund_jjjz") else catalog,
+                            catalog, on, on, "报表字段或单位待核")
+                continue
             pub = next((items[k] for k in ("披露日期", "公告日期", "公布日期") if items.get(k)), None)
             public = _date(pub) if pub else clicked
             if on <= public <= clicked:
                 record = fact("exchange_nav" if catalog=="1833" else "daily", on, public, url, data, first_seen=not pub)
                 record["check_revision"] = bool(pub)
                 out.append(record)
-        yield Batch(out, raw), ""
+            else:
+                out.problem(catalog, url, on, on, "披露日与资料日期或观察日不符")
+        yield out, ""
         if page >= pages:
             break
     if fetched != count:
@@ -409,17 +473,22 @@ def notice_pages(get, sid, left, right):
             page += 1
 
 
-def complete_notice_pages(get, sid, left, right):
-    pages = list(notice_pages(get, sid, left, right))
+def checked_notice_pages(get, sid, left, right):
     seen = set()
-    for _, _, rows, total in pages:
+    total = None
+    for page in notice_pages(get, sid, left, right):
+        _, _, rows, total = page
         for public, title, url in rows:
             if not left <= public <= right or not title or not official_url(url, sid) or url in seen:
                 raise ValueError("公告日期、身份或分页重复")
             seen.add(url)
-    if not pages or len(seen) != pages[-1][3]:
+        yield page
+    if len(seen) != total:
         raise ValueError("公告总数与逐页明细不符")
-    return pages
+
+
+def complete_notice_pages(get, sid, left, right):
+    return list(checked_notice_pages(get, sid, left, right))
 
 
 class OfficialSources:
@@ -440,6 +509,7 @@ class OfficialSources:
         listed = max(start, fund.get("listed_on") or start)
         currency_evidence = list(old)
         prior_pcf = []
+        saved_events = {}
         # 解析器扩充后重新读取已有原件。分项曾成功保存不等于整份报告已用新版解析过。
         with store.db.read() as c:
             local_reports = {r["url"]: r for r in legacy.reports(c, sid)}
@@ -456,6 +526,12 @@ class OfficialSources:
                                         WHERE fund=? AND original_id IS NOT NULL AND kind IN ('portfolio','holders','profile')
                                         ORDER BY ordinal""", (sid,))
                 notices_by_url = {r["source"]: r["data"] for r in old if r["kind"] == "notice"}
+                for url, public, doc in c.execute("""SELECT source,public_day,original_id FROM etf_query_fact
+                        WHERE fund=? AND kind='event' AND original_id IS NOT NULL
+                        AND (json_extract(payload,'$.type')!='split' OR json_extract(payload,'$.factor') IS NOT NULL)
+                        ORDER BY ordinal""", (sid,)):
+                    if url in notices_by_url:
+                        saved_events[url, public, notices_by_url[url]["title"]] = doc
                 for on, public, source, doc, kind in archived:
                     url = source.split("#")[0]
                     if not urlsplit(url).path.lower().endswith(".pdf"):
@@ -484,21 +560,44 @@ class OfficialSources:
                             restored = [r for r in rows if r["kind"] == "daily"]
                             currency_evidence.extend(restored)
                             yield Batch(restored, prior), ""
-                        except (ValueError, KeyError, OSError):
-                            yield [], "已存申赎清单原件待核"
-                    try:
-                        raw = get(url)
-                        yield Batch(pcf_rows(raw, code, start, end, clicked, url, currency_evidence), raw), ""
-                    except (StockError, ValueError, KeyError, OSError) as e:
-                        if isinstance(e, InterruptedError):
+                        except (ValueError, KeyError, OSError) as error:
+                            yield Batch([], None).problem("nav", url, first_seen, first_seen, "已存申赎清单原件待核", error=error, stage="parse")
+                    current = any(r["kind"] == "daily" and r["source"] == url and r["date"] == end
+                                  and r["public"] == clicked and r["data"].get("nav") is not None for r in currency_evidence)
+                    if not current:
+                        try:
+                            raw = get(url)
+                            yield Batch(pcf_rows(raw, code, start, end, clicked, url, currency_evidence), raw), ""
+                        except InterruptedError:
                             raise
-                        yield [], "最新申赎清单净值待补"
+                        except daily.SOURCE_ERRORS as error:
+                            yield Batch([], None).problem("nav", url, end, clicked, "最新申赎清单净值待补", error=error)
             yield from daily.sync(store, fund, job, old, stop, get, start, listed, selections)
 
         if "holdings" in selections:
             saved = set()
+            extracted = defaultdict(set)
+            for row in old:
+                url = row["source"].split("#")[0]
+                if url in receipts:
+                    identity = row["kind"]
+                    extracted[url].update((identity, key) for key, value in row["data"].items() if value)
+                    if identity == "portfolio" and any(v.get("weight") is not None for v in row["data"].get("assets", [])):
+                        extracted[url].add(("portfolio", "net_asset_weights"))
             for url, receipt in receipts.items():
-                if receipt["version"] == (QUARTERLY_VERSION if "季度报告" in receipt["title"] else PARSER_VERSION):
+                if not kinds and receipt.get("selection") == "holdings":
+                    local_reports[url] = receipt
+                    continue
+                quarterly = "季度报告" in receipt["title"]
+                version = QUARTERLY_VERSION if quarterly else PARSER_VERSION
+                required = {("share_review","basis"), ("daily","nav"), ("portfolio", "net_asset_weights"),
+                            ("portfolio", "positions"), ("portfolio", "industries")}
+                if not quarterly:
+                    required.update({("holders","institution"), ("holders","personal")})
+                if not receipt.get("period"):
+                    required = {("profile","benchmark_name"), ("profile","tracking_index")}
+                older_complete = receipt["version"] < version and required <= extracted[url]
+                if receipt["version"] == version or older_complete:
                     saved.add(url)
                 else:
                     local_reports[url] = receipt
@@ -539,12 +638,14 @@ class OfficialSources:
                         if batch and batch[0]["date"] >= start:
                             yield batch, ""
                         saved.add(url)
-                    except (ValueError, KeyError, OSError, PSException, PdfminerException):
-                        yield [], item["public"] + " 已有产品文件原表待核"
+                    except (ValueError, KeyError, OSError, PSException, PdfminerException) as error:
+                        yield Batch([], None).problem("holdings", url, item["public"], item["public"],
+                            "已有产品文件原表待核", error=error, stage="parse")
 
             with store.db.read() as c:
                 segments = checkpoints(c, sid)
             old_notices = {r["source"]: {"notice"} for r in old if r["kind"] == "notice"}
+            seen_notices = {(r["source"], r["public"], r["data"].get("title")) for r in old if r["kind"] == "notice"}
             feed = "reports" if kinds else "notices"
             from .share_review import index_reviews, review_ranges
             notice_reviews = [r for r in review_ranges([r for r in old if r["kind"] == "share_review"])
@@ -565,61 +666,52 @@ class OfficialSources:
                                               right >= recent and reviewed.get(left, "") < min(right, end))
                 if not needs_review and not needs_period(segments, feed, left, right, clicked, old_notices):
                     continue
-                indexed, failed = [], False
+                pages, disclosed = [], []
+                failed = False
                 try:
-                    pages = complete_notice_pages(get, sid, left, right)
+                    for page in checked_notice_pages(get, sid, left, right):
+                        pages.append(page)
+                        _, index_raw, entries, _ = page
+                        for public, title, url in entries:
+                            if stop.is_set():
+                                raise InterruptedError
+                            period = report_period(title)
+                            if kinds is not None and not period or public < start:
+                                continue
+                            product = "基金产品资料概要" in title and not any(
+                                w in title for w in ("提示性", "摘要", "关于", "更正公告"))
+                            if ((period or product and kinds is None) and url not in saved
+                                    and urlsplit(url).path.lower().endswith(".pdf")):
+                                try:
+                                    batch = parse(get(url), dict(url=url, period=period, public=public, title=title))
+                                    if batch:
+                                        yield batch, ""
+                                    saved.add(url)
+                                except InterruptedError:
+                                    raise
+                                except (StockError, ValueError, KeyError, OSError, PSException, PdfminerException) as error:
+                                    failed = True
+                                    yield Batch([], None).problem("holdings" if period else "profile", url,
+                                        period or public, period or public, "产品文件原表待补", error=error)
+                            if (period or public) >= start:
+                                disclosed.append(url)
+                                if (url, public, title) not in seen_notices:
+                                    notice = fact("notice", period or public, public, url,
+                                                  {"title":title, "type":"定期报告" if period else "基金公告"})
+                                    yield Batch([notice], index_raw), ""
                     if not kinds and left <= end:
-                        # 盘中已抓到的公告不足以证明当日收盘后的完整区间。
-                        yield from ((batch, "") for batch in index_reviews(get, sid, left, min(right, end), clicked, pages))
-                    for public, title, url, index_raw in ((day, title, link, raw) for _, raw, rows, _ in pages
-                                                            for day, title, link in rows):
-                        if stop.is_set():
-                            raise InterruptedError
-                        if not left <= public <= right or not official_url(url, sid):
-                            raise ValueError("公告披露日或来源与分段不符")
-                        period = report_period(title)
-                        if kinds is not None and not period or public < start:
-                            continue
-                        product = "基金产品资料概要" in title and not any(
-                            w in title for w in ("提示性", "摘要", "关于", "更正公告"))
-                        if ((period or product and kinds is None) and url not in saved
-                                and urlsplit(url).path.lower().endswith(".pdf")):
-                            try:
-                                batch = parse(get(url), dict(url=url, period=period, public=public, title=title))
-                                if batch:
-                                    yield batch, ""
-                                saved.add(url)
-                            except InterruptedError:
-                                raise
-                            except (StockError, ValueError, KeyError, OSError, PSException, PdfminerException):
-                                failed = True
-                                yield [], (period or public) + " 产品文件原表待补"
-                        notice = fact("notice",period or public,public,url,
-                                      {"title":title,"type":"定期报告" if period else "基金公告"})
-                        indexed.append(Batch([notice],index_raw))
-                    disclosed, receipt = [], None
-                    for batch in indexed:
-                        row = batch[0]
-                        if row["date"] >= start and row["public"] >= start:
-                            disclosed.append(row["source"])
-                            if receipt is not None:
-                                yield receipt, ""
-                            receipt = batch
+                        for batch in index_reviews(get, sid, left, min(right, end), clicked, pages, saved_events=saved_events):
+                            yield batch, ""
                     if not failed:
-                        if receipt is None:
-                            receipt = Batch([], None)
-                        receipt.checkpoint = (feed,left,right,{"notice":disclosed},{})
-                    if receipt is not None:
+                        receipt = Batch([], None)
+                        receipt.checkpoint = (feed, left, right, {"notice":disclosed}, {})
                         yield receipt, ""
                     failures = 0
                 except InterruptedError:
                     raise
-                except (StockError, ValueError, KeyError, TypeError, OSError):
-                    if not kinds and left <= end:
-                        source = _params(ANN, dict(SECURITY_CODE=code, START_DATE=left, END_DATE=right), 1) if sid.endswith(".SH") else ANNOUNCEMENTS
-                        yield Batch([fact("share_review", left, clicked, source, dict(
-                            fund=sid, start=left, end=min(right, end), basis="notices", status="failed"))], None), ""
-                    yield [], f"{left} 至 {right} 公告及定期报告索引待补"
+                except daily.SOURCE_ERRORS as error:
+                    source = SSE if sid.endswith(".SH") else ANNOUNCEMENTS
+                    yield Batch([], None).problem(feed, source, left, right, f"{left} 至 {right} 公告及定期报告索引待补", error=error)
                     failures += 1
                     if failures >= 3:
                         break
@@ -631,14 +723,14 @@ class OfficialSources:
 
         sid = fund["id"]
         reader = StockSource(store.db.root, hosts=HOSTS)
-        source = manager.BY_COMPANY.get(fund.get("manager"))
+        source = manager.for_company(fund.get("manager"))
 
         def get(url, body=None, *, benchmark=False, form=None):
             if stop.is_set():
                 raise InterruptedError
             if source and urlsplit(url).hostname in manager.HOSTS and not benchmark and body is None:
                 return manager.read_request(reader, source, sid, url, form)
-            is_kline = sid.endswith(".SH") and url == daily.kline_url(fund["code"])
+            is_kline = sid.endswith(".SH") and daily.kline_matches(url, sid)
             if form is not None or not (benchmark_index(url) if benchmark else official_url(url, sid) or is_kline or pcf.file_matches(url, sid)):
                 raise ValueError("来源地址不属于该交易所")
             return reader.read_url(
@@ -646,8 +738,11 @@ class OfficialSources:
             )
 
         known = list(old)
+        nav_failures = set()
         for rows, note in self._collect(store, fund, job, old, stop, get):
             known.extend(rows)
+            nav_failures.update(issue["kind"] for issue in getattr(rows, "issues", ())
+                                if issue["stage"] in ("request", "parse", "mapping"))
             yield rows, note
         if job.get("console_kinds"):
             return
@@ -656,10 +751,6 @@ class OfficialSources:
             job = dict(job,start=max(job["start"],max(established)))
         begin = max(job["start"], fund.get("listed_on") or job["start"])
         sessions = trading_dates(begin, job["end"]) if begin <= job["end"] else ()
-        verified = {
-            r["date"] for r in known if r["kind"] == "daily" and r["data"].get("events_verified") is True
-        }
-        missing = [on for on in sessions if on not in verified]
         if sid.endswith(".SZ"):
             files = {r["date"] for r in old if r["kind"]=="pcf"}
             for batch, note in pcf.history(get,store,sid,begin,job["clicked"][:10],old,stop):
@@ -670,7 +761,7 @@ class OfficialSources:
         else:
             yield [], "沪市申赎清单按最新原件读取，逐日历史清单覆盖待核"
         from .download import display_facts
-        visible = display_facts(known, sid)
+        visible = list(display_facts(known, sid))
         fields = defaultdict(set)
         for row in visible:
             if row["kind"] == "daily":
@@ -681,17 +772,52 @@ class OfficialSources:
                 yield [], f"{label}实存 {len(dates)} 日（{dates[0]} 至 {dates[-1]}）"
             gaps = [on for on in sessions if not set(required) <= fields[on]]
             if gaps:
-                yield [], f"{label}缺 {len(gaps)} 个交易日（{gaps[0]} 至 {gaps[-1]} 范围内）"
+                yield Batch([], None).problem("price" if required == PRICE_FIELDS else "shares",
+                    "交易所日频资料", gaps[0], gaps[-1], f"{label}缺 {len(gaps)} 个交易日", code="history_incomplete", stage="coverage")
             elif sessions:
                 yield [], f"{label}已覆盖目标内 {len(sessions)} 个交易日，最新 {sessions[-1]}"
         for key, label in (("nav","单位净值"), ("cumulative_nav","累计净值")):
             dates = sorted(on for on in fields if job["start"] <= on <= job["end"] and key in fields[on])
-            yield [], (f"{label}已存 {len(dates)} 个披露日（{dates[0]} 至 {dates[-1]}），"
-                       f"目标截至 {job['end']}" if dates else f"{label}尚未取得")
+            if dates:
+                yield [], f"{label}已存 {len(dates)} 个披露日（{dates[0]} 至 {dates[-1]}），目标截至 {job['end']}"
+            elif key == "cumulative_nav" and (not source or key not in source.fields(sid)):
+                yield Batch([], None).problem(key, "管理人官网", begin, job["end"],
+                    f"该份额类别的{label}来源未接入", code="source_not_connected", stage="mapping")
+            elif not nav_failures.intersection(("nav", "exchange_nav", "manager_nav", key)):
+                yield Batch([], None).problem(key, "基金净值披露", begin, job["end"],
+                    f"本地尚缺{label}，披露状态待核", code="history_incomplete", stage="coverage")
         if sid.endswith(".SH"):
             scale_days = sorted(on for on in fields if begin <= on <= job["end"] and "reported_size_cny" in fields[on])
             yield [], (f"上交所人民币规模已存 {len(scale_days)} 日（{scale_days[0]} 至 {scale_days[-1]}）"
                        if scale_days else "目标内尚无上交所人民币规模原值")
-        if missing:
-            yield [], f"事件完整依据缺 {len(missing)} 个交易日（{missing[0]} 至 {missing[-1]} 范围内）"
+        portfolio = max((r for r in known if r["kind"] == "portfolio"), default=None,
+                        key=lambda r: (r["date"], r["public"]))
+        from .identity import money_market
+        if money_market(fund) and not (portfolio and portfolio["data"].get("positions")):
+            yield Batch([], None).problem("top_stock_weight", "基金类型", begin, job["end"],
+                "货币市场基金的股票重仓及股票行业分布不适用", code="inapplicable", stage="calculation")
+        elif portfolio and portfolio["data"].get("no_stocks") is True:
+            yield Batch([], None).problem("top_stock_weight", portfolio["source"], portfolio["date"], portfolio["date"],
+                "本期报告明确无股票持仓，股票重仓合计不适用", code="inapplicable", stage="calculation")
         yield from benchmark.history(lambda url:get(url,benchmark=True), fund, job, known, stop)
+        # 用与详情相同的窗口、公告和普通日估算规则说明实际缺项。
+        if sessions and not any(values.intersection(("nav", "total_return_index")) for values in fields.values()):
+            recent = sessions[-60:]
+            yield Batch([], None).problem("fund_return", "基金收益窗口", recent[0], recent[-1],
+                MISSING_RETURN_SERIES, code="missing_input", stage="calculation")
+        elif visible:
+            from itertools import groupby
+            from .payouts import payout_bounds
+            from .view import notice_coverage, payout_documents, project
+            cutoff = job["clicked"][:10]
+            with store.db.read() as c:
+                catalog_day = store.etf_catalog(c)[0].get("as_of")
+                notices = notice_coverage(checkpoints(c, sid))
+                documents = payout_documents(c, sid, cutoff)
+            page = project(fund, catalog_day, visible, {}, estimates=True, today=date.fromisoformat(cutoff),
+                           notice_segments=notices, payout_limits=payout_bounds(visible, documents=documents, database=store.db))
+            for reason, group in groupby(page["rows"], key=lambda row: row.get("return_issue")):
+                if reason:
+                    dates = [row["date"] for row in group]
+                    yield Batch([], None).problem("fund_return", "基金收益窗口", dates[0], dates[-1],
+                        reason, code="missing_input", stage="calculation")

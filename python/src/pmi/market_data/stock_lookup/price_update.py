@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from pmi.market_data.close_results import UpdateResult, record_update, update_result
 from pmi.market_data.storage.database import CommitUncertain, digest
+from pmi.market_data.storage.documents import Documents
 from pmi.market_data.storage.originals import Originals
 from pmi.market_data.storage.tasks import task_writer
 from .market_sources import MarketDownload, Material
@@ -36,6 +37,54 @@ def quote_basis(quote):
         return data["turnover_basis"]
     legacy = {("SZ", "深交所官网个股日行情"): REPORT_BASIS, ("BJ", "北交所官网个股日 K"): "bse_day_k"}
     return legacy.get((data.get("stock_id", "")[-2:], quote.get("source")))
+
+
+def saved_price_segments(conn, sid):
+    """只读当前证券、当前交易所口径已提交的分段。"""
+    prefix = f"price-segment:{sid}:{PRICE_BASES[sid[-2:]]}:"
+    refs = [r[0] for r in conn.execute("SELECT revision FROM state WHERE domain_id=? AND key GLOB ?",
+                                        (DOMAIN, prefix + "*"))]
+    return Documents(conn).get_many(refs).values()
+
+
+def read_price_progress(store, conn, ids, price_id, quote, job):
+    if quote:
+        progress = store.read(conn, "price-gap:" + price_id)
+        return progress if progress and progress.get("base") == quote.get("version") else None
+    _, progress = store.stock_material(conn, ids, "price-gap:")
+    if progress and progress.get("base") is not None:
+        progress = None
+    # 首单可在已提交分段与发布缺项摘要之间中断。页面可从这些分段恢复同口径原值。
+    segments = [segment for sid in reversed(ids) for segment in saved_price_segments(conn, sid)]
+    if not segments:
+        return progress
+    sid = ids[0]
+    prior = (progress or {}).get("data", {})
+    basis = PRICE_BASES[sid[-2:]]
+    rows = {r["date"]: r for r in prior.get("rows", ())} if prior.get("turnover_basis") == basis else {}
+    original = rows.copy()
+    target = job.get("price_day") or (progress or {}).get("target")
+    listed, suspended = None, set()
+    for segment in sorted(segments, key=lambda item: item.get("saved_at") or ""):
+        history = segment.get("history", {})
+        listed = history.get("listed_on") or listed
+        suspended.update(r["date"] for r in history.get("suspensions", ()) if r.get("evidence"))
+        rows.update((r["date"], r) for r in segment["rows"] if not target or r["date"] <= target)
+    if not rows or progress and rows == original and target == progress.get("target"):
+        return progress
+    first = min(segment["first"] for segment in segments)
+    start = max(first, listed or first)
+    target = target or max(rows)
+    sessions = exchange_sessions(sid[-2:], day(start), day(target))
+    ordered = [rows[d] for d in sorted(rows) if start <= d <= target and d not in suspended]
+    if not ordered or sessions is None:
+        return progress
+    missing = sorted(set(sessions) - rows.keys() - suspended)
+    source = next((p["source"] for p in job.get("materials", ()) if p["kind"] == "prices" and p.get("source")), "")
+    note = f"已核实 {len(ordered)} 天，待补 {len(missing)} 天" if missing else "各日分段已保存，整段行情待发布"
+    data = dict(stock_id=sid, kind="prices", price_type="不复权", currency="CNY", turnover_basis=basis,
+                volume_unit="股", amount_unit="元", rows=ordered, coverage_start=ordered[0]["date"], coverage_end=ordered[-1]["date"])
+    return dict(data=data, base=None, source=source or (progress or {}).get("source", ""), note=note, missing=missing, target=target)
 
 
 def price_fill_dates(store, conn, sid, now, scope):
@@ -71,18 +120,20 @@ def price_fill_dates(store, conn, sid, now, scope):
 
 
 
-def price_failed_since(quote, job):
-    return bool(job and job.get("first_click_at", "") >= quote.get("acquired", "") and
-                any(p["kind"] == "prices" and p["state"] == "failed" for p in job.get("materials", [])))
-
-
 def price_status(quote, progress, target, *, job=None):
     """页面用行情自己的最近核验结果，首单和盘后补数共用。"""
     if progress and progress.get("base") == quote.get("version"):
         rows = progress["data"]["rows"]
         period = f"{rows[0]['date']} 至 {rows[-1]['date']}" if rows else "尚无已核实行情"
-        return dict(state="failed", coverage="partial", period=period, count=len(rows), note=progress["note"])
-    if quote.get("calendar_checked") and quote["through"] >= target and not price_failed_since(quote, job):
+        note = progress["note"]
+        failure = (job or {}).get("failures", {}).get("prices", {})
+        if failure.get("stage") == "save" and progress.get("target") == target:
+            note += "；上次行情本地保存未完成"
+            if failure.get("ranges"):
+                interval = failure["ranges"][-1]
+                note += f"（{interval['first']} 至 {interval['last']}）"
+        return dict(state="failed", coverage="partial", period=period, count=len(rows), note=note)
+    if quote.get("calendar_checked") and quote["through"] >= target:
         rows = quote["data"]["rows"]
         return dict(state="ready", coverage="complete", count=len(rows), object_id=quote["version"],
                     values=quote["values"], note=None, period=f"{rows[0]['date']} 至 {rows[-1]['date']}（含成交量、成交额）")
@@ -100,7 +151,8 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
         raise invalid(plan["issues"].get("prices") or "交易所日行情尚未配置")
     with store.db.read() as conn:
         old = store.read(conn, "api-prices:" + sid)
-        job = store.read(conn, "api-job:" + sid)
+        if sid.endswith(".SZ"):
+            market.previous_price_gap = store.read(conn, "price-gap:" + sid)
     previous = old.get("version") if old else None
     if old and old.get("through", "") > target:
         raise invalid("本地已保存了更新日期的行情")
@@ -146,7 +198,7 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
     added_days = tuple(on for on in added if on not in covered)
     reused = len(new["rows"]) - len(added_days)
     if (same_source and old.get("calendar_checked") and old["through"] == target and not added
-            and previous == material.spec["sha256"] and not price_failed_since(old, job)):
+            and previous == material.spec["sha256"]):
         return PriceUpdate(old, previous, (), None, reused=reused)
     changed = not old or data.get("rows") != new["rows"]
     acquired = datetime.now(SHANGHAI).isoformat() if changed else old.get("acquired", "")

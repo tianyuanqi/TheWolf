@@ -27,7 +27,7 @@ export function etfQuantity(v: number | null | undefined, unit: string, signed =
 }
 
 function readings(row: Row, tracking: boolean, volume: boolean) {
-  if (tracking) return ["基金 " + etfPct(row.fund_return), "基准 " + etfPct(row.benchmark_return)];
+  if (tracking) return ["基金 " + etfPct(row.fund_return) + (row.return_estimated ? "（估算）" : ""), "基准 " + etfPct(row.benchmark_return)];
   const trade = etfCurrency(row.trade_currency), nav = etfCurrency(row.nav_currency);
   const perShare = (v: number | null | undefined, digits: number, unit: string) => v == null ? "—" :
     etfNumber(v, digits) + (unit ? " " + unit + "/份" : "（币种待核）");

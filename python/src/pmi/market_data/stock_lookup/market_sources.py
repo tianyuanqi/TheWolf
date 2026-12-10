@@ -28,7 +28,7 @@ SMALL_FILE = 2 * 1024 * 1024
 
 
 def market_scope(root: Path, sid: str, today: date, pinned: str | None, *, hosts=(), catalog_member=False,
-                 business_source="") -> dict:
+                 business_source="", structured_finance=False) -> dict:
     """预览仅打开市场的日期及来源登记。重试始终固定首次点击时的资料日期。"""
     market = sid[-2:]
     base = root / "markets" / market
@@ -131,6 +131,9 @@ def market_scope(root: Path, sid: str, today: date, pinned: str | None, *, hosts
             else:
                 parts[kind] = dict(source=label + "公司公告及定期报告全文", provider=prefix + "-periodic")
                 del scope["issues"][kind]
+    if structured_finance and reports and not reason and "finance" not in parts:
+        parts["finance"] = dict(source="麦蕊财务接口", provider="mairui")
+        scope["issues"].pop("finance", None)
     if business_source and reports and not reason:
         scope["business_enabled"] = True
         for kind in ("annual", "interim"):
@@ -208,6 +211,7 @@ class MarketDownload:
         self.checked_channels = set()
         self.previous_finance = {}
         self.previous_prices = None
+        self.previous_price_gap = None
         self.previous_refresh = set()
         self.previous_shares = None
         self.report_periods: dict[str, str] = {}
@@ -345,7 +349,8 @@ class MarketDownload:
             elif spec.get("provider") == "bse-prices":
                 material.raw = read_bse_prices(self.inputs, self.remote, self.sid, end, material, self.previous_prices)
             elif spec.get("provider") == "szse-prices":
-                material.raw = read_szse_prices(self.inputs, self.sid, end, material, self.previous_prices)
+                material.raw = read_szse_prices(self.inputs, self.sid, end, material, self.previous_prices,
+                                                prior_gap=self.previous_price_gap)
             else:
                 material.raw = local_bytes(self.base / "prices" / (self.sid + ".json"), MAX_FILE)
             data = decode(material.raw)

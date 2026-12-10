@@ -19,10 +19,10 @@ PAGE_SIZE = 25
 INDEX_LIMIT = 2 * 1024 * 1024
 EDITION = re.compile(r"(?:全文)?(?:[（(](?:全文|A股(?:版)?|修订[版稿后]?|更正[版稿后]?|更新[版稿后]?)[）)])*")
 # 已逐份核实为递延薪酬补充披露。保留公告索引，只在选取财务报表版本时排除。
-PAY_SUPPLEMENT_URLS = {
-    "2021-12-31": "https://disc.static.szse.cn/disc/disk03/finalpage/2022-08-13/93f5998e-eebe-42a3-ad07-dfef30a8b3d8.PDF",
-    "2022-12-31": "https://disc.static.szse.cn/disc/disk03/finalpage/2023-08-04/37a7ff3b-2b6f-4c30-8994-5ed858aaad12.PDF",
-    "2023-12-31": "https://disc.static.szse.cn/disc/disk03/finalpage/2024-12-06/bf44b022-7a32-42a3-960b-19aca4cc1ada.PDF",
+PAY_SUPPLEMENTS = {
+    ("000001.SZ", "2021-12-31", "https://disc.static.szse.cn/disc/disk03/finalpage/2022-08-13/93f5998e-eebe-42a3-ad07-dfef30a8b3d8.PDF"),
+    ("000001.SZ", "2022-12-31", "https://disc.static.szse.cn/disc/disk03/finalpage/2023-08-04/37a7ff3b-2b6f-4c30-8994-5ed858aaad12.PDF"),
+    ("000001.SZ", "2023-12-31", "https://disc.static.szse.cn/disc/disk03/finalpage/2024-12-06/bf44b022-7a32-42a3-960b-19aca4cc1ada.PDF"),
 }
 
 
@@ -156,9 +156,8 @@ def filings_for_title(sid, public, issuer, title, original_url) -> list[dict]:
 def latest_editions(reports: list[dict]) -> list[dict]:
     editions = {}
     for filing in reports:
-        if (filing.get("stock_id") == "000001.SZ" and filing.get("kind") == "annual"
-                and filing["period_end"] in PAY_SUPPLEMENT_URLS
-                and filing.get("evidence") == PAY_SUPPLEMENT_URLS[filing["period_end"]]
+        if ((filing.get("stock_id"), filing["period_end"], filing.get("evidence")) in PAY_SUPPLEMENTS
+                and filing.get("kind") == "annual"
                 and filing.get("issue") and "补充公告" in filing.get("title", "")):
             continue
         by_date = editions.setdefault(filing["period_end"], {})

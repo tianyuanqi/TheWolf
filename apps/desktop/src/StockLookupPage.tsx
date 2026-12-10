@@ -2,7 +2,7 @@ import { DataConsoleNavigation } from "./DataConsolePage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "./apiClient";
 import { type Catalog, type Stock, StockClient } from "./stockLookupClient";
-import { errorText, Star, StockMaterials, stockName } from "./StockMaterials";
+import { errorText, Star, StockMaterials, stockName, storeUnavailable } from "./StockMaterials";
 import { EtfQueryDetail } from "./EtfQueryDetail";
 import type { PeerVisit } from "./StockResearch";
 import "./overview.css";
@@ -159,18 +159,25 @@ function Workspace({client, scope, theme, homeRequest}: {client: StockClient; sc
   useEffect(() => {
     const controller = new AbortController();
     setSearchBusy(true); setCatalogError("");
-    const timer = window.setTimeout(async () => {
+    let timer: number;
+    const read = async (retry: boolean) => {
       try {
         const page = await client.catalog(query, offset, controller.signal);
         if (controller.signal.aborted) return;
+        setCatalogError("");
         if (offset && catalog && (catalog.updated_at !== page.updated_at || catalog.etf_as_of !== page.etf_as_of || catalog.total !== page.total)) {
           setOffset(0); return;
         }
         setCatalog(previous => ({...page, query, items: offset && previous?.query === query
           ? [...previous.items.slice(0, offset), ...page.items] : page.items}));
-      } catch (e) { if (!controller.signal.aborted) setCatalogError(errorText(e)); }
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        setCatalogError(errorText(e));
+        if (retry && storeUnavailable(e)) timer = window.setTimeout(() => void read(false), 2000);
+      }
       finally { if (!controller.signal.aborted) setSearchBusy(false); }
-    }, query ? 80 : 0);
+    };
+    timer = window.setTimeout(() => void read(true), query ? 80 : 0);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [query, offset, client, catalogRetry]);
 
