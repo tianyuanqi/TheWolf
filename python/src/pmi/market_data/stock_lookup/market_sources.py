@@ -211,7 +211,6 @@ class MarketDownload:
         self.checked_channels = set()
         self.previous_finance = {}
         self.previous_prices = None
-        self.previous_price_gap = None
         self.previous_refresh = set()
         self.previous_shares = None
         self.report_periods: dict[str, str] = {}
@@ -349,8 +348,7 @@ class MarketDownload:
             elif spec.get("provider") == "bse-prices":
                 material.raw = read_bse_prices(self.inputs, self.remote, self.sid, end, material, self.previous_prices)
             elif spec.get("provider") == "szse-prices":
-                material.raw = read_szse_prices(self.inputs, self.sid, end, material, self.previous_prices,
-                                                prior_gap=self.previous_price_gap)
+                material.raw = read_szse_prices(self.inputs, self.sid, end, material, self.previous_prices)
             else:
                 material.raw = local_bytes(self.base / "prices" / (self.sid + ".json"), MAX_FILE)
             data = decode(material.raw)

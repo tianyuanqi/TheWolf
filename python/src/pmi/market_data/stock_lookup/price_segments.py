@@ -68,7 +68,7 @@ class PriceWindow:
     def gaps(self, defer=()):
         return missing_ranges(TradingRange(self.expected), self.rows.keys() | set(defer))
 
-    def accept(self, rows, requested, url, raw, media, *, cached=False):
+    def accept(self, rows, requested, url, raw, media, *, cached=False, archive_evidence=None):
         rows = sorted(rows, key=lambda r: r['date'])
         received = {r['date'] for r in rows}
         if len(received) != len(rows) or received - set(requested):
@@ -81,14 +81,21 @@ class PriceWindow:
                 self.invalid_row = f"{row['date']} · {exc}"
                 continue
             valid.append(row)
+        complete_validation = len(valid) == len(rows)
+        if not complete_validation:
+            archive_evidence = None
         rows = valid
         received = {r['date'] for r in rows}
-        if rows:
+        if rows or archive_evidence is not None:
+            segment = (self.basis, rows, self.first, self.history(), self.material) if rows else None
+            evidence = {"archive_evidence": archive_evidence} if archive_evidence is not None else {}
             refs = self.inputs.save('prices', url, [(url, raw)], media, reusable=received == set(requested), cached=cached,
-                                    price_segment=(self.basis, rows, self.first, self.history(), self.material))
+                                    price_segment=segment, **evidence)
+        if rows:
             self.material.retained.add(refs[0]['object_id'])
             self.material.spec['source_url'] = url
             self.rows.update((r['date'], r) for r in rows)
+        return complete_validation
 
     def history(self):
         return {k: self.material.spec[k] for k in ('listed_on', 'listing_evidence', 'previous_code', 'suspensions', 'listing_object', 'mapping_object')

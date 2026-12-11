@@ -17,8 +17,9 @@ export function readDailyConfig(args, repo) {
   const explicit = args[0] === '--config';
   const rest = explicit ? args.slice(2) : args;
   if ((!explicit && !repo) || (explicit && !args[1])
-      || (rest.length !== 0 && (rest.length !== 1 || rest[0] !== '--no-open'))) {
-    throw new Error('用法：npm start -- [--config /绝对路径/config.json] [--no-open]');
+      || rest.some(flag => flag !== '--no-open' && !(repo && flag === '--inherit-proxy'))
+      || new Set(rest).size !== rest.length) {
+    throw new Error('用法：npm start -- [--config /绝对路径/config.json] [--no-open]' + (repo ? ' [--inherit-proxy]' : ''));
   }
   const path = explicit ? args[1] : savedConfig(repo);
   if (typeof path !== 'string' || !isAbsolute(path) || resolve(path) !== path
@@ -30,5 +31,5 @@ export function readDailyConfig(args, repo) {
   try { bytes = readFileSync(fd); } finally { closeSync(fd); }
   if (bytes.byteLength > 65536) throw new Error('本机配置过大');
   const raw = bytes.toString('utf8');
-  return { path, raw, value: JSON.parse(raw), noOpen: rest.includes('--no-open') };
+  return { path, raw, value: JSON.parse(raw), noOpen: rest.includes('--no-open'), inheritProxy: rest.includes('--inherit-proxy') };
 }

@@ -9,7 +9,7 @@ from ..etf_flow.sources import SHARES_QUERY
 from ..stock_lookup.sources import StockError
 from ..stock_lookup.sse_prices import FIELDS, price_rows, price_url
 from ..index_history_calendar import TradingRange, missing_ranges
-from ..stock_lookup.szse import ARCHIVE, ARCHIVE_END, CURRENT, CURRENT_QUERY_DAYS
+from ..szse_archive import ArchiveRoute, ReportRouteMismatch, saved_boundary
 from . import manager
 from .history import PRICE_FIELDS, months, needs_period, trading_dates
 from .nav_coverage import failure, pending_fields, reported_days
@@ -157,16 +157,17 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
             except SOURCE_ERRORS as error:
                 consecutive += 1
                 permanent = isinstance(error, StockError) and not error.transient
-                if dates or permanent or not isinstance(error, (StockError, OSError)):
+                stop_prices = isinstance(error, StockError) and (error.stops_source or permanent and (
+                    not dates or error.upstream_status in (400, 404)))
+                if dates or permanent or stop_prices or not isinstance(error, (StockError, OSError)):
                     yield Batch([], None).problem("price", "上交所日 K", first, last, "上交所日 K 待补", error=error)
-                if permanent and (not dates or error.upstream_status in (400, 401, 403, 404, 429)):
+                if stop_prices:
                     break
                 if consecutive >= 3:
                     if resumed or job.get("slot"):
                         yield [], "上交所日 K 连续失败，行情缺日留待续传"
                         break
                     resumed = True
-                    consecutive = 0
                     yield [], "上交所日 K 连续失败，继续补查尚未尝试的行情区间"
 
     # 净值按实际披露日期审计。价格、份额可以另按上市后的交易日发现本地内缺。
@@ -221,6 +222,8 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
         cached = False
         return receipt
 
+    route = None
+
     def read_period(feed, left, right, days):
         nonlocal product, cached
         if source and feed == source.key:
@@ -254,21 +257,34 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
         elif feed == "shares":
             yield sh_share(get, code, left, observed), ""
         else:
-            catalog = ARCHIVE if right <= ARCHIVE_END.isoformat() else CURRENT
-            yield from _sz_records(get, fund, catalog, left, right, observed)
+            catalog = route.catalog(right)
+            missing = set(days)
+            mismatch = None
+            try:
+                for batch, note in _sz_records(get, fund, catalog, left, right, observed, route=route):
+                    missing.difference_update(r["date"] for r in batch)
+                    if batch.issues:
+                        missing.difference_update(i["first"] for i in batch.issues)
+                    yield batch, note
+            except ReportRouteMismatch as error:
+                mismatch = error
+            for other, group in route.alternate(catalog, days, sorted(missing), mismatch=bool(mismatch)):
+                mismatch = None
+                yield from _sz_records(get, fund, other, group[0], group[-1], observed, route=route)
+            if mismatch:
+                raise mismatch
 
     def requests_for(feed, gaps):
+        nonlocal route
         for gap in reversed(gaps):
             dates = gap.dates
             if feed == "shares" and sid.endswith(".SH"):
                 yield from ((on,) for on in reversed(dates))
             elif feed == "sz_price":
-                while dates:
-                    end_day = dates[-1]
-                    first = (date.fromisoformat(end_day) - timedelta(days=CURRENT_QUERY_DAYS-1)).isoformat()
-                    group = tuple(on for on in dates if on >= first and on > ARCHIVE_END.isoformat()) or (end_day,)
+                if route is None:
+                    route = ArchiveRoute(saved_boundary(store, "tab2"))
+                for _, group in route.groups(dates):
                     yield group
-                    dates = dates[:-len(group)]
             else:
                 yield dates
 
@@ -276,6 +292,7 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
                 and r["data"].get("nav") is not None}
     failures = defaultdict(int)
     deferred = []
+    probes = set()
     attempted = defaultdict(set)
     blocked = set()
     def periods():
@@ -285,7 +302,6 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
         # 其他栏目完成后，给暂缓来源一次机会补尚未尝试的区间。
         if job.get("slot"):
             return
-        failures.clear()
         for first, last, entry in deferred:
             yield first, last, entry, True
 
@@ -294,9 +310,8 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
         checked()
         if feed in blocked:
             continue
-        if failures[feed] >= 3:
-            if not resuming:
-                deferred.append((month_first, month_last, entry))
+        if failures[feed] >= 3 and not resuming:
+            deferred.append((month_first, month_last, entry))
             continue
         session_feed = feed in ("shares", "sz_price")
         left = max(month_first, listed) if session_feed else month_first
@@ -324,11 +339,13 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
             request_first, request_last = dates[0], dates[-1]
             if (request_first, request_last) in tried:
                 continue
-            if feed in blocked or failures[feed] >= 3:
+            if feed in blocked or failures[feed] >= 3 and (not resuming or feed in probes):
                 if feed not in blocked and not resuming:
                     deferred.append((month_first, month_last, entry))
                 failed = True
                 break
+            if failures[feed] >= 3:
+                probes.add(feed)
             tried.add((request_first, request_last))
             try:
                 for batch, note in read_period(feed, request_first, request_last, dates):
@@ -358,7 +375,7 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
                 yield receipt.problem(kind if kind != "daily" else feed, locator, first, last,
                     f"{first} 至 {last} {label}{reason}", error=error, code=state,
                     stage="mapping" if mapping else None)
-                if mapping or isinstance(error, StockError) and error.upstream_status in (401, 403, 429):
+                if mapping or isinstance(error, StockError) and error.stops_source:
                     blocked.add(feed)
                 if failures[feed] == 3:
                     yield [], f"{label}连续三段失败，已存日期保留，余下区间待补"

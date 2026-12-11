@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from pmi.market_data.storage.database import digest, now
 from pmi.market_data.storage.originals import Originals
+from .. import szse_archive
 from .repository import StockRepository
 from .sources import SHANGHAI, SourceRequests, StockError, StockSource, day, invalid
 
@@ -47,9 +48,11 @@ class ExchangeInputs:
         if json_body is not None and url != "https://www.szse.cn/api/disc/announcement/annList":
             raise invalid("该来源未登记公告查询请求")
         def reserve():
-            if self.requests.stop is not None and self.requests.stop.is_set():
-                raise InterruptedError("下载已取消")
-            if not self.change(kind, lambda c, record, part: count_request(record, self.plan)):
+            def count(c, record, part):
+                if self.requests.stop is not None and self.requests.stop.is_set():
+                    raise InterruptedError("下载已取消")
+                count_request(record, self.plan)
+            if not self.change(kind, count):
                 raise invalid("当前下载任务已变更")
         host = urlsplit(url).hostname
         if json_body is None and self.plan["max_requests"] == UNLIMITED and host in ("www.bse.cn", "static.sse.com.cn"):
@@ -142,6 +145,9 @@ class ExchangeInputs:
                     records.append(self.store.read(c, key))
             return records
 
+    def archive_cutoff(self):
+        return szse_archive.saved_boundary(self.store, "tab1")
+
     def saved_price_origin(self, basis: str):
         prefix = f"price-segment:{self.plan['stock_id']}:{basis}:"
         with self.store.db.read() as c:
@@ -181,7 +187,7 @@ class ExchangeInputs:
                            if any(key == self.key(url, on) for on in days)})
 
     def save(self, kind: str, locator: str, files: list[tuple[str, bytes]], media: str,
-             *, reusable: bool = True, price_segment=None, cached=False) -> list[dict]:
+             *, reusable: bool = True, price_segment=None, cached=False, archive_evidence=None) -> list[dict]:
         refs = []
 
         def save(c, record, part):
@@ -196,6 +202,9 @@ class ExchangeInputs:
                 revision = self.store.write(c, self.key(locator), dict(files=refs, reusable=reusable))
                 c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
                               ((revision, ref["object_id"]) for ref in refs))
+            if archive_evidence is not None:
+                cutoff, observed = archive_evidence
+                szse_archive.save_boundary(self.store, c, "tab1", cutoff, locator, refs[0]["object_id"], observed)
             if price_segment:
                 basis, rows, first, history, material = price_segment
                 if material.originals:

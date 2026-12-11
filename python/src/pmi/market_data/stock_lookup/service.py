@@ -507,6 +507,7 @@ class StockLookup:
                 )
             return True
 
+    @SourceRequests.order()
     def _run(self, sid: str, request_id: str, kinds: list[str], plan: dict) -> None:
         """请求在写事务之外，各分项独立核对和保存。"""
         listing_folder = self.catalog_root / plan["listing_catalog_date"] if self.catalog_root and plan.get("listing_catalog_date") else None

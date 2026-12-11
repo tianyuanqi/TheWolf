@@ -102,6 +102,8 @@ npm --prefix apps/desktop start -- --no-open
 
 `start`、`dev`、`start:fixed`均启动当前工作区并固定使用5173/8000；已有`TheWolf-daily.command`只需指向此工作区的`apps/desktop/scripts/start_fixed.mjs`。启动成功后自动打开5173，Ctrl+C关闭本次前后端。端口占用会给出明确错误，不自动改号、不接管未知进程；已有正确实例时直接使用页面。
 
+日常启动默认让后端读取 macOS 的网络代理设置。切换网络或 VPN 后，如需重开后端，在原启动窗口按 Ctrl+C，再双击 `TheWolf-daily.command`。如果这次特意在终端设置了代理和例外地址，从该终端运行 `./TheWolf-daily.command --inherit-proxy` 即可沿用这些变量。
+
 旧设计稿路径`/market/overview.html`会返回当前入口，并清除同源页面资源缓存，保留操作记录、偏好和Cookie。若Chrome缓存了旧首页和旧页面，输入根地址仍自动跳转，可打开一次`http://127.0.0.1:5173/market/overview.html?entry-reset=1`刷新旧缓存，之后继续使用根地址；无需清理全部浏览器数据。
 
 配置优先使用显式`--config`，否则读取`.local-data/config.json`。已有项目还可从旧`runtime-release.json`取得配置文件位置，或沿用旧`market-overview.json`；这些只是配置来源，不再选择旧源码包或扫描清单。配置只读取一次，端口在内存中统一为5173/8000，私有文件、数据根及金融写权限不被自动改写。无配置时说明缺少什么，不伪造真实数据或静默生成样本。

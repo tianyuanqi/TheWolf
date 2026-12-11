@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from calendar import monthrange
+from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
@@ -41,12 +44,18 @@ class StockError(Exception):
     """可向页面公开的错误，不暴露私有输入路径。"""
 
     def __init__(self, code: str, message: str, status: int = 409, *, upstream_status: int | None = None,
-                 transient=False, retry_after=None):
+                 transient=False, retry_after=None, connection_failure=False):
         self.code, self.message, self.status = code, message, status
         self.upstream_status = upstream_status
         self.transient = transient or upstream_status in (408, 500, 502, 503, 504)
         self.retry_after = retry_after
+        self.connection_failure = connection_failure
         super().__init__(message)
+
+    @property
+    def stops_source(self):
+        return (self.code in ("stock_connection_paused", "stock_source_paused", "stock_budget")
+                or self.upstream_status in (401, 403, 429))
 
 
 def network_error(exc, code="stock_material_unavailable", label="来源"):
@@ -64,21 +73,42 @@ def network_error(exc, code="stock_material_unavailable", label="来源"):
                           transient=exc.code == 429 and delay is not None, retry_after=delay)
     cause = exc.reason if isinstance(exc, URLError) else exc
     if isinstance(cause, TimeoutError):
-        return StockError(code, f"{label}文件暂时无法取得（网络读取超时）", transient=True)
+        return StockError(code, f"{label}文件暂时无法取得（网络读取超时）", transient=True, connection_failure=True)
     transient = (isinstance(cause, (TimeoutError, RemoteDisconnected, ConnectionError, IncompleteRead))
                  or getattr(cause, "errno", None) in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ETIMEDOUT, socket.EAI_AGAIN))
-    return StockError(code, f"{label}连接失败（{type(cause).__name__}）", transient=transient)
+    return StockError(code, f"{label}连接失败（{type(cause).__name__}）", transient=transient, connection_failure=transient)
+
+
+@dataclass
+class _HostConnection:
+    lock: Lock = field(default_factory=Lock)
+    failures: int = 0
+    retry_at: float = 0
 
 
 class SourceRequests:
     """同一任务只有一层重试。较长的来源限流直接暂缓，保留给下一次获准的更新。"""
+    CONNECTION_LIMIT = 5
+    CONNECTION_COOLDOWN = 60
+    _connections = defaultdict(_HostConnection)
     _cooldowns = {}
     _lock = Lock()
+    _order = ContextVar("source_request_order", default=None)
+
+    @staticmethod
+    @contextmanager
+    def order():
+        """一笔控制台或个股订单可创建多个读取器，共用本单的暂停和探测记录。"""
+        token = SourceRequests._order.set(SourceRequests._order.get() or ({}, set()))
+        try:
+            yield
+        finally:
+            SourceRequests._order.reset(token)
 
     def __init__(self, stop=None, *, store=None, check_writes=None):
         self.stop, self.store, self.check_writes = stop, store, check_writes
         self.loaded_hosts = set()
-        self.paused = {}
+        self.paused, self.probed = self._order.get() or ({}, set())
         self.exhausted = {}
 
     def wait(self, delay):
@@ -110,45 +140,92 @@ class SourceRequests:
                 self._cooldowns[key] = max(until, self._cooldowns.get(key, 0))
             return self._cooldowns.get(key, 0)
 
-    def run(self, host, send, *, reserve=None, attempts=5, key=None):
-        for attempt in range(attempts):
-            if self.stop is not None and self.stop.is_set():
-                raise InterruptedError("下载已取消")
-            if host in self.paused:
-                raise self.paused[host]
-            if key is not None and key in self.exhausted:
-                raise self.exhausted[key]
+    def _check_stop(self):
+        if self.stop is not None and self.stop.is_set():
+            raise InterruptedError("下载已取消")
+
+    def _attempt(self, host, connection, send, reserve):
+        # 一个主机同一时间只准入一次发送。不同主机独立，等待退避时释放主机锁。
+        while not connection.lock.acquire(timeout=0.2):
+            self._check_stop()
+        try:
+            self._check_stop()
             deadline = self.retry_deadline(host)
             remaining = deadline - time()
             if remaining > 30:
-                raise StockError("stock_source_paused", "来源要求稍后再访问", upstream_status=429,
-                                 retry_after=remaining)
+                raise StockError("stock_source_paused", "来源要求稍后再访问", retry_after=remaining)
             if remaining > 0:
                 self.wait(remaining)
+                self._check_stop()
                 extended = self.retry_deadline(host)
                 if extended > deadline and extended > time():
                     raise StockError("stock_source_paused", "来源延长了等待时间，本轮暂缓访问",
-                                     upstream_status=429, retry_after=extended - time())
+                                     retry_after=extended - time())
+            probe = connection.retry_at != 0
+            if probe and (monotonic() < connection.retry_at or host in self.probed):
+                raise StockError("stock_connection_paused", "来源连接暂缓，未发送，剩余范围待补")
             if reserve:
                 reserve()
             try:
-                return send()
+                result = send()
             except InterruptedError:
                 raise
             except (StockError, OSError, URLError, IncompleteRead) as exc:
                 error = exc if isinstance(exc, StockError) else network_error(exc)
+                failed_on_wire = error.connection_failure or error.upstream_status is not None
+                if probe and failed_on_wire:
+                    self.probed.add(host)
+                if error.retry_after or error.upstream_status == 429 and error.retry_after is None:
+                    self.retry_deadline(host, error.retry_after or 60)
+                if error.connection_failure:
+                    connection.failures += 1
+                    if connection.failures >= self.CONNECTION_LIMIT:
+                        connection.retry_at = monotonic() + self.CONNECTION_COOLDOWN
+                        error = StockError("stock_connection_paused", error.message + "。来源连续断连，暂缓 60 秒")
+                elif error.upstream_status is not None:
+                    connection.failures = 0
+                    connection.retry_at = 0
+                if probe and failed_on_wire and error.code != "stock_input_invalid":
+                    connection.retry_at = monotonic() + self.CONNECTION_COOLDOWN
+                    if not error.stops_source:
+                        error = StockError("stock_source_paused", error.message + "。恢复探测未成功，本轮暂缓该来源",
+                                           upstream_status=error.upstream_status, retry_after=error.retry_after)
+                    self.paused[host] = error
+                raise error from None
+            if probe:
+                self.probed.add(host)
+            connection.failures = 0
+            connection.retry_at = 0
+            return result
+        finally:
+            connection.lock.release()
+
+    def run(self, host, send, *, reserve=None, attempts=5, key=None):
+        attempts = min(attempts, 5)
+        scope = (str(self.store.db.root) if self.store else None, host)
+        with self._lock:
+            connection = self._connections[scope]
+        for attempt in range(attempts):
+            self._check_stop()
+            if host in self.paused:
+                raise self.paused[host]
+            if key is not None and key in self.exhausted:
+                raise self.exhausted[key]
+            try:
+                return self._attempt(host, connection, send, reserve)
+            except StockError as error:
+                if host in self.paused or error.code in ("stock_connection_paused", "stock_source_paused"):
+                    raise
                 wait = max(0.5 * 2**attempt, error.retry_after or 0)
-                if error.retry_after:
-                    self.retry_deadline(host, error.retry_after)
                 if (error.upstream_status == 429 and (not error.transient or attempt + 1 == attempts)
                         or error.retry_after is not None and (wait > 30 or attempt + 1 == attempts)):
-                    self.paused[host] = StockError(error.code, error.message + "，本轮暂停该来源",
-                                                  upstream_status=error.upstream_status, retry_after=error.retry_after)
-                    raise self.paused[host] from None
+                    self.paused[host] = error
+                    raise
                 if not error.transient or attempt + 1 == attempts:
                     if key is not None:
-                        self.exhausted[key] = StockError(error.code, error.message, error.status, upstream_status=error.upstream_status)
-                    raise error from None
+                        self.exhausted[key] = StockError(error.code, error.message, error.status,
+                                                         upstream_status=error.upstream_status)
+                    raise
             self.wait(wait)
 
 
@@ -531,7 +608,7 @@ class StockSource:
                 raw = bytearray()
                 while len(raw) <= limit:
                     if deadline is not None and monotonic() > deadline:
-                        raise StockError("stock_material_unavailable", "来源响应超过本次时限", transient=True)
+                        raise StockError("stock_material_unavailable", "来源响应超过本次时限", transient=True, connection_failure=True)
                     chunk = response.read1(min(65536, limit + 1 - len(raw)))
                     if not chunk:
                         break
@@ -539,7 +616,8 @@ class StockSource:
                 if type(length) is int and len(raw) < min(length, limit + 1):
                     raise IncompleteRead(b"", length - len(raw))
                 if not raw or len(raw) > limit:
-                    raise invalid("来源原件为空或超过允许的大小")
+                    raise StockError("stock_input_invalid", "来源原件为空或超过允许的大小",
+                                     upstream_status=getattr(response, "status", None))
             return bytes(raw)
         except (OSError, URLError, IncompleteRead) as exc:
             raise network_error(exc) from None
@@ -577,7 +655,7 @@ class StockSource:
                             message = line.strip()
                     process.wait(timeout=max(0, deadline - monotonic()))
                 except (TimeoutError, subprocess.TimeoutExpired):
-                    raise StockError("stock_material_unavailable", provider + "读取超时", transient=True) from None
+                    raise StockError("stock_material_unavailable", provider + "读取超时", transient=True, connection_failure=True) from None
                 finally:
                     if process.poll() is None:
                         process.stdin.close()
@@ -590,7 +668,8 @@ class StockSource:
                 if status:
                     headers = {"Retry-After": status[2].decode("ascii")} if status[2] else {}
                     raise network_error(HTTPError("", int(status[1]), "", headers, None), label=provider)
-                raise StockError("stock_material_unavailable", provider + "未能读取指定资料", transient=message == b"TEMPORARY")
+                raise StockError("stock_material_unavailable", provider + "未能读取指定资料", transient=message == b"TEMPORARY",
+                                 connection_failure=message == b"TEMPORARY")
             output.seek(0)
             raw = output.read(limit + 1)
         if not 0 < len(raw) <= limit:

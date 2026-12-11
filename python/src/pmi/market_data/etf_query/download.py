@@ -22,6 +22,7 @@ from pmi.market_data.stock_lookup.sources import SHANGHAI, STOCK_ID, StockError
 from pmi.market_data.storage.originals import Originals
 from .official import OfficialSources, benchmark_index, official_url, pcf_locator, pcf_rows
 from . import legacy
+from ..szse_archive import save_boundary
 from .official import Batch
 
 LOG = logging.getLogger(__name__)
@@ -393,7 +394,11 @@ def save_batch(store, c, sid: str, batch, records: list[dict], stamp: str, *, do
     """在调用者的同一事务内保存原件、已去重的事实和月回执，并返回实际变化。"""
     raw = getattr(batch, "raw", None)
     mapping = getattr(batch, "mapping", None)
-    original = Originals(store.db).put(raw, media_type(raw)) if raw and (records or document or mapping) else None
+    evidence = getattr(batch, "archive_evidence", None)
+    original = Originals(store.db).put(raw, media_type(raw)) if raw and (records or document or mapping or evidence) else None
+    if evidence and original:
+        boundary, url, observed = evidence
+        save_boundary(store, c, "tab2", boundary, url, original, observed)
     changes = {}
     added = append_facts(c, sid, records, stamp[:10], original, changes=changes, fetched_at=stamp) if records else 0
     if checkpoint := getattr(batch, "checkpoint", None):
@@ -427,6 +432,8 @@ class EtfDownloads:
     def request_meter(self, sid, request, stop):
         def reserve(host):
             def count(c):
+                if stop is not None and stop.is_set():
+                    raise InterruptedError("下载已取消")
                 self.check_writes()
                 c.execute("""CREATE TABLE IF NOT EXISTS etf_query_usage(
                     fund TEXT, request TEXT, host TEXT, sends INTEGER NOT NULL,
@@ -596,7 +603,8 @@ class EtfDownloads:
                         job["start"] = max(job["start"], row["data"]["established"])
                 stamp = self.clock().astimezone(SHANGHAI).isoformat()
                 records = daily_changes(current_daily, batch, stamp[:10])
-                if records or document or getattr(batch, "checkpoint", None) or getattr(batch, "mapping", None):
+                if (records or document or getattr(batch, "checkpoint", None) or getattr(batch, "mapping", None)
+                        or getattr(batch, "archive_evidence", None)):
                     stage = "save"
                     if batch:
                         kind, source = batch[0]["kind"], batch[0]["source"]

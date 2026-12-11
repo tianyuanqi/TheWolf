@@ -4,6 +4,7 @@ from hashlib import sha256
 import re
 from urllib.parse import urlencode
 
+from ..stock_lookup.sources import StockError
 from .history import checkpoints, months, needs_period
 from .reports import numeric
 
@@ -26,7 +27,7 @@ def index(get, code, left, right):
                     txtJCorDH=code, txtStart=left, txtEnd=right)
         url = SZ + "?" + urlencode(args)
         raw = get(url)
-        _, rows, n, pages = _sz_rows(raw, code, "sgshqd", page)
+        _, rows, n, pages, _ = _sz_rows(raw, code, "sgshqd", page)
         if n > 31 or pages > 2 or count not in (None, n):
             raise ValueError("清单索引总数不符")
         count = n
@@ -79,12 +80,10 @@ def history(get, store, sid, start, until, old, stop, *, manual=True):
     deferred = []
     failures = 0
     def periods():
-        nonlocal failures
         for first, last in months(start, until):
             if needs_period(receipts,"sz_pcf",first,last,until,keys):
                 yield first, last, None, False
         if manual:
-            failures = 0
             yield from deferred
 
     for first, last, remaining, resumed in periods():
@@ -93,7 +92,7 @@ def history(get, store, sid, start, until, old, stop, *, manual=True):
         if failures >= 3 and not resumed:
             deferred.append((first,last,None,True))
             continue
-        if failures >= 3:
+        if failures > 3:
             break
         prior = receipts.get(("sz_pcf",first))
         try:
@@ -102,17 +101,18 @@ def history(get, store, sid, start, until, old, stop, *, manual=True):
             raise
         except SOURCE_ERRORS as error:
             yield Batch([], None).problem("pcf", "深交所申赎清单索引", first, last, "深交所申赎清单待补", error=error)
-            if getattr(error,"upstream_status",None) in (401,403,429):
+            if isinstance(error, StockError) and error.stops_source:
                 break
             failures += 1
             continue
         pending = []
+        blocked = False
         queue = [(on,url) for on,url in sorted(files.items(),reverse=True)
                  if on not in known or known[on]["source"] != url]
         for pos,(on,url) in enumerate(queue):
             if stop.is_set():
                 raise InterruptedError
-            if failures >= 3:
+            if failures >= 3 and (not resumed or failures > 3):
                 if not resumed:
                     deferred.append((first,last,dict(queue[pos:]),True))
                 pending.extend(d for d,_ in queue[pos:])
@@ -128,8 +128,10 @@ def history(get, store, sid, start, until, old, stop, *, manual=True):
             except SOURCE_ERRORS as error:
                 pending.append(on)
                 yield Batch([], None).problem("pcf", "深交所申赎清单", on, on, "清单原件待补", error=error)
-                if getattr(error,"upstream_status",None) in (401,403,429):
-                    return
+                if isinstance(error, StockError) and error.stops_source:
+                    pending.extend(d for d, _ in queue[pos+1:])
+                    blocked = True
+                    break
                 failures += 1
         # 残段补完后仍保留原月账中的缺项，只清除已有正式原件的日期。
         omitted = set(prior[2].get("pcf",())) - set(files) - known.keys() if prior else set()
@@ -139,5 +141,7 @@ def history(get, store, sid, start, until, old, stop, *, manual=True):
         receipt = Batch([],None)
         receipt.checkpoint = ("sz_pcf",first,last,{"pcf":list(files)},{"缺清单":sorted(missing)} if missing else {})
         yield receipt, ""
+        if blocked:
+            break
         if not missing:
             failures = 0

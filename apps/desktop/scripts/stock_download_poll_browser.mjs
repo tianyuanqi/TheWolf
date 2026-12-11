@@ -43,14 +43,16 @@ try {
         }
         if (!readOnce) { readOnce = true; return base; }
         if (!window.recoverStatus) throw window.unavailable();
-        return {...base, request_id:'complete', page_complete:true, reason:'模拟下载结束'};
+        return {...base, request_id:'complete', page_complete:false,
+          materials:[{kind:'prices',state:'failed',coverage:'partial',count:1,period:'2026-11-24',note:'模拟归档连接中断'}],
+          reason:'近期行情 · 目标收盘日 2026-11-24 已入库\n历史行情 · 待补 1 个交易日（2026-11-23）'};
       },
       async research() {
         if (window.downloads && !window.recoverResearch) throw window.unavailable();
         const bar = {start:'2026-11-24', end:'2026-11-24', open:'10', high:'11', low:'9', close:'10',
           volume:'1000', amount:'10000', change:null, change_pct:null, ma5:null, ma20:null, coverage:''};
         return {prices:{daily:window.downloads?[bar]:[], weekly:[], monthly:[], version:null, source:'隔离交易所报表',
-          note:window.downloads?'已核实 1 天，待补 1 天（2026-11-25）':'上次的行情说明'},
+          note:window.downloads?'已核实 1 天，待补 1 天（2026-11-23）':'上次的行情说明'},
           business:[], peers:null, finance:[], finance_gaps:[], issues:{}, valuation:{date:null, items:[]},
           filings:[{period:'2025', title:'模拟年报', url:'#report'}]};
       },
@@ -63,10 +65,15 @@ try {
   assert.ok(await page.getByRole('heading', {name:'模拟公司'}).isVisible(), '状态读取失败时应保留股票详情');
   assert.ok(await page.getByText('上次的行情说明').isVisible(), '资料读取失败时应保留已展示内容');
   await page.evaluate(()=>{ window.recoverStatus = true; });
-  await page.getByText('模拟下载结束').waitFor({timeout:10000});
+  const summary = page.getByText(/近期行情 · 目标收盘日 2026-11-24 已入库/);
+  await summary.waitFor({timeout:10000});
+  assert.match(await summary.innerText(),/\n历史行情 · 待补 1 个交易日/);
   await page.getByRole('button', {name:'重新读取详情', exact:true}).waitFor();
   await page.evaluate(()=>{ window.recoverResearch = true; });
-  await page.getByText('已核实 1 天，待补 1 天（2026-11-25）').waitFor({timeout:10000});
+  await page.getByText('已核实 1 天，待补 1 天（2026-11-23）').waitFor({timeout:10000});
+  await page.getByText('下载明细',{exact:true}).click();
+  await page.getByText(/日行情 · 已保存 1 天，覆盖待补/).waitFor();
+  await page.getByText(/模拟归档连接中断/).waitFor();
   assert.ok(await page.getByRole('img', {name:'不复权 K 线与成交量，方向键查看相邻交易日'}).isVisible());
   assert.equal(await page.getByRole('alert').count(), 0);
   assert.equal(await page.evaluate(()=>window.downloads), 1);

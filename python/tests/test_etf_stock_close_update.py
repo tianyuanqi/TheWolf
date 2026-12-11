@@ -376,6 +376,46 @@ class CloseDataTests(unittest.TestCase):
             self.assertEqual(update_stock_daily(app, self.clock), update_result([listed, prior, "2026-11-25"]))
             get.assert_called_once()
 
+    def test_shenzhen_same_day_retry_starts_with_latest_gap_even_after_a_pause(self):
+        app = self.stock_app()
+        sid, listed, target = "001234.SZ", "2026-10-19", "2026-12-10"
+        self.clock = self.clock.replace(month=12, day=10)
+        document = self.root / "listing.json"
+        put(document, {"listing": listed})
+        calls = []
+        broken = True
+
+        def fetch(url, limit):
+            query = parse_qs(urlsplit(url).query)
+            first, last = (query[k][0] for k in ("txtBeginDate", "txtEndDate"))
+            calls.append((first, last))
+            if broken:
+                return b"[]"
+            return canonical(quote_table(sid[:6], first, last))
+
+        with patch.object(StockSource, "read_url", side_effect=fetch), patch(
+            "pmi.market_data.stock_lookup.listing.listing_for",
+            return_value=(day(listed), "https://www.szse.cn/test/listing", document)
+        ):
+            with self.assertRaises(StockError):
+                app.prepare_daily_price(sid, self.clock)
+            with app.store.db.read() as c:
+                gap = app.store.read(c, "price-gap:" + sid)
+            self.assertTrue(any(r.get("paused") for r in gap["failed_ranges"]))
+            self.assertIn(target, gap["missing"])
+            self.assertEqual(calls[0], ("2026-12-07", target))
+            broken = False
+            calls.clear()
+            update = app.prepare_daily_price(sid, self.clock, window=(listed, target))
+            self.assertEqual(calls[0], ("2026-12-07", target))
+            with app.store.transaction() as c:
+                publish_prices(app.store, c, sid, update)
+            calls.clear()
+            app.prepare_daily_price(sid, self.clock)
+            self.assertEqual(calls, [])
+            app.prepare_daily_price(sid, self.clock + timedelta(days=1))
+            self.assertEqual(calls, [("2026-12-11", "2026-12-11")])
+
     def test_shenzhen_routes_by_official_boundary(self):
         """官网调整归档分界后，老日期按天查归档，新日期按不超过五个自然日查现行表。"""
         app = self.stock_app()

@@ -6,6 +6,7 @@ import re
 from time import time
 from urllib.parse import urlsplit
 
+from pmi.market_data.close_results import price_download_summary
 from pmi.market_data.storage.database import StorageError, digest, location
 from pmi.market_data.storage.documents import Documents
 from pmi.market_data.storage.originals import Originals
@@ -21,7 +22,7 @@ from .mairui_quota import read_certificates, reserve as reserve_mairui
 from .mairui_finance import MairuiClient, TABLES, combine_editions, edition_key, finance_editions, selected_receipt
 from .market_sources import MarketDownload, Material, market_scope
 from .peer_quotes import latest_closed
-from .price_update import prepare_prices, price_status, publish_prices, read_price_progress
+from .price_update import PRICE_BASES, prepare_prices, price_status, publish_prices, quote_basis, read_price_progress
 from .repository import DOMAIN
 from .service import ACTIVE, StockLookup, parts_for
 from .sources import SHANGHAI, SourceRequests, StockError, day, invalid, decode, local_bytes
@@ -38,6 +39,26 @@ def merge_versions(old, incoming, key):
 
 def materials_complete(materials: list[dict]) -> bool:
     return all(p["state"] == "ready" and p.get("coverage") != "partial" for p in materials)
+
+
+def stock_price_summary(sid, target, quote, progress):
+    basis = PRICE_BASES[sid[-2:]]
+    data = quote.get("data", {}) if quote_basis(quote) == basis else {}
+    snapshots = [data]
+    missing = None
+    first = data.get("coverage_start") or next((row["date"] for row in data.get("rows", ())), None)
+    if first and target and quote.get("calendar_checked") and first <= target <= (quote.get("through") or ""):
+        missing = ()
+    if progress and progress["data"].get("turnover_basis") == basis:
+        snapshots.append(progress["data"])
+        if target and (progress.get("target") or "") >= target:
+            missing = progress.get("missing")
+    recent = "尚无已核实行情"
+    if any(row["date"] == target for snapshot in snapshots for row in snapshot.get("rows", ())):
+        recent = "已入库"
+    elif any(row["date"] == target and row.get("evidence") for snapshot in snapshots for row in snapshot.get("suspensions", ())):
+        recent = "已核实停牌"
+    return price_download_summary(target, recent, missing)
 
 
 def set_page_result(job: dict, page: dict) -> None:
@@ -117,12 +138,17 @@ class StructuredStockLookup(StockLookup):
             key = stock["id"] if saved else saved_id
             saved = saved or self.store.read(c, "api-job:" + key)
             status = {}
+            summary = ""
             if not saved or saved.get("lease", 0) <= time():
                 ids = self.store.stock_ids(c, sid)
                 price_id, quote = self.store.stock_material(c, ids, "api-prices:")
                 progress = read_price_progress(self.store, c, ids, price_id, quote, saved or {})
-                status = price_status(quote or {}, progress,
-                                      (saved or {}).get("price_day", ""), job=saved)
+                target = (saved or {}).get("price_day")
+                if not saved:
+                    target = (progress or {}).get("target") or (quote or {}).get("through")
+                status = price_status(quote or {}, progress, target or "", job=saved)
+                if saved or target:
+                    summary = stock_price_summary(stock["id"], target, quote or {}, progress)
             if saved:
                 self._current_capital_status(c, key, saved)
         now = datetime.now(SHANGHAI)
@@ -134,7 +160,12 @@ class StructuredStockLookup(StockLookup):
         view = self._view(preview, bool(plan), reason or preview.get("summary"), plan_id)
         price = next((p for p in view["materials"] if p["kind"] == "prices"), None)
         if price is not None:
+            prior_note = price.get("note") if price["state"] == "failed" else None
             price.update(status)
+            if summary:
+                view["reason"] = "\n".join(filter(None, (summary, view["reason"])))
+                if prior_note and prior_note not in (price.get("note") or ""):
+                    price["note"] = "\n".join(filter(None, (price.get("note"), "上次下载记录 · " + prior_note)))
         view["page_complete"] = bool(preview.get("page_complete")) and status.get("coverage") != "partial"
         view["job_active"] = preview.get("lease", 0) > time()
         return view
@@ -384,6 +415,7 @@ class StructuredStockLookup(StockLookup):
                 issues.append(f"{table} · 请求或本地读写失败")
         return tables, "；".join(issues) or None
 
+    @SourceRequests.order()
     def _download(self, sid, token, plan):
         stop = plan.get("stop", self.stop_event)
         cancelled = False

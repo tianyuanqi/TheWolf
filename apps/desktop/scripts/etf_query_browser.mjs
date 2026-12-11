@@ -53,8 +53,9 @@ try {
     const state={sent:0,until:0,reads:[],switchTo:null,currencyCase:'same',gapCase:null,
       rejectSubmission:false,workerFailed:false,noNewData:false,updateDelay:500,tokens:[]};
     const getJob=id=>({attempted:id===sid && state.sent>0,active:id===sid && Date.now()<state.until,
-      result:{state:state.workerFailed?'failed':state.noNewData?'current':'updated'},
-      note:state.workerFailed?'下载未完成，已新增 137 条。来源未通过核对。':state.noNewData?
+      result:{state:state.workerFailed?'failed':state.archivePartial?'partial':state.noNewData?'current':'updated'},
+      note:state.archivePartial?'近期行情 · 目标收盘日 2026-08-28 已入库\n历史行情 · 待补 1 个交易日（2026-08-25）\n\n模拟归档连接中断':
+        state.workerFailed?'下载未完成，已新增 137 条。来源未通过核对。':state.noNewData?
         '已新增 0 条字段或资料版本。待补：单位净值缺 1 个交易日。':'已新增 137 条字段或资料版本。'});
     const client={
       async etfView(id,days,obs,report,_signal,navPage=1) {
@@ -307,7 +308,14 @@ try {
   await history.getByRole('button',{name:'关闭'}).click();
   await history.waitFor({state:'detached'});
   assert.equal(await page.evaluate(()=>window.check.sent),sentBeforeHistory);
-  await page.evaluate(()=>{window.check.showHistory=false;});
+  await page.evaluate(()=>Object.assign(window.check,{showHistory:false,archivePartial:true,updateDelay:0}));
+  await page.getByRole('button',{name:'更新数据',exact:true}).click();
+  const summary=page.getByRole('status').filter({hasText:'目标收盘日 2026-08-28 已入库'});
+  await summary.waitFor();
+  assert.match(await summary.innerText(),/\n历史行情 · 待补 1 个交易日/);
+  assert.equal(await page.getByRole('alert').count(),0);
+  if(!await coverage.evaluate(el=>el.parentElement.open)) await coverage.click();
+  await page.getByText('模拟归档连接中断',{exact:true}).waitFor();
   // 生产工作台和真实客户端通过同一个内存响应边界，验证混合列表、收藏、最近浏览和个股详情。
   await page.setViewportSize({width:1360,height:900});
   await page.evaluate(()=>{

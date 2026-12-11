@@ -10,7 +10,7 @@ type DailyRow = EtfView["rows"][number];
 type NavHistory = NonNullable<EtfView["nav_history"]>;
 type Props = {id:string; client:StockClient; favorites?:Stock[]; favoriteDisabled:boolean;
   toggle:(stock:Stock)=>void; select:(stock:Stock)=>void; theme:string};
-type UpdateFeedback = {kind:"checked"} | {kind:"error"; message:string};
+type UpdateFeedback = {kind:"checked" | "partial"} | {kind:"error"; message:string};
 
 const holdingsNote = "尚无本地可核实的组合报告。";
 const tone = (value: number | null | undefined) => value == null || value === 0 ? "" : value > 0 ? "m-up" : "m-down";
@@ -282,7 +282,6 @@ function Days({days,change}:{days:number;change:(v:number)=>void}) {
 function downloadError(job: EtfJob) {
   if (job.result?.state === "interrupted") return "本次下载已中断，可以点击更新补取。";
   if (job.result?.state === "failed") return job.result.issues?.[0]?.reason || "本次下载未完成，可以点击更新重试。";
-  if (job.result?.state === "partial") return "部分资料可用，待补日期和原因见同步记录。";
   return "";
 }
 
@@ -320,7 +319,7 @@ export function EtfQueryDetail({id,client,favorites,favoriteDisabled,toggle,sele
         if(checkSubmitted && watchSubmitted.current && !result.job.active) {
           watchSubmitted.current=false;
           const message=downloadError(result.job);
-          setUpdateFeedback(message?{kind:"error",message}:{kind:"checked"});
+          setUpdateFeedback(message?{kind:"error",message}:{kind:result.job.result?.state==="partial"?"partial":"checked"});
         }
         if(result.job.active) timer=setTimeout(read,1200);
       } catch(error) {
@@ -349,6 +348,11 @@ export function EtfQueryDetail({id,client,favorites,favoriteDisabled,toggle,sele
   function observe(value:string) {setAsOf(value);setReport("");setNavPage(1);}
   const currency=etfCurrency(view?.currency??null);
   const managerCoverage=view?.manager_coverage?.fields ?? [];
+  // 回执首段是目标日与历史覆盖概览，后续段落保留原始下载记录。旧回执可直接展开。
+  const note = job?.note ?? "";
+  const receiptStart = !asOf && !sending && !job?.active && job === view?.job ? note.indexOf("\n\n") : -1;
+  const summary = receiptStart >= 0 ? note.slice(0,receiptStart) : "";
+  const receipt = summary ? note.slice(receiptStart+2) : note;
   const subtitle=view?.profile.filter(x=>["基金类型","跟踪指数","管理人","基金管理人"].includes(x.name) && x.value && !["—","资料待补","不适用"].includes(x.value)).map(x=>x.value);
   const readFailure=readError && <div role="alert" className="sq-error">{readError} <button onClick={()=>setReload(x=>x+1)}>重新读取 ETF 资料</button></div>;
   return <section className="eq" aria-label="ETF 详情">
@@ -362,18 +366,21 @@ export function EtfQueryDetail({id,client,favorites,favoriteDisabled,toggle,sele
         <button aria-label="上一只自选" disabled={favIndex<=0} onClick={()=>favorites && select(favorites[favIndex-1])}>‹</button>
         <button aria-label="下一只自选" disabled={favIndex<0||favIndex+1>=(favorites?.length??0)} onClick={()=>favorites && select(favorites[favIndex+1])}>›</button></div></header>
     {updateFeedback?.kind==="error" && <p role="alert" className="sq-error">{updateFeedback.message}</p>}
+    {updateFeedback?.kind==="partial" && !summary && <p role="status" className="eq-muted">部分资料可用，待补日期和原因见同步记录。</p>}
     {!(historyOpen && view?.nav_history) && readFailure}
     {(view || stock) && <>
       {view && <><Quotes view={view} updateChecked={updateFeedback?.kind==="checked"}/><div className="eq-quote-date">
         {view.nav_history && view.nav_history.total>0 && <button className="eq-link" aria-haspopup="dialog" onClick={()=>setHistoryOpen(true)}>查看历史净值与估算（{view.nav_history.total} 日）</button>}
         {view.trade_date && <span>行情日期 {view.trade_date}</span>}</div></>}
+      {summary && <p role="status" className="eq-muted" style={{whiteSpace:"pre-line"}}>{summary}
+        {job?.result?.state==="partial" && <><br/>缺项原因见「同步记录与历史覆盖」。</>}</p>}
       {(job?.attempted || managerCoverage.length>0 || Boolean(view?.rows.length)) && <details key={id} className="eq-issues" onToggle={e=>setCoverageFund(e.currentTarget.open?id:undefined)}>
         <summary>同步记录与历史覆盖</summary>
         {coverageFund===id && <>
           {managerCoverage.length>0 && <section aria-label="管理人官网接入情况">
             <h3>管理人官网</h3><Facts items={managerCoverage.map(item=>[item.label,item.summary])}/>
           </section>}
-          {job?.attempted && <><h3>{job.active?"本次下载记录":"上次下载记录"}</h3>{job.note.split("\n").map((line,i)=><p key={i}>{line}</p>)}</>}
+          {job?.attempted && <><h3>{job.active?"本次下载记录":"上次下载记录"}</h3>{receipt.split("\n").map((line,i)=><p key={i}>{line}</p>)}</>}
           {view && <FlowEvidence view={view}/>}
         </>}</details>}
       <div className="eq-tabrow"><div role="tablist" aria-label="ETF 详情栏目" className="eq-tabs">{tabs.map((label,i)=><button id={"eq-tab-"+i} key={label} role="tab"

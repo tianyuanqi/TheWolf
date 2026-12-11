@@ -165,6 +165,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
   const failed = parts.filter(p => p.state === "failed");
   const busy = sending || active(detail);
   const partial = parts.filter(p => p.coverage === "partial");
+  const savedPrices = parts.some(p => p.kind === "prices" && (p.count ?? 0) > 0);
   const allReady = ready.length === parts.length && !partial.length;
   const cached = !!research && !!(research.prices.daily.length || research.business.length || research.finance.length || research.peers || research.filings?.length);
   const peerAction=peerJob?.enabled && <button type="button" className="sd-link" disabled={peerSending||peerJob.active}
@@ -172,7 +173,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
   const peerNote=peerError||peerJob?.note||"";
   const state = busy ? (parts.some(p => p.state === "checking") ? "整理与校验中" : "下载中")
     : detail.page_complete && !readError && loadedVersion === version && cached ? "下载成功"
-    : cached ? "部分资料已就绪" : failed.length ? "下载未完成" : allReady ? "正在读取本地数据" : "尚未下载数据";
+    : cached || savedPrices ? "部分资料已就绪" : failed.length ? "下载未完成" : allReady ? "正在读取本地数据" : "尚未下载数据";
   const action = parts.some(p => p.kind === "prices" && p.state === "missing") ? "下载数据"
     : failed.length === parts.length ? "重试下载" : failed.length === 1 ? "重试" + titles[failed[0].kind] : failed.length ? "重试未完成项" : partial.length ? "补查未完成项" : "下载数据";
   const previous = favorites && index > 0 ? favorites[index - 1] : undefined;
@@ -208,7 +209,8 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
           <a href={filing.url} target="_blank" rel="noreferrer">{filing.title}</a> · {filing.published} 披露
         </li>)}</ul></details>}
       {(detail.request_id || parts.some(p=>p.note)) && <details><summary>下载明细</summary><ul className="sq-progress" aria-label="资料校验进度">{parts.map(part=><li key={part.kind}>
-        {titles[part.kind]} · {part.state === "ready" && part.coverage === "partial" ? "部分就绪" : states[part.state]}{part.note && <small>{part.period} · {part.note}</small>}
+        {titles[part.kind]} · {part.kind === "prices" && part.state === "failed" && part.coverage === "partial" && (part.count ?? 0) > 0
+          ? `已保存 ${part.count} 天，覆盖待补` : part.state === "ready" && part.coverage === "partial" ? "部分就绪" : states[part.state]}{part.note && <small>{part.period} · {part.note}</small>}
         {detail.local_plan_id && part.coverage === "partial" && (part.kind === "annual" || part.kind === "interim" || part.kind === "finance") &&
           <button className="sd-link" type="button" disabled={!detail.local_plan_id || busy}
             onClick={() => { if (part.kind === "annual" || part.kind === "interim" || part.kind === "finance") void download(part.kind); }}>
@@ -217,7 +219,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
           <button className="sd-link" type="button" disabled={!detail.enabled || busy}
             onClick={()=>void download("finance_index")}>补查缺失报告期</button>}
       </li>)}</ul></details>}
-      <div className="sq-action"><p>{detail.reason || (ready.length ? "已取得的资料可直接查看。" : "只下载当前股票的上述资料。")}</p>
+      <div className="sq-action"><p style={{whiteSpace:"pre-line"}}>{detail.reason || (ready.length ? "已取得的资料可直接查看。" : "只下载当前股票的上述资料。")}</p>
         <button className="sq-primary" disabled={!detail.enabled || busy} onClick={()=>void download()}>{busy ? state : detail.request_id ? "更新数据" : action}</button></div>
     </section>}
     {research && !cached && peerAction && <section className="sd-panel" aria-label="行业对比"><h2>行业对比</h2>{peerAction}<p role="status">{peerNote}</p>

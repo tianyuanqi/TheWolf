@@ -15,7 +15,7 @@ from .market_sources import MarketDownload, Material
 from .peer_quotes import latest_closed
 from .price_segments import PriceGap
 from .repository import DOMAIN, StockRepository
-from .sources import SHANGHAI, StockError, day, decode, exchange_sessions, invalid, price_start, verify_material
+from .sources import SHANGHAI, SourceRequests, StockError, day, decode, exchange_sessions, invalid, price_start, verify_material
 from .szse import DAY_K_BASIS, REPORT_BASIS
 
 PRICE_BASES = {"SH": "sse_day_k", "SZ": REPORT_BASIS, "BJ": "bse_day_k"}
@@ -151,8 +151,6 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
         raise invalid(plan["issues"].get("prices") or "交易所日行情尚未配置")
     with store.db.read() as conn:
         old = store.read(conn, "api-prices:" + sid)
-        if sid.endswith(".SZ"):
-            market.previous_price_gap = store.read(conn, "price-gap:" + sid)
     previous = old.get("version") if old else None
     if old and old.get("through", "") > target:
         raise invalid("本地已保存了更新日期的行情")
@@ -224,6 +222,7 @@ def publish_prices(store: StockRepository, conn: sqlite3.Connection, sid: str, u
     conn.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)", ((revision, ref) for ref in refs))
 
 
+@SourceRequests.order()
 def update_stock_daily(lookup, now: datetime) -> UpdateResult:
     """更新已有本地日 K 的股票。首次选一只股票，仍由个股页原入口下载。"""
     lookup.check_writes()

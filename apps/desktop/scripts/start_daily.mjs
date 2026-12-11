@@ -34,10 +34,16 @@ export function startManaged({ fixedPorts = false } = {}) {
     const args = process.argv.slice(2);
     if (process.platform !== 'darwin') throw new Error('托管入口目前仅验证macOS；其他平台请用独立启动');
     if (Object.keys(process.env).some(key => key.startsWith('WOLF_'))) throw new Error('托管入口拒绝继承WOLF配置覆盖，请使用明确本机配置');
-    const { path, raw, value, noOpen } = readDailyConfig(args, fixedPorts ? repo : undefined);
+    const { path, raw, value, noOpen, inheritProxy } = readDailyConfig(args, fixedPorts ? repo : undefined);
     if (typeof value.python !== 'string' || !isAbsolute(value.python)) throw new Error('必须显式指定已有Python解释器');
     const env = { ...process.env, PYTHONPATH: resolve(repo, 'python/src'), PYTHONDONTWRITEBYTECODE: '1' };
     delete env.PYTHONHOME; delete env.PYTHONPYCACHEPREFIX;
+    if (fixedPorts && !inheritProxy) {
+      // Darwin urllib 只在环境代理为空时读取系统设置，单独留下 NO_PROXY 也会遮住系统设置。
+      for (const key of Object.keys(env)) {
+        if (key.toLowerCase().endsWith('_proxy')) delete env[key];
+      }
+    }
     child = spawn(value.python, ['-B', '-m', 'pmi.managed_runtime', process.execPath, repo], { env, detached: true, stdio: ['pipe', 'pipe', 'inherit'] });
     child.stdin.on('error', () => {});
     child.stdin.write(JSON.stringify({ config: raw, config_path: path, fixed_ports: fixedPorts }) + '\n');

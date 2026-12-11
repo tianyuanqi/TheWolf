@@ -39,6 +39,31 @@ def filing(day, url, **other):
 
 
 class StockStructuredPageTest(unittest.TestCase):
+    def test_download_summarizes_saved_target_separately_from_older_gaps(self):
+        from pmi.market_data.stock_lookup.szse import REPORT_BASIS
+        sid, first, target = "001234.SZ", "2026-12-07", "2026-12-10"
+        part = dict(kind="prices", state="failed", coverage="partial", note="归档连接中断")
+        job = dict(as_of="2026-12-11", price_day=target, materials=[part], request_id="test", lease=0)
+        with TemporaryDirectory() as tmp, closing(StructuredStockLookup(initialize(Path(tmp).resolve(), activity=False))) as app:
+            with app.store.transaction() as c:
+                app.store.ensure_domain(c)
+                app.store.write(c, "catalog", dict(stocks=[dict(id=sid, code=sid[:6], market="SZ", name="测试股票")]))
+                app.store.write(c, "api-job:" + sid, job)
+            for saved, missing, recent, history in (
+                (target, [first], "已入库", f"待补 1 个交易日（{first}）"),
+                (first, [target], "尚无已核实行情", "已核对区间内无缺日"),
+            ):
+                with self.subTest(saved=saved):
+                    with app.store.transaction() as c:
+                        app.store.write(c, "price-gap:" + sid, dict(base=None, target=target, missing=missing,
+                            data=dict(turnover_basis=REPORT_BASIS, rows=[dict(date=saved)]), note="行情分段已保存"))
+                    detail = app.details(sid)
+                    self.assertIn(f"目标收盘日 {target} {recent}", detail["reason"])
+                    self.assertIn("历史行情 · " + history, detail["reason"])
+                    self.assertIn(part["note"], detail["materials"][0]["note"])
+                    with app.store.db.read() as c:
+                        self.assertEqual(app.store.read(c, "api-job:" + sid), job)
+
     def test_same_finance_fields_accept_supplier_formats_and_reject_other_market(self):
         from pmi.market_data.stock_lookup.mairui_finance import selected_receipt
         for sid in ("600123.SH", "920123.BJ"):

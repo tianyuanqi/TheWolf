@@ -163,6 +163,7 @@ class ManualMarketTests(TestCase):
     def test_shenzhen_archive_pause_keeps_recent_prices_and_resumes_untried_dates(self):
         sid, end = "001234.SZ", day("2025-11-06")
         inputs = Mock(source=self.app.source)
+        inputs.archive_cutoff.return_value = None
         inputs.prior_price_files.return_value = []
         inputs.saved_price_origin.return_value = {}
         segments, requests = [], []
@@ -181,8 +182,8 @@ class ManualMarketTests(TestCase):
                 raise StockError("stock_material_unavailable", "隔离源未返回该日")
             return canonical(quote_table(sid[:6], first, last, catalog))
         inputs.fetch.side_effect, inputs.save.side_effect = fetch, save
-        def run(prior_gap=None):
-            return read_szse_prices(inputs, sid, end, Material(b"", {"price_from":"2025-10-24"}), prior_gap=prior_gap)
+        def run():
+            return read_szse_prices(inputs, sid, end, Material(b"", {"price_from":"2025-10-24"}))
         unavailable = {"2025-10-29", "2025-10-30", "2025-10-31"}
         with self.assertRaises(StockError) as caught:
             run()
@@ -194,13 +195,13 @@ class ManualMarketTests(TestCase):
         self.assertEqual(first_gap["failed_ranges"][-1]["stage"], "request")
         requests.clear()
         with self.assertRaises(StockError) as caught:
-            run(first_gap)
+            run()
         self.assertEqual({on for on, _ in requests}, unavailable)
         self.assertEqual(set(caught.exception.preview["missing"]), unavailable)
         self.assertTrue(all(first < "2025-11-01" for first, _ in requests))
         requests.clear()
         unavailable.clear()
-        self.assertEqual(len(decode(run(caught.exception.preview))["rows"]), 10)
+        self.assertEqual(len(decode(run())["rows"]), 10)
         self.assertEqual([first for first, _ in requests], ["2025-10-31", "2025-10-30", "2025-10-29"])
 
     def test_structured_shenzhen_price_saves_only_verified_rows_when_close_is_late(self):
@@ -209,6 +210,7 @@ class ManualMarketTests(TestCase):
         table[0]["data"].pop()
         table[0]["metadata"]["recordcount"] = 2
         inputs = Mock(source=self.app.source, plan={"structured": True})
+        inputs.archive_cutoff.return_value = None
         inputs.prior_price_files.return_value = []
         inputs.price_segments.return_value = []
         inputs.saved_price_origin.return_value = {}

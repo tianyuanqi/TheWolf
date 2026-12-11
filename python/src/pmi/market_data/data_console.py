@@ -15,7 +15,7 @@ from .etf_query.download import RETRY_CODES, daily_changes, display_facts, issue
 from .stock_lookup.mairui_finance import edition_key
 from .stock_lookup.mairui_quota import legacy_used, read_certificates
 from .stock_lookup.price_update import price_fill_dates, publish_prices
-from .stock_lookup.sources import SHANGHAI, StockError
+from .stock_lookup.sources import SHANGHAI, SourceRequests, StockError
 from .storage import StorageError
 
 LOG = logging.getLogger(__name__)
@@ -318,6 +318,7 @@ class DataConsole:
         with self.store.transaction() as c:
             self._write_item(c, item)
 
+    @SourceRequests.order()
     def _execute(self, pending, certificate, now):
         try:
             for item in pending:
@@ -526,7 +527,8 @@ class DataConsole:
                 checkpoint = getattr(batch, "checkpoint", None)
                 stamp = self.clock().astimezone(SHANGHAI).isoformat()
                 records = daily_changes(versions, records, stamp[:10])
-                if not records and not checkpoint and not document and not getattr(batch, "mapping", None):
+                if not (records or checkpoint or document or getattr(batch, "mapping", None)
+                        or getattr(batch, "archive_evidence", None)):
                     continue
                 def save(c):
                     self.lookup.check_writes()

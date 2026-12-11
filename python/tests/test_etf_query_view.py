@@ -28,6 +28,42 @@ def result(data, **selection):
 
 
 class ViewTests(TestCase):
+    def test_download_summary_uses_order_date_and_complete_quote_fields(self):
+        from contextlib import closing
+        from datetime import datetime
+        from pmi.market_data.etf_query.download import append_facts
+        from pmi.market_data.etf_query.view import read_view
+        from pmi.market_data.stock_lookup.sources import SHANGHAI
+        from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
+        from sqlite_fixture import initialize
+
+        sid, first, target = "159001.SZ", DAYS[0], DAYS[-1]
+        job = dict(start=first, end=target, note="归档报表连接中断", result=dict(state="partial"))
+        fields = dict(open=2, high=2, low=2, close=2, volume=0)
+        def price(on, values):
+            return dict(fact("daily", on, values), source="https://www.szse.cn/test")
+        with TemporaryDirectory() as tmp, closing(StructuredStockLookup(initialize(Path(tmp).resolve()))) as app:
+            # 当前视图比订单晚一天，另一天的缺项不计在此单内。
+            app.etf_downloads.clock = lambda: datetime(2026, 8, 27, 16, tzinfo=SHANGHAI)
+            with app.store.transaction() as c:
+                app.store.ensure_domain(c)
+                app.store.write(c, "etf-catalog", dict(as_of=target, funds=[dict(FUND, id=sid, market="SZ", code=sid[:6], listed_on=first)]))
+                app.store.write(c, "etf-job:" + sid, job)
+                append_facts(c, sid, [price(first, dict(fields, amount=0)), price(target, fields)], target)
+            def read_note(**selection):
+                return read_view(app, sid, availability=True, **selection)["job"]["note"]
+            note = read_note()
+            self.assertIn(f"{target} 尚无完整行情", note)
+            self.assertIn("历史行情 · 待补 1 个交易日（" + DAYS[1] + "）", note)
+            with app.store.transaction() as c:
+                append_facts(c, sid, [price(target, dict(amount=0))], target)
+            note = read_note()
+            self.assertIn(f"{target} 已入库", note)
+            self.assertIn("其他历史缺项 · 日终份额 2 日", note)
+            self.assertTrue(note.endswith("\n\n" + job["note"]))
+            self.assertEqual(read_note(as_of=first), job["note"])
+            self.assertEqual(app.etf_downloads.status(sid)["note"], job["note"])
+
     def test_benchmark_descriptions_share_identity_without_changing_source_roles(self):
         from threading import Event
         from pmi.market_data.etf_query.benchmark import _index, assignments, history

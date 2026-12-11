@@ -7,7 +7,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
-from .history import trading_dates
+from ..close_results import price_download_summary
+from .history import PRICE_FIELDS, trading_dates
 from pmi.market_data.etf_flow.model import FlowError
 from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError, day
 from .identity import public_identity, money_market
@@ -526,6 +527,27 @@ def payout_documents(c, sid, cutoff):
     return documents
 
 
+def etf_price_summary(job, projected, materials):
+    target = job.get("end")
+    fields = {}
+    for row in projected:
+        if row["kind"] == "daily" and row["date"] == target:
+            fields.update(row["data"])
+    stored = all(fields.get(key) is not None for key in PRICE_FIELDS)
+    price = materials.get("price")
+    start = job.get("start")
+    missing = [on for on in price["gaps"] if on >= start] if price and start else None
+    summary = price_download_summary(target, "已入库" if stored else "尚无完整行情", missing)
+    other = []
+    for kind, label, unit in (("shares", "日终份额", "日"), ("nav", "单位净值", "日"), ("holdings", "持仓", "期")):
+        gaps = [on for on in materials.get(kind, {}).get("gaps", ()) if start and target and start <= on < target]
+        if gaps:
+            other.append(f"{label} {len(gaps)} {unit}")
+    if other:
+        summary += "\n其他历史缺项 · " + "、".join(other)
+    return summary
+
+
 def read_view(service, sid: str, *, manager_coverage=False, availability=False, **selection) -> dict:
     """普通读不创建任务或表，目录和日度、披露事实从同一个本地读事务取得。"""
     from .download import display_facts, load_fact_rows
@@ -580,10 +602,15 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
     if documents:
         from .payouts import payout_bounds
         selection["payout_limits"] = payout_bounds(projected, documents=documents, database=service.store.db)
-    result = project(fund, batch.get("as_of"), projected, service.etf_downloads.status(sid), **selection)
+    # 用同次读取的订单和行情生成回执，避免跨单拼接目标日与数据。
+    job_status = service.etf_downloads._status(job)
+    result = project(fund, batch.get("as_of"), projected, job_status, **selection)
     if not availability:
         result["job"].pop("result", None)
     else:
+        if job and not cutoff and not job_status["active"]:
+            summary = etf_price_summary(job, projected, materials)
+            result["job"]["note"] = summary + "\n\n" + job_status["note"]
         first_daily = min((r["date"] for r in projected if r["kind"] == "daily"), default="9999")
         for total in result["totals"]:
             if "status" in total:

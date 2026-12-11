@@ -20,14 +20,15 @@ from . import daily, manager, pcf
 from .performance import MISSING_RETURN_SERIES, currency_code
 from pmi.market_data.stock_lookup.sources import SourceRequests, StockSource, StockError
 from pmi.market_data.stock_lookup.szse import (
-    ANNOUNCEMENTS, ARCHIVE, ARCHIVE_END, CURRENT, CURRENT_QUERY_DAYS, SzseReports, announcement_pdf_url,
+    ANNOUNCEMENTS, SzseReports, announcement_pdf_url,
 )
+from ..szse_archive import ARCHIVE, CURRENT, HISTORY as SZ, ReportRouteMismatch, declared_boundary
+from ..storage.database import now
 from pmi.market_data.storage.originals import Originals
 from . import legacy
 from .reports import extract_report, numeric, report_period
 
 SSE = "https://query.sse.com.cn/commonQuery.do"
-SZ = "https://www.szse.cn/api/report/ShowReport/data"
 SIZE = "COMMON_SSE_ZQPZ_ETFZL_ETFJBXX_JJGM_MOREN_L"
 PCF = "COMMON_SSE_CP_JJLB_ETFJJGK_GGSGSHQD_JBXX_C"
 ANN = "COMMON_PL_JJXX_JJGG_L"
@@ -253,7 +254,7 @@ def _sse_list(get, sql, params):
         page += 1
 
 
-def _sz_rows(raw, code, catalog, page):
+def _sz_rows(raw, code, catalog, page, *, query_period=None):
     tables = json.loads(raw)
     tab = "tab2" if catalog in (ARCHIVE, CURRENT) else "tab1"
     matching = [t for t in tables if t.get("metadata", {}).get("tabkey") == tab]
@@ -261,9 +262,12 @@ def _sz_rows(raw, code, catalog, page):
         raise ValueError("深交所返回表不唯一")
     table = matching[0]
     meta = table["metadata"]
-    rows = table["data"]
+    boundary = None
+    if query_period is not None:
+        boundary = declared_boundary(meta, catalog, tab, code, *query_period, rejected=bool(table.get("error")))
     if meta.get("catalogid") != catalog or table.get("error"):
         raise ValueError("深交所报表不符或返回错误")
+    rows = table["data"]
     pagination = (meta["pageno"], meta["recordcount"], meta["pagecount"])
     reported_page, n, pages = map(int, pagination)
     if n < 0 or pages > 400 or not isinstance(rows, list) or (not rows and n):
@@ -280,7 +284,13 @@ def _sz_rows(raw, code, catalog, page):
     elif n == 0 and rows:
         raise ValueError("深交所报表或页码不符")
     cols = {k: _clean(re.split(r'<span[^>]+class=[\'"]?tip', v, maxsplit=1, flags=re.I)[0]) for k, v in meta["cols"].items()}
-    return cols, rows, n, pages
+    if boundary is not None:
+        labels = set(cols.values())
+        if (not labels.intersection(("交易日期", "交易日", "日期")) or
+                not labels.intersection(("基金代码", "证券代码", "交易代码", "代码")) or
+                not labels.intersection(("收盘价(元)", "今收(元)", "收盘(元)", "今收"))):
+            raise ValueError("深交所基金行情归档分界缺少对应行情表头")
+    return cols, rows, n, pages, boundary
 
 
 def _sz_items(row, cols, code):
@@ -323,7 +333,7 @@ def saved_sz_price_references(store, sid, missing):
             continue
         try:
             raw = Originals(store.db).get(doc)
-            cols, rows, _, _ = _sz_rows(raw, sid[:6], query["CATALOGID"][0], int(query["PAGENO"][0]))
+            cols, rows, _, _, _ = _sz_rows(raw, sid[:6], query["CATALOGID"][0], int(query["PAGENO"][0]))
             recovered = Batch([], raw)
             for row in rows:
                 on, items = _sz_items(row, cols, sid[:6])
@@ -335,12 +345,13 @@ def saved_sz_price_references(store, sid, missing):
             yield Batch([], None).problem("price", url, min(dates), max(dates), "已存深交所行情前收待核", error=error, stage="parse")
 
 
-def _sz_records(get, fund, catalog, start, end, clicked):
+def _sz_records(get, fund, catalog, start, end, clicked, *, route=None):
     """只按返回表头识别日期、基金代码、单位和币种；缺少单位的列不入库。"""
     code = fund["code"]
     count = None
     seen = set()
     fetched = 0
+    valid_pages = True
     for page in range(1, 401):
         args = dict(SHOWTYPE="JSON", CATALOGID=catalog, PAGENO=page)
         if catalog in (ARCHIVE, CURRENT):
@@ -356,7 +367,9 @@ def _sz_records(get, fund, catalog, start, end, clicked):
         url = SZ + "?" + urlencode(args)
         try:
             raw = get(url)
-            cols, rows, n, pages = _sz_rows(raw, code, catalog, page)
+            observed = now()
+            period = (start, end) if route is not None else None
+            cols, rows, n, pages, boundary = _sz_rows(raw, code, catalog, page, query_period=period)
         except daily.SOURCE_ERRORS as error:
             error.requested_period = (url, start, end)
             raise
@@ -366,6 +379,8 @@ def _sz_records(get, fund, catalog, start, end, clicked):
         out = Batch([], raw)
         for row in rows:
             on, items = _sz_items(row, cols, code)
+            if boundary and (on <= str(boundary)) != (catalog == ARCHIVE):
+                raise ReportRouteMismatch("深交所基金栏交易日与本页归档分界不符")
             if on in seen:
                 raise ValueError("深交所分页重叠")
             seen.add(on)
@@ -428,11 +443,15 @@ def _sz_records(get, fund, catalog, start, end, clicked):
                 out.append(record)
             else:
                 out.problem(catalog, url, on, on, "披露日与资料日期或观察日不符")
+        valid_pages = valid_pages and not out.issues
+        if page >= pages and fetched != count:
+            raise ValueError("深交所记录不完整")
+        if boundary is not None and page >= pages and valid_pages:
+            route.cutoff = boundary
+            out.archive_evidence = (boundary, url, observed)
         yield out, ""
         if page >= pages:
             break
-    if fetched != count:
-        raise ValueError("深交所记录不完整")
 
 
 def notice_pages(get, sid, left, right):
@@ -690,7 +709,7 @@ class OfficialSources:
                         raise
                     except (StockError, ValueError, KeyError, OSError, PSException, PdfminerException) as error:
                         yield Batch([], None).problem("event", url, public, public, "已登记的事件原件待补", error=error)
-                        if getattr(error, "upstream_status", None) in (401,403,429):
+                        if isinstance(error, StockError) and error.stops_source:
                             break
             failures = 0
             resumed = False
@@ -786,7 +805,7 @@ class OfficialSources:
                     source = SSE if sid.endswith(".SH") else ANNOUNCEMENTS
                     yield Batch([], None).problem(feed, source, left, right, f"{left} 至 {right} 公告及定期报告索引待补", error=error)
                     failures += 1
-                    if isinstance(error, StockError) and error.upstream_status in (401, 403, 429):
+                    if isinstance(error, StockError) and error.stops_source:
                         break
                     if failures >= 3:
                         if resumed or job.get("slot"):
@@ -795,7 +814,6 @@ class OfficialSources:
                             yield from read_daily()
                             daily_read = True
                         resumed = True
-                        failures = 0
         if not daily_read:
             yield from read_daily()
 

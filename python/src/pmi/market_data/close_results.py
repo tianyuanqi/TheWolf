@@ -16,6 +16,21 @@ class UpdateResult(TypedDict):
     failure_reason: str | None
 
 
+def price_download_summary(target: str | None, recent: str, missing: Iterable[str] | None) -> str:
+    """只描述该单目标日和目标日之前已核对的行情，不把缓存计为本次新增。"""
+    if not target:
+        return "近期行情 · 这笔记录未注明目标收盘日\n历史行情 · 覆盖待核实"
+    history = "覆盖待核实"
+    if missing is not None:
+        gaps = sorted({on for on in missing if on < target})
+        if gaps:
+            span = gaps[0] if len(gaps) == 1 else f"{gaps[0]} 至 {gaps[-1]}"
+            history = f"待补 {len(gaps)} 个交易日（{span}）"
+        else:
+            history = "已核对区间内无缺日"
+    return f"近期行情 · 目标收盘日 {target} {recent}\n历史行情 · {history}"
+
+
 def update_result(days: Iterable[str] = (), reason: str | None = None) -> UpdateResult:
     dates = sorted(set(days))
     return {"updated_dates": dates, "result": "failed" if reason else "success" if dates else "no_new_data",
