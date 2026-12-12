@@ -50,6 +50,10 @@ class StockRepository:
                     if str(exc) != "storage_writer_busy" or monotonic() >= deadline:
                         raise
                     sleep(0.035)
+            # 普通进度和发布事务也要先等本地读者退出，否则 SQLite 等待提交时
+            # 会阻止仍持有读快照的控制台从另一连接复核版本。
+            if commit_deadline is None:
+                commit_deadline = monotonic() + WRITE_WAIT_SECONDS
             with self.db.transaction(commit_deadline=commit_deadline, stop=stop) as connection:
                 yield connection
 

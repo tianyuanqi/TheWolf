@@ -1,10 +1,12 @@
 """在同步事务内发布可追溯的财务测算。历史以当日收盘前的披露版本选数。"""
 
+from collections import defaultdict
 from copy import copy
 from datetime import datetime, timedelta
 
 from pmi.market_data.storage.database import digest
-from .mairui_finance import already_public, before_close, edition_key, unambiguous_filings
+from .financial_dates import before_close, disclosure_time
+from .mairui_finance import already_public, edition_key
 from .research_finance import Report, financial_history, period_key
 from .research_valuation import trailing
 from .sources import day
@@ -110,10 +112,64 @@ def join_reports(older, newer):
     return report
 
 
+def _revision(link: dict) -> bool:
+    return any(word in link.get("title", "") for word in ("更正", "修订", "勘误", "更新"))
+
+
+def _ordered_revision(group: list[dict]) -> dict | None:
+    """同一发行人同一期的多份公告，仅在时序明确且最后一份明确为修订全文时选用。"""
+    if len({(r["stock_id"], r.get("issuer"), r.get("kind")) for r in group}) != 1:
+        return None
+    by_time = {disclosure_time(r): r for r in group}
+    if None in by_time or len(by_time) != len(group) or len({r["evidence"] for r in group}) != len(group):
+        return None
+    last = by_time[max(by_time)]
+    if not last.get("issue") and _revision(last) and "公告" not in last["title"]:
+        return last
+    return None
+
+
+def _version_inputs(editions: list[dict], links: list[dict]) -> tuple[list[dict], list[dict]]:
+    """在本次可见的公告内按期、日和全文选版。普通单版仍可使用缺少链接的分表。"""
+    groups = defaultdict(list)
+    for link in links:
+        groups[link["period_end"], link["published_at"]].append(link)
+    selected = {}
+    for key, group in groups.items():
+        valid = latest_editions(group)
+        if not valid:
+            continue
+        link = valid[0]
+        if len(group) > 1 and link.get("issue"):
+            link = _ordered_revision(group) or link
+        selected[key] = link
+    accepted = []
+    for edition in editions:
+        period, public, url = edition_key(edition)
+        link = selected.get((period, public))
+        if link:
+            # 旧版按股票分区保存，摘录未重复写代码，仍核对报告期、日期和原文链接。
+            stock_id = edition["supplement"].get("stock_id")
+            if link.get("issue") or (stock_id is not None and stock_id != link["stock_id"]):
+                continue
+            if url and url != link["evidence"]:
+                continue
+            if not url and (len(groups[period, public]) > 1 or _revision(link)):
+                continue
+        accepted.append(edition)
+    return accepted, list(selected.values())
+
+
 def report_set(editions, links, cutoff=None, *, keep_missing=False):
+    """按观察日收盘筛选公告，只返回能对应到全文的版本，按需保留待核期。"""
     eligible = [r for r in links if not cutoff or r["published_at"] < cutoff
                 or r["published_at"] == cutoff and before_close(r)]
-    supported = {(r["period_end"], r["published_at"], r["evidence"]) for r in unambiguous_filings(eligible)}
+    return _linked_reports(*_version_inputs(editions, eligible), keep_missing=keep_missing)
+
+
+def _linked_reports(editions: list[dict], eligible: list[dict], *, keep_missing: bool) -> dict[str, Report]:
+    """按已选定的每日版本合并跨日分表，同日各版不互相借用字段。"""
+    supported = {(r["period_end"], r["published_at"], r["evidence"]) for r in eligible if not r.get("issue")}
     by_link = {edition_key(e): e for e in editions}
     result = {}
     for link in latest_editions(eligible):
@@ -227,33 +283,45 @@ def apply_comparatives(reports):
     return out
 
 
-def released_inputs(editions, links, observed):
-    """已知公告的明确公开时分同时约束对应的供应商数据。"""
+def released_inputs(editions: list[dict], links: list[dict], observed: str | datetime) -> tuple[list[dict], list[dict]]:
+    """未来公告只挡住其对应版及无法区分的同日分表，保留已公开且已绑定的原版。"""
     moment = datetime.fromisoformat(observed) if isinstance(observed, str) else observed
-    future = {(r["period_end"],r["published_at"]) for r in links if not already_public(r,moment)}
-    return ([e for e in editions if edition_key(e)[:2] not in future and e["row"]["published_at"] <= moment.date().isoformat()],
-            [r for r in links if already_public(r,moment)])
+    visible, known, future = [], set(), set()
+    for link in links:
+        key = link["period_end"], link["published_at"]
+        if already_public(link, moment):
+            visible.append(link)
+            known.add((*key, link["evidence"]))
+        else:
+            future.add(key)
+    today = moment.date().isoformat()
+    released = []
+    for edition in editions:
+        key = edition_key(edition)
+        if key[1] <= today and (key[:2] not in future or key in known):
+            released.append(edition)
+    return released, visible
 
 
 def current_reports(editions, links, cutoff):
-    official = report_set(editions, [r for r in links if r["published_at"] <= cutoff], keep_missing=True)
+    """当前页和收盘回看共用公告匹配，当前页另可使用已取得的无披露日字段。"""
+    editions, links = _version_inputs(editions, [r for r in links if r["published_at"] <= cutoff])
+    official = _linked_reports(editions, links, keep_missing=True)
     reports = {}
     for e in sorted(editions, key=edition_key):
         row, data = e["row"], e["supplement"]
         end, public = row["date"], row["published_at"]
         if end > cutoff or public > cutoff:
             continue
-        linked = official.get(end)
-        if linked and linked.published == public and data.get("source_url") and linked.data.get("source_url") not in ("", None, data["source_url"]):
-            continue
         reports[end] = join_reports(reports.get(end), Report(row,data))
     # 后续正式更正已知而新字段未到时，不能继续使用原分母。
     for end, r in official.items():
         old = reports.get(end)
+        # 同日字段已经过全文匹配，不能再用只有部分分表的公告覆盖合并结果。
         if old and r.published <= old.published:
             continue
-        revised = any(t in f.get("title", "") for f in links if f["period_end"] == end
-                      and f["published_at"] == r.published for t in ("更正", "修订", "勘误", "更新"))
+        revised = any(f.get("issue") or _revision(f) for f in links
+                      if f["period_end"] == end and f["published_at"] == r.published)
         if not old or revised or (old.published and r.version):
             reports[end] = r
     return apply_comparatives(reports)
@@ -262,15 +330,12 @@ def current_reports(editions, links, cutoff):
 def close_reports(editions, links, cutoff):
     """收盘时已公开的版本。仅给披露日的供应商字段从次日可用。"""
     eligible = [r for r in links if r["published_at"] < cutoff or r["published_at"] == cutoff and before_close(r)]
-    official = report_set(editions, eligible, keep_missing=True)
+    editions, eligible = _version_inputs(editions, eligible)
+    official = _linked_reports(editions, eligible, keep_missing=True)
     by_period = {}
-    linked = {(r["period_end"], r["published_at"]) for r in eligible}
-    unambiguous = {(r["period_end"], r["published_at"]) for r in unambiguous_filings(eligible)}
     for e in editions:
         period, public, url = edition_key(e)
         if url or not public or not period <= public < cutoff:
-            continue
-        if (period, public) in linked and (period, public) not in unambiguous:
             continue
         by_period.setdefault(period, []).append(Report(e["row"], e["supplement"]))
     for period, versions in by_period.items():

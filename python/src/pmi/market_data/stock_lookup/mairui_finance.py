@@ -257,16 +257,26 @@ def finance_editions(sid, links, tables, cutoff, *, issuer=None, bank_proofs=Non
     if issuer is not None:
         dates.update((period, public) for table in ("income", "pershareindex", "cashflow", "balance")
                      for period, rows in typed.get(table, {}).items() for public, _ in rows)
+    # 同日多版时，分表只有日期，不能推断属于哪份全文。另按原文链接保留已核实的摘录。
+    targets = {(p, d, ""): filings.get((p, d)) for p, d in dates}
+    if statement_columns:
+        for link in links:
+            period, public = link["period_end"], link["published_at"]
+            if link["stock_id"] == sid and not link.get("issue") and (period, public) not in filings:
+                targets[period, public, link["evidence"]] = link
     first_public = {}
     result = []
-    for period, public in sorted(dates):
+    for (period, public, reference), link in sorted(targets.items()):
         if period[5:] not in ("03-31", "06-30", "09-30", "12-31") or public and not period <= public <= cutoff:
             continue
         first_public.setdefault(period, public)
-        link = filings.get((period, public))
-        income, index, cash, capital, balance = (
-            version(typed.get(k, {}).get(period, []), public, effective=k == "capital") for k in ("income", "pershareindex", "cashflow", "capital", "balance")
-        )
+        if reference:
+            income, index, cash, capital, balance = {}, {}, {}, {}, {}
+        else:
+            income, index, cash, capital, balance = (
+                version(typed.get(k, {}).get(period, []), public, effective=k == "capital")
+                for k in ("income", "pershareindex", "cashflow", "capital", "balance")
+            )
         matching_columns = [item for item in statement_columns if isinstance(item,dict) and link and
                             (item.get("stock_id"),item.get("period"),item.get("published"),item.get("reference")) ==
                             (sid,period,public,link["evidence"])]

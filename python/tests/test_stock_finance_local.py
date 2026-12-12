@@ -14,7 +14,9 @@ from pmi.market_data.storage.database import digest
 from pmi.market_data.stock_lookup.archived_ratios import with_archived_ratios
 from pmi.market_data.stock_lookup.dividends import combine_dividends, dividend_records, dividend_yield
 from pmi.market_data.stock_lookup.exchange_capital import METHOD
-from pmi.market_data.stock_lookup.finance_results import apply_comparatives, current_reports, join_reports, projection
+from pmi.market_data.stock_lookup.finance_results import (
+    apply_comparatives, close_reports, current_reports, join_reports, projection, released_inputs,
+)
 from pmi.market_data.stock_lookup.mairui_finance import finance_editions, selected_receipt
 from pmi.market_data.stock_lookup.research_finance import Report
 from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
@@ -35,6 +37,93 @@ def source(end, public, value):
 
 
 class LocalFinanceTest(TestCase):
+    def test_same_day_notice_only_invalidates_the_released_version_when_public(self):
+        end = "2025-12-31"
+        original = filing(end, D, "09:00:00", "年报")
+        tables = {"income": json.dumps([source(end, D, 100)])}
+        saved = finance_editions(SID, [original], tables, D, issuer="合成公司")
+        later = dict(filing(end, D, "18:00:00", "年报更正公告"), issue="更正全文待核", evidence="notice")
+        links = [later, original]
+        unbound = finance_editions(SID, links, tables, D, issuer="合成公司")
+        future = finance_editions(SID, [dict(later, issue="")], tables, D)
+        visible, known = released_inputs(saved + unbound + future, links, D + "T14:00:00+08:00")
+        self.assertEqual((visible, known), (saved, [original]))
+        self.assertEqual(current_reports(visible, known, D)[end].field("parent").value, 100)
+        wrong = deepcopy(saved)
+        wrong[0]["supplement"]["stock_id"] = "600999.SH"
+        self.assertIsNone(current_reports(wrong, known, D)[end].field("parent").value)
+        self.assertEqual(close_reports(saved + unbound, links, D)[end].field("parent").value, 100)
+        for correction, at_close in ((later, 100), (dict(later, published_time=None), 100),
+                                     (dict(later, published_time=D+"T15:00:00+08:00"), None)):
+            with self.subTest(correction=correction):
+                known = [original, correction]
+                self.assertEqual(close_reports(saved + unbound, known, D)[end].field("parent").value, at_close)
+                self.assertIsNone(current_reports(saved + unbound, known, D)[end].field("parent").value)
+                self.assertIsNone(close_reports(saved + unbound, known, "2026-10-29")[end].field("parent").value)
+
+    def test_same_day_corrections_need_ordered_full_reports_and_matching_fields(self):
+        end = "2025-12-31"
+        first = filing(end, D, "09:00:00", "年报")
+        noon = dict(filing(end, D, "12:00:00", "年报（修订版）"), evidence="z")
+        late = dict(filing(end, D, "16:00:00", "年报（更正后）"), evidence="a")
+        links = [late, first, noon]
+        tables = {"income": json.dumps([source(end, D, 999)])}
+        columns = [dict(stock_id=SID, period=end, target_period=end, published=D, reference=link["evidence"],
+                        table="利润表", column="本年", scope="合并", currency="CNY", unit="元",
+                        kind="facts", field="parent", value=value)
+                   for link, value in ((first, 100), (noon, 90), (late, 80))]
+        rows = finance_editions(SID, links, tables, D, issuer="合成公司", statement_columns=columns)
+        self.assertEqual(close_reports(rows, links, D)[end].field("parent").value, 90)
+        self.assertEqual(current_reports(rows, links, D)[end].field("parent").value, 80)
+        self.assertIsNone(current_reports(rows, links, D)[end].field("sales").value)
+        self.assertEqual(close_reports(rows, links, "2026-10-29")[end].field("parent").value, 80)
+        for other in (dict(noon, published_time=first["published_time"]), dict(noon, published_time=None),
+                      dict(noon, title="年报")):
+            self.assertIsNone(current_reports(rows, [first, other], D)[end].field("parent").value)
+        missing = finance_editions(SID, links, tables, D, issuer="合成公司", statement_columns=columns[:2])
+        self.assertIsNone(current_reports(missing, links, D)[end].field("parent").value)
+
+    def test_same_day_replay_keeps_trend_and_all_valuation_bases_on_one_edition(self):
+        end = "2025-12-31"
+        first = filing(end, D, "09:00:00", "年报")
+        late = dict(filing(end, D, "18:00:00", "年报（更正版）"), evidence="correction")
+        def edition(link, profit):
+            tables = {"income": json.dumps([dict(source(end, D, profit), yysr=profit*2)]),
+                      "balance": json.dumps([dict(jzrq=end, plrq=D, gsmgdqsyhj=profit*3)])}
+            return finance_editions(SID, [link], tables, D)
+
+        with TemporaryDirectory() as temp, closing(StructuredStockLookup(
+                initialize(Path(temp).resolve(), activity=False), None)) as app:
+            with app.store.transaction() as c:
+                app.store.ensure_domain(c)
+                app.store.write(c, "catalog", dict(stocks=[dict(id=SID, name="合成公司", market="SH", code=SID[:6])]))
+                app.store.write(c, "api-job:"+SID, dict(request_id="one", requests=0, as_of=D,
+                    materials=[dict(kind=k, state="ready", note=None) for k in ("finance","annual","interim")]))
+                app.store.write(c, "api-prices:"+SID, dict(data=dict(price_type="不复权", rows=[
+                    dict(date=D, open="12", high="12", low="12", close="12", volume="100", amount="1200")])))
+                app.store.write(c, "api-total-shares:"+SID+":"+D, dict(method=METHOD, stock_id=SID, date=D,
+                    shares=100, proof="合成交易所股本", sources=[{"object_id":"local"}]))
+
+            def check(as_of, profit):
+                view = app.research(SID, as_of=as_of)
+                trend = view["finance"][-1]
+                cards = view["valuation"]["items"]
+                self.assertEqual((trend["ttm_parent"], trend["ttm_sales"]), (str(profit), str(profit*2)))
+                self.assertEqual([i["base"] for i in cards], [str(profit*n) for n in (1, 3, 2)])
+                self.assertEqual([Decimal(i["value"]) for i in cards], [Decimal(1200)/(profit*n) for n in (1, 3, 2)])
+
+            app._publish_finance(SID, "one", edition(first, 100), [first], None, None, partial=False)
+            check(D, 100)
+            app._publish_finance(SID, "one", [], [late], None, None, partial=True)
+            pending = app.research(SID)
+            self.assertTrue(any(gap["period"] == end and "待核" in gap["reason"] for gap in pending["finance_gaps"]))
+            self.assertEqual([i["base"] for i in pending["valuation"]["items"]], [None]*3)
+            check(D, 100)
+            app._publish_finance(SID, "one", edition(late, 80), [late], None, None, partial=False)
+            with patch("pmi.market_data.stock_lookup.structured_view.projection", side_effect=AssertionError):
+                check(None, 80)
+                check(D, 100)
+
     def test_research_profile_marks_estimate_only_for_clients_that_can_display_it(self):
         from pmi.api import _dispatch_stock
         payload = dict(valuation={}, finance=[dict(

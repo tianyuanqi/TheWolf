@@ -1,6 +1,7 @@
 """数据控制台的合成工作库、请求计数和隔离来源。"""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from io import BytesIO
 import json
@@ -189,6 +190,43 @@ class DataConsoleTest(unittest.TestCase):
         with store.db.read() as c:
             self.assertIsNone(store.read(c, "console-run:" + token))
 
+    def test_stock_transaction_during_preview_version_check(self):
+        """预览已固定读快照，普通股票写入准备提交时，仍须能从观察连接复核版本。"""
+        sid, store = STOCKS[2], self.lookup.store
+        before = self.console.preview(sid, ["finance"])
+        self.assertEqual(before["estimated"], 2)
+        watch = store.db.watch_changes
+        checking, staged = Event(), Event()
+
+        @contextmanager
+        def overlap():
+            with watch() as unchanged:
+                def check():
+                    checking.set()
+                    self.assertTrue(staged.wait(3))
+                    # 留出进入提交阶段的时间，此时预览的读事务仍未释放。
+                    sleep(.1)
+                    return unchanged()
+                yield check
+
+        def update():
+            self.assertTrue(checking.wait(3))
+            with store.transaction() as c:
+                store.write(c, f"api-mairui:{sid}:income", {})
+                staged.set()
+
+        with ThreadPoolExecutor(2) as pool, patch.object(store.db, "watch_changes", side_effect=overlap):
+            saving = pool.submit(update)
+            preview = pool.submit(self.console.preview, sid, ["finance"])
+            self.assertEqual(preview.result(timeout=3), before)
+            saving.result(timeout=3)
+        after = self.console.preview(sid, ["finance"])
+        self.assertEqual(after["estimated"], 3)
+        token = str(uuid4())
+        with self.assertRaisesRegex(StockError, "预览"):
+            self.console.start(token, dict(asset=sid, kinds=["finance"], preview_id=before["preview_id"]))
+        self.assertEqual(self.console.snapshot()["runs"], [])
+
     def test_continuous_commits_release_planning_without_sending(self):
         sid, store = FUNDS[2], self.lookup.store
         preview = self.console.preview(sid, ["shares"])
@@ -318,6 +356,54 @@ class DataConsoleTest(unittest.TestCase):
             self.assertEqual(check_query(c)["etf_query_limited_evidence"], old["etf_query_limited_evidence"]+1)
             with self.assertRaises(ValueError):
                 append_facts(c, sid, [row], TODAY, fetched_at=TODAY+"T17:01:30")
+
+    def test_legacy_chain_survives_v2_backfill_correction_and_replay(self):
+        from hashlib import sha256
+        from pmi.market_data.etf_query.fact_integrity import check_query
+        from pmi.market_data.storage.originals import Originals
+
+        sid, store = FUNDS[3], self.lookup.store
+        first, second = "2026-12-01", "2026-12-02"
+        with store.transaction() as c:
+            baseline = check_query(c)
+            old = Originals(store.db).put(b"old receipt")
+            new = Originals(store.db).put(b"new receipt")
+            # 按旧写入端独立构造两版，避免用待测的新版指纹函数生成预期结果。
+            ancestor = None
+            for public, value in ((first, "2.0"), (second, "2.1")):
+                payload = json.dumps({"nav": value}, separators=(",", ":"))
+                parts = ["daily", first, public, URL, payload, ancestor]
+                ancestor = sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
+                c.execute("""INSERT INTO etf_query_fact
+                    (fund,kind,as_of,public_day,source,payload,fingerprint,original_id) VALUES(?,?,?,?,?,?,?,?)""",
+                          (sid, *parts[:-1], ancestor, old))
+            self.assertEqual(check_query(c)["etf_query_limited_evidence"],
+                             baseline["etf_query_limited_evidence"] + 2)
+            # 补早期字段时只能接第一版，此后更正应接披露日更晚的第二版。
+            rows = [fact("daily", first, first, URL, {"shares": 400}),
+                    fact("daily", first, TODAY, URL, {"nav": "2.2", "shares": 400})]
+            for expected in (2, 0):
+                self.assertEqual(append_facts(c, sid, rows, TODAY, new, fetched_at=NOW.isoformat()), expected)
+            self.assertEqual(check_query(c), dict(etf_query_verified=baseline["etf_query_verified"] + 2,
+                etf_query_limited_evidence=baseline["etf_query_limited_evidence"] + 2))
+            n = c.execute("SELECT max(ordinal) FROM etf_query_fact WHERE fund=?", (sid,)).fetchone()[0]
+        for cutoff, value in ((first, 2), (second, 2.1), (TODAY, 2.2)):
+            row = read_view(self.lookup, sid, as_of=cutoff)["rows"][0]
+            self.assertEqual((row["nav"], row["shares"]), (value, 400))
+        normal = read_view(self.lookup, FUNDS[0], as_of=TODAY)
+        with store.transaction() as c:
+            for table, field, value in (("fact", "original_id", old), ("fact", "public_day", second),
+                                        ("acquisition", "fetched_at", TODAY+"T18:01:00+08:00")):
+                with self.subTest(field=field):
+                    c.execute("SAVEPOINT changed")
+                    c.execute(f"UPDATE etf_query_{table} SET {field}=? WHERE ordinal=?", (value, n))
+                    with self.assertRaisesRegex(StorageError, "storage_etf_query_version_conflict"):
+                        check_query(c)
+                    with self.assertRaisesRegex(StorageError, "storage_etf_query_version_conflict"):
+                        read_view(self.lookup, sid, as_of=TODAY)
+                    self.assertEqual(read_view(self.lookup, FUNDS[0], as_of=TODAY), normal)
+                    c.execute("ROLLBACK TO changed")
+                    c.execute("RELEASE changed")
 
     def test_fund_full_and_read_detect_changed_evidence(self):
         from pmi.market_data.storage.validation import check_all

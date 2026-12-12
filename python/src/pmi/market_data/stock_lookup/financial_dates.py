@@ -4,7 +4,7 @@ import re
 
 from .sources import day, SHANGHAI, StockError, source_number as number
 
-__all__ = ["iso_day", "before_close", "number"]
+__all__ = ["iso_day", "disclosure_time", "before_close", "number"]
 
 
 def iso_day(value) -> str:
@@ -20,16 +20,22 @@ def iso_day(value) -> str:
         return ""
 
 
-def before_close(link: dict) -> bool:
-    """仅接收有时区、日期相符且不晚于北京时间 15 时的披露时刻。"""
+def disclosure_time(link: dict) -> datetime | None:
+    """只用有时区且与披露日相符的时刻判断公告先后。"""
     stamp = link.get("published_time")
     if not stamp:
-        return False
+        return None
     try:
         when = datetime.fromisoformat(stamp)
         if when.tzinfo is None:
-            return False
+            return None
         when = when.astimezone(SHANGHAI)
     except (ValueError, TypeError):
-        return False
-    return when.date().isoformat() == link["published_at"] and (when.hour, when.minute, when.second, when.microsecond) <= (15, 0, 0, 0)
+        return None
+    return when if when.date().isoformat() == link["published_at"] else None
+
+
+def before_close(link: dict) -> bool:
+    """仅接收有时区、日期相符且不晚于北京时间 15 时的披露时刻。"""
+    when = disclosure_time(link)
+    return when is not None and (when.hour, when.minute, when.second, when.microsecond) <= (15, 0, 0, 0)
