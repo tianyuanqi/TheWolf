@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from .fact_selection import _equal_value, display_facts
 from functools import lru_cache
-from hashlib import sha256
 import json
 import logging
 import os
@@ -15,23 +14,38 @@ from threading import Event, RLock
 from uuid import uuid4
 
 from .history import PRICE_FIELDS, save_checkpoint, window
-from .daily import kline_matches
-from .manager import locator_ok
-from .pcf import file_matches
+from .fact_integrity import fact_rows, fingerprint, precise_acquisition, validate, verified_rows
 from pmi.market_data.stock_lookup.sources import SHANGHAI, STOCK_ID, StockError
+from pmi.market_data.storage.database import StorageBusy
 from pmi.market_data.storage.originals import Originals
-from .official import OfficialSources, benchmark_index, official_url, pcf_locator, pcf_rows
+from .official import OfficialSources, benchmark_index, pcf_locator, pcf_rows
 from . import legacy
 from ..szse_archive import save_boundary
-from .official import Batch
+from .receipts import Batch
 
 LOG = logging.getLogger(__name__)
 RETRY_CODES = {"request_failed", "save_failed", "interrupted"}
+
+
+def _busy_detail(error: Exception) -> str:
+    """只用已知的本地冲突阶段说明原因，不把路径或 SQL 写入任务回执。"""
+    if not isinstance(error, StorageBusy):
+        return ""
+    if error.stage.startswith("local_read:"):
+        readers = {"数据控制台" if tag.startswith("console_") else
+                   {"etf_detail": "ETF 详情页", "etf_download": "ETF 下载前检查"}.get(tag, "本地查询")
+                   for tag in error.stage.partition(":")[2].split(",")}
+        return "、".join(sorted(readers)) + "仍在读取。"
+    return {"local_writer": "同一服务有其他写入尚未结束。",
+            "file_lease": "其他任务占用工作库写入权。",
+            "sqlite_commit": "提交时遇到 SQLite 锁冲突，当前批次已回滚。"}.get(error.stage, "")
+
+
 FACTS = """CREATE TABLE IF NOT EXISTS etf_query_fact(
  ordinal INTEGER PRIMARY KEY, fund TEXT NOT NULL, kind TEXT NOT NULL, as_of TEXT NOT NULL,
  public_day TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL, fingerprint TEXT NOT NULL, original_id TEXT REFERENCES original_object(id),
  UNIQUE(fund,fingerprint))"""
-KINDS = {"pcf", "daily", "manager_nav", "exchange_nav", "kline", "portfolio", "holders", "notice", "profile", "event", "share_review"}
+
 
 def issue_text(issue):
     stage = {"request":"请求", "parse":"解析", "save":"入库", "read":"读取", "mapping":"来源登记",
@@ -57,26 +71,33 @@ def read_facts(store, c, sid: str, as_of: str | None = None, *, include_local_pc
                           review_saved_indexes=review_saved_indexes)()
 
 
-def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_saved_indexes=False):
-    """先取得同一版本的行与原件标识，旧原件补读可在释放读锁后执行。"""
-    existing = [r for r in legacy.facts(c, sid) if as_of is None or r["public"] <= as_of]
+def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_saved_indexes=False,
+                   legacy_rows=None, through=None):
+    """在同一事务固定输入，解析和校验留到释放读锁后。盘点按最初固定的追加序号取行。"""
+    if legacy_rows is None:
+        legacy_rows = legacy.facts(c, sid)
+    existing = [r for r in legacy_rows if as_of is None or r["public"] <= as_of]
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='etf_query_fact'").fetchone():
         return lambda: sorted(existing, key=lambda r: r["public"])
     where, args = "fund=?", [sid]
+    if through is not None:
+        where += " AND f.ordinal<=?"
+        args.append(through)
     if as_of is not None:
         date.fromisoformat(as_of)
         where += " AND public_day<=?"
         args.append(as_of)
+    rows = fact_rows(c, where, args).fetchall()
+    return lambda: _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes)
+
+
+def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes):
     ranked = [(-1,row) for row in existing]
     originals = {}
     checked = set()
     reviews = []
     locator = pcf_locator(sid) if include_local_pcf and sid.endswith(".SH") else None
-    for ordinal,k,d,p,u,v,doc in c.execute(
-        f"SELECT ordinal,kind,as_of,public_day,source,payload,original_id FROM etf_query_fact WHERE {where} ORDER BY public_day,ordinal",
-        args,
-    ):
-        data = json.loads(v)
+    for ordinal, k, d, p, u, data, doc in verified_rows(rows):
         ranked.append((ordinal,dict(kind=k,date=d,public=p,source=u,data=data)))
         if review_saved_indexes and k == "share_review" and data.get("basis") == "notices":
             reviews.append((data, doc))
@@ -85,7 +106,7 @@ def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_
                 originals.setdefault(doc,(ordinal,p))
             elif k == "daily" and "nav_currency" in data:
                 checked.add(doc)
-    return lambda: _restore_rows(store, sid, ranked, originals, checked, locator, reviews)
+    return _restore_rows(store, sid, ranked, originals, checked, locator, reviews)
 
 
 @lru_cache(maxsize=128)
@@ -145,6 +166,7 @@ def material_fields(kind, fields):
 
 def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str | None = None, *, changes=None, fetched_at=None) -> int:
     """每个来源版本独立去重；已发布的原值不覆盖，证据变更可追溯。"""
+    precise_acquisition(fetched_at)
     c.execute(FACTS)
     c.execute("CREATE INDEX IF NOT EXISTS etf_query_day ON etf_query_fact(fund,public_day,ordinal)")
     c.execute(
@@ -156,36 +178,7 @@ def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str
     added = 0
     for record in records:
         kind, as_of, public, source = (record[k] for k in ("kind", "date", "public", "source"))
-        index = benchmark_index(source)
-        valid_source = official_url(source,sid)
-        if kind == "share_review":
-            from .share_review import valid_receipt
-            valid_source = valid_source and valid_receipt(record["data"], sid, as_of, public, source, original_id)
-        elif kind == "kline":
-            valid_source = (sid.endswith(".SH") and kline_matches(source, sid, as_of)
-                            and set(record["data"]) == set(PRICE_FIELDS) | {"trade_currency"})
-        elif kind == "pcf":
-            valid_source = file_matches(source,sid) and source.lower().endswith(as_of.replace("-","")+".txt")
-        elif kind == "manager_nav":
-            valid_source = locator_ok(source,sid) and set(record["data"]) <= {"nav","cumulative_nav","nav_currency"}
-        elif kind == "exchange_nav":
-            from urllib.parse import parse_qs, urlsplit
-            q = parse_qs(urlsplit(source).query)
-            valid_source = (valid_source and sid.endswith(".SZ") and q.get("CATALOGID") == ["1833"]
-                            and q.get("txtDmorjc") == [sid[:6]] and set(record["data"]) <= {"nav","nav_currency"})
-        if index and isinstance(record["data"],dict):
-            fields = record["data"]
-            valid_source = (kind=="daily" and fields.keys()=={"benchmark","benchmark_id","benchmark_currency"}
-                            and fields.get("benchmark_id")==index and fields.get("benchmark_currency")=="CNY")
-        if (
-            kind not in KINDS
-            or not valid_source
-            or date.fromisoformat(public) > date.fromisoformat(cutoff)
-            or date.fromisoformat(as_of).isoformat() != as_of
-            or not isinstance(record["data"], dict)
-            or not record["data"]
-        ):
-            raise ValueError("所选基金的来源、日期或字段无法核对")
+        validate(record, sid, cutoff, original_id)
         fields = dict(record["data"])
         if kind in ("daily", "manager_nav", "exchange_nav"):
             fields = {k: v for k, v in fields.items() if v is not None}
@@ -243,9 +236,7 @@ def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str
         payload = json.dumps(
             fields, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         )
-        fp = sha256(
-            json.dumps([kind, as_of, public, source, payload, ancestor], ensure_ascii=False).encode()
-        ).hexdigest()
+        fp = fingerprint(kind, as_of, public, source, payload, ancestor, binding=[sid, original_id, fetched_at])
         cursor = c.execute(
             "INSERT OR IGNORE INTO etf_query_fact(fund,kind,as_of,public_day,source,payload,fingerprint,original_id) VALUES(?,?,?,?,?,?,?,?)",
             (sid, kind, as_of, public, source, payload, fp, original_id),
@@ -258,15 +249,6 @@ def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str
             for material in material_fields(kind, fields):
                 changes.setdefault(material, set()).add(as_of)
     return added
-
-
-def _equal_value(lhs, rhs):
-    if isinstance(lhs, bool) or isinstance(rhs, bool) or lhs is None or rhs is None:
-        return type(lhs) is type(rhs) and lhs == rhs
-    try:
-        return Decimal(str(lhs)) == Decimal(str(rhs))
-    except (InvalidOperation, ValueError):
-        return lhs == rhs
 
 
 def daily_changes(current: dict, rows: list[dict], observed: str | None = None) -> list[dict]:
@@ -305,81 +287,6 @@ def daily_changes(current: dict, rows: list[dict], observed: str | None = None) 
                 updates = row["data"]
             result.append(dict(row, data=updates))
     return result
-
-
-def _nav_currency_supplements(rows, preferred):
-    """补回同一份额、同日同值的已披露币种。原件的更正和可知日仍然有效。"""
-    from .performance import currency_code
-
-    if not preferred:
-        return
-    evidence = {}
-    for row in rows:
-        kind, on, data = row["kind"], row["date"], row["data"]
-        if on not in preferred or kind not in ("daily", "exchange_nav", "manager_nav"):
-            continue
-        if "nav" not in data and "nav_currency" not in data:
-            continue
-        # 交易所报表和管理人净值各有一条日序列；分页参数会随请求变化。
-        key = (on, kind, row["source"] if kind == "daily" else kind)
-        entry = evidence.setdefault(key, {})
-        if "nav" in data:
-            entry["nav"] = data["nav"]
-        if "nav_currency" in data:
-            entry["unit"] = currency_code(data["nav_currency"])
-            entry["source"] = data.get("nav_currency_source") or row["source"]
-        entry["public"] = row["public"]
-
-    candidates, has_own_unit = {}, set()
-    for (on, kind, _), proof in evidence.items():
-        chosen = preferred[on]
-        if not proof.get("unit") or not _equal_value(proof.get("nav"), chosen["data"]["nav"]):
-            continue
-        if kind == chosen["kind"]:
-            has_own_unit.add(on)
-        else:
-            candidates.setdefault(on, []).append(proof)
-    for on, matches in candidates.items():
-        if on in has_own_unit:
-            continue
-        proof = max(matches, key=lambda r: r["public"])
-        payload = ({"nav_currency": proof["unit"], "nav_currency_source": proof["source"]}
-                   if all(r["unit"] == proof["unit"] for r in matches) else {"nav_currency_conflict": True})
-        yield dict(kind="daily", date=on, public=max(preferred[on]["public"], proof["public"]),
-                   source=proof["source"], data=payload)
-
-
-def display_facts(facts, sid, cutoff=None):
-    """按观察时点选取管理人净值；沪市成交只认该基金一条完整的日 K。"""
-    visible = sorted((r for r in facts if cutoff is None or r["public"] <= cutoff), key=lambda r: r["public"])
-    preferred = {}
-    for row in visible:
-        kind, on = row["kind"], row["date"]
-        if kind not in ("exchange_nav", "manager_nav") or "nav" not in row["data"]:
-            continue
-        if kind == "manager_nav" or on not in preferred or preferred[on]["kind"] == "exchange_nav":
-            preferred[on] = row
-    prices = set(PRICE_FIELDS) | {"trade_currency"}
-    for row in visible:
-        kind = row["kind"]
-        if kind == "pcf":
-            nav_date = row["data"].get("nav_date")
-            if nav_date and nav_date not in preferred:
-                yield dict(row, kind="daily", date=nav_date, data={"nav":row["data"]["nav"]})
-            continue
-        if kind not in ("kline", "exchange_nav", "manager_nav", "daily"):
-            yield row
-            continue
-        data = row["data"].copy()
-        if sid.endswith(".SH") and kind != "kline":
-            for key in prices:
-                data.pop(key, None)
-        if row["date"] in preferred and kind != preferred[row["date"]]["kind"]:
-            for key in ("nav", "nav_currency", "nav_currency_source"):
-                data.pop(key, None)
-        if data:
-            yield dict(row, kind="daily", data=data)
-    yield from _nav_currency_supplements(visible, preferred)
 
 
 def media_type(raw):
@@ -494,21 +401,25 @@ class EtfDownloads:
                 job = self.store.read(c, key) or {}
                 if prior is not None:
                     return self._status(job)
-                if slot and (not job.get("after_close") or job.get("completed_slot","") >= slot
+                enrolled = set(self.store.read(c, "etf-scheduled") or ())
+                if slot and (sid not in enrolled or not job.get("after_close") or job.get("completed_slot","") >= slot
                              and not job.get("retry_at") and not job.get("active")):
                     return self._status(job)
                 self.store.write(c, receipt, intent)
-                if self._status(job)["active"]:
-                    return self._status(job)
                 scheduled = bool(job.get("after_close"))
-                if after_close is not None and after_close != scheduled:
-                    enrolled = set(self.store.read(c,"etf-scheduled") or ())
+                if after_close is not None:
                     if after_close:
                         enrolled.add(sid)
                     else:
                         enrolled.discard(sid)
                     self.store.write(c,"etf-scheduled",sorted(enrolled))
                     scheduled = after_close
+                    job["after_close"] = scheduled
+                    if not scheduled:
+                        job.pop("retry_at", None)
+                if self._status(job)["active"]:
+                    self.store.write(c, key, job)
+                    return dict(self._status(job), note="沿用正在进行的下载，盘后自动更新" + ("已开启" if scheduled else "已关闭"))
                 clicked = self.clock().astimezone(SHANGHAI)
                 start, end = window(clicked, item.get("established"), job.get("start"))
                 if job.get("history_version") == 2:
@@ -551,7 +462,7 @@ class EtfDownloads:
                 return
             with self.lock, self.store.db.read() as c:
                 job = self.store.read(c, "etf-job:" + sid)
-                if (not job or sid in self.console_updates or self._status(job)["active"]
+                if (not job or not job.get("after_close") or sid in self.console_updates or self._status(job)["active"]
                         or job.get("completed_slot","") >= slot and not job.get("retry_at") and not job.get("active")):
                     continue
                 retry_at = job.get("retry_at")
@@ -570,7 +481,7 @@ class EtfDownloads:
         kind, source, first, last = "fund", "本地资料", job["start"], job["end"]
         last_status = monotonic()
         try:
-            with self.store.db.read() as c:
+            with self.store.db.read(purpose="etf_download") as c:
                 load_rows = load_fact_rows(self.store, c, sid, include_local_pcf=False, review_saved_indexes=True)
                 available = has_facts(self.store, c, sid)
                 cat = self.store.read(c, "etf-catalog") or {}
@@ -617,11 +528,10 @@ class EtfDownloads:
                         self.check_writes()
                         added, _ = save_batch(self.store, c, sid, batch, records, stamp, document=document)
                         if publish_status:
-                            self.store.write(
-                                c,
-                                "etf-job:" + sid,
-                                dict(job, note=f"正在下载 {sid}，已保存 {inserted + added} 条新增字段或资料版本"),
-                            )
+                            current = self.store.read(c, "etf-job:" + sid) or {}
+                            if current.get("request") == job["request"]:
+                                current.update(start=job["start"], note=f"正在下载 {sid}，已保存 {inserted + added} 条新增字段或资料版本")
+                                self.store.write(c, "etf-job:" + sid, current)
                         return added
                     inserted += self.store.save_response(save, self.stop)
                     if publish_status:
@@ -642,10 +552,13 @@ class EtfDownloads:
             issues.append(dict(issue.issues[0], asset=sid))
             note = "下载已中断，已存资料保留，下次点击后补取"
         except Exception as error:
-            LOG.warning("ETF 查询下载未完成 %s (%s)", sid, type(error).__name__)
+            LOG.warning("ETF 查询下载未完成 %s (%s, %s)", sid, type(error).__name__,
+                        error.stage if isinstance(error, StorageBusy) else stage)
             code = "save_failed" if stage == "save" else "request_failed"
-            failure, _ = Batch([], None).problem(kind, source, first, last,
-                "本地保存失败" if stage == "save" else "本次读取失败", error=error, code=code, stage=stage)
+            reason = "本地保存失败" if stage == "save" else "本次读取失败"
+            if stage == "save" and str(error) == "storage_writer_busy":
+                reason = f"本地数据库正忙，保存中断。{_busy_detail(error)}已保存的资料保留，可稍后点击更新补缺"
+            failure, _ = Batch([], None).problem(kind, source, first, last, reason, error=error, code=code, stage=stage)
             issues.append(dict(failure.issues[0], asset=sid))
             result = "partial" if available or inserted else "failed"
             note = f"下载未完成，已新增 {inserted} 条。"
@@ -658,7 +571,7 @@ class EtfDownloads:
             if current.get("request") == job["request"]:
                 current.update(start=job["start"], active=False, note=note,
                                result=dict(state=result, saved=inserted, issues=issues))
-                if retry and job.get("after_close") and not self.stop.is_set():
+                if retry and current.get("after_close") and not self.stop.is_set():
                     current["retry_at"] = (self.clock() + timedelta(minutes=30)).isoformat()
                 elif not retry and job.get("slot"):
                     current["completed_slot"] = job["slot"]

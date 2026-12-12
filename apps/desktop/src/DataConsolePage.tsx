@@ -1,6 +1,7 @@
+import { DataConsoleNavigation } from "./DataConsoleNavigation";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApiClient } from "./apiClient";
-import { DataConsoleClient, type ConsoleAsset, type ConsoleCoverage, type ConsoleKind, type ConsolePreview,
+import { ConsoleError, DataConsoleClient, type ConsoleAsset, type ConsoleCoverage, type ConsoleKind, type ConsolePreview,
   type ConsoleRun, type ConsoleSnapshot } from "./dataConsoleClient";
 
 const labels: Record<ConsoleKind, string> = {
@@ -38,14 +39,6 @@ function coverage(kind: ConsoleKind, part?: ConsoleCoverage) {
   return part.first === part.last ? first : first + " 至 " + dateLabel(kind, part.last);
 }
 
-export function DataConsoleNavigation({ navigate, current = false }: { navigate?: Navigate; current?: boolean }) {
-  return <div className="dc-nav">
-    <p className="m-nav-group">工作台</p>
-    <nav aria-label="工作台"><button aria-current={current ? "page" : undefined}
-      disabled={!navigate} onClick={() => navigate?.("data-console")}><span aria-hidden="true">▤</span>数据控制台</button></nav>
-  </div>;
-}
-
 function Modal({ title, subtitle, wide, close, children }: {
   title: string; subtitle?: string; wide?: boolean; close: () => void; children: ReactNode;
 }) {
@@ -59,11 +52,11 @@ function Modal({ title, subtitle, wide, close, children }: {
 }
 
 function CoverageDialog({ asset, close }: { asset: ConsoleAsset; close: () => void }) {
-  const missing = parts(asset).filter(([, part]) => part.gaps.length);
+  const missing = parts(asset).filter(([, part]) => part.gaps.length || part.issue);
   return <Modal title="待补资料明细" subtitle={asset.name + " · " + asset.id} wide close={close}>
     {missing.length ? <table className="dc-gap-table"><thead><tr><th>缺少的资料</th><th>缺少的日期或报告期</th></tr></thead>
       <tbody>{missing.map(([kind, part]) => <tr key={kind}><th scope="row">{labels[kind]}</th>
-        <td>{part.gaps.map(day => dateLabel(kind, day, true)).join("、")}</td></tr>)}</tbody></table>
+        <td>{part.gaps.map(day => dateLabel(kind, day, true)).join("、")}{part.issue && <p>{part.issue}</p>}</td></tr>)}</tbody></table>
       : <p role="status">这只标的的资料已补齐</p>}
   </Modal>;
 }
@@ -183,7 +176,15 @@ export function DataConsolePage({ connection, navigate, error, reconnect }: {
       setView("runs");
     } catch (reason) {
       if (retry) setProblem(errorText(reason));
-      else setPreviewError(errorText(reason));
+      else if (plan && estimate && reason instanceof ConsoleError && reason.code === "console_plan_changed") {
+        setEstimate(undefined);
+        try {
+          const next = await client.preview(plan.id, plan.kinds, plan.scope, new AbortController().signal);
+          setEstimate(next);
+          setPreviewError("范围已变化。原预览 " + estimate.assets + " 只、" + estimate.estimated
+            + " 次，已重新核对，请查看新明细后再确认。");
+        } catch (error) { setPreviewError(errorText(error)); }
+      } else setPreviewError(errorText(reason));
     } finally {
       setSending(false);
       if (retry) setReload(value => value + 1);
@@ -243,9 +244,9 @@ export function DataConsolePage({ connection, navigate, error, reconnect }: {
             ["已缓存 ETF", assets.filter(a => a.cached && a.kind === "etf").length],
             ["待处理标的", assets.filter(a => a.cached && pending(a)).length],
           ].map(([label, count]) => <div key={label}><span>{label}</span><p><b>{count}</b> <small>只</small></p></div>)}</div>
-          <div className="dc-storage"><div><span>本地数据占用</span><strong>{gb === null ? "待盘点" : gb.toFixed(1) + " GB"} / 150 GB 软上限</strong></div>
-            {gb !== null && <progress max={150} value={gb} aria-label="本地数据占用，相对软上限"/>}
-            {notes && data.disk_at && <small>上次盘点 {stamped(data.disk_at)}</small>}</div>
+          <div className="dc-storage"><div><span>已配置数据目录逻辑大小</span><strong>{gb === null ? "待盘点" : gb.toFixed(1) + " GB"} / 150 GB 软上限</strong></div>
+            {gb !== null && <progress max={150} value={gb} aria-label="已配置数据目录逻辑大小，相对软上限"/>}
+            {data.disk_at && <small>盘点于 {stamped(data.disk_at)} · 工作库、目录缓存及已配置来源目录</small>}</div>
         </section><Quota data={data} /></div>
         {notes && <p className="dc-notes">缓存统计以已保存资料为准。有缺项或更新问题的标的只数一次。日行情区间取实存首末交易日，缺口点开查看。</p>}
         <section className="dc-workbench">
@@ -264,7 +265,7 @@ export function DataConsolePage({ connection, navigate, error, reconnect }: {
               <thead><tr><th>标的名称 / 代码</th><th>日行情缓存区间</th><th>资料状态</th><th>最近成功入库</th><th>操作</th></tr></thead>
               <tbody>{shown.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(asset => {
                 const issues = parts(asset).filter(([, part]) => part.issue);
-                const gaps = parts(asset).filter(([, part]) => part.gaps.length).length;
+                const gaps = parts(asset).filter(([, part]) => part.gaps.length || part.issue).length;
                 const state = !asset.cached ? (issues.length ? "尚未入库" : "仅有目录") : issues.some(([, part]) => part.paused) ? "额度暂停"
                   : issues.length ? "资料待核" : gaps ? "待补 " + gaps + " 项" : "已缓存";
                 return <Fragment key={asset.id}><tr><td><button className="dc-asset" onClick={() => setExpanded(expanded === asset.id ? "" : asset.id)}
@@ -320,6 +321,11 @@ export function DataConsolePage({ connection, navigate, error, reconnect }: {
               {plan.id && row.missing.length <= 10 && row.missing.length > 0 && <small>{row.missing.join("、")}</small>}
             </li>)}</ul>
           </details> : null}
+          {!!estimate?.scope_notes?.length && <details className="dc-price-plan" open={Boolean(plan.id || previewError)}>
+            <summary>财报、净值和持仓范围</summary>
+            <ul>{estimate.scope_notes.map(line => <li key={line}>{line}</li>)}</ul>
+          </details>}
+          {estimate && !estimate.items && <p role="status">暂无可执行项目，请核对所选资料和交易日历。</p>}
           <div className="dc-estimate" aria-live="polite">
             {estimate?.estimated ? <p>本次麦蕊证书 <strong>{estimate.certificate ? estimate.certificate.account + " / " + estimate.certificate.alias : "尚未配置"}</strong></p> : null}
             <dl><div><dt>涉及标的</dt><dd>{estimate ? estimate.assets + " 只" : "—"}</dd></div>

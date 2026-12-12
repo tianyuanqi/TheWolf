@@ -39,7 +39,7 @@ def serve(root, backend, frontend):
 
     sys.addaudithook(network_guard)
     settings = config(root, backend, frontend)
-    stock = settings.market_data.stock_lookup
+    stock = settings.market_data._stock_lookup
     stock.console.clock = lambda: NOW
     stock.etf_downloads.provider = Provider()
     uvicorn.run(create_app(settings), host="127.0.0.1", port=settings.port,
@@ -57,7 +57,7 @@ def check(root):
     while backend == frontend:
         frontend = port()
     configuration = config(root, backend, frontend)
-    stock = configuration.market_data.stock_lookup
+    stock = configuration.market_data._stock_lookup
     populate(stock)
     stock.close()
     (root / "base.json").write_text(json.dumps(configuration.public_descriptor()))

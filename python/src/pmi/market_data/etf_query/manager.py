@@ -322,7 +322,7 @@ def read_request(reader, source: NavSource, sid: str, url: str, form=None) -> by
 
 
 def _page_facts(source, rows, first, last, observed, url, raw):
-    from .official import Batch, fact
+    from .receipts import Batch, fact
 
     batch = Batch([], raw)
     batch.disclosure_dates = set()
@@ -349,7 +349,7 @@ def _page_facts(source, rows, first, last, observed, url, raw):
 def saved_fields(store, source, sid, known, first, last, observed):
     """只重读已知漏字段日期绑定的原页。使用与下载相同的身份、区间及字段解析器。"""
     from ..storage.originals import Originals
-    from .official import Batch
+    from .receipts import Batch
 
     required = set(source.fields(sid))
     missing = {on for on, fields in known.items() if first <= on <= last and required - fields}

@@ -31,6 +31,16 @@ class DailyCatalogTests(TestCase):
     def execute(self,apply=True,fn=None):
         return update_stock_catalog(self.state,self.store,apply=apply,collect_fn=fn or self.fetch,clock=lambda:self.now)
 
+    def test_missing_node_is_local_and_not_billed(self):
+        from pmi.market_data.stock_lookup.daily import browser_pages
+        from pmi.market_data.stock_lookup.sources import StockSource, StockError
+        with patch("subprocess.Popen", side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(StockError, "Node"):
+                StockSource.read_browser_document("stock_exchange_read.cjs", "交易所", "https://www.sse.com.cn",
+                                                  100, before_send=lambda: self.fail("环境不可用时不能记发送"))
+            with self.assertRaisesRegex(ValueError, "Node"):
+                browser_pages(Path("unused"), lambda: False)
+
     def test_replay_failed_day_and_recovery(self):
         self.assertEqual(self.execute(False)["status"],"verified")
         self.assertEqual(self.store.search("",0)["catalog_count"],0)
@@ -95,8 +105,8 @@ class DailyCatalogTests(TestCase):
                 with patch("pmi.market_data.stock_lookup.daily.update_stock_catalog",side_effect=actual):
                     async with app.router.lifespan_context(app):
                         self.assertTrue(await asyncio.to_thread(finished.wait,5))
-                        self.assertTrue(cfg.market_data.stock_lookup.timer.is_alive())
-                self.assertFalse(cfg.market_data.stock_lookup.timer.is_alive())
+                        self.assertTrue(cfg.market_data._stock_lookup.timer.is_alive())
+                self.assertFalse(cfg.market_data._stock_lookup.timer.is_alive())
             asyncio.run(lifecycle())
         start_and_stop()
         start_and_stop()

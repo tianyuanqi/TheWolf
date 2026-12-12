@@ -105,7 +105,8 @@ class PeerDownload:
         self.service.pool.submit(self.run, stock, cutoff, key, token)
         return self.view(sid, cutoff, enabled, record)
 
-    def run(self, stock, cutoff, key, token, *, parent=None):
+    def _receipts(self, stock, cutoff, key, token, parent):
+        """共用原件与请求记账，保存失败时不重发已取得的响应。"""
         pool = Originals(self.store.db)
 
         def change(action):
@@ -167,6 +168,146 @@ class PeerDownload:
                 raise
             return validate(raw), ref
 
+        return change, fetch, checked
+
+    def _members(self, stock, catalog, cutoff, financial_cutoff, key, saved, prior_industry, refresh, retry, checked, change):
+        own = stock["code"]
+        membership_issue = None
+        if (saved and not refresh and "members" not in retry
+                and saved.get("rechecked", saved["observed"]) >= (clock().date() - timedelta(days=7)).isoformat()):
+            membership = saved
+        else:
+
+            def field(raw):
+                value = member_table(raw, stock, catalog)
+                if value.get("table_period", "") > financial_cutoff:
+                    value.update(members=[], actual_count=0)
+                return value
+
+            try:
+                membership, ref = checked(BASE + "/" + own + "/field.html", field, refresh=refresh or bool(saved))
+            except (StockError, ValueError, KeyError, TypeError, UnicodeError):
+                if not saved:
+                    raise
+                membership = saved
+                membership_issue = "同行名单更新失败，已保留上次名单"
+            else:
+                membership.update(observed=ref["retrieved_at"][:10], sources=[ref])
+
+            def publish_members(c, job):
+                new_industry = membership["industry"]
+                owner = self.store.read(c, "f10-task:" + new_industry)
+                other_job = self.store.read(c, owner) if owner and owner != key else None
+                if other_job and self.view(stock["id"], cutoff, True, other_job)["active"]:
+                    raise invalid("该行业已有获取任务")
+                self.store.write(c, "f10-task:" + new_industry, key)
+                if not prior_industry:
+                    self.store.write(c, "f10-industry:" + stock["id"], new_industry)
+                members_key = "f10-members:" + new_industry
+                other = self.store.read(c, members_key)
+                if other and other["members"] and not membership["members"]:
+                    return other
+                if (
+                    other
+                    and other["members"] == membership["members"]
+                    and other.get("table_period") == membership["table_period"]
+                ):
+                    if membership["observed"] > other.get("rechecked", other["observed"]):
+                        other = dict(other, rechecked=membership["observed"], check_sources=membership["sources"])
+                        head = self.store.write(c, members_key, other)
+                        bind(c, head, [s["object_id"] for s in other["sources"] + membership["sources"]])
+                    return other
+                if other and other["observed"] > membership["observed"]:
+                    raise invalid("已有行业名单与这次观察存在差异，保留已有版本")
+                docs = Documents(c)
+                mv = docs.put(membership)
+                originals = [s["object_id"] for s in membership["sources"]]
+                bind(c, mv, originals)
+                value = dict(membership, version=mv)
+                head = self.store.write(c, members_key, value)
+                bind(c, head, originals)
+                for member in membership["members"]:
+                    relation = "f10-industry:" + member
+                    if not self.store.read(c, relation):
+                        self.store.write(c, relation, new_industry)
+                return value
+
+            if membership is not saved:
+                membership = change(publish_members)
+        return membership, membership_issue
+
+    def _metric_inputs(self, stock, cutoff, catalog, financial_cutoff, membership,
+                       keys, metrics, target, fetch, checked, change, refresh):
+        own, quote = stock["code"], target is not None
+        refs, originals = {}, {}
+        missing_metrics = []
+        for metric in keys:
+            try:
+                url = metric_url(own, metric)
+                def validate(raw):
+                    return metric_batch(raw, metric, stock, membership, catalog, financial_cutoff)
+                if quote:
+                    batch, ref, body = self.quote_input(
+                        stock, cutoff, membership, metric, url, target, validate, fetch, change,
+                        refresh,
+                    )
+                    metrics[metric], refs[metric], originals[metric] = batch, ref, body
+                else:
+                    metrics[metric], refs[metric] = checked(url, validate, refresh)
+            except (StockError, ValueError, KeyError, TypeError, UnicodeError) as exc:
+                issue = exc.message if isinstance(exc, StockError) else "来源字段未通过核对"
+                if issue not in missing_metrics:
+                    missing_metrics.append(issue)
+        if missing_metrics:
+            raise invalid("。".join(missing_metrics))
+        return refs, originals
+
+    def _publish_finance(self, c, ind, membership, metrics, names, refs, batch_day):
+        keys = tuple(metrics)
+        group_key = "f10-finance:" + ind
+        prior = self.store.read(c, group_key)
+        if prior:
+            if any(v["date"] > batch_day for v in prior["metrics"].values()):
+                raise invalid("来源报告期早于已保存的同行财务")
+            if (prior["membership"] == membership["version"] and prior.get("names") == names
+                    and all(k in prior["metrics"] and all(prior["metrics"][k][field] == metrics[k][field]
+                            for field in ("rows", "date", "median")) for k in keys)):
+                return
+            if (prior.get("sources") and any(
+                    datetime.fromisoformat(refs[k]["retrieved_at"]) <
+                    datetime.fromisoformat(prior["sources"][k]["retrieved_at"])
+                    for k in keys if k in prior["sources"] and k in prior["metrics"]
+                    and prior["metrics"][k]["date"] == batch_day)):
+                raise invalid("已保存该报告期较晚取得的同行财务")
+        docs = Documents(c)
+        result = {}
+        observed = max(ref["retrieved_at"] for ref in refs.values())[:10]
+        for m, batch in metrics.items():
+            proof = dict(
+                batch,
+                membership=membership["version"],
+                industry=ind,
+                source=refs[m],
+                as_of=observed,
+            )
+            version = docs.put(proof)
+            bind(c, version, [refs[m]["object_id"]])
+            result[m] = dict(
+                date=batch["date"],
+                median=batch["median"],
+                rows=batch["rows"],
+                version=version,
+            )
+        group = dict(
+            industry=ind, membership=membership["version"], as_of=observed,
+            metrics=result, names=names, sources=refs
+        )
+        head = self.store.write(c, group_key, group)
+        bind(c, head, [ref["object_id"] for ref in refs.values()])
+
+    def run(self, stock, cutoff, key, token, *, parent=None):
+        change, fetch, checked = self._receipts(stock, cutoff, key, token, parent)
+
         def finish(note, pending):
             change(lambda c, job: job.update(state="done", note=note, pending=pending, complete=not pending))
 
@@ -177,71 +318,10 @@ class PeerDownload:
                 saved = self.store.read(c, "f10-members:" + prior_industry) if prior_industry else None
                 job = self.store.read(c, key)
                 refresh, recheck_quote, retry = job["refresh"], job["recheck_quote"], job["pending"]
-            own = stock["code"]
             today = clock().date().isoformat()
             financial_cutoff = (parent or {}).get("as_of") or today
-            membership_issue = None
-            if (saved and not refresh and "members" not in retry
-                    and saved.get("rechecked", saved["observed"]) >= (clock().date() - timedelta(days=7)).isoformat()):
-                membership = saved
-            else:
-
-                def field(raw):
-                    value = member_table(raw, stock, catalog)
-                    if value.get("table_period", "") > financial_cutoff:
-                        value.update(members=[], actual_count=0)
-                    return value
-
-                try:
-                    membership, ref = checked(BASE + "/" + own + "/field.html", field, refresh=refresh or bool(saved))
-                except (StockError, ValueError, KeyError, TypeError, UnicodeError):
-                    if not saved:
-                        raise
-                    membership = saved
-                    membership_issue = "同行名单更新失败，已保留上次名单"
-                else:
-                    membership.update(observed=ref["retrieved_at"][:10], sources=[ref])
-
-                def publish_members(c, job):
-                    new_industry = membership["industry"]
-                    owner = self.store.read(c, "f10-task:" + new_industry)
-                    other_job = self.store.read(c, owner) if owner and owner != key else None
-                    if other_job and self.view(stock["id"], cutoff, True, other_job)["active"]:
-                        raise invalid("该行业已有获取任务")
-                    self.store.write(c, "f10-task:" + new_industry, key)
-                    if not prior_industry:
-                        self.store.write(c, "f10-industry:" + stock["id"], new_industry)
-                    members_key = "f10-members:" + new_industry
-                    other = self.store.read(c, members_key)
-                    if other and other["members"] and not membership["members"]:
-                        return other
-                    if (
-                        other
-                        and other["members"] == membership["members"]
-                        and other.get("table_period") == membership["table_period"]
-                    ):
-                        if membership["observed"] > other.get("rechecked", other["observed"]):
-                            other = dict(other, rechecked=membership["observed"], check_sources=membership["sources"])
-                            head = self.store.write(c, members_key, other)
-                            bind(c, head, [s["object_id"] for s in other["sources"] + membership["sources"]])
-                        return other
-                    if other and other["observed"] > membership["observed"]:
-                        raise invalid("已有行业名单与这次观察存在差异，保留已有版本")
-                    docs = Documents(c)
-                    mv = docs.put(membership)
-                    originals = [s["object_id"] for s in membership["sources"]]
-                    bind(c, mv, originals)
-                    value = dict(membership, version=mv)
-                    head = self.store.write(c, members_key, value)
-                    bind(c, head, originals)
-                    for member in membership["members"]:
-                        relation = "f10-industry:" + member
-                        if not self.store.read(c, relation):
-                            self.store.write(c, relation, new_industry)
-                    return value
-
-                if membership is not saved:
-                    membership = change(publish_members)
+            membership, membership_issue = self._members(stock, catalog, cutoff, financial_cutoff, key,
+                                                         saved, prior_industry, refresh, retry, checked, change)
             notes = [membership_issue] if membership_issue else []
             pending = ["members"] if membership_issue else []
             ind = membership["industry"]
@@ -261,27 +341,8 @@ class PeerDownload:
                             and (all(v["date"] == target for v in current["metrics"].values()) if quote
                                  else finance_known and current.get("as_of") == today)):
                         continue
-                    refs, originals = {}, {}
-                    missing_metrics = []
-                    for metric in keys:
-                        try:
-                            url = metric_url(own, metric)
-                            def validate(raw):
-                                return metric_batch(raw, metric, stock, membership, catalog, financial_cutoff)
-                            if quote:
-                                batch, ref, body = self.quote_input(
-                                    stock, cutoff, membership, metric, url, target, validate, fetch, change,
-                                    refresh or recheck_quote,
-                                )
-                                metrics[metric], refs[metric], originals[metric] = batch, ref, body
-                            else:
-                                metrics[metric], refs[metric] = checked(url, validate, refresh or name in retry)
-                        except (StockError, ValueError, KeyError, TypeError, UnicodeError) as exc:
-                            issue = exc.message if isinstance(exc, StockError) else "来源字段未通过核对"
-                            if issue not in missing_metrics:
-                                missing_metrics.append(issue)
-                    if missing_metrics:
-                        raise invalid("。".join(missing_metrics))
+                    refs, originals = self._metric_inputs(stock, cutoff, catalog, financial_cutoff, membership,
+                        keys, metrics, target, fetch, checked, change, refresh or (recheck_quote if quote else name in retry))
                     if (
                         len({tuple(v["source_industry"]) for v in metrics.values()}) != 1
                         or len({tuple(sorted(r["id"] for r in v["rows"])) for v in metrics.values()}) != 1
@@ -315,46 +376,7 @@ class PeerDownload:
                             c.execute("DELETE FROM stock_peer_quote_input WHERE industry=? AND membership=?",
                                       (ind, membership["version"]))
                             return
-                        group_key = "f10-finance:" + ind
-                        prior = self.store.read(c, group_key)
-                        if prior:
-                            if any(v["date"] > batch_day for v in prior["metrics"].values()):
-                                raise invalid("来源报告期早于已保存的同行财务")
-                            if (prior["membership"] == membership["version"] and prior.get("names") == names
-                                    and all(k in prior["metrics"] and all(prior["metrics"][k][field] == metrics[k][field]
-                                            for field in ("rows", "date", "median")) for k in keys)):
-                                return
-                            if (prior.get("sources") and any(
-                                    datetime.fromisoformat(refs[k]["retrieved_at"]) <
-                                    datetime.fromisoformat(prior["sources"][k]["retrieved_at"])
-                                    for k in keys if k in prior["sources"] and k in prior["metrics"]
-                                    and prior["metrics"][k]["date"] == batch_day)):
-                                raise invalid("已保存该报告期较晚取得的同行财务")
-                        docs = Documents(c)
-                        result = {}
-                        observed = max(ref["retrieved_at"] for ref in refs.values())[:10]
-                        for m, batch in metrics.items():
-                            proof = dict(
-                                batch,
-                                membership=membership["version"],
-                                industry=ind,
-                                source=refs[m],
-                                as_of=observed,
-                            )
-                            version = docs.put(proof)
-                            bind(c, version, [refs[m]["object_id"]])
-                            result[m] = dict(
-                                date=batch["date"],
-                                median=batch["median"],
-                                rows=batch["rows"],
-                                version=version,
-                            )
-                        group = dict(
-                            industry=ind, membership=membership["version"], as_of=observed,
-                            metrics=result, names=names, sources=refs
-                        )
-                        head = self.store.write(c, group_key, group)
-                        bind(c, head, [ref["object_id"] for ref in refs.values()])
+                        self._publish_finance(c, ind, membership, metrics, names, refs, batch_day)
 
                     change(publish)
                     if quote:

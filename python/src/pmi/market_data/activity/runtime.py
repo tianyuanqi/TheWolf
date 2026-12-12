@@ -1,17 +1,16 @@
 """量额应用服务：受控更新与无副作用读取经公共行情门面调用。"""
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
-from pathlib import Path
+from datetime import date, datetime
 from threading import Event
 import re
 from typing import TYPE_CHECKING
 
 from . import fetch, two_market, three_market
 from .calculations import calculate
-from .facts import index_manifest, market_from_originals
-from pmi.market_data.index_history_calendar import from_manifest_window, complete_window, SHANGHAI
-from .model import ActivityError, INDEX_IDS, MARKET, MARKET_IDS, TWO_MARKET, MARKET_MAX_BYTES, MARKETS, SERIES, Options, Original, canonical, digest, identifier, rule
+from .facts import index_manifest
+from pmi.market_data.index_history_calendar import complete_window, SHANGHAI
+from .model import ActivityError, MARKET, MARKET_IDS, TWO_MARKET, MARKET_MAX_BYTES, SERIES, Options, Original, canonical, digest, identifier, rule
 from pmi.market_data.storage.activity_store import Store
 from contextlib import nullcontext
 
@@ -305,10 +304,6 @@ class Runtime:
                                          receipt['started_at'], receipt['completed_at'])
                 timestamps[url] = stamp
         return retained, [(url, m, d) for url, (m, d) in expected.items() if url not in retained]
-
-    def _two_market_inputs(self, window, *, refresh_missing: bool) -> tuple[dict, list]:
-        """保留既有两市内部调用入口。"""
-        return self._market_inputs(TWO_MARKET, window, refresh_missing=refresh_missing)
 
     def network_plan(self, series: str, window, *, refresh_missing: bool = False) -> list[tuple[str, int]]:
         """只读复用证明，返回准确出站URL与硬限；不初始化、恢复或采集。"""

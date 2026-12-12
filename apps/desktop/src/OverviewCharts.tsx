@@ -6,7 +6,7 @@ import { CanvasRenderer } from "echarts/renderers";
 import { FREQUENCY_LABELS, MA_PERIODS, INCOMPLETE_REASONS, RESULT_REASONS, percentDisplay, type ChartBar, type CalculationSeries, type Frequency } from "./indexCalculationTypes";
 import { monthsBefore, validDay, visibleExtrema, comparePrice, trendBars, type SeriesBar } from "./indexSeriesTypes";
 
-import { activityText, activityPlotValue, activityUnit, activityReason, type ActivitySeries, type ActivityField } from "./activityTypes";
+import { activityText, activityPlotValue, activityUnit, activityReason, type ActivitySeries } from "./activityTypes";
 
 import type { PriceRange, DateRange } from "./storedViews";
 import { priceText } from "./overviewPriceText";

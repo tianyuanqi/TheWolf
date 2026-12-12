@@ -92,7 +92,7 @@ class Protection:
         self.state.value['restore_pending'] = str(target); self.state.save()
         _backup_tool().backup(source, target)
         restored = Database(target)
-        Integrity(restored).run('full', semantic_check=lambda c: check_all(restored, c))
+        Integrity(restored).run('full', semantic_check=lambda c: check_all(restored, c, include_query=False))
         shutil.rmtree(target)
         self.state.value.pop('restore_pending', None)
         self.state.value['last_restore'] = {'backup': str(source), 'at': self.clock().isoformat(), 'passed': True}

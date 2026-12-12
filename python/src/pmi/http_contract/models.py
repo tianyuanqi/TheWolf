@@ -3982,6 +3982,10 @@ class EtfQueryRow(BaseModel):
     change: StrictFloat | None
     flow: StrictFloat | None
     price_change: StrictFloat | None
+    price_change_note: StrictStr | None = Field(
+        None,
+        description='场内涨跌幅的比较基数或暂时无法计算的原因。仅 etf-estimates-v3 返回。',
+    )
     fund_return: StrictFloat | None
     benchmark_return: StrictFloat | None
     trade_currency: StrictStr | None = None
@@ -4313,6 +4317,9 @@ class DataConsolePriceWindow(BaseModel):
 class DataConsolePreview(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
+    )
+    scope_notes: list[StrictStr] | None = Field(
+        None, description='console-scope-v1 客户端可见的财报分表、净值及持仓确认明细'
     )
     price_windows: list[DataConsolePriceWindow] | None = None
     assets: StrictInt

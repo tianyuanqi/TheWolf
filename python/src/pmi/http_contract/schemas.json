@@ -3384,6 +3384,13 @@
             "$ref": "#/$defs/DataConsolePriceWindow"
           },
           "type": "array"
+        },
+        "scope_notes": {
+          "description": "console-scope-v1 客户端可见的财报分表、净值及持仓确认明细",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -7329,6 +7336,10 @@
               "type": "null"
             }
           ]
+        },
+        "price_change_note": {
+          "description": "场内涨跌幅的比较基数或暂时无法计算的原因。仅 etf-estimates-v3 返回。",
+          "type": "string"
         },
         "raw_change": {
           "anyOf": [

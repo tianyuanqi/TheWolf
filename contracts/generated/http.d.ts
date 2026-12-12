@@ -811,7 +811,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description 只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 etf-report-fields-v1 提供逐字段的报告期。etf-estimates-v1 另含普通日估算标记、收益资料缺项以及同币种小计的有效日、目标日和估算日期。 */
+        /** @description 只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 etf-report-fields-v1 提供逐字段的报告期。etf-estimates-v1 另含普通日估算标记、收益资料缺项以及同币种小计的有效日、目标日和估算日期。etf-estimates-v2 另含按指标独立定位的最新行和有效窗口。etf-estimates-v3 另含场内涨跌幅的比较基数或缺项原因。 */
         get: operations["stockEtfQuery"];
         put?: never;
         post?: never;
@@ -923,6 +923,8 @@ export interface components {
             earlier: number;
         };
         DataConsolePreview: {
+            /** @description console-scope-v1 客户端可见的财报分表、净值及持仓确认明细 */
+            scope_notes?: string[];
             price_windows?: components["schemas"]["DataConsolePriceWindow"][];
             assets: number;
             items: number;
@@ -3385,6 +3387,8 @@ export interface components {
             change: number | null;
             flow: number | null;
             price_change: number | null;
+            /** @description 场内涨跌幅的比较基数或暂时无法计算的原因。仅 etf-estimates-v3 返回。 */
+            price_change_note?: string;
             fund_return: number | null;
             benchmark_return: number | null;
             trade_currency?: string | null;

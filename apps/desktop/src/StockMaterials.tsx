@@ -144,7 +144,10 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
     try {
       const data = await submit(detail).catch(async e => {
         if (!kind && !signal.aborted && e instanceof StockApiError && e.code === "stock_plan_changed") {
-          return submit(await client.details(id, signal));
+          pending.current = undefined;
+          const updated = await client.details(id, signal);
+          if (!signal.aborted) setDetail(updated);
+          throw new Error("下载范围已变化，请核对最新日期和资料范围后重新确认。");
         }
         throw e;
       });
@@ -183,7 +186,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
       <div><div className="sq-name"><h1>{stockName(detail.stock)}</h1><code>{detail.stock.id}</code>
         <span className="sq-tag">{favorites ? index < 0 ? "临时浏览" : "自选" : "正在读取自选"}</span></div>
         <p className="sq-market">{({SH:"上海证券交易所", SZ:"深圳证券交易所", BJ:"北京证券交易所"})[detail.stock.market]}
-          {ready.length>0 && <> · 个股资料截至 {detail.as_of}</>}</p></div>
+          {detail.request_id && detail.as_of && <> · 最近个股任务 {detail.as_of}</>}</p></div>
       <div className="sq-step"><Star stock={detail.stock} selected={index >= 0} disabled={favoriteDisabled} toggle={() => toggle(detail.stock)} showLabel/>
         <button aria-label="上一只自选" title="上一只自选" disabled={!previous} onClick={() => previous && select(previous)}>‹</button>
         <button aria-label="下一只自选" title="下一只自选" disabled={!next} onClick={() => next && select(next)}>›</button></div>
@@ -215,7 +218,7 @@ export function StockMaterials({id, client, favorites, toggle, favoriteDisabled,
           <button className="sd-link" type="button" disabled={!detail.local_plan_id || busy}
             onClick={() => { if (part.kind === "annual" || part.kind === "interim" || part.kind === "finance") void download(part.kind); }}>
             从本地原件补提{titles[part.kind]}</button>}
-        {part.kind === "finance" && !!part.periods_to_check?.length &&
+        {detail.local_plan_id && part.kind === "finance" && !!part.periods_to_check?.length &&
           <button className="sd-link" type="button" disabled={!detail.enabled || busy}
             onClick={()=>void download("finance_index")}>补查缺失报告期</button>}
       </li>)}</ul></details>}

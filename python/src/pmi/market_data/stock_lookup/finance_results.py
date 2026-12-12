@@ -236,7 +236,7 @@ def released_inputs(editions, links, observed):
 
 
 def current_reports(editions, links, cutoff):
-    official = report_set(editions, links, keep_missing=True)
+    official = report_set(editions, [r for r in links if r["published_at"] <= cutoff], keep_missing=True)
     reports = {}
     for e in sorted(editions, key=edition_key):
         row, data = e["row"], e["supplement"]
@@ -250,9 +250,11 @@ def current_reports(editions, links, cutoff):
     # 后续正式更正已知而新字段未到时，不能继续使用原分母。
     for end, r in official.items():
         old = reports.get(end)
-        if r.published <= cutoff and (not old or r.published > old.published and old.published
-                and (r.version or any(t in f.get("title","") for f in links if f["period_end"] == end
-                        and f["published_at"] == r.published for t in ("更正","修订","更新")))):
+        if old and r.published <= old.published:
+            continue
+        revised = any(t in f.get("title", "") for f in links if f["period_end"] == end
+                      and f["published_at"] == r.published for t in ("更正", "修订", "勘误", "更新"))
+        if not old or revised or (old.published and r.version):
             reports[end] = r
     return apply_comparatives(reports)
 
@@ -302,12 +304,61 @@ def projection(reports):
     return {"history":rows, "bases":bases, "quarters":calculations}
 
 
+def financial_gaps(reports: dict, cutoff: str, listed: str | None) -> dict:
+    """清单和详情只统计核对窗口内已到期、且无可用字段的期间。"""
+    from .filing_coverage import period_checks
+    known = {p: {"published_at": r.published} for p, r in reports.items() if r.facts}
+    gaps = period_checks(known, {}, day(cutoff), day(listed) if listed else None,
+                         missing_reason="本地暂无该报告期的麦蕊财务数据")
+    for p, r in reports.items():
+        if p not in known and p <= cutoff and (not listed or p >= listed):
+            gaps[p] = "已披露，最新版本结构化字段待核"
+    return dict(sorted(gaps.items()))
+
+
+def missing_fields(history: list, inapplicable: dict) -> int:
+    """累计或单季缺项按指标计一次，排除行业不适用项。"""
+    return sum(1 for row in history for m in row["metrics"]
+               if m["key"] not in inapplicable.get(row["period"], ())
+               and (m["value"] is None or m["quarter"] is None))
+
+
+def input_versions(reports: dict) -> dict:
+    """同一组期间、披露版本和缺项依据唯一确定一份测算结果。"""
+    return {p: r.version or digest([r.published, r.data]) for p, r in reports.items()}
+
+
+def published_finance(store, c, sid, editions, links, *, close=None, fallback=None):
+    """只按发布清单选期。旧结果核对输入版本，不能拿其他期间的分母拼接。"""
+    manifest = store.read(c, "api-finance-results:" + sid) or {}
+    slot = None
+    if manifest.get("rule") == RULE:
+        if close:
+            boundary = max((d for d in manifest["closes"] if d <= close), default=None)
+            slot = manifest["closes"].get(boundary)
+        else:
+            slot = manifest["current"]
+    result = store.read(c, slot) if slot else None
+    cutoff = close or manifest.get("cutoff") or fallback
+    if not close:
+        # 旧清单没有核对日。旧订单可能早于后来由控制台发布的报告。
+        latest = max((row["published_at"] for row in (e["row"] for e in editions)), default="")
+        cutoff = max([cutoff or "", latest] + [r["published_at"] for r in links])
+    reports = close_reports(editions, links, close) if close else current_reports(editions, links, cutoff or "9999-12-31")
+    if result and (result.get("inputs") != input_versions(reports)
+                   or set(result["bases"]) != set(reports)
+                   or any(r["period"] not in reports or r["published"] != reports[r["period"]].published
+                          for r in result["history"])):
+        result = None
+    return reports, result, cutoff
+
+
 def publish_results(store, c, sid, editions, links, log, cutoff, observed):
     """每组不同的可见输入只计算一次；相同报告期结果由 SQLite 内容寻址复用。"""
     editions, links = released_inputs(editions, links, observed)
     memo, versions = {}, {}
     def save(reports):
-        refs = {p: r.version or digest([r.published,r.data]) for p,r in reports.items()}
+        refs = input_versions(reports)
         key = digest([RULE, refs])
         if key not in memo:
             slot = "api-finance-result:" + sid + ":" + key
@@ -317,6 +368,9 @@ def publish_results(store, c, sid, editions, links, log, cutoff, observed):
                 store.write(c, slot, result)
             memo[key] = slot
         return memo[key]
+    previous = store.read(c, "api-finance-results:" + sid) or {}
+    cutoff = max([cutoff, previous.get("cutoff", "")]
+                 + [e["row"]["published_at"] for e in editions] + [r["published_at"] for r in links])
     current = save(current_reports(editions, links, cutoff))
     boundaries = {r["published_at"] if before_close(r) else (day(r["published_at"])+timedelta(days=1)).isoformat()
                   for r in links}
@@ -329,4 +383,4 @@ def publish_results(store, c, sid, editions, links, log, cutoff, observed):
             boundaries.add((d if stamp[11:19] <= "15:00:00" else d+timedelta(days=1)).isoformat())
     for close_day in sorted(boundaries):
         versions[close_day] = save(close_reports(at_close(log, close_day), links, close_day))
-    store.write(c,"api-finance-results:"+sid, dict(rule=RULE, current=current, closes=versions))
+    store.write(c,"api-finance-results:"+sid, dict(rule=RULE, current=current, closes=versions, cutoff=cutoff))

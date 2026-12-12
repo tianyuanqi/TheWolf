@@ -202,7 +202,7 @@ def collect_catalog(folder: Path) -> None:
         {"CATALOGID": SZ_STATS, "TABKEY": "tab1", "SHOWTYPE": "JSON", "PAGENO": 1, "txtQueryDate": end.isoformat()})
 
 
-def main() -> None:
+def _command(configuration) -> None:
     parser = argparse.ArgumentParser(description="核对两所同日 ETF 名单，显式发布到本地查询目录")
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--config", type=Path, help="指定后将核对成功的目录写入该配置的工作库")
@@ -213,14 +213,18 @@ def main() -> None:
         collect_catalog(args.evidence)
     observed = datetime.now(SHANGHAI).date()
     if args.config:
-        from pmi.managed_config import parse
-        _, config, _ = parse(args.config.read_text(), Path(__file__).resolve().parents[5], fixed_ports=True)
+        config = configuration(args.config)
         config.check_write_paths()
-        result = publish_catalog(config.market_data.stock_lookup.store, args.evidence, observed)
+        result = publish_catalog(config.market_data._stock_lookup.store, args.evidence, observed)
     else:
         batch = build_catalog(args.evidence, observed)
         result = {k: batch[k] for k in ("as_of", "counts")}
     print(json.dumps(result, ensure_ascii=False))
+
+
+def main() -> None:
+    from pmi.market_commands import configuration
+    return _command(configuration)
 
 
 if __name__ == "__main__":

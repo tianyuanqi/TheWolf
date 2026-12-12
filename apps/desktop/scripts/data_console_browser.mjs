@@ -15,11 +15,33 @@ try {
   const problems = [];
   const requests = [];
   page.on("pageerror", error => problems.push(error.message));
-  await page.route("**/*", route => {
+  let stale = true, drop = true;
+  const attempts = [];
+  const accepted = new Set();
+  let rejected = 0;
+  page.on("response", response => {
+    if (response.request().method() !== "POST") return;
+    if (response.status() === 409) rejected++;
+    if (response.status() === 202) accepted.add(response.request().headers()["x-wolf-request-id"]);
+  });
+  await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
     if ([origin, backend].includes(url.origin)) {
       requests.push([request.method(), url.pathname]);
+      if (request.method() === "POST") attempts.push(request.headers()["x-wolf-request-id"]);
+      if (request.method() === "POST" && stale) {
+        stale = false;
+        // 保持意图和真实服务校验，模拟页面持有过期的签名。
+        return route.continue({ postData: JSON.stringify({ ...request.postDataJSON(), preview_id: "0".repeat(64) }) });
+      }
+      if (request.method() === "POST" && drop) {
+        drop = false;
+        const original = await route.fetch();
+        assert.equal(original.status(), 202);
+        accepted.add(request.headers()["x-wolf-request-id"]);
+        return route.abort();
+      }
       return route.continue();
     }
     problems.push("非隔离请求 " + url.origin);
@@ -27,7 +49,7 @@ try {
   });
   await page.goto(origin + "/?page=data-console");
   await page.getByRole("heading", { name: "数据控制台", exact: true }).waitFor();
-  await page.getByText("本地数据占用", { exact: true }).waitFor();
+  await page.getByText("已配置数据目录逻辑大小", { exact: true }).waitFor();
   const stock = page.getByRole("row").filter({ hasText: "澄野储能" });
   await stock.getByRole("button", { name: "待补 1 项" }).click();
   const dialog = page.getByRole("dialog");
@@ -54,6 +76,8 @@ try {
   await dialog.getByText("0 次", { exact: true }).waitFor();
   await dialog.getByLabel("股票财报").check();
   await dialog.getByText("26 次", { exact: true }).waitFor();
+  await dialog.getByText("财报、净值和持仓范围", { exact: true }).click();
+  await dialog.getByText(/长风电池 .*财报截至 2026-12-03 .*每股指标.*分红/).waitFor();
   await dialog.getByText("24 次", { exact: true }).waitFor();
   await dialog.getByText(/本次证书可用额度不足/).waitFor();
   await dialog.getByRole("button", { name: "取消" }).click();
@@ -74,6 +98,9 @@ try {
   await dialog.getByLabel("ETF 持仓").uncheck();
   await dialog.getByText("1 只", { exact: true }).waitFor();
   await dialog.getByRole("button", { name: "开始更新" }).click();
+  await dialog.getByText(/范围已变化。原预览 1 只.*请查看新明细后再确认/).waitFor();
+  assert.equal(attempts.length, 1, "过期后只刷新预览，等待再次确认");
+  await dialog.getByRole("button", { name: "开始更新" }).click();
   await page.getByText("隔离来源暂未返回份额").waitFor();
   await page.getByRole("button", { name: "只重试未完成项", exact: true }).click();
   await page.getByText("已补 2026-12-03", { exact: true }).waitFor();
@@ -81,7 +108,11 @@ try {
   await fund.getByRole("button", { name: "待补 1 项" }).click();
   await dialog.getByText("ETF 持仓", { exact: true }).waitFor();
   assert.equal(await dialog.getByText("ETF 份额", { exact: true }).count(), 0);
-  assert.equal(requests.filter(([method]) => method === "POST").length, 2);
+  assert.equal(attempts.length, 3);
+  assert.equal(new Set(attempts).size, 3);
+  assert.equal(rejected, 1);
+  assert.deepEqual([...accepted], attempts.slice(1), "只有重新确认后的更新和手动重试可被受理");
+  assert.equal(accepted.size, 2);
   assert.deepEqual(problems, []);
   console.log("正式 React 页面与隔离服务：四个定稿样例、560px 与窄屏、深色、部分失败、重试、清单同步通过");
 } finally {

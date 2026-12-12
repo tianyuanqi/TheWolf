@@ -159,6 +159,21 @@ class CloseDataTests(unittest.TestCase):
             app.store.ensure_domain(connection)
         return app
 
+    def test_close_advance_accepts_only_identical_intraday_scope(self):
+        app, sid = self.stock_app(), "001234.SZ"
+        early, reason = app._plan(sid, now=self.clock.replace(hour=14))
+        self.assertIsNone(reason)
+        self.assertEqual(early["price_day"], "2026-11-24")
+        with (patch("pmi.market_data.stock_lookup.structured_service.datetime", wraps=datetime) as clock,
+              patch.object(app.pool, "submit") as submit):
+            clock.now.return_value = self.clock
+            with self.assertRaises(StockError) as raised:
+                app.start(sid, "cost-change", app._plan_id(dict(early, max_requests=1)))
+            self.assertEqual(raised.exception.code, "stock_plan_changed")
+            submit.assert_not_called()
+            app.start(sid, "close-change", app._plan_id(early))
+            self.assertEqual(submit.call_args.args[-1]["price_day"], "2026-11-25")
+
     def test_shanghai_saved_stock(self):
         """沪市新股首次从上市日取，整批盘后更新只请求次日，失败时原图不动。"""
         app = self.stock_app()
@@ -271,6 +286,9 @@ class CloseDataTests(unittest.TestCase):
             self.assertEqual(daily.added_days, recent[2])
             with app.store.transaction() as c:
                 publish_prices(app.store, c, sid, daily)
+            price = next(p for p in app.details(sid)["materials"] if p["kind"]=="prices")
+            self.assertEqual(price["coverage"], "partial")
+            self.assertIn("待补 2 个交易日", app.details(sid)["reason"])
             results = app.prepare_daily_price(sid, self.clock, window=history[:2])
             self.assertEqual(results.added_days, ("2026-11-20", "2026-11-23"))
             self.assertEqual(results.reused, 2)
@@ -325,6 +343,68 @@ class CloseDataTests(unittest.TestCase):
             self.assertIsNone(app.store.read(c, "price-gap:" + sid))
             self.assertEqual(app.store.read(c, "api-prices:" + sid)["data"]["turnover_basis"], REPORT_BASIS)
         self.assertEqual(json.loads(Originals(app.store.db).get(old["version"])), old["data"])
+
+    def test_capital_precedes_older_gaps(self):
+        app = self.stock_app()
+        sid, target = "001234.SZ", "2026-11-25"
+        self.old_prices(app, sid, REPORT_BASIS, ["2026-11-23", target], "2026-11-23", "深交所官网个股日行情")
+        calls = []
+        def fetch(url, limit):
+            calls.append("旧段")
+            raise StockError("stock_input_invalid", "模拟归档断开")
+        def capital(sid, now, bar):
+            calls.append(bar["date"])
+        item = dict(asset=sid, run="synthetic", kind="price", price_window=dict(
+                    first="2026-11-23", last=target, missing=["2026-11-24"]))
+        with patch.object(StockSource, "read_url", side_effect=fetch), patch.object(app, "prepare_daily_capital", side_effect=capital):
+            with self.assertRaisesRegex(StockError,"模拟归档断开"):
+                app.console._update_stock_price(item, self.clock)
+        self.assertEqual(calls, [target, "旧段"])
+
+    def test_daily_saved_target_and_earlier_gap_remain_separate(self):
+        app = self.stock_app()
+        sid = "001234.SZ"
+        self.old_prices(app, sid, None, ["2026-11-23", "2026-11-25"], "2026-11-23", "深交所官网个股日行情")
+        target = "2026-11-26"
+        item = dict(run="isolated", asset=sid, kind="price", price_window=dict(first=target,last=target,missing=[target]))
+        def fetch(url, limit):
+            query = parse_qs(urlsplit(url).query)
+            self.assertEqual([query[k][0] for k in ("txtBeginDate","txtEndDate")], [target]*2)
+            return canonical(quote_table(sid[:6],target,target))
+        with (patch.object(StockSource,"read_url",side_effect=fetch) as send,
+              patch.object(app,"prepare_daily_capital",return_value=None) as capital):
+            app.console._update_stock_price(item, self.clock + timedelta(days=1))
+        send.assert_called_once()
+        capital.assert_called_once()
+        self.assertEqual(item["dates"], [target])
+        self.assertEqual(item["status"], "updated")
+        self.assertIn("待发布", item["note"])
+        with app.store.db.read() as c:
+            self.assertEqual(app.store.read(c,"api-prices:"+sid)["through"], "2026-11-25")
+            self.assertEqual(app.store.read(c,"price-gap:"+sid)["missing"], ["2026-11-24"])
+        reason = app.details(sid)["reason"]
+        self.assertIn(target,reason)
+        self.assertIn("2026-11-25",reason)
+
+    def test_daily_never_contacts_older_gap(self):
+        app = self.stock_app()
+        sid = "001234.SZ"
+        self.old_prices(app, sid, None, ["2026-11-23", "2026-11-25"], "2026-11-23", "深交所官网个股日行情")
+        with app.store.db.read() as c:
+            daily = price_fill_dates(app.store, c, sid, self.clock, "daily")
+            history = price_fill_dates(app.store, c, sid, self.clock, "history")
+        self.assertEqual(daily, ("2026-11-25", "2026-11-25", (), 1))
+        def fetch(url, limit):
+            query = parse_qs(urlsplit(url).query)
+            self.assertEqual([query[k][0] for k in ("txtBeginDate", "txtEndDate")], ["2026-11-24"]*2)
+            return canonical(quote_table(sid[:6], "2026-11-24", "2026-11-24"))
+        with patch.object(StockSource, "read_url", side_effect=fetch) as send:
+            daily_update = app.prepare_daily_price(sid, self.clock, window=daily[:2])
+            send.assert_not_called()
+            self.assertFalse(daily_update.days)
+            full = app.prepare_daily_price(sid, self.clock, window=history[:2])
+            self.assertEqual(full.added_days, ("2026-11-24",))
+            send.assert_called_once()
 
     def test_shenzhen_reuses_legacy_report_and_checks_dates_before_latest(self):
         """同口径旧报表的最新日已在库，中间漏一天也只补那一天。"""

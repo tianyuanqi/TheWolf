@@ -6,7 +6,7 @@ from decimal import Decimal
 import json
 
 from pmi.market_data.storage.database import digest
-from .mairui_finance import before_close, iso_day, number
+from .financial_dates import before_close, iso_day, number
 
 IMPLEMENTED = {"实施", "已实施", "实施方案", "实施完成", "实施分配"}
 CANCELLED = {"取消", "已取消", "终止", "不实施"}

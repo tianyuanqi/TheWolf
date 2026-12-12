@@ -4,9 +4,8 @@ from pmi.market_data.storage.originals import Originals
 
 from .research import read_peers
 from .business_f10 import read_business
-from .filing_coverage import period_checks
 from .mairui_finance import before_close, closing_capital, table_rows
-from .finance_results import RULE, at_close, close_reports, current_reports, projection, report_set
+from .finance_results import at_close, financial_gaps, published_finance, projection, report_set
 from .dividends import dividend_yield
 from .sources import day
 from .research_prices import price_history
@@ -58,17 +57,8 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None, for_job=False)
         if log:
             editions = at_close(log, cutoff)
     reports = report_set(editions, links)
-    trend = (close_reports(editions, links, cutoff) if as_of else
-             current_reports(editions, links, cutoff or "9999-12-31"))
-    manifest = store.read(c,"api-finance-results:"+finance_id) or {}
-    slot = None
-    if manifest.get("rule") == RULE:
-        if as_of:
-            boundary = max((d for d in manifest["closes"] if d <= cutoff), default=None)
-            slot = manifest["closes"].get(boundary)
-        else:
-            slot = manifest["current"]
-    result = store.read(c, slot) if slot else None
+    trend, result, cutoff = published_finance(
+        store, c, finance_id, editions, links, close=cutoff if as_of else None, fallback=cutoff)
     if result is None:
         # 旧版本可能已保存有效的股本回执，却因 A 股明细不全丢弃了归一化股数。
         # 当前页复用本地回执。过去观察日只使用其已发布的财务版本。
@@ -92,6 +82,9 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None, for_job=False)
     share_issue = next((p["note"] for p in job.get("materials", [])
                         if p["kind"] == "capital" and p.get("source") == "所属交易所总股数"
                         and job.get("price_day") == close and p.get("note")), "")
+    if not quote and progress:
+        share_record = None
+        share_issue = "整段行情尚未发布，暂不计算市值和估值"
     issued = issued_figure(share_record, share_id, close, share_issue, read_original=Originals(store.db).get)
     a_shares = a_share_figure(share_record, share_id, close, share_issue)
     valuations = valuation(prices, trend, [], aligned_peers, issued=issued, a_shares=a_shares, current=True,
@@ -110,9 +103,7 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None, for_job=False)
     gaps = {}
     if cutoff and (trend or job.get("finance_gaps")):
         listed = quote.get("data", {}).get("listed_on")
-        known = {period: {"published_at": report.published} for period, report in trend.items()}
-        gaps = period_checks(known, {}, day(cutoff), day(listed) if listed else None,
-                             missing_reason="本地暂无该报告期的麦蕊财务数据")
+        gaps = financial_gaps(trend, cutoff, listed)
     history = [r for r in result["history"] if r["period"] >= first]
     if not quarter_series:
         history = [{k:v for k,v in r.items() if k != "quarter_series"} for r in history]

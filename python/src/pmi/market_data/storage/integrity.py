@@ -6,13 +6,14 @@ import sqlite3
 from typing import Callable
 from uuid import uuid4
 
-from .database import Database, StorageError, digest, now
+from .database import Database, StorageError, digest
 from .documents import Documents
 from .originals import Originals
 from .publications import Publications
 
 STRUCTURE_AGE = timedelta(hours=24)
 FULL_AGE = timedelta(days=7)
+SemanticCheck = Callable[[sqlite3.Connection], dict[str, int] | None]
 VALIDATOR_VERSION = 'sqlite-integrity-v1'
 
 
@@ -98,7 +99,7 @@ class Integrity:
         return {table: connection.execute('SELECT count(*) FROM ' + table).fetchone()[0] for table in
             ('publication', 'price_row', 'daily_metric', 'original_object', 'document', 'attempt', 'operation')}
 
-    def _full(self, connection: sqlite3.Connection, semantic_check: Callable[[sqlite3.Connection], None]) -> dict[str, int]:
+    def _full(self, connection: sqlite3.Connection, semantic_check: SemanticCheck) -> dict[str, int]:
         docs = Documents(connection)
         checked = {'nodes': 0, 'documents': 0, 'originals': 0, 'prices': 0, 'metrics': 0}
         for row in connection.execute('SELECT * FROM node ORDER BY id'):
@@ -132,10 +133,12 @@ class Integrity:
             if row[0] not in released:
                 Originals(self.database).get(row[0])
                 checked['originals'] += 1
-        semantic_check(connection)
+        extra = semantic_check(connection)
+        if isinstance(extra, dict):
+            checked.update(extra)
         return checked
 
-    def run(self, kind: str, *, semantic_check: Callable[[sqlite3.Connection], None] | None = None,
+    def run(self, kind: str, *, semantic_check: SemanticCheck | None = None,
             release_quarantine: bool = False) -> dict:
         """完整成功才更新期限；异常/中断留回执，解除隔离须显式完整复核。"""
         if kind not in ('structure', 'full') or release_quarantine and kind != 'full' or kind == 'full' and semantic_check is None:

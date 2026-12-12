@@ -445,7 +445,7 @@ class StockTests(TestCase):
         config = ServiceConfig(self.db.root, 18080, ("http://127.0.0.1:18081",), stock_source=source)
         client = ReadClient.__new__(ReadClient)
         client.app = create_app(config)
-        service = config.market_data.stock_lookup
+        service = config.market_data._stock_lookup
         self.addCleanup(service.close)
         client.headers = {
             "host": config.authority,

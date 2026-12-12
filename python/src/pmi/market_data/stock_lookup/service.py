@@ -103,6 +103,7 @@ def archived_reports(sid: str, record: dict | None) -> dict | None:
 
 
 class StockLookup:
+    """共用生命周期和目录。下方 PDF 分报告下载仅供旧资料入口。"""
     order_prefix = "download:"
 
     def __init__(self, database: Database, source: StockSource | None = None, check_writes=None, *, catalog_root=None):
@@ -182,6 +183,29 @@ class StockLookup:
         self.console.close()
         self.etf_downloads.close()
         self.pool.shutdown(wait=True)
+
+    def catalog(self, query, offset, *, include_etf):
+        return self.store.search(query, offset, include_etf=include_etf)
+
+    def recent(self):
+        with self.store.db.read() as c:
+            return {"items": self.store.recent(c)}
+
+    def record_visit(self, sid, request_id):
+        return self.store.record_visit(sid, request_id)
+
+    def set_favorite(self, sid, selected, request_id):
+        return self.store.set_favorite(sid, selected, request_id)
+
+    def read_etf(self, sid, **options):
+        from ..etf_query.view import read_view
+        return read_view(self, sid, **options)
+
+    def download_etf(self, sid, request_id, *, after_close=None):
+        with self.store.db.read() as c:
+            if sid not in self.store.etf_catalog(c)[1]:
+                raise StockError("etf_not_found", "所选基金不在本地挂牌目录", 404)
+        return self.etf_downloads.start(sid, request_id, after_close=after_close)
 
     def favorites(self) -> dict:
         with self.store.db.read() as c:

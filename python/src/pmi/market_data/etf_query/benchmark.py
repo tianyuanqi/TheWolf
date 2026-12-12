@@ -60,7 +60,7 @@ def assignments(facts, sessions, cutoff):
 
 def history(get, fund: dict, job: dict, known_facts: list[dict], stop):
     """复用官方日 K 口径及逐日校验。仅在用户发起的下载内请求缺失窗口。"""
-    from .official import Batch
+    from .receipts import Batch
 
     first, end, received = job["start"], job["end"], job["clicked"][:10]
     sessions = trading_dates(first, end)

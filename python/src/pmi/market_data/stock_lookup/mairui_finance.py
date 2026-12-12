@@ -6,15 +6,16 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from http.client import IncompleteRead
 import json
 import re
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 from pmi.market_data.storage.database import digest
 from .quarter_eps import add_share_intervals
 from .research_finance import merge_annual_ratios, suitable_ratio_cell
-from .sources import SHANGHAI, STOCK_ID, SourceRequests, StockError, _NoRedirect, day, invalid, network_error
-from .sources import source_number as number
+from .sources import STOCK_ID, SourceRequests, _NoRedirect, day, invalid, network_error
+from .financial_dates import before_close, iso_day, number
+from .dividends import eps_share_adjustments
 
 TABLES = ("income", "pershareindex", "cashflow", "capital", "balance", "dividends")
 INCOME = {"revenue": "yyzsr", "sales": "yysr", "parent": "gsmgsyzzdjlr",
@@ -36,18 +37,6 @@ COLUMNS = {
 def finer_eps(first, second):
     """同一累计基本 EPS 在披露精度内一致时保留更多小数位。"""
     return first if Decimal(first["value"]).as_tuple().exponent < Decimal(second["value"]).as_tuple().exponent else second
-
-
-def iso_day(value):
-    stamp = str(value or "").strip()
-    if re.fullmatch(r"\d{4}[-/]\d{2}[-/]\d{2}(?:[ T]00:00:00(?:\.0+)?)?", stamp):
-        stamp = stamp[:10].replace("/", "-")
-    if len(stamp) == 8 and stamp.isdecimal():
-        stamp = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:]}"
-    try:
-        return day(stamp).isoformat()
-    except StockError:
-        return ""
 
 
 def selected_receipt(raw, table, sid):
@@ -219,20 +208,6 @@ def capital_since_year_start(history, period, public):
     return points
 
 
-def before_close(link):
-    stamp = link.get("published_time")
-    if not stamp:
-        return False
-    try:
-        when = datetime.fromisoformat(stamp)
-        if when.tzinfo is None:
-            return False
-        when = when.astimezone(SHANGHAI)
-    except (ValueError, TypeError):
-        return False
-    return when.date().isoformat() == link["published_at"] and (when.hour, when.minute, when.second, when.microsecond) <= (15, 0, 0, 0)
-
-
 def already_public(filing, observed):
     if filing["published_at"] != observed.date().isoformat():
         return filing["published_at"] < observed.date().isoformat()
@@ -272,7 +247,6 @@ def baostock_share_counts(receipts, sid):
 
 def finance_editions(sid, links, tables, cutoff, *, issuer=None, bank_proofs=None, profit_receipts=(), statement_columns=(), share_checks=(), distribution_coverage=()):
     """已知证券名称时允许直接使用麦蕊期间，能对应的公告作为版本凭据。"""
-    from .dividends import eps_share_adjustments
 
     typed = {name: table_rows(raw, name, cutoff, keep_all_windows=True) for name, raw in tables.items() if name in TABLES and name != "dividends"}
     capital_history = typed.get("capital", {})

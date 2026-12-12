@@ -15,7 +15,8 @@ function httpFailure(status, retryAfter) {
 
 function fail(error) {
   const message = error.message || '';
-  if (/^HTTP \d{3}( RETRY [0-9A-Za-z :,\-]{1,50})?$/.test(message)) console.error(message);
+  if (message === "Playwright unavailable" || message === "Chrome unavailable") console.error(message);
+  else if (/^HTTP \d{3}( RETRY [0-9A-Za-z :,\-]{1,50})?$/.test(message)) console.error(message);
   else if (/timeout|timed out|net::ERR_(EMPTY_RESPONSE|CONNECTION_(RESET|CLOSED|REFUSED)|NETWORK_CHANGED)|failed to fetch/i.test(message)) console.error('TEMPORARY');
   else console.error('browser document unavailable');
   process.exitCode = 1;

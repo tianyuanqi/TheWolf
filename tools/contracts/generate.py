@@ -63,7 +63,8 @@ def generate(spec_path: Path, output: Path) -> None:
         "editable": False,
         # 此处登记装配预期，实际实现/语义证据由check_browser及产品测试给出。
         "product_runtime_integrated_operations": ([method.upper() + " " + path for path, method, _ in operations(spec)] if target else spec["x-wolf-coverage"].get("runtime_integrated_operations", [])),
-        "product_runtime_profile": "RB-RO-1: read; POST disabled; no native host" if target else "B-current",
+        "product_runtime_profile": (f"{sum(method.lower() == 'post' for _, method, _ in operations(spec))} POST operations; "
+                                    "writes subject to runtime configuration" if target else "B-current"),
         "format": "wolf-generation/C-target/1" if target else "wolf-generation/B-current/1",
         "source_version": spec["info"]["version"]})
 

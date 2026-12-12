@@ -98,12 +98,12 @@
 
 | 目录ID | 业务字段 → 实际保存 | 单位与粒度 | 读取与限制 |
 |---|---|---|---|
-| `stock.price` | `date/open/high/low/close` → `price_row.trade_date/opening/high/low/closing`，经`price_projection`还原 | 每股人民币元、不复权、2位；股票＋交易日＋版本 | 固定样本价格事实可回读；无当前股票正式API，范围见总览；停牌及完整复权历史未准入 |
+| `stock.price` | `date/open/high/low/close` → `price_row.trade_date/opening/high/low/closing`，经`price_projection`还原 | 每股人民币元、不复权、2位；股票＋交易日＋版本 | 此处为历史样本映射。正式个股使用 `api-prices` 已发布行情、`price-segment` 分段和 `price-gap` 待补记录，按同口径区分已存与已发布 |
 | `stock.volume`、`stock.amount` | `volume/amount` → `price_row.volume/amount` | 股／元；同一日行情行 | 来源换算与范围见下方既有口径；不能与ETF份额、指数点混用 |
 
 ### 4.3 市值、股本与来源估值
 
-沪深北个股的结构化详情中，`valuation.shares` 为交易所公布的该证券当日总股数（股）。页头 `valuation.cap` 为该股数乘同日未复权收盘价（元），PE、PB、PS 共用这个未舍入金额。`share_note` 和 `cap_note` 记录来源或缺项。原接口的可选 `a_share_cap` 和 `a_share_note` 仍只表达有独立 A 股数量依据的市值。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
+`valuation.date` 是估值所用的已发布收盘日。只有分段时可展示参考收盘，市值和倍数留空。沪深北个股的结构化详情中，`valuation.shares` 为交易所公布的该证券当日总股数（股）。页头 `valuation.cap` 为该股数乘同日未复权收盘价（元），PE、PB、PS 共用这个未舍入金额。`share_note` 和 `cap_note` 记录来源或缺项。原接口的可选 `a_share_cap` 和 `a_share_note` 仍只表达有独立 A 股数量依据的市值。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
 
 下列四项为 2026-11-05 的来源样本，保存于 `groups[capital].fields[]`，粒度为股票、来源观察日与资料包版本，标记为 `source_only`。来源依据为 R5。
 
@@ -159,8 +159,8 @@
 |---|---|---|
 | `stock.sector_membership` | 股票详情读取已保存的 F10 三级路径、指定表成员及来源版本。首个实际批次为蔚蓝锂芯所属的锂电池行业 | 沿[行业需求](PRD-V0.1.md#stock-query-peer-requirements)及[确认版架构](Architecture-V0.1.md#stock-query-peer-data-path)；观察时间不冒充历史生效日，分部收入／原型同行不替代F10成员 |
 | `stock.peer_comparison` | 按行业读同一版本的 F10 来源值、名次和中值。锂电池行业已保存 2026-11-20 行情，电池化学品行业已保存 2026-11-26 行情，两行业的财务组均为 2026-09-30。各批次保留来源有效家数和缺值 | 公司指标与行业批次分别保存，行情日与报告期分开，固定成员及指标版本；字段和历史取样边界只见[来源R18b](Data-Sources-V0.1.md#stock-query-peer-sources)，不自动覆盖财务趋势八项或单季度 |
-| `stock.favorites` | 收藏只在假数据原型浏览器存储演示 | 不属于工作库正式收藏；正式保存边界见[收藏需求](PRD-V0.1.md#stock-query-favorites-requirements) |
-| `stock.valuation` | 股票详情按收盘日的同权股数和当时可知的报告计算 PE、PB、PS。补充利润分配依据绑定原报告版本与公开日 | 派生倍数按[正式估值口径](PRD-V0.1.md#stock-query-valuation-periods)逐卡处理，旧样本留存原版本 |
+| `stock.favorites` | 正式股票和 ETF 自选保存在 SQLite 的 stock-lookup-v1 域，favorites 与 recent 分开保存 | 浏览器存储仅用于早期原型。正式保存边界见[收藏需求](PRD-V0.1.md#stock-query-favorites-requirements) |
+| `stock.valuation` | 结构化详情以实际收盘日的同股股数计算市值。当前趋势与 PE、PB、PS 分母引用 `api-finance-results` 的同一当前版本，历史使用对应收盘可知版本。缺分母逐项标明。补充利润分配依据绑定原报告版本与公开日 | 派生倍数按[正式估值口径](PRD-V0.1.md#stock-query-valuation-periods)逐卡处理，旧样本留存原版本 |
 
 ### 个股字段及派生口径
 

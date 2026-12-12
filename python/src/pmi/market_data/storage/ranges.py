@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from datetime import date
 import sqlite3
 
-from pmi.market_data.index_calculations import _bounds, PERIODS
+from pmi.market_data.index_calculations import PERIODS
+from ..periods import period_bounds
 from .database import StorageError, identifier
 from .documents import Documents
 from .publications import Publications
@@ -39,7 +40,7 @@ def plan(dates: tuple[str, ...], start: str, end: str, frequency: str, periods: 
         raise StorageError('coverage_insufficient')
     groups: list[list[str]] = []
     for day in dates:
-        if not groups or _bounds(groups[-1][0], frequency) != _bounds(day, frequency):
+        if not groups or period_bounds(groups[-1][0], frequency) != period_bounds(day, frequency):
             groups.append([])
         groups[-1].append(day)
     visible = [i for i, group in enumerate(groups) if any(start <= day <= end for day in group)]
@@ -53,7 +54,7 @@ def plan(dates: tuple[str, ...], start: str, end: str, frequency: str, periods: 
     selected = tuple(day for group in needed for day in group)
     return RangePlan(requested, {'start': groups[left][0], 'end': groups[right][-1]},
                      {'start': selected[0], 'end': selected[-1]}, selected,
-                     tuple(_bounds(groups[i][0], frequency)[0].isoformat() for i in visible))
+                     tuple(period_bounds(groups[i][0], frequency)[0].isoformat() for i in visible))
 
 
 class Ranges:

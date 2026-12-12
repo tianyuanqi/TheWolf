@@ -4,19 +4,19 @@
   "inputs": {
     "contract_source.py": "9f8404af19005bb138c64074451d27d1cab10364e9f3605098028f0feef353fb",
     "generate.mjs": "b89ab905da3e2342e0c536657682c0977502ba5090b4a4e4bdd3c118efa63ccc",
-    "generate.py": "efc639efd55ed2ee31ccab29bc5dfc30491ffb9e7f2df2a63a6b95e5f760fe5b",
+    "generate.py": "a8234b94f84f4fa4f391e6e0072703da7f0cf0c7ddeb4d42cb75ca7aa286fa27",
     "package-lock.json": "1561367844dae692839c5e172e3f09ca2717bc4dc8107bbbe711476f839de5c3",
     "projection.py": "86b8e0dba5ed1eb4aeca64eae64988b050829bdfc26f51d74757e3b7cce6fd41",
     "requirements.lock": "a49693eaa30a0f925f2c3f258b8847bb13bad39e6afb9d63b7c6f862b60d1e10"
   },
   "outputs": {
-    "http.d.ts": "3e03c33776bf45d9157a8c9c6d056d55dfff4676c20c972e68883a145b0e8e23",
-    "http_dto.py": "1ad733bc11aec09be54a9b6d819a0fbea936b35351928394bb813685cba1d2d7",
-    "openapi.resource": "2ed9238a990b35f655c132f8866bd30ed92d3479d361121a60195a9dd3293f40",
-    "operations.json": "4e26e5a4e7dd06684a468e152b89cc07cde5a25c26bc6b220c40f25adcc0f9d5",
-    "schemas.json": "2a98d79c3cecd215aeacdfb512b4a94db40494f7eae5b702a9e5dd0f56e06292",
+    "http.d.ts": "e6510af87be306b9ca341606340cd9fbec23b9c9568692c1392559509ddfa131",
+    "http_dto.py": "642c72a1101da3d9406d05a39750de5c141a8327da062772ca92b34460c7278f",
+    "openapi.resource": "f5fd844c9409afc702a7389373fc0b1eda9f66c27499f793f7bc09dc1be76c5c",
+    "operations.json": "40584e6a44cc4f59da531c3999ea26c53ae0579cd401d8cf147f85c60db83804",
+    "schemas.json": "f8fd1a04ef70afd36a0b66bc4dd308dddfb41970318bec961e6c22d59d790575",
     "validators.d.mts": "a82cc43fcdd6f96a90402a468d669b82ecfbc28a8d4f1677ae696105bb46d832",
-    "validators.mjs": "78dff7efd3ddf5bd42dceff5ade0a5f678fe1090967f51c30b0f12bb27fc2737"
+    "validators.mjs": "023f875131cdba150656a1f92e18c60a39cedfe270c3fa673811cdc4e88cb1c1"
   },
   "product_runtime_integrated_operations": [
     "GET /api/data-console",
@@ -115,7 +115,7 @@
     "POST /api/stocks/{stock_id}/etf-download",
     "OPTIONS /api/stocks/{stock_id}/etf-download"
   ],
-  "product_runtime_profile": "RB-RO-1: read; POST disabled; no native host",
+  "product_runtime_profile": "9 POST operations; writes subject to runtime configuration",
   "python": {
     "PyYAML": "6.0.3",
     "datamodel-code-generator": "0.85.0",
@@ -123,6 +123,6 @@
     "openapi-spec-validator": "0.8.5",
     "pydantic": "2.13.5"
   },
-  "source_sha256": "2ed9238a990b35f655c132f8866bd30ed92d3479d361121a60195a9dd3293f40",
+  "source_sha256": "f5fd844c9409afc702a7389373fc0b1eda9f66c27499f793f7bc09dc1be76c5c",
   "source_version": "4.0.0"
 }

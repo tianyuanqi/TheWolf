@@ -6,7 +6,7 @@ from .sources import StockError, day, invalid, price_start, validate_price_row
 
 class PriceGap(StockError):
     def __init__(self, window, reason):
-        gaps = window.gaps()
+        gaps = window.all_gaps()
         missing = [on for span in gaps for on in span.dates]
         spans = '、'.join(span.start if span.start == span.end else f'{span.start} 至 {span.end}' for span in gaps)
         rows = sorted(window.rows.values(), key=lambda row: row['date'])
@@ -26,6 +26,7 @@ class PriceWindow:
     def __init__(self, inputs, sid, end, material, previous, basis, *, origin=None):
         self.inputs, self.sid, self.end, self.material, self.basis = inputs, sid, end, material, basis
         self.rows = {r['date']: r for r in (previous or {}).get('rows', [])}
+        self.on_target = inputs.plan.get("on_target_price")
         self.invalid_row = None
         self.failed_ranges = []
         requested = material.spec.get("price_from")
@@ -54,6 +55,10 @@ class PriceWindow:
         if not self.expected:
             raise invalid('截至目标收盘日没有应有的交易日')
         wanted = set(self.expected)
+        # 留存窗口可早于本单，任何恢复、补段和重试均不得扩大用户选择。
+        self.allowed = wanted.intersection(spec.get("allowed_dates", wanted))
+        if requested:
+            self.allowed = {on for on in self.allowed if on >= requested}
         if self.rows.keys() - wanted:
             raise invalid('已有行情与本次核实的上市日、停牌记录或交易日历不符')
         for part in inputs.price_segments(basis, wanted - self.rows.keys()):
@@ -65,8 +70,19 @@ class PriceWindow:
                     self.rows[on] = row
             material.retained.update(r['object_id'] for r in part['files'])
 
+    def notify_target(self):
+        """最近一日已核实后先核股本，旧段不占用这次请求机会。"""
+        row = self.rows.get(str(self.end))
+        if row and self.on_target:
+            callback, self.on_target = self.on_target, None
+            callback(row)
+
+    def all_gaps(self):
+        return missing_ranges(TradingRange(self.expected), self.rows.keys())
+
     def gaps(self, defer=()):
-        return missing_ranges(TradingRange(self.expected), self.rows.keys() | set(defer))
+        excluded = set(self.expected) - self.allowed
+        return missing_ranges(TradingRange(self.expected), self.rows.keys() | excluded | set(defer))
 
     def accept(self, rows, requested, url, raw, media, *, cached=False, archive_evidence=None):
         rows = sorted(rows, key=lambda r: r['date'])
@@ -95,6 +111,7 @@ class PriceWindow:
             self.material.retained.add(refs[0]['object_id'])
             self.material.spec['source_url'] = url
             self.rows.update((r['date'], r) for r in rows)
+            self.notify_target()
         return complete_validation
 
     def history(self):
@@ -108,6 +125,7 @@ class PriceWindow:
 
     def collect(self, fetch, *, recover=None, order_gaps=None, resume=None):
         try:
+            self.notify_target()
             if recover:
                 recover()
             gaps = self.gaps()
@@ -123,7 +141,7 @@ class PriceWindow:
             raise
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             raise PriceGap(self, '交易所返回的行或字段无法核实') from exc
-        if self.gaps():
+        if self.all_gaps():
             reason = self.invalid_row or '交易所未返回全部应有日期'
             if self.failed_ranges:
                 issue = self.failed_ranges[-1]

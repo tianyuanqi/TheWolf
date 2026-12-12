@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { components } from '../../../contracts/generated/http';
-import { EtfFlowClient, etfReason, type EtfCurrent, type EtfView } from './etfFlowClient';
+import { EtfFlowClient, type EtfCurrent, type EtfView } from './etfFlowClient';
 import { etfDate, etfViewSigned as etfSignedNumber,  etfViewNumber as etfNumber, etfViewTone, etfState, etfTime } from './etfFlowDisplay';
 
 type Member = EtfView['members'][number];

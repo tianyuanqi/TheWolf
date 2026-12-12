@@ -61,7 +61,9 @@ class ThreeMarketTests(unittest.TestCase):
         dates=three_market.bse_dates('2023-11-05',ANCHOR)
         self.assertEqual(len(dates),726);self.assertEqual(dates[0],'2023-11-06');self.assertEqual(dates[-1],'2026-11-04')
         self.assertNotIn('2024-02-09',dates);self.assertNotIn('2026-02-23',dates)
-        with self.assertRaisesRegex(ActivityError,'calendar_uncovered'):three_market.bse_dates('2024-01-01','2027-01-01')
+        # 右端不含，只有实际包含次年日期时才需要次年依据。
+        self.assertEqual(three_market.bse_dates('2024-01-01','2027-01-01')[-1], '2026-12-31')
+        with self.assertRaisesRegex(ActivityError,'calendar_uncovered'):three_market.bse_dates('2024-01-01','2027-01-02')
 
     def test_parser_rejects_date_duplicate_precision_and_executable_wrapper(self):
         with self.assertRaisesRegex(ActivityError, "source_policy_version_unknown"):

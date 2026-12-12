@@ -2,27 +2,25 @@
 
 import base64
 from datetime import datetime, timedelta
-import re
 from time import time
 from urllib.parse import urlsplit
 
 from pmi.market_data.close_results import price_download_summary
-from pmi.market_data.storage.database import StorageError, digest, location
-from pmi.market_data.storage.documents import Documents
+from pmi.market_data.storage.database import StorageError, digest
 from pmi.market_data.storage.originals import Originals
 from .archived_ratios import with_archived_ratios
 from .bse_reports import BseReports
 from .business_f10 import EM, EM_HOST, THS, collect, response as business_response
 from .dividends import combine_dividends, dividend_records
-from .finance_results import observation_log, publish_results, released_inputs
+from .finance_results import missing_fields, observation_log, publish_results, released_inputs
 from .exchange_inputs import ExchangeInputs, count_request
 from .exchange_capital import issued_figure, read_total_shares
 from .f10_source import HOST as F10_HOST
 from .mairui_quota import read_certificates, reserve as reserve_mairui
-from .mairui_finance import MairuiClient, TABLES, combine_editions, edition_key, finance_editions, selected_receipt
+from .mairui_finance import MairuiClient, TABLES, already_public, combine_editions, edition_key, finance_editions, selected_receipt
 from .market_sources import MarketDownload, Material, market_scope
 from .peer_quotes import latest_closed
-from .price_update import PRICE_BASES, prepare_prices, price_status, publish_prices, quote_basis, read_price_progress
+from .price_update import PRICE_BASES, history_gaps, prepare_prices, price_status, publication_note, publish_prices, quote_basis, read_price_progress
 from .repository import DOMAIN
 from .service import ACTIVE, StockLookup, parts_for
 from .sources import SHANGHAI, SourceRequests, StockError, day, invalid, decode, local_bytes
@@ -48,17 +46,21 @@ def stock_price_summary(sid, target, quote, progress):
     missing = None
     first = data.get("coverage_start") or next((row["date"] for row in data.get("rows", ())), None)
     if first and target and quote.get("calendar_checked") and first <= target <= (quote.get("through") or ""):
-        missing = ()
+        missing = history_gaps(sid, data, target)
     if progress and progress["data"].get("turnover_basis") == basis:
         snapshots.append(progress["data"])
         if target and (progress.get("target") or "") >= target:
-            missing = progress.get("missing")
+            partial = progress["data"]
+            if partial.get("stock_id") and partial.get("kind") == "prices":
+                missing = history_gaps(sid, partial, target, [r["date"] for r in data.get("rows", ())])
+            else:
+                missing = progress.get("missing")
     recent = "尚无已核实行情"
     if any(row["date"] == target for snapshot in snapshots for row in snapshot.get("rows", ())):
         recent = "已入库"
     elif any(row["date"] == target and row.get("evidence") for snapshot in snapshots for row in snapshot.get("suspensions", ())):
         recent = "已核实停牌"
-    return price_download_summary(target, recent, missing)
+    return "\n".join(filter(None, (price_download_summary(target, recent, missing), publication_note(quote, progress))))
 
 
 def set_page_result(job: dict, page: dict) -> None:
@@ -79,7 +81,7 @@ def set_page_result(job: dict, page: dict) -> None:
 class StructuredStockLookup(StockLookup):
     order_prefix = "api-job:"
 
-    def _plan(self, sid, record=None, *, now=None):
+    def _plan(self, sid, record=None, *, now=None, finance_only=False):
         if self.source is None:
             return None, "尚未配置股票接口来源"
         if now is None:
@@ -102,6 +104,10 @@ class StructuredStockLookup(StockLookup):
                                 catalog_member=True, business_source=business_source, structured_finance=has_finance)
             if not plan["registered"]:
                 return None, plan.get("reason") or "尚未配置本市场的公开数据接口"
+            if finance_only:
+                plan.update(structured=True, issuer=next(r["name"] for r in catalog["stocks"] if r["id"] == sid),
+                            listing_catalog_date=catalog.get("as_of"))
+                return plan, None
             through = latest_closed(plan["market"], now)
             plan.update(structured=True, issuer=next(r["name"] for r in catalog["stocks"] if r["id"] == sid),
                         listing_catalog_date=catalog.get("as_of"), price_day=through)
@@ -143,9 +149,8 @@ class StructuredStockLookup(StockLookup):
                 ids = self.store.stock_ids(c, sid)
                 price_id, quote = self.store.stock_material(c, ids, "api-prices:")
                 progress = read_price_progress(self.store, c, ids, price_id, quote, saved or {})
-                target = (saved or {}).get("price_day")
-                if not saved:
-                    target = (progress or {}).get("target") or (quote or {}).get("through")
+                target = max((saved or {}).get("price_day") or "", (progress or {}).get("target") or "",
+                             (quote or {}).get("through") or "")
                 status = price_status(quote or {}, progress, target or "", job=saved)
                 if saved or target:
                     summary = stock_price_summary(stock["id"], target, quote or {}, progress)
@@ -207,6 +212,13 @@ class StructuredStockLookup(StockLookup):
         return digest(["structured-stock-v3", plan["stock_id"], plan["as_of"], plan["price_day"],
                        plan["parts"], plan.get("peer_enabled"), plan["max_requests"], plan.get("valid_until")]) if plan else None
 
+    def _close_advanced(self, sid, expected, plan, moment):
+        # 仅接受同一自然日内，由常规收盘推进的计划。回算时复用同一来源配置及成本。
+        if plan["price_day"] != moment.date().isoformat():
+            return False
+        earlier, _ = self._plan(sid, now=moment.replace(hour=0, minute=0, second=0, microsecond=0))
+        return bool(earlier and earlier["price_day"] < plan["price_day"] and self._plan_id(earlier) == expected)
+
     def start(self, sid, request_id, expected_plan=None, report_kind=None):
         if report_kind is not None:
             raise invalid("请使用个股的「下载数据」更新结构化资料")
@@ -214,23 +226,31 @@ class StructuredStockLookup(StockLookup):
             self.check_writes()
             stock = self.store.identity(c, sid)
             sid = stock["id"]
-            if sid in self.console_updates:
-                raise StockError("stock_console_busy", "数据控制台正在更新这只股票")
             key = "api-job:" + sid
             previous = self.store.read(c, key)
             intent = self.store.read(c, "request:" + request_id)
-            if intent is not None and intent != ["structured-download", sid]:
+            requested = ["structured-download", sid, expected_plan]
+            if intent is not None and (intent[:2] != requested[:2] or (expected_plan and len(intent) > 2 and intent != requested)):
                 raise StockError("stock_request_conflict", "请求标识已用于其他操作")
-            if intent is not None or previous and (previous["request_id"] in self.running or previous.get("lease", 0) > time()):
+            if intent is not None:
+                return self.details(sid)
+            if sid in self.console_updates:
+                raise StockError("stock_console_busy", "数据控制台正在更新这只股票")
+            if previous and (previous["request_id"] in self.running or previous.get("lease", 0) > time()):
                 return self.details(sid)
             moment = datetime.now(SHANGHAI)
             plan, reason = self._plan(sid, now=moment)
-            if not plan or expected_plan and expected_plan != self._plan_id(plan):
+            # 未完成旧单会从续补切到主动刷新，可能多查已完成分表，须重新确认。
+            unfinished = previous and not previous.get("page_complete")
+            if not plan or (expected_plan and expected_plan != self._plan_id(plan)
+                            and (unfinished or not self._close_advanced(sid, expected_plan, plan, moment))):
                 raise StockError("stock_plan_changed", reason or "股票下载范围已变化，请重新读取")
             self.store.ensure_domain(c)
-            plan["refresh_sources"] = False
+            resume = (unfinished and previous.get("as_of") == plan["as_of"]
+                      and previous.get("price_day") == plan["price_day"])
+            plan["refresh_sources"] = bool(previous and not resume)
             plan["refresh_current_disclosures"] = bool(previous)
-            plan["first_click_at"] = moment.isoformat()
+            plan["first_click_at"] = (resume and previous.get("first_click_at")) or moment.isoformat()
             meter = "exchange-usage:" + sid + ":" + plan["as_of"]
             materials = parts_for(day(plan["as_of"]), plan)
             for part in materials:
@@ -240,7 +260,7 @@ class StructuredStockLookup(StockLookup):
                        max_requests=plan["max_requests"], page_complete=False,
                        refresh_sources=plan["refresh_sources"])
             self.store.write(c, key, job)
-            self.store.write(c, "request:" + request_id, ["structured-download", sid])
+            self.store.write(c, "request:" + request_id, requested)
             accepted = self.details(sid)
         with self.work_lock:
             self.running.add(request_id)
@@ -280,7 +300,7 @@ class StructuredStockLookup(StockLookup):
         market.remote = {"SH": SseReports, "SZ": SzseReports, "BJ": BseReports}[plan["market"]](sid, day(plan["as_of"]), inputs)
         return market
 
-    def prepare_daily_price(self, sid, now, *, window=None):
+    def prepare_daily_price(self, sid, now, *, window=None, allowed_dates=None, on_target=None):
         """盘后仅取本股价格，网络计数和回执沿用个股页的本地记录。"""
         with self.store.db.read() as conn:
             job = self.store.read(conn, "api-job:" + sid) or {}
@@ -291,6 +311,7 @@ class StructuredStockLookup(StockLookup):
         if plan is None:
             raise invalid(reason or "本股尚未配置行情来源")
         plan["refresh_sources"] = False
+        plan["on_target_price"] = on_target
         if window is not None:
             if "prices" not in plan["parts"]:
                 raise invalid(plan["issues"].get("prices") or "交易所日行情尚未配置")
@@ -299,6 +320,8 @@ class StructuredStockLookup(StockLookup):
                 raise invalid("日行情预览的收盘日期尚未可用，请重新预览")
             plan["price_day"] = target
             plan["parts"]["prices"].update(price_from=first, price_as_of=target)
+            if allowed_dates is not None:
+                plan["parts"]["prices"]["allowed_dates"] = sorted(allowed_dates)
         return prepare_prices(self.store, self._daily_market(sid, plan), plan)
 
     def _daily_market(self, sid, plan):
@@ -330,12 +353,42 @@ class StructuredStockLookup(StockLookup):
             raise invalid("日行情与本次股本查询的收盘日不一致")
         return read_total_shares(self._daily_market(sid, plan).inputs, target)
 
-    def financial_plan(self, c, sid, plan, *, revised=()):
+    @staticmethod
+    def table_start(record, first, revised=()):
+        """已核实窗口只复核近期披露，较早更正须由计划明确包含。"""
+        if (record and record.get("checked") and record.get("requested") and record.get("windows")
+                and record["requested"][0] <= first):
+            recent = (day(record["requested"][1]) - timedelta(days=125)).isoformat()
+            return max(first, min([recent, *revised]))
+        return first
+
+    def financial_plan(self, c, sid, plan):
         existing = {table: self.store.read(c, "api-mairui:" + sid + ":" + table) for table in TABLES}
         billing_day = plan.get("first_click_at", datetime.now(SHANGHAI).isoformat())[:10]
         end = plan["as_of"]
         start = f"{day(end).year - 5}-01-01"
         tables, pending = {}, []
+        links = plan.get("disclosures")
+        if links is None:
+            links = self.store.read(c, "api-links:" + sid) or []
+        clicked = datetime.fromisoformat(plan["first_click_at"]) if plan.get("first_click_at") else None
+        revisions = plan["revisions"] = {}
+        labels = {"income": "利润表", "capital": "股本", "balance": "资产负债表",
+                  "cashflow": "现金流量表", "pershareindex": "每股指标", "dividends": "分红"}
+        for link in links:
+            title = link.get("title", "")
+            period = link["period_end"]
+            if (not start <= period <= end or link["published_at"][:10] > end
+                    or clicked and not already_public(link, clicked)
+                    or not any(word in title for word in ("更正", "修订", "勘误"))):
+                continue
+            affected = [k for k, label in labels.items() if label in title]
+            if not affected:
+                plan["correction_issue"] = "已发现更正，受影响分表待核"
+            for k in affected:
+                token = digest([period, link["published_at"], link["evidence"], title])
+                if token not in (existing[k] or {}).get("checked_revisions", []):
+                    revisions.setdefault(k, {})[token] = period
         for k in TABLES:
             if k == "dividends" and sid.endswith(".BJ"):
                 continue
@@ -344,17 +397,20 @@ class StructuredStockLookup(StockLookup):
             record = existing[k] or {}
             if record.get("windows"):
                 tables[k] = record["windows"]
-            completed = k in plan.get("completed_tables", ()) and record.get("requested") == [first, end]
-            if not completed and (record.get("checked") != billing_day or record.get("requested") != [first, end]
-                                  or revised or plan.get("refresh_sources")):
+            version = plan.get("allowed_versions", {}).get(k)
+            newly_checked = (version is not None and version != digest(record) and record.get("windows")
+                             and (record.get("checked") or "") >= billing_day)
+            completed = (newly_checked or k in plan.get("completed_tables", ())) and record.get("requested") == [first, end]
+            if k in revisions or not completed and (record.get("checked") != billing_day or record.get("requested") != [first, end]
+                                  or plan.get("refresh_sources")):
                 pending.append((k, first))
         return existing, tables, pending
 
-    def _financial_tables(self, sid, plan, *, revised=()):
+    def _financial_tables(self, sid, plan):
         with self.store.db.read() as c:
-            existing, tables, pending = self.financial_plan(c, sid, plan, revised=revised)
+            existing, tables, pending = self.financial_plan(c, sid, plan)
         if not pending:
-            return tables, None
+            return tables, plan.get("correction_issue")
         certificate = plan.get("certificate")
         if "certificate" not in plan:
             _, certificate = read_certificates(self.source)
@@ -367,23 +423,26 @@ class StructuredStockLookup(StockLookup):
         def reserve():
             with self.store.transaction() as c:
                 self.check_writes()
+                if "allowed_tables" in plan:
+                    certs, _ = read_certificates(self.source)
+                    if certificate not in certs:
+                        raise StockError("console_plan_changed", "原证书已变化，请重新预览")
                 reserve_mairui(self.store, c, certificate, clock().astimezone(SHANGHAI).date().isoformat())
                 if "count_mairui" in plan:
                     plan["count_mairui"](c)
 
         client = MairuiClient(certificate.secret, reserve, plan.get("stop", self.stop_event),
                               store=self.store, check_writes=self.check_writes)
-        issues = []
+        issues = [plan["correction_issue"]] if plan.get("correction_issue") else []
         for table, first in pending:
             try:
-                lower = first
-                previous = existing[table] or {}
-                if (previous.get("checked") and previous.get("requested") and previous.get("windows")
-                        and previous["requested"][0] <= first):
-                    # 保留最近报告期的迟到披露；旧更正按公告指出的报告期回补。
-                    lower = max(first, (day(previous["requested"][1]) - timedelta(days=125)).isoformat())
-                    if revised:
-                        lower = max(first, min(lower, *revised))
+                signals = plan["revisions"].get(table, {})
+                lower = self.table_start(existing[table], first, signals.values())
+                allowed = plan.get("allowed_tables")
+                if allowed is not None and (table not in allowed or lower < allowed[table]):
+                    plan["requires_preview"] = True
+                    issues.append(f"{table} · 新增核对范围，请重新预览")
+                    continue
                 raw = client.fetch(sid, table, lower, end)
                 payload, invalid_rows = selected_receipt(raw, table, sid)
                 def save(c):
@@ -394,7 +453,9 @@ class StructuredStockLookup(StockLookup):
                     self.store.write(c, "api-mairui:" + sid + ":" + table,
                                      dict(current, windows=windows, requested=[first, end],
                                           checked=clock().astimezone(SHANGHAI).date().isoformat() if not invalid_rows else None,
-                                          rejected=invalid_rows, click=plan.get("first_click_at")))
+                                          rejected=invalid_rows, click=plan.get("first_click_at"),
+                                          checked_revisions=sorted(set(current.get("checked_revisions", []))
+                                                                   | (set(signals) if not invalid_rows else set()))))
                     if not invalid_rows and "finish_table" in plan:
                         plan["finish_table"](c, table)
                     return windows
@@ -447,6 +508,30 @@ class StructuredStockLookup(StockLookup):
 
         try:
             market = self._market(sid, token, plan)
+            capital_checked = False
+
+            def check_capital(_bar):
+                nonlocal capital_checked
+                capital_checked = True
+                try:
+                    target = plan["price_day"]
+                    key = f"api-total-shares:{sid}:{target}"
+                    with self.store.db.read() as c:
+                        previous = self.store.read(c, key)
+                    capital = previous
+                    if plan.get("refresh_sources") or issued_figure(previous, sid, target, read_original=Originals(self.store.db).get).value is None:
+                        capital = read_total_shares(market.inputs, target)
+                    def publish_capital(c, job, part):
+                        revision = self.store.write(c, key, capital)
+                        c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
+                                      ((revision, ref["object_id"]) for ref in capital["sources"]))
+                        part.update(state="ready", count=1, coverage="complete", object_id=revision, note=None)
+                    update("capital", publish_capital)
+                except (ValueError, OSError, KeyError, TypeError, StockError) as exc:
+                    failed("capital", exc.message if isinstance(exc, StockError) else "交易所总股数无法读取或保存", exc)
+
+            if "capital" in plan["parts"]:
+                market.inputs.plan["on_target_price"] = check_capital
             try:
                 prices = prepare_prices(self.store, market, plan)
                 def save_prices(c, job, part):
@@ -459,23 +544,8 @@ class StructuredStockLookup(StockLookup):
                 note = f"目标收盘日 {plan['price_day']} · {note}"
                 failed("prices", note, exc)
 
-            if "capital" in plan["parts"]:
-                try:
-                    target = plan["price_day"]
-                    key = f"api-total-shares:{sid}:{target}"
-                    with self.store.db.read() as c:
-                        previous = self.store.read(c, key)
-                    capital = previous
-                    if issued_figure(previous, sid, target, read_original=Originals(self.store.db).get).value is None:
-                        capital = read_total_shares(market.inputs, target)
-                    def publish_capital(c, job, part):
-                        revision = self.store.write(c, key, capital)
-                        c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
-                                      ((revision, ref["object_id"]) for ref in capital["sources"]))
-                        part.update(state="ready", count=1, coverage="complete", object_id=revision, note=None)
-                    update("capital", publish_capital)
-                except (ValueError, OSError, KeyError, TypeError, StockError) as exc:
-                    failed("capital", exc.message if isinstance(exc, StockError) else "交易所总股数无法读取或保存", exc)
+            if "capital" in plan["parts"] and not capital_checked:
+                check_capital(None)
 
             try:
                 self.update_finance(sid, token, plan, market)
@@ -539,10 +609,11 @@ class StructuredStockLookup(StockLookup):
             bank_proofs = self.store.read(c, "bank-net-income-proof:" + sid) or {}
             share_checks = [*(self.store.read(c, "share-verification:" + sid) or []),
                             *(self.store.read(c, "valuation-shares:" + sid) or [])]
-        old_versions = {(r["period_end"], r["published_at"], r["evidence"]) for r in previous_links}
-        changed = {r["period_end"] for r in links if (r["period_end"], r["published_at"], r["evidence"]) not in old_versions}
-        tables, source_issue = self._financial_tables(sid, plan, revised=changed)
         links = merge_versions(previous_links, links, lambda r: (r["period_end"], r["published_at"], r["evidence"]))
+        # 保留原索引用于辨认同日盘后版本，实际核表和发布均受首次确认的时点约束。
+        clicked = plan.get("first_click_at")
+        plan["disclosures"] = released_inputs([], links, clicked)[1] if clicked else links
+        tables, source_issue = self._financial_tables(sid, plan)
         checked = {}
         local = self.source.root / "verified-finance" / (sid + ".json")
         try:
@@ -557,6 +628,8 @@ class StructuredStockLookup(StockLookup):
             bank_proofs={**checked.get("bank_net_references", {}), **bank_proofs},
             profit_receipts=checked.get("baostock_profit", []), statement_columns=checked.get("statement_columns", []),
             share_checks=share_checks, distribution_coverage=distributions["coverage"])
+        if clicked:
+            editions, links = released_inputs(editions, links, clicked)
         editions = with_archived_ratios(self.source.root, sid, editions, saved_editions)
         self._publish_finance(sid, token, editions, links, source_issue, index_issue,
                               partial=bool(source_issue), distributions=distributions, change=change, checked_through=checked_through)
@@ -612,12 +685,14 @@ class StructuredStockLookup(StockLookup):
             previous = self.store.read(c, "api-finance:" + sid) or []
             moment = datetime.now(SHANGHAI)
             eligible, links_now = released_inputs(editions, links, moment)
+            saved_links = self.store.read(c, "api-links:" + sid) or []
+            links_now = merge_versions(saved_links, links_now, lambda r: (r["period_end"], r["published_at"], r["evidence"]))
             combined = combine_editions(previous, eligible, partial=partial)
             self.store.write(c, "api-finance:" + sid, combined)
             if links_now:
                 self.store.write(c, "api-links:" + sid, links_now)
             if checked_through:
-                self.store.write(c, "api-index-through:" + sid, checked_through)
+                self.store.write(c, "api-index-through:" + sid, max(checked_through, self.store.read(c, "api-index-through:" + sid) or ""))
             observed = moment.isoformat()
             log_key = "api-finance-observations:" + sid
             old_log = self.store.read(c, log_key) or {}
@@ -630,8 +705,8 @@ class StructuredStockLookup(StockLookup):
                 key = "api-dividends:" + sid
                 self.store.write(c, key, combine_dividends(self.store.read(c, key), distributions))
             if change is not None:
-                part["note"] = source_issue
-                part["coverage"] = "partial" if partial or not combined else "complete"
+                part["note"] = "；".join(filter(None, (source_issue, index_issue)))
+                part["coverage"] = "partial" if partial or index_issue or not combined else "complete"
                 return
             cutoff = day(job["as_of"])
             first = f"{cutoff.year - 5}-01-01"
@@ -663,9 +738,7 @@ class StructuredStockLookup(StockLookup):
             self.store.write(c, business_key, [*businesses, *profiles.values()])
             view = read_page(self.store, c, sid, for_job=True)
             gaps = view["finance_gaps"]
-            absent = sum(1 for row in view["finance"] for m in row["metrics"]
-                         if m["key"] not in view["inapplicable"].get(row["period"], ())
-                         and (m["value"] is None or m["quarter"] is None))
+            absent = missing_fields(view["finance"], view["inapplicable"])
             ok = bool(view["finance"]) and not gaps and not absent and not source_issue
             note = source_issue
             if not note and not ok:

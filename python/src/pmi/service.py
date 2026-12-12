@@ -67,7 +67,7 @@ def main() -> None:
             from pmi.market_data import EtfOptions
             etf = EtfOptions(args.etf_root, args.etf_configuration, args.etf_evidence, args.etf_grant,
                              args.etf_write == "true", args.etf_refresh_revision)
-        from pmi.market_data.stock_lookup import StockSource
+        from pmi.market_data import StockSource
         from pmi.managed_config import disjoint
         stock = None
         if args.stock_source_root:

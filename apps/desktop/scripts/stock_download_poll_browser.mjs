@@ -43,8 +43,9 @@ try {
         }
         if (!readOnce) { readOnce = true; return base; }
         if (!window.recoverStatus) throw window.unavailable();
-        return {...base, request_id:'complete', page_complete:false,
-          materials:[{kind:'prices',state:'failed',coverage:'partial',count:1,period:'2026-11-24',note:'模拟归档连接中断'}],
+        return {...base, as_of:'2026-11-23', request_id:'complete', page_complete:false,
+          materials:[{kind:'prices',state:'failed',coverage:'partial',count:1,period:'2026-11-24',note:'模拟归档连接中断'},
+            {kind:'finance',state:'ready',coverage:'complete',count:1,period:'2026 年三季报'}],
           reason:'近期行情 · 目标收盘日 2026-11-24 已入库\n历史行情 · 待补 1 个交易日（2026-11-23）'};
       },
       async research() {
@@ -71,6 +72,9 @@ try {
   await page.getByRole('button', {name:'重新读取详情', exact:true}).waitFor();
   await page.evaluate(()=>{ window.recoverResearch = true; });
   await page.getByText('已核实 1 天，待补 1 天（2026-11-23）').waitFor({timeout:10000});
+  const header = await page.locator('.sq-market').innerText();
+  assert.doesNotMatch(header, /个股资料截至 2026-11-23/);
+  assert.match(header, /最近个股任务 2026-11-23/);
   await page.getByText('下载明细',{exact:true}).click();
   await page.getByText(/日行情 · 已保存 1 天，覆盖待补/).waitFor();
   await page.getByText(/模拟归档连接中断/).waitFor();

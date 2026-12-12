@@ -38,8 +38,12 @@ def day_lock(root):
 
 def browser_pages(evidence, stopping):
     """停止项目时终止自有的浏览器采集进程，不启动后续翻页。"""
-    with subprocess.Popen(["node", str(ROOT / "tools/stock_catalog_bse.cjs"), str(evidence)],
-                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) as proc:
+    try:
+        process = subprocess.Popen(["node", str(ROOT / "tools/stock_catalog_bse.cjs"), str(evidence)],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    except FileNotFoundError:
+        raise ValueError("北交所名录读取缺少 Node 运行环境") from None
+    with process as proc:
         deadline = monotonic() + 300
         try:
             while not stopping() and monotonic() < deadline:

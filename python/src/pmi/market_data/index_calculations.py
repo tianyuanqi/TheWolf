@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date
+from pmi.market_data.periods import period_bounds
 import re
 from typing import Literal, TypedDict
 
@@ -96,26 +97,16 @@ def _scalar(value: str | None, reason: str | None, unit: str, formula: str,
             "parameters": {"frequency": frequency, "period": period}, "input_ref": reference}
 
 
-def _bounds(day: str, frequency: Frequency) -> tuple[date, date]:
-    current = date.fromisoformat(day)
-    if frequency == "daily":
-        return current, current
-    if frequency == "weekly":
-        start = current - timedelta(days=current.weekday())
-        return start, start + timedelta(days=6)
-    return current.replace(day=1), current.replace(day=monthrange(current.year, current.month)[1])
-
-
 def _aggregate(index_id: str, snapshot: dict, frequency: Frequency, *, source_end: str | None = None) -> tuple[list[dict], list[bool]]:
     groups: list[list[dict]] = []
     for row in snapshot["bars"]:
-        if not groups or _bounds(groups[-1][0]["trade_date"], frequency) != _bounds(row["trade_date"], frequency):
+        if not groups or period_bounds(groups[-1][0]["trade_date"], frequency) != period_bounds(row["trade_date"], frequency):
             groups.append([])
         groups[-1].append(row)
     rows, eligible = [], []
     for position, group in enumerate(groups):
         first, last = group[0]["trade_date"], group[-1]["trade_date"]
-        start, end = _bounds(first, frequency)
+        start, end = period_bounds(first, frequency)
         expected = period_calendar(start, end, snapshot["calendar_version"])
         reasons = []
         if expected is None:

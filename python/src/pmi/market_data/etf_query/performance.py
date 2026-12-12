@@ -3,6 +3,7 @@
 from decimal import Decimal, InvalidOperation
 from bisect import bisect_left
 from collections import defaultdict
+from datetime import date, timedelta
 from itertools import groupby
 from typing import Any
 
@@ -208,12 +209,58 @@ def _nav_step(on, item, prior, events, ratio, conversion_status, split_issue, co
     return nav * ratio * reinvest / prev, estimated_price or not documented or conversion_status == "estimated", None
 
 
-def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixed_nav=False):
+def _price_checks(reviews: list[dict] | tuple) -> tuple[list[tuple[str, str]], list[dict]]:
+    """合并已核完分红与折算的连续公告区间。单有索引、折算结论或估算不足以作证。"""
+    checked = sorted((r["start"], r["end"]) for r in reviews
+                     if r["basis"] == "notices" and r["status"] == "checked"
+                     and not r.get("income_pending")
+                     and r.get("income_reviewed", r.get("total") == 0) is True)
+    spans = []
+    for start, end in checked:
+        if spans and (date.fromisoformat(start) - date.fromisoformat(spans[-1][1])).days <= 1:
+            spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
+        else:
+            spans.append((start, end))
+    return spans, [r for r in reviews if r.get("risk")]
+
+
+def _price_action(events: list[dict]) -> bool:
+    """仅调整最小申赎单位或已取消折算，不改变每份场内价的基数。"""
+    return any(e.get("type") not in ("minimum_lot_change", "split_cancel") for e in events)
+
+
+def _price_reference(on: str, prior_date: str | None, item: dict, prior: dict, *,
+                     action: bool, verified_one: bool, spans: list[tuple[str, str]],
+                     risks: list[dict]) -> tuple[Decimal | None, str]:
+    """优先采用当日交易所基数。仅在相邻收盘之间没有除息、折算或疑点时使用原始前收。"""
+    reference = number(item.get("price_reference"), positive=True)
+    previous = number(prior.get("close"), positive=True)
+    same_currency = item.get("trade_currency") and item["trade_currency"] == prior.get("trade_currency")
+    if reference is not None:
+        if not action and reference == previous and same_currency:
+            return reference, "较前收盘"
+        return reference, f"较交易所参考价 {reference:f}"
+    if action:
+        return None, "缺交易所参考价"
+    if not prior_date or previous is None:
+        return None, "缺前一交易日收盘价"
+    if not same_currency:
+        return None, "两日场内价币种待核"
+    first = (date.fromisoformat(prior_date) + timedelta(days=1)).isoformat()
+    reviewed = item.get("events_verified") is True or any(start <= first and on <= end for start, end in spans)
+    if not reviewed or not verified_one or any(r["start"] <= on and first <= r["end"] for r in risks):
+        return None, "分红或折算待核"
+    return previous, "较前收盘"
+
+
+def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixed_nav=False, price_reviews=None):
     """按实际相邻交易日计算逐日原值、折溢价、规模和申赎。"""
     from .share_review import conversion
 
     rows = []
     previous_dates = dict(zip(calendar[1:], calendar))
+    price_spans, price_risks = _price_checks(reviews if price_reviews is None else price_reviews)
+    price_actions = set()
     split_dates = defaultdict(list)
     for effective, entries in events.items():
         position = bisect_left(dates, effective)
@@ -222,6 +269,8 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
         trading_day = dates[position]
         prev_day = previous_dates.get(trading_day, dates[position-1] if position else None)
         if trading_day == effective or (prev_day and prev_day < effective):
+            if _price_action(entries):
+                price_actions.add(trading_day)
             split_dates[trading_day].extend(dict(e, effective=effective) for e in entries
                                             if estimates or e.get("type") in ("split", "split_plan"))
     previous: dict = {}
@@ -253,7 +302,7 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
         raw_delta = None if raw_issue else shares - prior_shares
         nav_ratio = share_ratio = None
         prior_nav = number(prior.get("nav"), positive=True)
-        if estimates and nav and prior_nav and item.get("nav_currency") == prior.get("nav_currency"):
+        if nav and prior_nav and item.get("nav_currency") == prior.get("nav_currency"):
             nav_ratio = nav / prior_nav
         if raw_delta is not None and prior_shares > 0:
             share_ratio = shares / prior_shares
@@ -266,15 +315,13 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
         change_issue = raw_issue or review_issue or None
         nav_issue = "缺同日原始单位净值" if nav is None else ("净值币种待核" if not nav_unit else None)
         flow_issue = "、".join(filter(None, (change_issue, nav_issue))) or None
-        ref = number(item.get("price_reference"), positive=True)
-        if (
-            ref is None
-            and evidence
-            and not day_events and not split_dates[on]
-            and trade_unit
-            and trade_unit == previous.get("trade_currency")
-        ):
-            ref = number(previous.get("close"), positive=True)
+        ref, price_note = None, "缺同日场内收盘价"
+        if close is not None:
+            ref, price_note = _price_reference(
+                on, prior_date, item, prior, action=on in price_actions or _price_action(day_events),
+                verified_one=ratio == ONE and status == "verified" and not anomaly,
+                spans=price_spans, risks=price_risks,
+            )
         prev_nav = number(previous.get("nav"), positive=True)
         multiplier = None
         if (
@@ -308,6 +355,7 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
                 change=delta,
                 flow=delta * nav if delta is not None and nav is not None and nav_unit else None,
                 price_change=percent(close, ref),
+                price_change_note=price_note,
                 premium=percent(close, nav) if trade_unit and trade_unit == nav_unit else None,
                 size=shares * nav if shares is not None and nav is not None and nav_unit and
                      (not estimates or item.get("share_unit") == "份" and item.get("share_scope")) else None,
@@ -391,9 +439,11 @@ def _performance_window(rows, daily, estimates):
 
 
 def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], window: int,
-              *, flow_calendar=None, reviews=(), estimates=False, listed=None, fixed_nav=False, latest_rows=None) -> tuple[list, list, dict]:
+              *, flow_calendar=None, reviews=(), estimates=False, listed=None, fixed_nav=False, latest_rows=None,
+              price_reviews=None) -> tuple[list, list, dict]:
     calendar = dates if flow_calendar is None else flow_calendar
-    rows = daily_rows(dates, daily, events, calendar, reviews, estimates=estimates, fixed_nav=fixed_nav)
+    rows = daily_rows(dates, daily, events, calendar, reviews, estimates=estimates, fixed_nav=fixed_nav,
+                      price_reviews=price_reviews)
     totals = _flow_totals(rows, calendar, estimates, listed)
     visible, performance = _performance_window(rows[-window:], daily, estimates)
     if latest_rows is None or not visible:

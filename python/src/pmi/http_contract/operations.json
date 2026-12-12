@@ -17353,7 +17353,7 @@
     },
     "/api/stocks/{stock_id}/etf-query": {
       "get": {
-        "description": "只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 etf-report-fields-v1 提供逐字段的报告期。etf-estimates-v1 另含普通日估算标记、收益资料缺项以及同币种小计的有效日、目标日和估算日期。",
+        "description": "只读所选 ETF 在观察日可见的本地资料。默认返回基础视图。Accept 为 application/json;profile=etf-history-v1 时，另含开高低、累计净值、上交所人民币规模及盘后登记状态。相同媒体类型下，etf-shares-v1 包含历史版字段，另含原始份额差、份额与申赎核对说明和累计窗口的有效天数。etf-manager-v1 包含份额版字段，省略 as_of 且交易日历可确定目标区间时还返回 manager_coverage。 etf-availability-v1 沿用管理人版本，并提供可选的结构化下载结果。查询另含累计窗口的计算状态。 etf-report-fields-v1 提供逐字段的报告期。etf-estimates-v1 另含普通日估算标记、收益资料缺项以及同币种小计的有效日、目标日和估算日期。etf-estimates-v2 另含按指标独立定位的最新行和有效窗口。etf-estimates-v3 另含场内涨跌幅的比较基数或缺项原因。",
         "operationId": "stockEtfQuery",
         "parameters": [
           {
@@ -35944,6 +35944,6 @@
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options"
     }
   ],
-  "source_sha256": "2ed9238a990b35f655c132f8866bd30ed92d3479d361121a60195a9dd3293f40",
+  "source_sha256": "f5fd844c9409afc702a7389373fc0b1eda9f66c27499f793f7bc09dc1be76c5c",
   "source_version": "4.0.0"
 }

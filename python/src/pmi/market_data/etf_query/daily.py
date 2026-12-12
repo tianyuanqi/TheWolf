@@ -14,7 +14,9 @@ from . import manager
 from .history import PRICE_FIELDS, months, needs_period, trading_dates
 from .nav_coverage import failure, pending_fields, reported_days
 
-SOURCE_ERRORS = (StockError, ValueError, KeyError, IndexError, TypeError, AttributeError, OSError)
+from .receipts import SOURCE_ERRORS, Batch, _amount, _date, _params, _sse_list, fact
+from .szse_daily import _sz_records, saved_sz_price_references
+from .daily_gaps import _dates_in_fields, _missing_windows
 SSE_SCALE = "COMMON_JJZWZ_JJLB_JJXQ_JJGM_CKLSGM_L"
 
 
@@ -35,7 +37,6 @@ def kline_matches(url, sid, on=None):
 
 
 def sh_prices(get, fund, end, clicked, wanted=None):
-    from .official import Batch, fact
     first = date.fromisoformat(min(wanted)) if wanted else date.min
     last = date.fromisoformat(max(wanted)) if wanted else date.fromisoformat(clicked)
     url = price_url(fund["id"], first, last) if wanted else kline_url(fund["code"])
@@ -54,7 +55,6 @@ def sh_prices(get, fund, end, clicked, wanted=None):
 
 
 def sh_share(get, code, on, observed):
-    from .official import Batch, _amount, _date, _params, fact
     url = _params(SHARES_QUERY, dict(SEC_CODE=code, STAT_DATE=on))
     raw = get(url)
     doc = json.loads(raw)
@@ -72,7 +72,6 @@ def sh_share(get, code, on, observed):
 
 
 def sh_scale(get, code, first, last, observed):
-    from .official import Batch, _amount, _date, _sse_list, fact
     params = dict(FUND_CODE=code, START_DATE=first.replace("-", ""), END_DATE=last.replace("-", ""))
     seen = set()
     for url, raw, rows in _sse_list(get, SSE_SCALE, params):
@@ -90,35 +89,9 @@ def sh_scale(get, code, first, last, observed):
         yield facts, ""
 
 
-def _dates_in_fields(batch, fields):
-    disclosed = defaultdict(set)
-    for row in batch:
-        for field in fields:
-            if row["data"].get(field) is not None:
-                disclosed[field].add(row["date"])
-    return disclosed
-
-
-def _missing_windows(first, last, sessions, required, known, prior):
-    """只请求缺少字段的日期。月索引已完整读过时，未披露的非交易日也可复用。"""
-    begin, end = date.fromisoformat(first), date.fromisoformat(last)
-    days = sessions or tuple((begin + timedelta(days=i)).isoformat() for i in range((end - begin).days + 1))
-    covered = {on for on in days if set(required) <= known.get(on, set())}
-    if prior and prior[0] and not sessions:
-        pending = {on for key, dates in prior[3].items() for on in dates
-                   if key in required or key.startswith(("not_published:", "history_incomplete:"))}
-        pending.update(reported_days(prior))
-        for field in required:
-            pending.update(prior[2].get(field, ()))
-        if "no_disclosure" not in prior[3] and not any(k.startswith("request_failed:") for k in prior[3]):
-            covered.update(on for on in days if on <= prior[0] and on not in pending)
-    return missing_ranges(TradingRange(tuple(days)), covered)
-
-
 def sync(store, fund, job, old, stop, get, start, listed, selections):
     from .history import checkpoints
     from .identity import money_market
-    from .official import Batch, _sz_records, saved_sz_price_references
     sid, code = fund["id"], fund["code"]
     end, observed = job["end"], job["clicked"][:10]
     wanted = job.get("wanted_dates")

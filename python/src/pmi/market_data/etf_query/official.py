@@ -6,10 +6,8 @@ from hashlib import sha256
 
 from collections import defaultdict
 from datetime import date, timedelta
-from html import unescape
 import json
-import re
-from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from pdfminer.psexceptions import PSException
 from pdfplumber.utils.exceptions import PdfminerException
@@ -22,13 +20,13 @@ from pmi.market_data.stock_lookup.sources import SourceRequests, StockSource, St
 from pmi.market_data.stock_lookup.szse import (
     ANNOUNCEMENTS, SzseReports, announcement_pdf_url,
 )
-from ..szse_archive import ARCHIVE, CURRENT, HISTORY as SZ, ReportRouteMismatch, declared_boundary
-from ..storage.database import now
 from pmi.market_data.storage.originals import Originals
 from . import legacy
 from .reports import extract_report, numeric, report_period
 
-SSE = "https://query.sse.com.cn/commonQuery.do"
+from .receipts import Batch, PAGE, SSE, _date, _amount, _params, _sse_list, fact
+from .szse_daily import ARCHIVE, CURRENT, SZ, _sz_records, _sz_rows, saved_sz_price_references
+
 SIZE = "COMMON_SSE_ZQPZ_ETFZL_ETFJBXX_JJGM_MOREN_L"
 PCF = "COMMON_SSE_CP_JJLB_ETFJJGK_GGSGSHQD_JBXX_C"
 ANN = "COMMON_PL_JJXX_JJGG_L"
@@ -42,7 +40,6 @@ HOSTS = (
     "fund.szse.cn",
     "reportdocs.static.szse.cn",
 ) + manager.HOSTS
-PAGE = 100
 PARSER_VERSION = 4
 QUARTERLY_VERSION = 6
 
@@ -70,53 +67,6 @@ def official_url(url: str, sid: str) -> bool:
         and not u.username
         and not u.password
     )
-
-
-def _date(value) -> str:
-    value = str(value)
-    if re.fullmatch(r"\d{8}", value):
-        value = value[:4] + "-" + value[4:6] + "-" + value[6:]
-    stamp = date.fromisoformat(value)
-    return stamp.isoformat()
-
-
-def _amount(value, multiplier=1, *, positive=False):
-    v = numeric(str(value))
-    if v is None or any(mark in str(value) for mark in ("%", "％")) or v < 0 or positive and v <= 0:
-        return None
-    return format(v * multiplier, "f")
-
-
-def fact(kind, on, public, url, data, *, first_seen=False):
-    row = dict(kind=kind, date=on, public=public, source=url, data=data)
-    if first_seen:
-        row["first_seen"] = True
-    return row
-
-
-class Batch(list):
-    """原件和该原件提取的事实在同一发布动作内关联。"""
-
-    def __init__(self, rows, raw, document=None):
-        super().__init__(rows)
-        self.raw = raw
-        self.document = document
-        self.checkpoint = None
-        self.issues = []
-
-    def problem(self, kind, source, first, last, reason, *, error=None, code="request_failed", stage=None):
-        if stage is None:
-            stage = "request" if isinstance(error, OSError) or isinstance(error, StockError) and error.code != "stock_input_invalid" else "parse"
-        if error is not None:
-            detail = error.message if isinstance(error, StockError) else str(error) if isinstance(error, ValueError) else type(error).__name__
-            reason = f"{reason}（{detail[:160]}）"
-        self.issues.append(dict(kind=kind, source=source, first=first, last=last,
-                                code=code, stage=stage, reason=reason))
-        return self, reason
-
-
-def _clean(text):
-    return unescape(re.sub(r"<[^>]+>|\s+", "", str(text))).replace("（", "(").replace("）", ")")
 
 
 def _nav_currency_proof(facts, sid, on, public):
@@ -206,252 +156,8 @@ def pcf_rows(raw, code, start, end, clicked, url, evidence=(), *, bound_public=N
     return result
 
 
-def _params(sql, params, page=None):
-    p = {"sqlId": sql, **params, "isPagination": "true" if page else "false"}
-    if page:
-        p.update(
-            {
-                "pageHelp.pageSize": PAGE,
-                "pageHelp.pageNo": page,
-                "pageHelp.beginPage": page,
-                "pageHelp.endPage": page,
-                "pageHelp.cacheSize": 1,
-            }
-        )
-    return SSE + "?" + urlencode(p)
-
-
 def pcf_locator(sid):
     return _params(PCF, dict(FUNDID2=sid[:6]))
-
-
-def _sse_list(get, sql, params):
-    page = 1
-    total = None
-    while True:
-        url = _params(sql, params, page)
-        raw = get(url)
-        doc = json.loads(raw)
-        meta = doc.get("pageHelp", {})
-        current = int(meta["total"])
-        rows = doc.get("result")
-        if (
-            doc.get("sqlId") != sql
-            or doc.get("actionErrors")
-            or doc.get("fieldErrors")
-            or int(meta["pageNo"]) != page
-            or int(meta["pageSize"]) != PAGE
-            or not isinstance(rows, list)
-            or len(rows) != min(PAGE, max(0, current - (page - 1) * PAGE))
-            or total not in (None, current)
-            or not 0 <= current <= 100000
-        ):
-            raise ValueError("上交所分页、总数或证券资料不一致")
-        yield url, raw, rows
-        total = current
-        if page * PAGE >= current:
-            break
-        page += 1
-
-
-def _sz_rows(raw, code, catalog, page, *, query_period=None):
-    tables = json.loads(raw)
-    tab = "tab2" if catalog in (ARCHIVE, CURRENT) else "tab1"
-    matching = [t for t in tables if t.get("metadata", {}).get("tabkey") == tab]
-    if len(matching) != 1:
-        raise ValueError("深交所返回表不唯一")
-    table = matching[0]
-    meta = table["metadata"]
-    boundary = None
-    if query_period is not None:
-        boundary = declared_boundary(meta, catalog, tab, code, *query_period, rejected=bool(table.get("error")))
-    if meta.get("catalogid") != catalog or table.get("error"):
-        raise ValueError("深交所报表不符或返回错误")
-    rows = table["data"]
-    pagination = (meta["pageno"], meta["recordcount"], meta["pagecount"])
-    reported_page, n, pages = map(int, pagination)
-    if n < 0 or pages > 400 or not isinstance(rows, list) or (not rows and n):
-        raise ValueError("深交所记录数不一致")
-    # 基金净值首屏可返回实际明细而三项分页统计均为零。只处理本次返回的行。
-    if catalog == "fund_jjjz" and page == 1 and all(str(value) == "0" for value in pagination):
-        n, pages = len(rows), 1
-    elif reported_page != page or pages < 0 or (n and not pages):
-        raise ValueError("深交所报表或页码不符")
-    elif "pagesize" in meta:
-        size = int(meta["pagesize"])
-        if size <= 0 or (n and pages != (n + size - 1)//size) or len(rows) != min(size, max(0, n-(page-1)*size)):
-            raise ValueError("深交所分页不完整")
-    elif n == 0 and rows:
-        raise ValueError("深交所报表或页码不符")
-    cols = {k: _clean(re.split(r'<span[^>]+class=[\'"]?tip', v, maxsplit=1, flags=re.I)[0]) for k, v in meta["cols"].items()}
-    if boundary is not None:
-        labels = set(cols.values())
-        if (not labels.intersection(("交易日期", "交易日", "日期")) or
-                not labels.intersection(("基金代码", "证券代码", "交易代码", "代码")) or
-                not labels.intersection(("收盘价(元)", "今收(元)", "收盘(元)", "今收"))):
-            raise ValueError("深交所基金行情归档分界缺少对应行情表头")
-    return cols, rows, n, pages, boundary
-
-
-def _sz_items(row, cols, code):
-    items = {label: _clean(row.get(k, "")) for k, label in cols.items()}
-    codes = [v for k, v in items.items() if k in ("基金代码", "证券代码", "交易代码", "代码")]
-    if codes != [code]:
-        raise ValueError("深交所记录与所选基金不符")
-    dates = [v for k, v in items.items()
-             if k in ("净值日期", "净值归属日期", "估值日期", "交易日期", "交易日", "日期", "统计日期")]
-    if len(dates) != 1:
-        raise ValueError("日期字段待核")
-    return _date(dates[0]), items
-
-
-def _sz_price_reference(items):
-    for label in ("前收", "前收(元)", "前收盘价", "前收盘价(元)"):
-        if label in items:
-            return _amount(items[label], positive=True)
-    return None
-
-
-def saved_sz_price_references(store, sid, missing):
-    """只补已存行情漏读的交易所前收，沿用该原页最初可见的日期。"""
-    if not missing:
-        return
-    originals = defaultdict(dict)
-    with store.db.read() as c:
-        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
-            return
-        for on, public, url, doc in c.execute("""SELECT as_of,public_day,source,original_id FROM etf_query_fact
-                WHERE fund=? AND kind='daily' AND as_of BETWEEN ? AND ? AND source LIKE ?
-                AND original_id IS NOT NULL ORDER BY public_day,ordinal""",
-                (sid, min(missing), max(missing), SZ + "?%")):
-            if on in missing:
-                originals[url, doc].setdefault(on, public)
-    for (url, doc), dates in originals.items():
-        query = parse_qs(urlsplit(url).query)
-        if (query.get("CATALOGID") not in ([CURRENT], [ARCHIVE]) or query.get("TABKEY") != ["tab2"]
-                or query.get("txtDMorJC") != [sid[:6]]):
-            continue
-        try:
-            raw = Originals(store.db).get(doc)
-            cols, rows, _, _, _ = _sz_rows(raw, sid[:6], query["CATALOGID"][0], int(query["PAGENO"][0]))
-            recovered = Batch([], raw)
-            for row in rows:
-                on, items = _sz_items(row, cols, sid[:6])
-                if on in dates and (value := _sz_price_reference(items)) is not None:
-                    recovered.append(fact("daily", on, dates[on], url, {"price_reference": value}))
-            if recovered:
-                yield recovered, ""
-        except daily.SOURCE_ERRORS as error:
-            yield Batch([], None).problem("price", url, min(dates), max(dates), "已存深交所行情前收待核", error=error, stage="parse")
-
-
-def _sz_records(get, fund, catalog, start, end, clicked, *, route=None):
-    """只按返回表头识别日期、基金代码、单位和币种；缺少单位的列不入库。"""
-    code = fund["code"]
-    count = None
-    seen = set()
-    fetched = 0
-    valid_pages = True
-    for page in range(1, 401):
-        args = dict(SHOWTYPE="JSON", CATALOGID=catalog, PAGENO=page)
-        if catalog in (ARCHIVE, CURRENT):
-            args.update(TABKEY="tab2",txtDMorJC=code,txtBeginDate=start)
-            if catalog == CURRENT:
-                args["txtEndDate"] = end
-        elif catalog == "1833":
-            args.update(TABKEY="tab1", txtDmorjc=code, txtKsrq=start, txtZzrq=end)
-        elif catalog == "scsj_fund_jjgm":
-            args.update(TABKEY="tab1",jjlb="ETF",txtDm=code,txtStart=start,txtEnd=end)
-        else:
-            args.update(TABKEY="tab1", txtDm=code)
-        url = SZ + "?" + urlencode(args)
-        try:
-            raw = get(url)
-            observed = now()
-            period = (start, end) if route is not None else None
-            cols, rows, n, pages, boundary = _sz_rows(raw, code, catalog, page, query_period=period)
-        except daily.SOURCE_ERRORS as error:
-            error.requested_period = (url, start, end)
-            raise
-        if count not in (None, n):
-            raise ValueError("深交所总数变化")
-        count = n
-        out = Batch([], raw)
-        for row in rows:
-            on, items = _sz_items(row, cols, code)
-            if boundary and (on <= str(boundary)) != (catalog == ARCHIVE):
-                raise ReportRouteMismatch("深交所基金栏交易日与本页归档分界不符")
-            if on in seen:
-                raise ValueError("深交所分页重叠")
-            seen.add(on)
-            fetched += 1
-            if not start <= on <= end:
-                if catalog != "fund_jjjz":
-                    raise ValueError("深交所明细日期超出请求区间")
-                continue
-            data = {}
-            for label, value in items.items():
-                key = factor = None
-                if label in (
-                    "单位净值(元)",
-                    "单位基金净值(元)",
-                    "单位净值(元/份)",
-                    "基金份额净值(元)",
-                    "基金单位净值(元)",
-                    "基金份额净值(元/份)",
-                ):
-                    key, factor = "nav", 1
-                if catalog in (ARCHIVE, CURRENT) and label in ("开盘", "最高", "最低"):
-                    key, factor = {"开盘":"open", "最高":"high", "最低":"low"}[label], 1
-                if label in ("收盘价(元)", "今收(元)", "收盘(元)") or catalog in (ARCHIVE,CURRENT) and label=="今收":
-                    key, factor = "close", 1
-                if label in ("基金份额(万份)", "总份额(万份)", "基金总份额(万份)", "期末份额(万份)", "份额(万份)", "规模(万份)", "基金规模(万份)"):
-                    key, factor = "shares", 10000
-                if label in ("基金份额(份)", "基金总份额(份)", "总份额(份)"):
-                    key, factor = "shares", 1
-                if label in ("成交量(份)", "成交量(万份)"):
-                    key, factor = "volume", 10000 if "万" in label else 1
-                if label in ("成交额(元)", "成交金额(元)", "成交额(万元)", "成交金额(万元)"):
-                    key, factor = "amount", 10000 if "万" in label else 1
-                if key:
-                    v = _amount(value, factor, positive=key in ("open", "high", "low", "close", "nav"))
-                    if v is not None:
-                        data[key] = v
-            if all(k in data for k in ("open", "high", "low", "close")):
-                op, hi, lo, close = (numeric(data[k]) for k in ("open","high","low","close"))
-                if not lo <= min(op,close) <= max(op,close) <= hi:
-                    for field in ("open", "high", "low", "close"):
-                        del data[field]
-                    out.problem("price", catalog, on, on, "深交所行情高低价不符")
-            if catalog in (ARCHIVE, CURRENT) and "close" in data:
-                if (value := _sz_price_reference(items)) is not None:
-                    data["price_reference"] = value
-            if "close" in data or "amount" in data:
-                data["trade_currency"] = currency_code(items.get("交易币种") or items.get("交易货币")) or "CNY"
-            if "nav" in data:
-                if unit := currency_code(items.get("净值币种") or items.get("净值计价币种")):
-                    data["nav_currency"] = unit
-            if not data:
-                out.problem("nav" if catalog in ("1833", "fund_jjjz") else catalog,
-                            catalog, on, on, "报表字段或单位待核")
-                continue
-            pub = next((items[k] for k in ("披露日期", "公告日期", "公布日期") if items.get(k)), None)
-            public = _date(pub) if pub else clicked
-            if on <= public <= clicked:
-                record = fact("exchange_nav" if catalog=="1833" else "daily", on, public, url, data, first_seen=not pub)
-                record["check_revision"] = bool(pub)
-                out.append(record)
-            else:
-                out.problem(catalog, url, on, on, "披露日与资料日期或观察日不符")
-        valid_pages = valid_pages and not out.issues
-        if page >= pages and fetched != count:
-            raise ValueError("深交所记录不完整")
-        if boundary is not None and page >= pages and valid_pages:
-            route.cutoff = boundary
-            out.archive_evidence = (boundary, url, observed)
-        yield out, ""
-        if page >= pages:
-            break
 
 
 def notice_pages(get, sid, left, right):
@@ -460,7 +166,7 @@ def notice_pages(get, sid, left, right):
     if sid.endswith(".SH"):
         params = dict(SECURITY_CODE=code, TITLE="", ORG_BULLETIN_TYPE="", OTHER_TYPE="",
                       START_DATE=left, END_DATE=right, type="inParams")
-        for url, raw, items in _sse_list(get, ANN, params):
+        for url, raw, items in _sse_list(get, ANN, params, page_size=PAGE):
             meta = json.loads(raw)["pageHelp"]
             count = int(meta["total"])
             if meta.get("pageCount") is not None and int(meta["pageCount"]) != (count + PAGE-1)//PAGE:
@@ -522,10 +228,12 @@ class OfficialSources:
         start, end = job["start"], job["end"]
         kinds = job.get("console_kinds")
         selections = set(kinds or ("price", "shares", "nav", "holdings", "scale"))
+        known_inception = bool(fund.get("established"))
         start = max(start, fund.get("established") or start)
         for row in old:
             established = row["data"].get("established") if row["kind"] == "profile" else None
             if established:
+                known_inception = True
                 start = max(start, established)
         listed = max(start, fund.get("listed_on") or start)
         currency_evidence = list(old)
@@ -653,10 +361,18 @@ class OfficialSources:
                         pass  # 分配段落缺失只影响待定位的分红。
                 return Batch(out, raw, stamp)
 
+            # 已有净值且起点已核准的增量任务，先按原范围补日值，再重读旧报告。
+            # 首单仍先核实成立日与上市日。控制台沿用预览限定的栏目和日期。
+            daily_first = (kinds is None and known_inception and fund.get("listed_on")
+                           and any(r["kind"] in ("manager_nav", "exchange_nav") and r["data"].get("nav") is not None
+                                   for r in old))
             for url, item in sorted(local_reports.items(), key=lambda x: x[1]["public"], reverse=True):
                 if stop.is_set():
                     raise InterruptedError
                 if (kinds is None or item["period"]) and start <= item["public"] <= clicked and url not in saved:
+                    if daily_first and not daily_read:
+                        yield from read_daily()
+                        daily_read = True
                     try:
                         batch = parse(Originals(store.db).get(item["doc"]), item)
                         if item["title"]:
@@ -865,7 +581,7 @@ class OfficialSources:
             yield [], f"深市申赎清单已存 {len(files)} 个清单日"
         else:
             yield [], "沪市申赎清单按最新原件读取，逐日历史清单覆盖待核"
-        from .download import display_facts
+        from .fact_selection import display_facts
         visible = list(display_facts(known, sid))
         fields = defaultdict(set)
         for row in visible:

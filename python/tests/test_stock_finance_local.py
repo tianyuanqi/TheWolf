@@ -289,6 +289,16 @@ class LocalFinanceTest(TestCase):
         self.assertEqual(Decimal(calculate([coverage("cash",cash),empty],receipts)["value"]),5)
         self.assertEqual(Decimal(calculate([coverage("cash",cash),coverage("adjustments",[event("a",a,factor=2)])])["value"]),4)
 
+    def test_undated_figure_is_blocked_by_unverified_correction(self):
+        period = "2025-12-31"
+        tables = {"income": json.dumps([source(period, "", 10)])}
+        editions = finance_editions(SID, [], tables, D, issuer="合成公司")
+        self.assertEqual(current_reports(editions, [], D)[period].field("parent").value, 10)
+        correction = filing(period, "2026-04-25", title="年报勘误")
+        report = current_reports(editions, [correction], D)[period]
+        self.assertIsNone(report.field("parent").value)
+        self.assertEqual(report.published, "2026-04-25")
+
     def test_provider_publication_without_link_and_partial_valuation_use_the_close_date(self):
         from pmi.market_data.stock_lookup.finance_results import close_reports
         from pmi.market_data.stock_lookup.research_finance import Figure

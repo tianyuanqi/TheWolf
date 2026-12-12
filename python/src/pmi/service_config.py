@@ -13,7 +13,7 @@ from pmi.market_data import MarketData
 from pmi.market_data import ActivityOptions, ACTIVITY_SERIES
 from pmi.market_data.periodic_budget import PeriodicOptions
 from pmi.market_data import EtfOptions
-from pmi.market_data.stock_lookup import StockSource
+from pmi.market_data import StockSource
 
 SERVICE_ID = "thewolf-local-service"
 SERVICE_VERSION = "0.1.0"
@@ -65,9 +65,9 @@ class ServiceConfig:
         object.__setattr__(self, "index_write_ids", tuple(sorted(self.index_write_ids)))
         object.__setattr__(self, "startup_index_ids", tuple(sorted(self.startup_index_ids)))
         if self.stock_catalog_daily_root is not None:
-            from pmi.market_data.storage.database import location
+            from pmi.market_data import check_catalog_root
             root = self.stock_catalog_daily_root
-            location(root, directory=True)
+            check_catalog_root(root)
             if root == self.data_root or root in self.data_root.parents or self.data_root in root.parents:
                 raise ValueError("股票目录原件与工作库位置不能重叠")
             if self.stock_source and self.stock_source.daily_at:

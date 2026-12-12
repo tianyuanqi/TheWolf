@@ -1,12 +1,17 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { ApiClient } from "./apiClient";
 import { connectionDescriptor, stockQueryEntry } from "./browserHost";
 import { OperationCenter } from "./OperationCenter";
-import { EtfFlowPage } from "./EtfFlowPage";
-import { DataConsolePage } from "./DataConsolePage";
-import { StockLookupPage } from "./StockLookupPage";
 import { ProductionOverview } from "./ProductionOverview";
 import { useEtfData, type EtfQuery } from "./useEtfData";
+
+function loadFailed() {
+  return { default: () => <p role="alert">页面模块加载失败。<button onClick={() => location.reload()}>重新加载页面</button></p> };
+}
+
+const EtfFlowPage = lazy(() => import("./EtfFlowPage").then(m => ({ default: m.EtfFlowPage }), loadFailed));
+const StockLookupPage = lazy(() => import("./StockLookupPage").then(m => ({ default: m.StockLookupPage }), loadFailed));
+const DataConsolePage = lazy(() => import("./DataConsolePage").then(m => ({ default: m.DataConsolePage }), loadFailed));
 
 type Page = "overview" | "fund-flows" | "stock-query" | "data-console";
 function pageName(value: string): Page {
@@ -65,10 +70,12 @@ export function App() {
   const reconnect = () => setAttempt(value => value + 1);
   return <>
     <OperationCenter client={client} requested={requested} onPublished={() => setRefresh(value => value + 1)} reconnect={reconnect} />
+    <Suspense fallback={<p role="status">正在打开页面…</p>}>
     {page === "data-console" ? <DataConsolePage key={client?.instance ?? "connecting"} connection={client}
       error={error} reconnect={reconnect} navigate={navigate} /> : page === "stock-query" ? <StockLookupPage key={client?.instance ?? "connecting"} connection={client}
       error={error} reconnect={reconnect} navigate={navigate} /> : page === "fund-flows" ? <EtfFlowPage data={etfData} query={etfQuery} changeQuery={next => setEtfQuery(previous => ({ ...previous, ...next }))}
       reload={() => setEtfReload(value => value + 1)} connectionError={error} reconnect={reconnect} navigate={navigate} onUpdate={onUpdate} />
     : <ProductionOverview navigate={navigate} connectionClient={client} refreshToken={refresh} onUpdate={onUpdate} connectionError={error} reconnect={reconnect} />}
+    </Suspense>
   </>;
 }

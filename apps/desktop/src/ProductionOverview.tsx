@@ -1,9 +1,9 @@
-import { DataConsoleNavigation } from "./DataConsolePage";
+import { DataConsoleNavigation } from "./DataConsoleNavigation";
 import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "./apiClient";
 import { OVERVIEW_INDICES, type OverviewIndexId } from "./indexSeriesTypes";
 import { MA_PERIODS, FREQUENCIES, FREQUENCY_LABELS, RESULT_REASONS, percentDisplay, type CalculationSeries, type Frequency } from "./indexCalculationTypes";
-import { ActivityChart, ActivityTrend, MiniTrend, PriceChart, type ChartWindow, type Theme } from "./OverviewCharts";
+import type { ChartWindow, Theme } from "./OverviewCharts";
 import { ActivityDetails } from "./ActivityDetails";
 import { LEGACY_MARKET, activityReason, activityText, type ActivityField, type ActivitySeries } from "./activityTypes";
 import { priceText } from "./overviewPriceText";
@@ -67,6 +67,14 @@ function MovingAverageSettings({ market, marketLabel, activity, frequency, serie
 export function ProductionOverview({ connectionClient, connectionError, reconnect, refreshToken = 0, onUpdate, navigate }: {
   connectionClient?: ApiClient; navigate?: (page: string) => void; refreshToken?: number; onUpdate?: (target: string) => void; connectionError?: string; reconnect: () => void;
 }) {
+  // 在连接和读取期间并行加载图表。切到其它页面时不接收迟到的模块结果。
+  const [charts, setCharts] = useState<typeof import("./OverviewCharts") | null>();
+  useEffect(() => {
+    let active = true;
+    void import("./OverviewCharts").then(module => { if (active) setCharts(module); },
+      () => { if (active) setCharts(null); });
+    return () => { active = false; };
+  }, []);
   const [theme, setTheme] = useState<Theme>("light");
   const [navOpen, setNavOpen] = useState(false);
   const navToggle = useRef<HTMLButtonElement>(null);
@@ -83,6 +91,9 @@ export function ProductionOverview({ connectionClient, connectionError, reconnec
   const selectedActivityMA = activityMA[market ? "market" : activity];
   const stored = useStoredOverview({ connection: connectionClient, connectionError, refreshToken, selected, range, frequency,
     ma: maPeriods, field: activity, activityMA: selectedActivityMA });
+  if (charts === null) return <p role="alert">图表加载失败。<button onClick={() => location.reload()}>重新加载页面</button></p>;
+  if (!charts) return <p role="status">正在打开行情总览…</p>;
+  const { ActivityChart, ActivityTrend, MiniTrend, PriceChart } = charts;
   const { rows, busy, phase: displayPhase } = stored;
   function selectMetric(id: typeof selected) { setSelected(id); }
   const marketId = LEGACY_MARKET;

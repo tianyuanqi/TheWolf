@@ -62,7 +62,12 @@ SOURCES = ({'year': 2023,
 def bse_dates(start: str, anchor: str) -> list[str]:
     """按北交所年度公告生成完成日，未知年份关闭；不由空日报推断休市。"""
     day, end = date.fromisoformat(start), date.fromisoformat(anchor)
-    if any(year not in HOLIDAYS for year in range(day.year, end.year + 1)):
+    if day > end:
+        raise ActivityError('invalid_range')
+    if day == end:
+        return []
+    last = end - timedelta(days=1)
+    if any(year not in HOLIDAYS for year in range(day.year, last.year + 1)):
         raise ActivityError('calendar_uncovered')
     dates = []
     while day < end:

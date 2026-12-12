@@ -90,7 +90,7 @@ def parse(raw: str, repo: Path, *, fixed_ports: bool = False) -> tuple[dict, Ser
             protected.append(etf.grant_path)
     stock = None
     if 'stock_query' in value:
-        from pmi.market_data.stock_lookup import StockSource
+        from pmi.market_data import StockSource
         cfg = value['stock_query']
         if not isinstance(cfg, dict) or 'source_root' not in cfg or cfg.keys() - {'source_root', 'daily_at', 'hosts'}:
             raise ValueError('股票来源配置字段无效')

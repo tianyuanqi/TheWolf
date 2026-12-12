@@ -20,7 +20,7 @@ def file_matches(url, sid):
 
 
 def index(get, code, left, right):
-    from .official import SZ, _date, _sz_rows
+    from .szse_daily import SZ, _date, _sz_rows
     results, count = {}, None
     for page in (1, 2):
         args = dict(SHOWTYPE="JSON", CATALOGID="sgshqd", TABKEY="tab1", PAGENO=page,
@@ -48,7 +48,7 @@ def index(get, code, left, right):
 
 
 def parse(raw, url, code, on, observed, previous):
-    from .official import Batch, fact
+    from .receipts import Batch, fact
     try:
         body = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -71,7 +71,7 @@ def parse(raw, url, code, on, observed, previous):
 
 def history(get, store, sid, start, until, old, stop, *, manual=True):
     from .daily import SOURCE_ERRORS
-    from .official import Batch
+    from .receipts import Batch
     known = {r["date"]:r for r in old if r["kind"]=="pcf"}
     keys = {on:{"pcf"} for on in known}
     with store.db.read() as c:

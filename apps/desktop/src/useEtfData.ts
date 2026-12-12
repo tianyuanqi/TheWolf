@@ -15,14 +15,12 @@ export function useEtfData(legacy: ApiClient | undefined, refresh: number, query
   const [connection, setConnection] = useState<{ owner: ApiClient; client?: EtfFlowClient; versions?: StoredViews; error?: string }>();
   const [published, setPublished] = useState<{ access: object; version?: Version | null; identity?: string; error?: string }>();
   const [status, setStatus] = useState<{ client: EtfFlowClient; key: string; current?: EtfCurrent; error?: string }>();
-  const [statusRequest, setStatusRequest] = useState<{ client: EtfFlowClient; key: string; refresh: number }>();
+  const [statusRequest, setStatusRequest] = useState<{ client: EtfFlowClient; key: string; publication: object }>();
   const [loaded, setLoaded] = useState<Loaded>();
   const [retry, setRetry] = useState(0);
   const [viewRetry, setViewRetry] = useState(0);
-  const [statusRetry, setStatusRetry] = useState(0);
   const last = useRef<{ client: EtfFlowClient; identity: string; refresh: number } | undefined>(undefined);
-  const statusCache = useRef<{ client: EtfFlowClient; key: string; current: EtfCurrent } | undefined>(undefined);
-  const viewFailed = useRef(false), statusFailed = useRef(false);
+  const viewFailed = useRef(false);
   useEffect(() => { if (active) setStarted(true); }, [active]);
   useEffect(() => {
     if (!legacy || !started) return;
@@ -47,7 +45,7 @@ export function useEtfData(legacy: ApiClient | undefined, refresh: number, query
     });
     return () => {
       abort.abort(); if (timer) clearTimeout(timer); owned?.close(); versionClient?.close();
-      last.current = undefined; statusCache.current = undefined;
+      last.current = undefined;
     };
   }, [legacy, retry, started]);
   const connectionState = connection?.owner === legacy ? connection : undefined;
@@ -63,16 +61,15 @@ export function useEtfData(legacy: ApiClient | undefined, refresh: number, query
         if (abort.signal.aborted) return;
         const identity = JSON.stringify([version.store_id, version.etf]);
         if (last.current?.client !== client || last.current.identity !== identity || last.current.refresh !== refresh) {
-          client.clearViews(); statusCache.current = undefined;
+          client.clearViews();
           setLoaded(undefined); setStatus(undefined); setStatusRequest(undefined);
           last.current = { client, identity, refresh };
         }
         setPublished({ access, version: version.etf, identity });
         if (viewFailed.current) { client.clearViews(); viewFailed.current = false; setViewRetry(value => value + 1); }
-        if (statusFailed.current) { statusFailed.current = false; setStatusRetry(value => value + 1); }
       } catch (error) {
         if (abort.signal.aborted) return;
-        last.current = undefined; client.clearViews(); statusCache.current = undefined;
+        last.current = undefined; client.clearViews();
         setLoaded(undefined); setStatus(undefined); setStatusRequest(undefined);
         setPublished({ access, error: failure(error) });
       }
@@ -97,23 +94,21 @@ export function useEtfData(legacy: ApiClient | undefined, refresh: number, query
     : JSON.stringify([client?.instance, client?.expected.config_id, publication.identity, refresh]);
   const readStatus = !!(result?.view || result?.error || publication?.version === null);
   useEffect(() => {
-    if (!client || !statusKey || !readStatus) return;
-    setStatusRequest(previous => previous?.client === client && previous.key === statusKey
-      ? previous : { client, key: statusKey, refresh });
-  }, [client, statusKey, readStatus, refresh]);
+    if (!client || !statusKey || !readStatus || !publication) return;
+    setStatusRequest(previous => previous?.publication === publication
+      ? previous : { client, key: statusKey, publication });
+  }, [client, statusKey, readStatus, publication]);
   useEffect(() => {
-    if (!client || statusRequest?.client !== client || statusRequest.refresh !== refresh) return;
+    if (!client || !active || statusRequest?.client !== client || statusRequest.publication !== publication) return;
     const { key } = statusRequest;
-    if (statusCache.current?.client === client && statusCache.current.key === key) { setStatus(statusCache.current); return; }
-    // 已开始的计划读取可以在切页期间完成；新连接、刷新或新发布取消旧请求。
-    const abort = new AbortController(); setStatus({ client, key }); statusFailed.current = false;
+    const abort = new AbortController();
     void client.current(abort.signal).then(current => {
-      if (!abort.signal.aborted) { statusCache.current = { client, key, current }; setStatus(statusCache.current); }
+      if (!abort.signal.aborted) setStatus({ client, key, current });
     }).catch(error => {
-      if (!abort.signal.aborted) { statusFailed.current = true; setStatus({ client, key, error: failure(error) }); }
+      if (!abort.signal.aborted) setStatus({ client, key, error: failure(error) });
     });
     return () => abort.abort();
-  }, [client, statusRequest, refresh, statusRetry]);
+  }, [client, active, statusRequest, publication]);
   const currentStatus = statusKey && status?.client === client && status?.key === statusKey ? status : undefined;
   return { client, current: currentStatus?.current, currentError: currentStatus?.error,
     snapshot, published: publication?.version, lastDate: publication?.version?.source_coverage.end,

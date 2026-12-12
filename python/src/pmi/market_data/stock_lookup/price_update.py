@@ -39,9 +39,14 @@ def quote_basis(quote):
     return legacy.get((data.get("stock_id", "")[-2:], quote.get("source")))
 
 
+def price_segment_prefix(sid: str) -> str:
+    """按证券与现行交易所口径定位已提交的行情分段。"""
+    return f"price-segment:{sid}:{PRICE_BASES[sid[-2:]]}:"
+
+
 def saved_price_segments(conn, sid):
     """只读当前证券、当前交易所口径已提交的分段。"""
-    prefix = f"price-segment:{sid}:{PRICE_BASES[sid[-2:]]}:"
+    prefix = price_segment_prefix(sid)
     refs = [r[0] for r in conn.execute("SELECT revision FROM state WHERE domain_id=? AND key GLOB ?",
                                         (DOMAIN, prefix + "*"))]
     return Documents(conn).get_many(refs).values()
@@ -102,7 +107,12 @@ def price_fill_dates(store, conn, sid, now, scope):
     first = history_first
     if scope == "daily":
         # 单股切换口径后从旧缓存的下一日起积累。已到目标日时也可核对目标日。
-        previous = day(max(known_rows)) if known_rows else None
+        saved = set(known_rows)
+        prefix = f"price-segment:{sid}:{basis}:"
+        for (key,) in conn.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ?", (DOMAIN, prefix + "*")):
+            if not saved or key.rsplit(":", 1)[-1] > max(saved):
+                saved.update(r["date"] for r in store.read(conn, key)["rows"] if r["date"] <= str(target))
+        previous = day(max(saved)) if saved else None
         first = min(previous + timedelta(days=1), target) if previous else target
         first = max(first, history_first)
     observed = known_rows if quote_basis(quote) == basis else set()
@@ -120,12 +130,36 @@ def price_fill_dates(store, conn, sid, now, scope):
 
 
 
+def history_gaps(sid: str, data: dict, target: str, extra=()) -> list[str] | None:
+    """只用现行同口径事实及有依据的上市、停牌记录核对三年缺日。"""
+    first = price_start(day(target))
+    if data.get("listed_on") and data.get("listing_evidence"):
+        first = max(first, day(data["listed_on"]))
+    sessions = exchange_sessions(sid[-2:], first, day(target))
+    if sessions is None:
+        return None
+    saved = {r["date"] for r in data.get("rows", ())} | set(extra)
+    suspended = {r["date"] for r in data.get("suspensions", ()) if r.get("evidence")}
+    return sorted(set(sessions) - suspended - saved)
+
+
+def publication_note(quote: dict, progress: dict | None) -> str:
+    """已保存分段与已发布图表分列，未发布的价格不能推导市值。"""
+    bars = quote.get("data", {}).get("rows", ())
+    published = bars[-1]["date"] if bars else None
+    saved = (progress or {}).get("data", {}).get("rows", ())
+    if saved and (not published or saved[-1]["date"] > published):
+        state = f"图表及估值使用 {published} 已发布行情" if published else "图表仅展示已核实分段，市值和倍数待发布"
+        return f"最新保存 {saved[-1]['date']}，整段待发布。{state}"
+    return f"图表及估值使用 {published} 已发布行情" if published else ""
+
+
 def price_status(quote, progress, target, *, job=None):
     """页面用行情自己的最近核验结果，首单和盘后补数共用。"""
     if progress and progress.get("base") == quote.get("version"):
         rows = progress["data"]["rows"]
         period = f"{rows[0]['date']} 至 {rows[-1]['date']}" if rows else "尚无已核实行情"
-        note = progress["note"]
+        note = "；".join(filter(None, (progress["note"], publication_note(quote, progress))))
         failure = (job or {}).get("failures", {}).get("prices", {})
         if failure.get("stage") == "save" and progress.get("target") == target:
             note += "；上次行情本地保存未完成"
@@ -135,8 +169,11 @@ def price_status(quote, progress, target, *, job=None):
         return dict(state="failed", coverage="partial", period=period, count=len(rows), note=note)
     if quote.get("calendar_checked") and quote["through"] >= target:
         rows = quote["data"]["rows"]
-        return dict(state="ready", coverage="complete", count=len(rows), object_id=quote["version"],
-                    values=quote["values"], note=None, period=f"{rows[0]['date']} 至 {rows[-1]['date']}（含成交量、成交额）")
+        data = quote["data"]
+        gaps = history_gaps(data["stock_id"], data, quote["through"]) if data.get("stock_id") else None
+        note = ("历史覆盖待核" if gaps is None else f"近三年待补 {len(gaps)} 个交易日" if gaps else None)
+        return dict(state="ready", coverage="partial" if note else "complete", count=len(rows), object_id=quote["version"],
+                    values=quote["values"], note=note, period=f"{rows[0]['date']} 至 {rows[-1]['date']}（含成交量、成交额）")
     if quote.get("data", {}).get("turnover_basis") == DAY_K_BASIS:
         rows = quote["data"]["rows"]
         if rows:
@@ -187,6 +224,13 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
                 raise invalid("本股行情已更新，请重新检查缺日")
             store.write(conn, "price-gap:" + sid, dict(gap.preview, base=previous))
         market.inputs.change("prices", save_gap)
+        first = plan["parts"]["prices"].get("price_from")
+        saved = {r["date"] for r in gap.preview["data"]["rows"] if not first or r["date"] >= first}
+        gap.saved_dates = sorted(saved - existing_dates - segment_dates)
+        gap.reused = len(saved) - len(gap.saved_dates)
+        if (first and same_source and old.get("through") == target and not any(on >= first for on in gap.preview["missing"])
+                and not any(r["date"] not in existing_dates for r in gap.preview["data"]["rows"])):
+            return PriceUpdate(old, previous, (), None, reused=sum(on >= first for on in existing_dates))
         raise
     stored = {row["date"]: row for row in data["rows"]} if same_source else {}
     _, values = verify_material(material.raw, sid, "prices", material.spec, day(plan["as_of"]), verified_prices=stored)
@@ -194,7 +238,9 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
     covered = set(stored) | segment_dates
     added = tuple(row["date"] for row in new["rows"] if row["date"] not in stored)
     added_days = tuple(on for on in added if on not in covered)
-    reused = len(new["rows"]) - len(added_days)
+    first = plan["parts"]["prices"].get("price_from", "")
+    added_days = tuple(on for on in added_days if on >= first)
+    reused = sum(row["date"] >= first for row in new["rows"]) - len(added_days)
     if (same_source and old.get("calendar_checked") and old["through"] == target and not added
             and previous == material.spec["sha256"]):
         return PriceUpdate(old, previous, (), None, reused=reused)
@@ -209,9 +255,9 @@ def publish_prices(store: StockRepository, conn: sqlite3.Connection, sid: str, u
     current = store.read(conn, "api-prices:" + sid) or {}
     if current.get("version") != update.previous:
         raise invalid("这只股票的本地行情刚刚更新过，请重新检查缺日")
-    conn.execute("DELETE FROM state WHERE domain_id=? AND key=?", (DOMAIN, "price-gap:" + sid))
     if update.material is None:
         return
+    conn.execute("DELETE FROM state WHERE domain_id=? AND key=?", (DOMAIN, "price-gap:" + sid))
     originals = Originals(store.db)
     material = update.material
     obj = originals.put(material.raw, "application/json")

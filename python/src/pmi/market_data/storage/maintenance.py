@@ -24,7 +24,7 @@ class Maintenance:
         kind = 'full' if state['full_due'] else 'structure' if state['structure_due'] else None
         if kind is not None:
             self.clear()
-            self.integrity.run(kind, semantic_check=lambda connection: check_all(self.database, connection))
+            self.integrity.run(kind, semantic_check=lambda connection: check_all(self.database, connection, include_query=False))
 
     def start(self) -> None:
         with self._mutex:

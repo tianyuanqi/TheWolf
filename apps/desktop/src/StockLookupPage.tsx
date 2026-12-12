@@ -1,4 +1,4 @@
-import { DataConsoleNavigation } from "./DataConsolePage";
+import { DataConsoleNavigation } from "./DataConsoleNavigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "./apiClient";
 import { type Catalog, type Stock, StockClient } from "./stockLookupClient";

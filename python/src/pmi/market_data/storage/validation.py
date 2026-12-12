@@ -123,7 +123,7 @@ def check_etf(database: Database, connection: sqlite3.Connection, identity: str)
         repository.archived_evaluations(loaded, 'original', group)
 
 
-def check_all(database: Database, connection: sqlite3.Connection) -> None:
+def check_all(database: Database, connection: sqlite3.Connection, *, include_query=True) -> dict[str, int]:
     """当前格式重放来源；退役格式以已独立验证的固定内容/原件指纹保全。"""
     for row in connection.execute('SELECT id,domain_id,legacy_status FROM publication ORDER BY domain_id,subject,sequence'):
         if row['domain_id'] == 'price-v2':
@@ -144,3 +144,7 @@ def check_all(database: Database, connection: sqlite3.Connection) -> None:
         for row in connection.execute("SELECT id FROM journal_revision WHERE domain_id='etf'"):
             journals.wrapper(row[0])
         verify_proofs(database, connection)
+    if include_query:
+        from ..etf_query.fact_integrity import check_query
+        return check_query(connection)
+    return {}

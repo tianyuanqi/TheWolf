@@ -184,7 +184,7 @@ def main():
     if bool(args.apply) != bool(args.recovery):
         parser.error("--apply 与 --recovery 必须同时提供")
     _, config, _ = parse(args.config.read_text(), ROOT, fixed_ports=True)
-    lookup = config.market_data.stock_lookup
+    lookup = config.market_data._stock_lookup
     try:
         if args.apply:
             result = apply(lookup.store, args.apply, args.recovery)

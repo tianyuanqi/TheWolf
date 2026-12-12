@@ -22,14 +22,39 @@ from sqlite_fixture import initialize
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIG_IMPORTS = {('pmi.service','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.service_config','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.managed_config','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.periodic_scheduler','pmi.market_data.index_history_calendar.SHANGHAI')}
-PUBLIC = {"MarketData", "ReadUnavailable", "SnapshotError", "ActivityError", "ActivityOptions", "ACTIVITY_SERIES", "ACTIVITY_MARKET", "EtfOptions", "EtfError", "decode_etf_request", "etf_request_id", "PeriodicBudgetError", "StorageError"}
+PUBLIC = {"MarketData", "ReadUnavailable", "SnapshotError", "ActivityError", "ActivityOptions", "ACTIVITY_SERIES", "ACTIVITY_MARKET", "EtfOptions", "EtfError", "decode_etf_request", "etf_request_id", "PeriodicBudgetError", "StorageError", "StockSource", "StockError", "StockReadErrors", "check_catalog_root"}
 OLD_MODULES = {"index_calendar", "index_contract", "index_snapshot", "index_update",
                "index_fetch", "read_only", "writer_lock", "snapshot", "data_update",
                "sina_slice", "source_fetch", "trading_calendar", "read_service"}
 # 两切片均已迁入；旧路径、逐符号暂留及共享内部导入均不再放行。
 # 非行情访问仅为安装包HTTP契约资源；同样固定到具体函数，不放行任意文件读取。
 # 固定到实际处理契约资源／受控配置／自有进程的函数；不能给任意金融I/O放行。
-RESOURCE_READS = {'pmi.http_boundary:Boundary.__init__': 'b9143671d6fc5a61b0e55cfe6bbd414b8ee3d607c37f54e289dabbb172144b13', 'pmi.http_contract:_validator': '58b51524010fe1f817eac199949e4cd86316d0d222ddfaf4f8b736bfdad69259', 'pmi.http_contract:response_value': 'c706667bd67b5d9a21dace969f7a517597f6c0e2ff1e492984142c6f98611e40', 'pmi.http_contract:verify_resources': 'a62b187d71ea3f7489fe83cc7f53cdb20d116eb286835f017ec3c2061e011af9', 'pmi.service_config:ServiceConfig.public_descriptor': '4ecfa1ecf2e7c812b815193a883bca07eebf7df1e4b33275c749184afd3d0bbe', 'pmi.managed_runtime:main.register': 'eb3661cd75d8c3a3e2513b653bdb64a8e280cc25eb2beef944c69258c477fdaf', 'pmi.managed_config:unique': '843cf6d79e9eb1b5591e6ac83b6880fef4f87010edc6aae7913f446247395c1d', 'pmi.managed_config:location': '884b93371ae4a2d21edffe99a19cf7a6bd7542bd223cd3976796641ac1893397', 'pmi.managed_config:disjoint': 'e771f3e5b903be0540dccf7a9450cc4461951e7e2e5c0344d525c14272c19f01', 'pmi.managed_config:parse': '25bc498f270faf560f66094ee8bc0de76d12e646699262dbc64cafebfccb8c30', 'pmi.managed_config:service_arguments': '0ebd84e44cd2e5531b686206926f97b1971c3ab07a4daf0801b40756d5e266aa', 'pmi.managed_runtime:members': '1ba0d43b09e6d236ec1b1a6d65ca463ea0e32f77202fc8b34e8055a8647f4bbd', 'pmi.managed_runtime:remove_tree': '326eeeeef74e166ed814a586d44af1680020f181daa2953e4a76aa3384973589', 'pmi.managed_runtime:main': '9f40caedeab1e9e0b470c163286c22940b9ba8f2bff3e483883aec05da0a4ca2', 'pmi.managed_runtime:main.request': 'b71c7e235696a6137d38ed9c2c3ae3f2ed44c527d1178124e3ab5a36c9d07fe6', 'pmi.managed_runtime:main.wait_ready': '15f231276d38062d405a11e92e88059cc91487bcd62a425bd22a5220eb7a4cae', 'pmi.managed_runtime:main.read_record': '2b4e95018a1c7db49ec595f439ddd57e7933217eaf6aa62bae440a4acc0a8896', 'pmi.managed_runtime:main.service_ready': 'd77cae651c28623ae8cd4b9a2725169e3f2949972ddb08506dd17bcacbabec71', 'pmi.managed_runtime:main.browser_ready': 'd9ec23034c0332f16c06cdec9f1b93253ad105ac896304e1422bdb52d46c954f', 'pmi.managed_service:serve': 'df8b115f92a25eeb230194701d174cde238748d71534475580c98650fb2c0ecf', 'pmi.managed_service:serve.watch': '9e13b95c29ba680c8f29a28322df4fd5cba3cf995a5dc26170742e674d638457', 'pmi.service:main': '31809b650966d6ec4ec87bc6c8e4d476e0f22bbd932a8523ef02698661c51fd0', 'pmi.http_contract.schema_graph:validator.build': '91526194d09e1a092343b829935ff3ee4067cbbc202875fef6eb1495f87569d4'}
+RESOURCE_READS = {
+    'pmi.http_boundary:Boundary.__init__': 'b9143671d6fc5a61b0e55cfe6bbd414b8ee3d607c37f54e289dabbb172144b13',
+    'pmi.http_contract:_validator': '58b51524010fe1f817eac199949e4cd86316d0d222ddfaf4f8b736bfdad69259',
+    'pmi.http_contract:response_value': 'c706667bd67b5d9a21dace969f7a517597f6c0e2ff1e492984142c6f98611e40',
+    'pmi.http_contract:verify_resources': '08ae448583452caed04ef4e617f36492f4fc6650ca6492e0945a7c7efd22b6bc',
+    'pmi.service_config:ServiceConfig.public_descriptor': 'a8538719ba5ef95d0bcb3c748b485617caa47a84f721f72c6bff81c92945d9be',
+    'pmi.managed_runtime:main.register': 'eb3661cd75d8c3a3e2513b653bdb64a8e280cc25eb2beef944c69258c477fdaf',
+    'pmi.managed_config:unique': '843cf6d79e9eb1b5591e6ac83b6880fef4f87010edc6aae7913f446247395c1d',
+    'pmi.managed_config:location': '884b93371ae4a2d21edffe99a19cf7a6bd7542bd223cd3976796641ac1893397',
+    'pmi.managed_config:disjoint': 'e771f3e5b903be0540dccf7a9450cc4461951e7e2e5c0344d525c14272c19f01',
+    'pmi.managed_config:parse': '047c91195bcaeebd52ea13cf3a0cb29c3edf2463aa22d195ed2be72b5b464b9e',
+    'pmi.managed_config:service_arguments': '0ebd84e44cd2e5531b686206926f97b1971c3ab07a4daf0801b40756d5e266aa',
+    'pmi.managed_runtime:members': '1ba0d43b09e6d236ec1b1a6d65ca463ea0e32f77202fc8b34e8055a8647f4bbd',
+    'pmi.managed_runtime:remove_tree': '326eeeeef74e166ed814a586d44af1680020f181daa2953e4a76aa3384973589',
+    'pmi.managed_runtime:main': 'b75b557060f858250f486bd52c6010706ad6b9d7c259c173d9f65fcd9bab0c9c',
+    'pmi.managed_runtime:main.request': 'b71c7e235696a6137d38ed9c2c3ae3f2ed44c527d1178124e3ab5a36c9d07fe6',
+    'pmi.managed_runtime:main.wait_ready': '15f231276d38062d405a11e92e88059cc91487bcd62a425bd22a5220eb7a4cae',
+    'pmi.managed_runtime:main.read_record': '2b4e95018a1c7db49ec595f439ddd57e7933217eaf6aa62bae440a4acc0a8896',
+    'pmi.managed_runtime:main.service_ready': 'd77cae651c28623ae8cd4b9a2725169e3f2949972ddb08506dd17bcacbabec71',
+    'pmi.managed_runtime:main.browser_ready': 'f92a83c62602b0792f77218bf3f643377896f8b8ac8e1b7cfae8e43ee0dd720e',
+    'pmi.managed_service:serve': 'df8b115f92a25eeb230194701d174cde238748d71534475580c98650fb2c0ecf',
+    'pmi.managed_service:serve.watch': '9e13b95c29ba680c8f29a28322df4fd5cba3cf995a5dc26170742e674d638457',
+    'pmi.service:main': '8faea3ef9a199d8fa0475213f31a2e48b0525e49fb76abc61de806f3d2f02ac1',
+    'pmi.http_contract.schema_graph:validator.build': '91526194d09e1a092343b829935ff3ee4067cbbc202875fef6eb1495f87569d4',
+    'pmi.market_commands:configuration': '8b53b52153420cce8a12182b2a31835d037dc1d370bebe0b59b8431197521836',
+}
 
 IO_NAMES = {"open", "fdopen", "read", "readinto", "readline", "readlines", "read_bytes", "read_text",
             "write", "writelines", "write_bytes", "write_text", "connect", "execute", "executemany",
@@ -37,13 +62,42 @@ IO_NAMES = {"open", "fdopen", "read", "readinto", "readline", "readlines", "read
             "iterdir", "glob", "rglob", "stat", "lstat", "fstat", "exists", "is_dir", "is_file",
             "Popen", "system", "popen", "flock", "fsync", "truncate", "mkstemp", "TemporaryDirectory"}
 DYNAMIC = {"eval", "exec", "__import__", "import_module", "getattr", "getmembers", "run_module", "run_path"}
-# 原有双源OHLC校验以getattr读取SourceRow字段；只准许这一个未改算法的函数。
+# 动态字段名锁定整个选择函数。其他可选字段只允许下列函数和固定字段名。
 DATA_FIELD_READS = {
+    'pmi.market_data.stock_lookup.reports:_reader': '0ad367457788ad237d1e15dcf0738a86229359be5bcf64e2b5aae1960f0ef2e8',
+    'pmi.market_data.stock_lookup.quarter_trend:QuarterTrend.profit_scope': 'abde6cebe5d1cf692b028dcd62bbd05c23eab9ccad7292b2a1f55d6218771281',
+    'pmi.market_data.stock_lookup.f10_source:FieldPage.handle_data': '27aa553c486934bfbd58584e60fc18ddce21d2b8a6a8eb50b73f844ff8e020e6',
     "pmi.market_data.index_contract:build_manifest": "ec01c72b55922246920e527401f5bdd839acd033c7796144cba2dc0b9689cc58"
 }
 # 新浪既有固定解码器迁入；沿用第一步该函数的完整AST指纹，不放行其他eval。
 SOURCE_DECODERS = {
     "pmi.market_data.sina_slice:_decode_sina": "10559294e9d780a148b2db6165041d211f6f5bc4ab13f385fa341bf17e7eb3a1"
+}
+
+
+BATCH_FIELDS = {"issues", "document", "checkpoint", "mapping", "archive_evidence"}
+OPTIONAL_FIELDS = {
+    "data_console:DataConsole._update_etf": BATCH_FIELDS,
+    "close_results:etf_failure_reason": {"code"},
+    "etf_query.benchmark:history": {"upstream_status"},
+    "etf_query.download:save_batch": {"raw", "mapping", "archive_evidence", "checkpoint"},
+    "etf_query.download:EtfDownloads._run": BATCH_FIELDS,
+    "etf_query.payouts:report_evidence": {"objid"},
+    "etf_query.official:OfficialSources.collect": {"issues"},
+    "etf_query.daily:sync": {"requested_period", "disclosure_dates"},
+    "storage.database:Database.read": {"sqlite_errorcode"},
+    "storage.database:Database.transaction": {"sqlite_errorcode"},
+    "stock_lookup.structured_service:StructuredStockLookup._download.failed.record": {"preview", "code"},
+    "stock_lookup.mairui_finance:MairuiClient.fetch.send": {"length"},
+    "stock_lookup.sse_prices:read_sse_prices.fetch": {"code"},
+    "stock_lookup.sources:network_error": {"errno"},
+    "stock_lookup.sources:StockSource.read_url": {"length", "status"},
+    "stock_lookup.repository:StockRepository.save_response": {"sqlite_errorcode"},
+}
+PDF_MODULES = {
+    "etf_query.payouts", "etf_query.profile", "etf_query.reports", "etf_query.official", "etf_query.share_review",
+    "stock_lookup.filing_statement_cells", "stock_lookup.filing_share_cells", "stock_lookup.filing_cells",
+    "stock_lookup.eps_filing",
 }
 
 
@@ -121,11 +175,21 @@ def python_boundary(sources: dict[str, str]) -> dict:
             if any(full == "pmi." + old or full.startswith("pmi." + old + ".") for old in OLD_MODULES):
                 issue(node, "仍引用已删除的旧行情入口")
             if data and full.startswith("pmi.") and not full.startswith("pmi.market_data"):
-                issue(node, "数据层反向依赖上层")
+                # 保留旧命令的 main() 与 -m 入口。只允许这里将配置加载函数传给命令。
+                command = (module in {"pmi.market_data.after_close", "pmi.market_data.etf_query.catalog"}
+                           and full == "pmi.market_commands.configuration"
+                           and any(isinstance(f, ast.FunctionDef) and f.name == "main"
+                                   and len(f.body) == 2 and node is f.body[0]
+                                   and ast.unparse(f.body[1]) == "return _command(configuration)"
+                                   for f in tree.body))
+                if not command:
+                    issue(node, "数据层反向依赖上层")
             top = full.split('.')[0]
             approved = {"requests", "akshare", "py_mini_racer"} if data else {"fastapi", "starlette", "uvicorn", "pydantic", "jsonschema"}
             # schema_graph沿用已锁定的Pydantic依赖，仅此模块可用其纯校验API。
             if module == 'pmi.http_contract.schema_graph': approved.add('pydantic_core')
+            if module.removeprefix("pmi.market_data.") in PDF_MODULES and data:
+                approved.update({"pdfminer", "pdfplumber"})
             if top not in sys.stdlib_module_names | approved | {"pmi", "__future__"}:
                 issue(node, "未登记的外部依赖，须判断是否绕过数据层")
             if not data and module != "pmi.storage" and top in {"sqlite3", "dbm", "shelve", "ctypes"}:
@@ -138,7 +202,7 @@ def python_boundary(sources: dict[str, str]) -> dict:
                     if rest not in PUBLIC:
                         issue(node, "上层经别名访问数据层内部实现")
                 if not data and isinstance(node, ast.Attribute) and node.attr in {
-                        "_root", "_writes", "_locations", "_read", "_require_code", "_series_locations",
+                        "_root", "_writes", "_locations", "_stock_lookup", "store", "_database", "_read", "_require_code", "_series_locations",
                         "_series_runtime", "_series_budget", "_remember_index_locations", "_read_series"}:
                     issue(node, "上层访问数据层私有定位")
             if not isinstance(node, ast.Call):
@@ -151,6 +215,11 @@ def python_boundary(sources: dict[str, str]) -> dict:
                 symbol, owner = symbols[node]
                 key, actual = module + ':' + symbol, _fingerprint(owner)
                 field_read = leaf == 'getattr' and DATA_FIELD_READS.get(key) == actual
+                if leaf == "getattr" and len(node.args) == 3 and isinstance(node.args[1], ast.Constant):
+                    field_read |= node.args[1].value in OPTIONAL_FIELDS.get(key.removeprefix("pmi.market_data."), ())
+                if key == "pmi.market_data.stock_lookup.reports:_reader.function" and leaf == "getattr":
+                    reader = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_reader")
+                    field_read = _fingerprint(reader) == DATA_FIELD_READS[module + ":_reader"]
                 fixed_decoder = leaf == 'eval' and SOURCE_DECODERS.get(key) == actual
                 if not (field_read or fixed_decoder):
                     issue(node, "数据层出现未登记动态执行")
@@ -196,8 +265,11 @@ for (const [file, source] of Object.entries(input)) {
       const local = module.startsWith('./') && Object.keys(input).some(name => name === module.slice(2)+'.ts' || name === module.slice(2)+'.tsx');
       const contract = ['../../../contracts/generated/http','../../../contracts/generated/validators.mjs','../../../contracts/generated/manifest.json'].includes(module);
       const etfStyle = file === 'EtfFlowPage.tsx' && ['./overview.css','./etfFlow.css'].includes(module);
-      const style = etfStyle || file === 'main.tsx' && module === './styles.css' || file === 'ProductionOverview.tsx' && module === './overview.css';
-      const chart = ['OverviewCharts.tsx','EtfFlowChart.tsx'].includes(file) && ['echarts/core','echarts/charts','echarts/components','echarts/renderers'].includes(module);
+      const featureStyle = (file === 'StockLookupPage.tsx' && ['./overview.css', './stockLookup.css'].includes(module))
+        || (file === 'EtfQueryDetail.tsx' && module === './EtfQuery.css')
+        || (file === 'StockResearch.tsx' && module === './stockResearch.css');
+      const style = etfStyle || featureStyle || file === 'main.tsx' && module === './styles.css' || file === 'ProductionOverview.tsx' && module === './overview.css';
+      const chart = ['OverviewCharts.tsx','EtfFlowChart.tsx','StockDetailCharts.tsx','EtfQueryChart.tsx'].includes(file) && ['echarts/core','echarts/charts','echarts/components','echarts/renderers'].includes(module);
       if (!local && !contract && !style && !chart && !['react','react-dom/client'].includes(module)) issue(node, '未登记的浏览器依赖');
     }
     if (ts.isIdentifier(node) || ts.isStringLiteral(node)) {
@@ -213,7 +285,13 @@ for (const [file, source] of Object.entries(input)) {
       }
       if (word === 'fetch' && !['apiClient.ts','indexSeriesClient.ts','activityClient.ts','etfFlowClient.ts','browserHost.ts'].includes(file)) issue(node, '页面绕过公共Client');
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) issue(node, '动态导入无法证明边界');
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const pages = file === 'App.tsx' ? ['./EtfFlowPage', './StockLookupPage', './DataConsolePage']
+        : file === 'ProductionOverview.tsx' ? ['./OverviewCharts'] : [];
+      const arg = node.arguments[0];
+      if (node.arguments.length !== 1 || !ts.isStringLiteral(arg) || !pages.includes(arg.text)
+          || !Object.hasOwn(input, arg.text.slice(2) + '.tsx')) issue(node, '动态导入无法证明边界');
+    }
     if (ts.isElementAccessExpression(node) && ['window','globalThis','self'].includes(node.expression.getText(tree))) issue(node, '动态全局能力访问无法证明边界');
     ts.forEachChild(node, visit);
   }
@@ -231,6 +309,14 @@ def browser_boundary(sources: dict[str, str]) -> dict:
 
 
 class DataLayerBoundaryTests(unittest.TestCase):
+    def test_natural_periods_across_year_and_leap_february(self):
+        from pmi.market_data.periods import period_bounds
+        from pmi.market_data.range_calculations import groups
+        self.assertEqual(tuple(map(str, period_bounds("2027-01-01", "weekly"))), ("2026-12-28", "2027-01-03"))
+        self.assertEqual(tuple(map(str, period_bounds("2024-02-01", "monthly"))), ("2024-02-01", "2024-02-29"))
+        self.assertEqual(groups(("2026-12-31", "2027-01-01", "2027-01-04"), "weekly"),
+                         [["2026-12-31", "2027-01-01"], ["2027-01-04"]])
+
     def test_approved_chart_and_series_client_are_narrow_exceptions(self):
         approved = browser_boundary({
             'OverviewCharts.tsx': 'import {init} from "echarts/core";',
@@ -243,6 +329,16 @@ class DataLayerBoundaryTests(unittest.TestCase):
                         {'OtherPage.tsx': 'fetch("/api/market-activity/session");'}):
             self.assertTrue(browser_boundary(sources)['violations'])
 
+    def test_page_chunks_are_fixed_local_files(self):
+        parts = {"StockLookupPage.tsx": "", "OverviewCharts.tsx": ""}
+        self.assertFalse(browser_boundary({**parts, "App.tsx": 'import("./StockLookupPage")',
+                                           "ProductionOverview.tsx": 'import("./OverviewCharts")'})["violations"])
+        for caller, code in [("App.tsx", "import(name)"), ("Other.tsx", 'import("./StockLookupPage")'),
+                             ("App.tsx", 'import("./Unregistered")'), ("App.tsx", 'import("node:fs")'),
+                             ("App.tsx", 'import("./" + name)'), ("App.tsx", 'import("./OverviewCharts")')]:
+            self.assertTrue(browser_boundary({**parts, caller: code})["violations"])
+        self.assertTrue(browser_boundary({"App.tsx": 'import("./StockLookupPage")'})["violations"])
+
     def _assert_opaque_scope_api(self, data):
         # 固定当前公开面，防止目录出口仅改名；不扩展为通用动态分析器。
         public = {name for name in dir(data) if not name.startswith('_')}
@@ -251,7 +347,10 @@ class DataLayerBoundaryTests(unittest.TestCase):
                                  'status', 'is_active', 'update', 'index_policy', 'index_catalog',
                                  'resolve_index', 'read_index_range', 'read_index_calculations', 'close_updates', 'wait_updates', 'storage_identity', 'storage_status', 'start_maintenance',
                                  'market_versions', 'price_view', 'activity_view', 'read_index_view',
-                                 'read_index_original', 'activity', 'activity_scope_id', 'activity_anchor_date', 'activity_market_anchors', 'periodic_status', 'periodic_check', 'etf_flow'})
+                                 'read_index_original', 'activity', 'activity_scope_id', 'activity_anchor_date', 'activity_market_anchors', 'periodic_status', 'periodic_check', 'etf_flow',
+                                 'update_index_daily', 'update_etf_shares', 'update_stock_daily', 'stock_lookup'})
+        self.assertFalse(hasattr(data.stock_lookup, 'store'))
+        self.assertFalse(hasattr(data.stock_lookup, 'source'))
         self.assertIs(type(data.scope_id), str)
         self.assertRegex(data.scope_id, r'\A[0-9a-f]{64}\Z')
         # 新公开面只给身份/能力/预算，不把目录或数据库位置作为新出口。
@@ -285,7 +384,7 @@ class DataLayerBoundaryTests(unittest.TestCase):
             object.__setattr__(config, 'market_data', DigestOnly())
             expected_config = digest({'identity_format': 'wolf-config-v2', 'data_scope_id': '1' * 64,
                 'backend_authority': '127.0.0.1:18080',
-                'allowed_origins': ['http://127.0.0.1:18081'], 'contract_major': 3, 'storage': '1'*64})
+                'allowed_origins': ['http://127.0.0.1:18081'], 'contract_major': 4, 'storage': '1'*64})
             self.assertEqual(config.data_scope_id, '1' * 64)
             self.assertEqual(config.config_id, expected_config)
             self.assertEqual(config.public_descriptor(),
@@ -330,6 +429,8 @@ class DataLayerBoundaryTests(unittest.TestCase):
             "from pmi.market_data import index_snapshot as hidden\nhidden.read_snapshot(root)",
             "import pmi.market_data.index_snapshot as hidden\nhidden.read_snapshot(root)",
             "import pmi.market_data as md\nmd.index_snapshot.read_snapshot(root)",
+            "data.stock_lookup.store.search('x',0)",
+            "data._stock_lookup",
             "import sqlite3 as db\nf = db.connect\nf('index.sqlite')",
             "from pathlib import Path\nPath('index.sqlite').read_bytes()",
             "from pmi.market_data import snapshot as hidden\nhidden.read_snapshot(root)",
@@ -342,6 +443,10 @@ class DataLayerBoundaryTests(unittest.TestCase):
                 self.assertTrue(python_boundary({"pmi.probe": source})["violations"])
         self.assertFalse(python_boundary({"pmi.probe": "from pmi.market_data import MarketData\ndata.read_daily('000300')"})["violations"])
         self.assertTrue(python_boundary({"pmi.market_data.probe": "from pmi.api import create_app"})["violations"])
+        self.assertTrue(python_boundary({"pmi.market_data.after_close": "from pmi.market_commands import configuration"})["violations"])
+        self.assertTrue(python_boundary({"pmi.market_data.after_close":
+            "def main():\n    from pmi.market_commands import configuration\n    return configuration('other')"})["violations"])
+        self.assertTrue(python_boundary({"pmi.market_data.etf_query.download": "def save_batch(batch): return getattr(batch, name, None)"})["violations"])
         self.assertTrue(python_boundary({"pmi.market_data.probe": "decoder.eval(untrusted)"})["violations"])
         self.assertTrue(python_boundary({"pmi.service": "import pmi.storage", "pmi.storage": ""})["violations"])
         self.assertTrue(python_boundary({"pmi.service": "from pmi import helper", "pmi.helper": "from pathlib import Path\nPath('cache').read_text()"})["violations"])

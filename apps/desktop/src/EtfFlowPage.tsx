@@ -1,10 +1,10 @@
-import { DataConsoleNavigation } from "./DataConsolePage";
+import { DataConsoleNavigation } from "./DataConsoleNavigation";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { etfReason, type EtfFlowClient, type EtfView, type EtfPeriod } from './etfFlowClient';
 import type { EtfData, EtfQuery } from './useEtfData';
 import { EtfFlowChart, type EtfChartMarker } from './EtfFlowChart';
 import { EtfConditions, EtfConfiguration, EtfEvents, EtfEvidenceDialog } from './EtfFlowDetails';
-import { etfDate, etfReportPeriod, etfViewNumber as etfNumber, etfViewSigned as etfSignedNumber, etfViewTone, etfScaled, etfScaledText, etfState, etfTime } from './etfFlowDisplay';
+import { etfDate, etfReportPeriod, etfViewNumber as etfNumber, etfViewSigned as etfSignedNumber, etfViewTone, etfScaled, etfScaledText, etfTime } from './etfFlowDisplay';
 import { EtfHolderDialog, EtfHoldingRing } from './EtfHolderDetails';
 import type { Theme } from './OverviewCharts';
 import './overview.css';

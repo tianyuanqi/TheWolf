@@ -79,6 +79,192 @@ class HistorySyncTest(TestCase):
         with self.store.db.read() as c:
             self.assertEqual([r["data"] for r in read_facts(self.store,c,SID)],[{"shares":"120"}])
 
+    def test_recent_nav_is_persisted_before_a_saved_report_can_interrupt_update(self):
+        from pmi.market_data.etf_query import official
+        from pmi.market_data.etf_query.download import save_batch
+        from pmi.market_data.etf_query.view import etf_price_summary
+        from pmi.market_data.storage.originals import Originals
+        from pmi.market_data.storage.database import StorageBusy
+
+        fund = dict(FUND, manager="南方基金管理股份有限公司", established="2025-01-01", listed_on="2025-01-10")
+        report = "https://www.sse.com.cn/disclosure/fund/announcement/c/2026-03-25/sample.pdf"
+        target = "2026-12-11"
+        dates = trading_dates("2026-12-08", target)
+        source = manager.SOURCES["southern"]
+        url, _ = source.request(SID[:6], SID[:6], "2026-12-01", target, 1)
+        with self.store.transaction() as c:
+            self.store.write(c, "etf-catalog", dict(funds=[fund]))
+            raw = Originals(self.store.db).put(b"%PDF-synthetic", "application/pdf")
+            receipt = dict(url=report, period="2025-12-31", public="2026-03-25", title="合成年度报告",
+                           version=0, doc=raw)
+            self.store.write(c, "etf-documents:" + SID, {report: receipt})
+            append_facts(c, SID, [fact("manager_nav","2026-12-07","2026-12-07",url,
+                                       {"nav":"1","cumulative_nav":"2"})], target)
+            save_checkpoint(c, SID, ("southern","2026-12-01","2026-12-07",
+                                     {"nav":["2026-12-07"],"cumulative_nav":["2026-12-07"]}, {}),
+                            "2026-12-08T16:00:00+08:00")
+        sends = []
+        def get(address, *, form=None):
+            if address == official.pcf_locator(SID):
+                return json.dumps(dict(sqlId=official.PCF, result=[])).encode()
+            self.assertEqual(form["fundCode"], SID[:6])
+            sends.append((form["startDate"],form["endDate"]))
+            rows = [dict(fdate_ex=d, fdate=d.replace("-", ""), fundCode=None,
+                         fundNav="1.20", ljfundNav="2.20") for d in dates]
+            info = dict(pageNum=1,pageSize=31,size=len(rows),total=3400,isLastPage=True,hasNextPage=False,list=rows)
+            return json.dumps(dict(code="ETS-5BP00000", data={"jjjzList":info})).encode()
+
+        def selected_sync(store, fund, job, old, stop, get, start, listed, selections):
+            if "nav" in selections:
+                yield from original_sync(store, fund, job, old, stop, get, "2026-12-01", listed, {"nav"})
+        original_sync = daily.sync
+        class Provider:
+            def collect(self, store, fund, job, old, stop):
+                yield from official.OfficialSources()._collect(store, fund, job, old, stop, get)
+        def busy_on_report(*args, **kwargs):
+            if kwargs.get("document"):
+                raise StorageBusy("local_read:console_documents")
+            return save_batch(*args, **kwargs)
+        downloads = EtfDownloads(self.store, lambda:None, provider=Provider(),
+                                 clock=lambda:datetime(2026,12,12,12,tzinfo=SHANGHAI))
+        self.addCleanup(downloads.close)
+        profile = fact("profile","2025-12-31","2026-03-25",report+"#page=2",{"currency":"CNY"})
+        with (patch.object(official,"extract_report",return_value=[profile]),
+              patch("pmi.market_data.etf_query.payouts.report_evidence",return_value=(False,())),
+              patch.object(daily,"sync",side_effect=selected_sync),
+              patch("pmi.market_data.etf_query.download.save_batch",side_effect=busy_on_report)):
+            downloads.start(SID,str(uuid4()))
+            downloads.pool.shutdown(wait=True)
+        with self.store.db.read() as c:
+            job = self.store.read(c, "etf-job:" + SID)
+            saved = [r["date"] for r in read_facts(self.store,c,SID) if r["kind"] == "manager_nav"]
+        self.assertEqual(job["result"]["state"], "partial")
+        self.assertEqual(job["result"]["issues"][-1]["code"], "save_failed")
+        self.assertEqual(sends, [("20261208","20261211")])
+        self.assertEqual(saved, ["2026-12-07", *dates])
+        self.assertIn("本地数据库正忙", etf_price_summary(job, [], {}))
+        self.assertIn("控制台", job["result"]["issues"][-1]["reason"])
+
+    def test_last_local_attempt_waits_for_a_reader_without_resending(self):
+        from threading import Thread
+        from pmi.market_data.etf_query.download import save_batch
+
+        held, release, committing = Event(), Event(), Event()
+        def reader():
+            with self.store.db.read() as c:
+                c.execute("SELECT count(*) FROM state").fetchone()
+                held.set()
+                committing.wait(6)
+                release.wait(2.5)
+        sends, writes = [], []
+        class Provider:
+            def collect(self, store, fund, job, old, stop):
+                sends.append(fund["id"])
+                yield Batch([fact("daily","2026-12-04","2026-12-04",URL,{"shares":"100"})], b"{}"), ""
+        worker = Thread(target=reader)
+        def save(*args, **kwargs):
+            writes.append(args[3].raw)
+            if len(writes) < 3:
+                raise StorageError("storage_writer_busy")
+            worker.start()
+            self.assertTrue(held.wait(3))
+            value = save_batch(*args, **kwargs)
+            committing.set()
+            return value
+        downloads = EtfDownloads(self.store,lambda:None,provider=Provider(),
+                                 clock=lambda:datetime(2026,12,4,16,tzinfo=SHANGHAI))
+        try:
+            with patch("pmi.market_data.etf_query.download.save_batch", side_effect=save):
+                downloads.start(SID,str(uuid4()))
+                downloads.pool.shutdown(wait=True)
+            self.assertEqual(downloads.status(SID)["result"]["state"], "updated")
+            self.assertEqual(sends, [SID])
+            self.assertEqual(writes, [b"{}"]*3)
+            with self.store.db.read() as c:
+                self.assertEqual(len(read_facts(self.store,c,SID)), 1)
+        finally:
+            committing.set()
+            release.set()
+            if worker.ident is not None:
+                worker.join(5)
+            downloads.close()
+
+    def test_old_save_failure_shows_affected_dates_beside_current_quote(self):
+        from pmi.market_data.etf_query.view import etf_price_summary
+        target = "2026-12-11"
+        issue = dict(code="save_failed", first="2017-12-25", last="2018-03-23",
+                     reason="本地保存失败（storage_writer_busy）")
+        job = dict(start="2016-12-07", end=target, result=dict(state="partial", issues=[issue]))
+        bar = fact("daily",target,target,URL,dict(close=2, open=2, high=2, low=2, volume=123, amount=246))
+        summary = etf_price_summary(job, [bar], {})
+        self.assertIn("已入库", summary)
+        self.assertIn("本地数据库正忙", summary)
+        self.assertIn("2017-12-25 至 2018-03-23", summary)
+        self.assertNotIn("storage_writer_busy", summary)
+
+    def test_commit_has_priority_over_later_polls_without_replaying_the_save(self):
+        """已有页面持有旧快照时，下一次轮询须排到提交之后，不能导致整批重做。"""
+        from concurrent.futures import ThreadPoolExecutor
+        from pmi.market_data.storage import Database
+
+        other = Database(self.store.db.root)
+        writes, started = [], Event()
+        def save(c):
+            writes.append(c.execute("PRAGMA busy_timeout").fetchone()[0])
+            self.store.write(c, "etf-saved:" + SID, "new")
+            started.set()
+
+        def poll():
+            with other.read() as c:
+                return self.store.read(c, "etf-saved:" + SID)
+
+        with ThreadPoolExecutor(2) as pool:
+            with other.read() as c:
+                self.assertIsNone(self.store.read(c, "etf-saved:" + SID))
+                pending = pool.submit(self.store.save_response, save)
+                self.assertTrue(started.wait(3))
+                # 超过单次 SQLite 超时，后到的读取不能在回滚重做的间隙抢进来。
+                sleep(2.08)
+                later = pool.submit(poll)
+                self.assertIsNone(poll())
+                sleep(.08)
+            pending.result(timeout=3)
+            self.assertEqual(later.result(timeout=3), "new")
+            self.assertEqual(writes, [2000])
+
+    def test_cancel_or_timeout_releases_the_commit_queue_and_preserves_old_data(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pmi.market_data.storage.database import StorageBusy
+        db, key = self.store.db, "etf-saved:" + SID
+        stop, changed = Event(), Event()
+
+        def write(c):
+            self.store.write(c, key, "candidate")
+            changed.set()
+
+        def timeout():
+            with db.writer(), db.transaction(commit_deadline=monotonic() + .15) as c:
+                write(c)
+
+        def poll():
+            with db.read() as c:
+                return self.store.read(c, key)
+
+        with ThreadPoolExecutor(2) as pool, db.read(purpose="etf_detail") as reader:
+            self.assertIsNone(self.store.read(reader, key))
+            with self.assertRaises(StorageBusy) as busy:
+                pool.submit(timeout).result(timeout=2)
+            self.assertEqual(busy.exception.stage, "local_read:etf_detail")
+            changed.clear()
+            saving = pool.submit(self.store.save_response, write, stop)
+            self.assertTrue(changed.wait(2))
+            stop.set()
+            with self.assertRaises(InterruptedError):
+                saving.result(timeout=1)
+            self.assertIsNone(pool.submit(poll).result(timeout=1))
+        self.store.save_response(lambda c: self.store.write(c, key, "complete"))
+        self.assertEqual(poll(), "complete")
+
     def test_calendar_targets_and_late_disclosure_keys(self):
         at = datetime(2026,12,7,8,tzinfo=SHANGHAI)
         self.assertEqual(window(at,None),("2016-12-04","2026-12-04"))
@@ -177,6 +363,47 @@ class HistorySyncTest(TestCase):
                 added = [row["date"] for batch, _ in batches for row in batch]
                 self.assertEqual(calls, holes[:3] if slot else holes)
                 self.assertEqual(added, [] if slot else holes[3:])
+
+    def test_inflight_cancel_survives_failure_replay_and_restart(self):
+        from pmi.market_data.stock_lookup.sources import StockError
+        moment = datetime(2026,12,4,18,tzinfo=SHANGHAI)
+        entered, release = Event(), Event()
+        provider = Mock()
+        def collect(*args):
+            entered.set()
+            release.wait(5)
+            raise TimeoutError("合成超时")
+        provider.collect.side_effect = collect
+        etf = EtfDownloads(self.store, lambda: None, provider=provider, clock=lambda:moment)
+        self.addCleanup(etf.close)
+        self.addCleanup(release.set)
+        with self.store.transaction() as c:
+            self.store.write(c, "etf-scheduled", [SID])
+            self.store.write(c, "etf-job:"+SID, {"after_close":True})
+        etf.run_due(moment)
+        self.assertTrue(entered.wait(3))
+        token = str(uuid4())
+        result = etf.start(SID, token, after_close=False)
+        self.assertTrue(result["active"])
+        self.assertFalse(result["after_close"])
+        with self.assertRaises(StockError):
+            etf.start(SID, token, after_close=True)
+        self.assertFalse(etf.start(SID, str(uuid4()))["after_close"])
+        self.assertTrue(etf.start(SID, str(uuid4()), after_close=True)["after_close"])
+        self.assertTrue(etf.start(SID, token, after_close=False)["after_close"])
+        etf.start(SID, str(uuid4()), after_close=False)
+        release.set()
+        deadline = monotonic()+4
+        while etf.status(SID)["active"] and monotonic()<deadline:
+            sleep(.01)
+        with self.store.db.read() as c:
+            self.assertNotIn(SID, self.store.read(c,"etf-scheduled"))
+            self.assertNotIn("retry_at", self.store.read(c,"etf-job:"+SID))
+        fresh = EtfDownloads(self.store, lambda:None, provider=provider, clock=lambda:moment)
+        self.addCleanup(fresh.close)
+        fresh.run_due(moment.replace(hour=23, minute=30))
+        self.assertFalse(fresh.status(SID)["after_close"])
+        provider.collect.assert_called_once()
 
     def test_scheduler_resumes_long_outage_repairs_hole_and_reuses_settled_days(self):
         moment = datetime(2026,12,4,18,tzinfo=SHANGHAI)
@@ -364,7 +591,7 @@ class HistorySyncTest(TestCase):
     def test_http_download_retry_returns_the_committed_receipt(self):
         from http_test_support import ReadClient
         client = ReadClient(self.store.db.root)
-        service = client.config.market_data.stock_lookup
+        service = client.config.market_data._stock_lookup
         self.addCleanup(service.close)
         downloads = service.etf_downloads
         downloads.enabled = True
@@ -400,7 +627,7 @@ class HistorySyncTest(TestCase):
         from http_test_support import ReadClient
         from types import SimpleNamespace
         client = ReadClient(self.store.db.root)
-        service = client.config.market_data.stock_lookup
+        service = client.config.market_data._stock_lookup
         self.addCleanup(service.close)
         downloads = service.etf_downloads
         downloads.enabled = True

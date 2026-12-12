@@ -23,10 +23,19 @@ await context.route('**/*', async route => {
   result.external.push(u.href); return route.abort();
 });
 const page = await context.newPage();
+const timing = await context.newCDPSession(page);
+await timing.send('Performance.enable');
 page.on('pageerror', error => result.errors.push(String(error)));
 page.on('request', request => requestAttempts.set(request, attempt));
 page.on('response', response => result.requests.push({ attempt: requestAttempts.get(response.request()), url: response.url(), status: response.status() }));
 async function complete(kind, start = 0) {
+  // 每帧观察就绪时刻，避免长轮询间隔把浏览器等待计入加载。仍逐项检查内容和两帧绘制。
+  const ready = await page.waitForFunction(() =>
+    document.querySelector('.m-connection')?.textContent.includes('读取结束 · 当前读取不采集新行情')
+      && document.querySelector('.m-price-chart canvas') && document.querySelector('.m-activity-chart canvas')
+      && performance.now(), undefined, {timeout: 180000});
+  const visibleMs = await ready.jsonValue() - start;
+  await ready.dispose();
   await page.getByText('读取结束 · 当前读取不采集新行情', { exact: true }).waitFor({ timeout: 180000 });
   await page.locator('.m-price-chart canvas').waitFor();
   await page.locator('.m-activity-chart canvas').waitFor();
@@ -43,9 +52,12 @@ async function complete(kind, start = 0) {
   assert.ok(!responses.some(x => new URL(x.url).pathname.startsWith('/api/') && x.status >= 400), '本轮接口读取失败');
   const value = await page.evaluate(async () => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return { ms: performance.now(), resources: performance.getEntriesByType('resource').map(x => ({ name: x.name, ms: x.duration, bytes: x.transferSize })) };
+    return { ms: performance.now(), resources: performance.getEntriesByType('resource').map(x => ({ name: x.name, start: x.startTime, ms: x.duration, bytes: x.transferSize })) };
   });
-  result.samples.push({ kind, ms: value.ms - start, resources: value.resources });
+  const {metrics} = await timing.send('Performance.getMetrics');
+  const counters = Object.fromEntries(metrics.filter(m => ['ScriptDuration','V8CompileDuration','TaskDuration'].includes(m.name))
+    .map(m => [m.name, m.value * 1000]));
+  result.samples.push({ kind, visibleMs, ms: value.ms - start, resources: value.resources, documentTotalsMs: counters });
 }
 try {
   await page.goto(process.env.WOLF_UI_ORIGIN, { waitUntil: 'commit' }); await complete('first-cold-service');

@@ -404,11 +404,12 @@ def project(
         item["expected_benchmark_id"] = expected_id
     from .share_review import event_ranges, review_ranges
     event_rows = {k: list(v.values()) for k, v in events.items()}
+    from .payouts import payout_bounds
+    if payout_limits is None:
+        payout_limits = payout_bounds([r for r in facts if r["public"] <= cutoff])
+    price_reviews = event_ranges(reviews, notices, dated_sources, cutoff, payout_limits)
     if estimates:
-        from .payouts import payout_bounds
-        if payout_limits is None:
-            payout_limits = payout_bounds([r for r in facts if r["public"] <= cutoff])
-        ranges = event_ranges(reviews, notices, dated_sources, cutoff, payout_limits)
+        ranges = price_reviews
         split_days = [on for on, entries in event_rows.items() if any(e.get("type") == "split" for e in entries)]
         for r in ranges:
             if r.get("split_change"):
@@ -421,6 +422,7 @@ def project(
         ranges = review_ranges(reviews)
     latest_rows = {} if dated_metrics else None
     rows, totals, performance = calculate(sessions, daily, event_rows, window, flow_calendar=flow_calendar, reviews=ranges,
+                                          price_reviews=price_reviews,
                                           estimates=estimates, listed=listing_in_window, fixed_nav=money_market(identity),
                                           latest_rows=latest_rows)
     if len(rows) < window and rows:
@@ -545,12 +547,23 @@ def etf_price_summary(job, projected, materials):
             other.append(f"{label} {len(gaps)} {unit}")
     if other:
         summary += "\n其他历史缺项 · " + "、".join(other)
+    for issue in (job.get("result") or {}).get("issues", ()):
+        if issue.get("code") == "save_failed":
+            first, last = issue.get("first"), issue.get("last")
+            period = f"{first} 至 {last}" if first and last and first != last else first or last or ""
+            # 旧回执把数据库忙的原始错误码保存在原因中，完整记录仍留在下方。
+            if "storage_writer_busy" in issue.get("reason", ""):
+                summary += f"\n上次更新时本地数据库正忙，{period} 这批资料未保存，可稍后更新补缺。"
+            else:
+                summary += f"\n上次更新中断，{period} 这批资料的保存结果待核对。"
+            break
     return summary
 
 
 def read_view(service, sid: str, *, manager_coverage=False, availability=False, **selection) -> dict:
     """普通读不创建任务或表，目录和日度、披露事实从同一个本地读事务取得。"""
-    from .download import display_facts, load_fact_rows
+    from .download import load_fact_rows
+    from .fact_selection import display_facts
     from .history import checkpoints, window as history_window
     from .manager import for_company
     from .nav_coverage import coverage
@@ -559,7 +572,7 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
     coverage_result, calendar_missing = None, False
     materials = {}
     documents = {}
-    with service.store.db.read() as c:
+    with service.store.db.read(purpose="etf_detail") as c:
         batch, by_id = service.store.etf_catalog(c)
         fund = by_id.get(sid)
         if fund is None:
@@ -574,7 +587,7 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
         segments = checkpoints(c, sid) if (selection.get("estimates") or manager_coverage or availability) else {}
         if selection.get("estimates"):
             selection["notice_segments"] = notice_coverage(segments)
-            documents = payout_documents(c, sid, cutoff or datetime.now(SHANGHAI).date().isoformat())
+        documents = payout_documents(c, sid, cutoff or datetime.now(SHANGHAI).date().isoformat())
     facts = load_rows()
     projected = list(display_facts(facts, sid, cutoff))
     moment = service.etf_downloads.clock()

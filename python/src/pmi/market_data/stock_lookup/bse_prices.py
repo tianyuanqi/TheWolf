@@ -102,7 +102,7 @@ def read_bse_prices(inputs, reader, sid, last, material, previous=None):
         if not window.rows:
             return
         max_saved = max(window.rows)
-        missing = {on for on in window.expected if on <= max_saved and on not in window.rows}
+        missing = {on for on in window.allowed if on <= max_saved and on not in window.rows}
         if not missing:
             return
         for locator, version in inputs.prior_price_files(url):
@@ -125,6 +125,6 @@ def read_bse_prices(inputs, reader, sid, last, material, previous=None):
             raise invalid("北交所按缺日取数尚未核实，已保留原行情")
         raw = inputs.fetch("prices", url, 2 * 1024 * 1024)
         rows = price_rows(raw, day(window.expected[0]), last, codes)
-        window.accept(rows, window.expected, url, raw, "application/javascript")
+        window.accept([r for r in rows if r["date"] in window.allowed], window.allowed, url, raw, "application/javascript")
 
     return window.collect(fetch, recover=recover)

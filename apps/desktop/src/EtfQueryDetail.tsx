@@ -78,7 +78,8 @@ function Quotes({view, updateChecked}: {view:EtfView; updateChecked:boolean}) {
   if (missingDay && view.manager_coverage?.fields.find(field=>field.kind==="nav")?.reasons.some(
     reason=>reason.code==="request_failed" && reason.dates.includes(missingDay))) navNote += " · 官网请求失败";
   const priceNote = !row ? "暂无交易日记录" : row.close == null ? "缺同日场内收盘价" :
-    row.price_change == null ? "缺可比前收盘价" : <span className={tone(row.price_change)}>{etfPct(row.price_change,true)} 较可比前收盘</span>;
+    row.price_change == null ? row.price_change_note ?? "涨跌幅待核" :
+    <span className={tone(row.price_change)}>{etfPct(row.price_change,true)} {row.price_change_note ?? "较可比前收盘"}</span>;
   const turnoverNote = !row ? "暂无交易日记录" : [
     row.amount == null && "缺同日成交额",
     row.volume == null ? "缺同日成交量" : "成交量 "+etfQuantity(row.volume,"份")
@@ -333,14 +334,14 @@ export function EtfQueryDetail({id,client,favorites,favoriteDisabled,toggle,sele
   },[client,id,days,asOf,report,key,reload,navPage]);
   polling.current=Boolean(job?.active || sending);
   async function download() {
-    if(posting.current || job?.active) return;
+    if(posting.current || (job?.active && scheduleChoice === undefined)) return;
     posting.current=true;watchSubmitted.current=false;setSending(true);setUpdateFeedback(undefined);
     const token=uncertainToken.current??crypto.randomUUID();uncertainToken.current=token;
     try {
       const result=await client.etfDownload(id,token,scheduleChoice);
       if(!active.current)return;
       watchSubmitted.current=true;
-      uncertainToken.current=undefined;setJob(result);setReload(v=>v+1);
+      uncertainToken.current=undefined;setScheduleChoice(undefined);setJob(result);setReload(v=>v+1);
     } catch(error) {
       if(active.current){setUpdateFeedback({kind:"error",message:"未能确认下载请求。"+errorText(error)});setReload(v=>v+1);}
     } finally {posting.current=false;if(active.current)setSending(false);}
@@ -359,9 +360,9 @@ export function EtfQueryDetail({id,client,favorites,favoriteDisabled,toggle,sele
     <header className="sq-identity"><div><div className="sq-name"><h1>{stock?.name || id.split(".")[0]}</h1><code>{id}</code><span className="sq-tag">{favIndex>=0?"自选":"临时浏览"}</span></div>
       <p className="sq-market">场内 ETF{subtitle?.length?" · "+subtitle.join(" · "):""}</p></div>
       <div className="sq-step">{job && <label className="eq-schedule" title="点击下载或更新后生效。服务运行时补齐这只基金的行情及晚到披露。">
-        <input type="checkbox" checked={scheduleChoice??job.after_close??false} disabled={sending||job.active||Boolean(uncertainToken.current)}
-          onChange={e=>setScheduleChoice(e.target.checked)}/>盘后自动更新</label>}{job && <button className="sq-primary eq-download-action" disabled={sending||job.active}
-        onClick={download}>{sending?"正在提交":job.active?"下载中":uncertainToken.current?"重试下载":job.attempted?"更新数据":"下载数据"}</button>}
+        <input type="checkbox" checked={scheduleChoice??job.after_close??false} disabled={sending||Boolean(uncertainToken.current)}
+          onChange={e=>setScheduleChoice(e.target.checked)}/>盘后自动更新</label>}{job && <button className="sq-primary eq-download-action" disabled={sending||(job.active && scheduleChoice===undefined)}
+        onClick={download}>{sending?"正在提交":job.active?(scheduleChoice===undefined?"下载中":"保存盘后设置"):uncertainToken.current?"重试下载":job.attempted?"更新数据":"下载数据"}</button>}
         {stock && <Star stock={stock} selected={favIndex>=0} disabled={favoriteDisabled} showLabel toggle={()=>toggle(stock)}/>}
         <button aria-label="上一只自选" disabled={favIndex<=0} onClick={()=>favorites && select(favorites[favIndex-1])}>‹</button>
         <button aria-label="下一只自选" disabled={favIndex<0||favIndex+1>=(favorites?.length??0)} onClick={()=>favorites && select(favorites[favIndex+1])}>›</button></div></header>

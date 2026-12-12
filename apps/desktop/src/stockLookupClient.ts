@@ -25,12 +25,11 @@ export class StockClient {
 
   private async request<T>(path: string, check: (data: unknown) => data is T, signal: AbortSignal,
                            write?: { body: object; id: string; keepalive?: boolean }): Promise<T> {
-    const { expected, instance } = this.connection;
     if (this.connection.closed) throw new Error("本地连接已关闭，请重新连接");
-    const headers: Record<string,string> = {
-      "X-Wolf-Client": "1", "X-Wolf-Expected-Instance": instance, "X-Wolf-Expected-Config": expected.config_id,
-    };
-    if (check === validate.EtfQueryView || check === validate.EtfQueryJob)
+    const headers: Record<string,string> = {};
+    if (check === validate.EtfQueryView)
+      headers.Accept = "application/json;profile=etf-estimates-v3";
+    else if (check === validate.EtfQueryJob)
       headers.Accept = "application/json;profile=etf-estimates-v2";
     if (check === validate.StockDetail && "StockFilingCoverage" in validate)
       headers.Accept = "application/json;profile=stock-structured-v1";
@@ -43,13 +42,11 @@ export class StockClient {
     if (write) Object.assign(headers, { "Content-Type": "application/json", "X-Wolf-Request-Id": write.id });
     // 写请求可能先排队一分钟，提交时再等慢读取，另留返回结果的时间。
     const timeoutMs = write ? 150_000 : 30_000;
-    const response = await fetch(expected.endpoint + "/api/stocks/" + path, {
+    const response = await this.connection.fetchBound("/api/stocks/" + path, {
       method: write ? "POST" : "GET", headers, body: write && JSON.stringify(write.body),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]), cache: "no-store", redirect: "error", credentials: "omit",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       keepalive: write?.keepalive,
     });
-    if (response.headers.get("X-Wolf-Instance") !== instance || response.headers.get("X-Wolf-Config") !== expected.config_id)
-      throw new Error("服务实例或配置已变化，请重新连接并核对当前状态");
     if (!response.headers.get("Content-Type")?.startsWith("application/json")) throw new Error("本地服务未返回有效资料");
     const data: unknown = await response.json();
     if (signal.aborted || this.connection.closed) throw new DOMException("读取已取消", "AbortError");

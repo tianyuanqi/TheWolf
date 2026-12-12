@@ -14,6 +14,7 @@ const fixture=`
   import "../src/styles.css";
   import {EtfQueryDetail} from "../src/EtfQueryDetail";
   import {StockLookupPage} from "../src/StockLookupPage";
+  import {ApiClient} from "../src/apiClient";
   import {stockQueryEntry} from "../src/browserHost";
   import "../src/overview.css";
   import "../src/stockLookup.css";
@@ -21,7 +22,9 @@ const fixture=`
   window.bookmark=stockQueryEntry();
   window.series=()=>getInstanceByDom(document.querySelector(".eq-chart"))?.getOption().series ?? [];
   window.plotted=()=>window.series().map(s=>s.name);
-  window.workbench=connection=>root.render(h(StockLookupPage,{connection,reconnect:()=>{},navigate:()=>{}}));
+  window.workbench=connection=>root.render(h(StockLookupPage,{
+    connection:new ApiClient(connection.expected,connection.instance),reconnect:()=>{},navigate:()=>{}
+  }));
   window.mount=(props)=>root.render(h(StrictMode,null,h(EtfQueryDetail,{...props,key:props.id})));
 `;
 const result=await build({root,configFile:false,logLevel:'error',plugins:[react(),{
@@ -49,10 +52,10 @@ try {
     const date='2026-08-28',disclosed='2026-08-29';
     const notice={title:'模拟中期报告',date:'2026-06-30',public:disclosed,source:'https://www.sse.com.cn/sample.pdf#page=3'};
     const row={date,close:2.04,nav:2,shares:1100000,amount:370000,volume:160000,premium:2,size:2200000,
-      raw_change:100000,change:100000,flow:200000,price_change:1,fund_return:-1,benchmark_return:2};
+      raw_change:100000,change:100000,flow:200000,price_change:2,price_change_note:'较前收盘',fund_return:-1,benchmark_return:2};
     const state={sent:0,until:0,reads:[],switchTo:null,currencyCase:'same',gapCase:null,
       rejectSubmission:false,workerFailed:false,noNewData:false,updateDelay:500,tokens:[]};
-    const getJob=id=>({attempted:id===sid && state.sent>0,active:id===sid && Date.now()<state.until,
+    const getJob=id=>({after_close:id===sid && Boolean(state.afterClose),attempted:id===sid && state.sent>0,active:id===sid && Date.now()<state.until,
       result:{state:state.workerFailed?'failed':state.archivePartial?'partial':state.noNewData?'current':'updated'},
       note:state.archivePartial?'近期行情 · 目标收盘日 2026-08-28 已入库\n历史行情 · 待补 1 个交易日（2026-08-25）\n\n模拟归档连接中断':
         state.workerFailed?'下载未完成，已新增 137 条。来源未通过核对。':state.noNewData?
@@ -76,9 +79,10 @@ try {
         if(state.gapCase==='previous-shares'){
           previous.shares=null; Object.assign(sample,{flow:null,change:null,raw_change:null,raw_issue:'缺前一交易日日终份额'});
         }
-        if(state.gapCase==='conversion') Object.assign(sample,{flow:null,change:null,change_issue:'公告请求失败',flow_issue:'公告请求失败'});
+        if(state.gapCase==='conversion') Object.assign(sample,{flow:null,change:null,change_issue:'公告请求失败',flow_issue:'公告请求失败',
+          price_change:null,price_change_note:'分红或折算待核'});
         if(state.gapCase==='zero-flow') Object.assign(sample,{raw_change:0,flow:0,change:0,conversion_status:'estimated'});
-        if(state.gapCase==='dated') sample.flow=null;
+        if(state.gapCase==='dated') Object.assign(sample,{flow:null,price_change:-4,price_change_note:'较交易所参考价 2.125'});
         const historyDays=state.showHistory && loaded ? ['2026-08-27','2026-08-26','2026-08-25','2026-08-24',
           '2026-08-21','2026-08-20','2026-08-19','2026-08-18','2026-08-17','2026-08-14','2024-03-31'] : [];
         const historyRows=historyDays.map((date,i)=>({date,source:i===10?'基金定期报告':'管理人官网',nav:2,
@@ -104,10 +108,11 @@ try {
             institution:75,personal:25,shares:750000,points:5,change:null}:null,notices:hasReport?[notice]:[]};
       },
       async etfDownload(id,token,afterClose){
-        state.afterClose = afterClose;
         if(id!==sid)throw Error('不该请求另一只');
         state.tokens.push(token);
         if(state.rejectSubmission){state.rejectSubmission=false;throw Error('模拟连接中断');}
+        if(afterClose !== undefined) state.afterClose = afterClose;
+        if(getJob(id).active)return getJob(id);
         state.sent++;state.until=Date.now()+state.updateDelay;return getJob(id);
       }
     };
@@ -124,13 +129,24 @@ try {
   await page.getByText('股票型',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.check.sent),0);
   await page.getByRole('checkbox',{name:'盘后自动更新'}).check();
-  await page.evaluate(()=>{window.check.rejectSubmission=true;});
+  await page.evaluate(()=>{window.check.rejectSubmission=true;window.check.updateDelay=60000;});
   await page.getByRole('button',{name:'下载数据',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'模拟连接中断'}).waitFor();
   await page.getByRole('button',{name:'重试下载',exact:true}).click();
   await page.getByRole('button',{name:'下载中',exact:true}).waitFor();
   assert.equal(await page.getByRole('alert').count(),0);
   assert.equal(await page.evaluate(()=>new Set(window.check.tokens).size),1);
+  const schedule=page.getByRole('checkbox',{name:'盘后自动更新'});
+  for (const enabled of [false, true]) {
+    assert.equal(await schedule.isChecked(),!enabled);
+    await schedule.setChecked(enabled);
+    await page.getByRole('button',{name:'保存盘后设置',exact:true}).click();
+    await page.getByRole('button',{name:'下载中',exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.check.afterClose),enabled);
+    assert.equal(await page.evaluate(()=>window.check.sent),1);
+  }
+  assert.equal(await page.evaluate(()=>new Set(window.check.tokens).size),3);
+  await page.evaluate(()=>{window.check.updateDelay=500;window.check.until=Date.now()+500;});
   await page.getByRole('button',{name:'下一只自选'}).click();
   await page.getByRole('heading',{name:'隔离样本乙'}).waitFor();
   await page.waitForFunction(()=>Date.now()>window.check.until);
@@ -138,6 +154,7 @@ try {
   await page.getByRole('button',{name:'更新数据'}).waitFor();
   assert.equal(await page.getByText(/本地下载记录|已新增 137/).count(),0);
   await page.getByText('+2.00',{exact:true}).waitFor();
+  assert.match(await page.locator('.eq-quotes > div').first().textContent(),/\+2\.00% 较前收盘/);
   const chart=page.getByRole('img',{name:/场内收盘价、单位净值与成交图/});
   await chart.press('Home'); await page.getByText(/2026-08-27.*收盘 2.000/).waitFor();
   await page.getByRole('button',{name:'成交量',exact:true}).click();
@@ -196,6 +213,7 @@ try {
   await page.evaluate(()=>{window.check.gapCase='conversion';});
   await page.getByRole('button',{name:'120日',exact:true}).click();
   await evidence.getByText('原始份额差未剔除折算影响',{exact:true}).waitFor();
+  assert.match(await quotes.first().textContent(),/2\.040元\/份分红或折算待核/);
   await evidence.getByText(/近 60 日累计.*59\/60 日有效/).click();
   await evidence.locator('details[open]').getByText('2026-08-28 公告请求失败',{exact:true}).waitFor();
   assert.doesNotMatch(await flow.textContent(),/公告|待核|缺|有效|剔除/);
@@ -210,6 +228,7 @@ try {
   await page.getByRole('button',{name:'20日',exact:true}).click();
   await flow.locator('header').getByText('2026-08-28',{exact:true}).waitFor();
   await flow.getByText(/净申赎估算 · 2026-08-27/).waitFor();
+  assert.match(await quotes.first().textContent(),/-4\.00% 较交易所参考价 2\.125/);
   assert.match(await flow.locator('.eq-flow-value').textContent(),/万元/);
   await page.evaluate(()=>{window.check.gapCase=null;});
 
@@ -328,6 +347,8 @@ try {
     window.fetch=async(input,init)=>{
       const u=new URL(input,location.origin), key=u.pathname.replace('/api/stocks/',''), m=init.method;
       const actor=selectId(key),query=u.searchParams;let data;
+      if(init.headers.get("X-Wolf-Expected-Instance")!=="fixture" || init.headers.get("X-Wolf-Expected-Config")!=="fixture")
+        throw Error("请求未绑定连接");
       calls.push([key,query.toString(),m]);
       if(['catalog','favorites','recent','default'].includes(key)||/\/(visit|favorite)$/.test(key)) {
         if(query.get('include_etf')!=='1')throw Error('混合目录请求缺 include_etf');
@@ -346,7 +367,10 @@ try {
       else if(key==='default')data={stock:null};
       else if(key.endsWith('/visit')){const i=recent.findIndex(s=>s.id===actor.id);if(i>=0)recent.splice(i,1);recent.unshift(actor);data={items:recent};}
       else if(key.endsWith('/favorite')){if(JSON.parse(init.body).selected)favorite.unshift(actor);else favorite.splice(favorite.findIndex(s=>s.id===actor.id),1);data={items:favorite};}
-      else if(key.endsWith('/etf-query')) data=await window.check.client.etfView(actor.id,Number(query.get('days')),query.get('as_of'),query.get('report'));
+      else if(key.endsWith('/etf-query')) {
+        if(init.headers.get('Accept')!=='application/json;profile=etf-estimates-v3') throw Error('缺少涨跌幅比较基数');
+        data=await window.check.client.etfView(actor.id,Number(query.get('days')),query.get('as_of'),query.get('report'));
+      }
       else if(key.endsWith('/details'))data={requested_id:stock.id,stock,as_of:'2026-08-28',enabled:true,reason:null,plan_id:null,request_id:null,materials:[]};
       else if(key.endsWith('/peer-status'))data={requested_id:stock.id,as_of:'2026-08-28',active:false,enabled:false,note:'',request_id:null};
       else if(key.endsWith('/research'))data={requested_id:stock.id,prices:{source:'',version:null,note:'',daily:[],weekly:[],monthly:[]},

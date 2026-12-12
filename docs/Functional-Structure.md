@@ -42,7 +42,7 @@
 
 正式入口为“市场研究 → 标的查询”。可从沪、深、北交易所普通 A 股目录搜索公司，加入自选或点击下载。完成后页面自动刷新，从本地 SQLite 展示走势概览、经营分析、行业对比、财务趋势和估值参考，缺项显示原因。交易所提供目录和行情，财务采用结构化接口，行业对比沿用同花顺 F10，财报保留披露链接。[数据来源](Data-Sources-V0.1.md#stock-query-page-sources)
 
-三家样本在隔离库验证了下载及自动刷新，仍有历史财务和经营分项缺口。正式环境随机选股验收待本人进行。[验收范围](tasks/TASK-20261118-stock-query-development.md#stock-query-structured-download-acceptance) · [当前状态](status.md#stock-query-open-decisions) · [详情定稿](../design/versions/stock-query-detail-20261121.zip)
+三家样本在隔离库验证了下载及自动刷新，仍有历史财务和经营分项缺口。[固定 15 只随机验收](tasks/ACCEPTANCE-20261209-stock-etf-availability.md#random-remediation)记录正常 0 只、部分可用 5 只、不通过 10 只。12-10 本人另试五只后认可为本地开发基线，原随机验收结论保留。[验收范围](tasks/TASK-20261118-stock-query-development.md#stock-query-structured-download-acceptance) · [当前状态](status.md#stock-query-open-decisions) · [详情定稿](../design/versions/stock-query-detail-20261121.zip)
 
 ### 沪深场内 ETF
 

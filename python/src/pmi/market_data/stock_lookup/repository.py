@@ -38,7 +38,7 @@ class StockRepository:
         self._etf_by_id = {}
 
     @contextmanager
-    def transaction(self, *, wait_seconds=WRITE_WAIT_SECONDS):
+    def transaction(self, *, wait_seconds=WRITE_WAIT_SECONDS, commit_deadline=None, stop=None):
         """写入前等待其他写者，已开始的事务只执行一次。"""
         with ExitStack() as lease:
             deadline = monotonic() + wait_seconds
@@ -50,22 +50,27 @@ class StockRepository:
                     if str(exc) != "storage_writer_busy" or monotonic() >= deadline:
                         raise
                     sleep(0.035)
-            with self.db.transaction() as connection:
+            with self.db.transaction(commit_deadline=commit_deadline, stop=stop) as connection:
                 yield connection
 
     def save_response(self, save, stop=None):
-        """只重放已经取得的响应。SQLite 已回滚或尚未取得写锁才可重试。"""
-        for attempt in range(3):
+        """在原三次各两秒的预算内协调读写，仅在未取得租约或已回滚时重放本地保存。"""
+        attempts, seconds = 3, 2
+        deadline = monotonic() + attempts * seconds + .25 + .5
+        for attempt in range(attempts):
             if stop is not None and stop.is_set():
                 raise InterruptedError("下载已取消")
             try:
-                with self.transaction(wait_seconds=2) as c:
-                    c.execute("PRAGMA busy_timeout=2000")
+                wait_seconds = min(seconds, max(0, deadline - monotonic()))
+                with self.transaction(wait_seconds=wait_seconds, commit_deadline=deadline, stop=stop) as c:
+                    if stop is not None and stop.is_set():
+                        raise InterruptedError("下载已取消")
+                    c.execute(f"PRAGMA busy_timeout={int(wait_seconds * 1000)}")
                     return save(c)
             except (StorageError, sqlite3.OperationalError) as exc:
                 busy = (str(exc) == "storage_writer_busy" or
                         (getattr(exc, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
-                if not busy or attempt == 2:
+                if not busy or attempt == attempts - 1 or monotonic() >= deadline:
                     raise
             delay = 0.25 * (attempt + 1)
             if stop is None:

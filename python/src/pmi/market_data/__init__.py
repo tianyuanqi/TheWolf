@@ -3,12 +3,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
-import stat
 import threading
 from types import MappingProxyType
 
@@ -25,7 +24,7 @@ from pmi.market_data.etf_flow.options import Options as EtfOptions
 from pmi.market_data.etf_flow.model import FlowError as EtfError, decode as decode_etf_request, identifier as etf_request_id
 
 __all__ = ["MarketData", "ReadUnavailable", "SnapshotError", "ActivityError", "ActivityOptions", "ACTIVITY_SERIES", "ACTIVITY_MARKET",
-           "EtfOptions", "EtfError", "decode_etf_request", "etf_request_id", "PeriodicBudgetError", "StorageError"]
+           "EtfOptions", "EtfError", "decode_etf_request", "etf_request_id", "PeriodicBudgetError", "StorageError", "StockSource", "StockError", "StockReadErrors", "check_catalog_root"]
 
 
 from pmi.market_data.periodic_budget import BudgetError as PeriodicBudgetError
@@ -81,7 +80,10 @@ class MarketData:
         object.__setattr__(self, '_maintenance', Maintenance(database, self._range_cache.clear))
         object.__setattr__(self, '_storage_views', Views(database))
         from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
-        object.__setattr__(self, 'stock_lookup', StructuredStockLookup(database, stock_source, self.check_write_paths, catalog_root=stock_catalog_daily_root))
+        from .stock_lookup.application import StockApplication
+        lookup = StructuredStockLookup(database, stock_source, self.check_write_paths, catalog_root=stock_catalog_daily_root)
+        object.__setattr__(self, '_stock_lookup', lookup)
+        object.__setattr__(self, 'stock_lookup', StockApplication(lookup))
         object.__setattr__(self, "_series_budget", NetworkBudget(index_max_attempts, index_max_bytes))
         object.__setattr__(self, "_series_runtime", Runtime())
         activity_runtime = None
@@ -311,7 +313,7 @@ class MarketData:
         from .storage.tasks import task_writer
         result = update_result(reason=reason)
         etf_writable = self._etf_runtime and self._etf_runtime.settings.options.write_enabled
-        if any(self._writes.values()) or etf_writable or self.stock_lookup.source is not None:
+        if any(self._writes.values()) or etf_writable or self._stock_lookup.source is not None:
             try:
                 self.check_write_paths()
                 with task_writer(self._root), self._database.transaction() as conn:
@@ -353,10 +355,10 @@ class MarketData:
         from .close_results import update_result
         from .stock_lookup.price_update import update_stock_daily
         from .stock_lookup.sources import SHANGHAI
-        if self.stock_lookup.source is None:
+        if self._stock_lookup.source is None:
             return self._unavailable_close_update("stock_daily", "当前配置没有开放个股行情更新。")
         try:
-            return update_stock_daily(self.stock_lookup, datetime.now(SHANGHAI))
+            return update_stock_daily(self._stock_lookup, datetime.now(SHANGHAI))
         except (ValueError, OSError, sqlite3.Error):
             return update_result(reason="本地工作库暂不能确认本次个股行情更新。")
 
@@ -582,3 +584,13 @@ class MarketData:
                 key = ('etf-view-v3', action, runtime.settings.id, runtime.connection_id, args, tuple(sorted(kwargs.items())), today)
                 return self._range_cache.get(key, lambda: operations[action](*args, **kwargs))
             return operations[action](*args, **kwargs)
+
+
+from .stock_lookup.sources import StockSource, StockError
+
+StockReadErrors = (StorageError, ReadUnavailable, sqlite3.Error)
+
+
+def check_catalog_root(root: Path) -> None:
+    from .storage.database import location
+    location(root, directory=True)

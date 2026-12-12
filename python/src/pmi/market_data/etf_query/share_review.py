@@ -256,7 +256,7 @@ def review_saved_indexes(database, sid, records):
 
 
 def read_event(get, sid, public, title, url):
-    from .official import Batch, fact
+    from .receipts import Batch, fact
     raw = get(url)
     with pdfplumber.open(BytesIO(raw)) as pdf:
         if not 1 <= len(pdf.pages) <= 40:
@@ -272,7 +272,7 @@ def read_event(get, sid, public, title, url):
 
 def index_reviews(get, sid, first, last, checked, pages, *, saved_events=None):
     """全部页及相关原件核对后发布。每份索引原件独立绑定；少一页的发布不能证明覆盖。"""
-    from .official import Batch, fact
+    from .receipts import Batch, fact
 
     issues, evidence, pending, errors = [], [], [], []
     unclassified, income_pending = set(), []

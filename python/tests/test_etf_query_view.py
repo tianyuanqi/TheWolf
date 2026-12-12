@@ -6,7 +6,6 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from pmi.market_data.etf_query.view import project
-from pmi.market_data.stock_lookup.sources import StockError
 
 FUND = {"id": "510300.SH", "market": "SH", "code": "510300", "name": "合成基金", "manager": "合成管理人"}
 JOB = {"attempted": False, "active": False, "note": "尚未下载"}
@@ -331,7 +330,7 @@ class ViewTests(TestCase):
             root = Path(folder).resolve()
             initialize(root)
             client = ReadClient(root)
-            service = client.config.market_data.stock_lookup
+            service = client.config.market_data._stock_lookup
             self.addCleanup(service.close)
             with service.store.transaction() as c:
                 service.store.ensure_domain(c)

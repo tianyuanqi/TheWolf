@@ -1,7 +1,7 @@
 """显式初始化、纯读连接及跨进程单写者；仅使用Python标准库。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -12,7 +12,8 @@ import re
 import sqlite3
 import stat
 import threading
-from typing import Any, Iterator
+from time import monotonic
+from typing import Any, Callable, Iterator
 from uuid import uuid4
 
 APPLICATION_ID = 0x574F4C46
@@ -30,12 +31,68 @@ class _ThreadState(threading.local):
 
 
 _LOCAL = _ThreadState()
-_MUTEXES: dict[str, threading.RLock] = {}
+_ACCESS: dict[str, _Access] = {}
 _REGISTRY_LOCK = threading.Lock()
 
 
 class StorageError(ValueError):
     """稳定错误码，不能将本机路径/SQL参数透传给客户端。"""
+
+
+class StorageBusy(StorageError):
+    """保留公共错误码，仅在本地诊断中区分写者、读事务和 SQLite 冲突。"""
+
+    def __init__(self, stage: str):
+        super().__init__('storage_writer_busy')
+        self.stage = stage
+
+
+class _Access:
+    """同库连接共用的进程内协调。文件租约和 SQLite 仍负责跨进程互斥。"""
+
+    def __init__(self):
+        self.writer = threading.RLock()
+        self.condition = threading.Condition()
+        self.readers: dict[int, str] = {}
+        self.committing = False
+
+    @contextmanager
+    def reading(self, purpose: str) -> Iterator[None]:
+        """只登记最外层读事务，不拿写租约。嵌套读沿用原连接，无需重新排队。"""
+        owner = threading.get_ident()
+        with self.condition:
+            if not self.condition.wait_for(lambda: not self.committing, timeout=5):
+                raise StorageBusy('pending_commit')
+            self.readers[owner] = purpose
+        try:
+            yield
+        finally:
+            with self.condition:
+                del self.readers[owner]
+                if not self.readers:
+                    self.condition.notify_all()
+
+    @contextmanager
+    def commit_turn(self, deadline: float, stop: threading.Event | None) -> Iterator[None]:
+        """已完成写操作才暂停新读，最后一个旧读释放即提交，不回滚重放原件和整批 SQL。"""
+        with self.condition:
+            self.committing = True
+        try:
+            with self.condition:
+                while self.readers:
+                    if stop is not None and stop.is_set():
+                        raise InterruptedError("下载已取消")
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise StorageBusy('local_read:' + ','.join(sorted(set(self.readers.values()))))
+                    self.condition.wait(min(remaining, .1) if stop is not None else remaining)
+            if stop is not None and stop.is_set():
+                raise InterruptedError("下载已取消")
+            yield
+        finally:
+            with self.condition:
+                self.committing = False
+                self.condition.notify_all()
 
 
 class CommitUncertain(StorageError):
@@ -101,7 +158,8 @@ class Database:
             info = location(self.path)
             self._identity = (info.st_dev, info.st_ino)
         with _REGISTRY_LOCK:
-            self._mutex = _MUTEXES.setdefault(str(root), threading.RLock())
+            self._access = _ACCESS.setdefault(str(root), _Access())
+            self._mutex = self._access.writer
 
     def check(self) -> None:
         for path, expected in self._parents.items():
@@ -206,7 +264,25 @@ class Database:
             os.close(descriptor)
 
     @contextmanager
-    def read(self) -> Iterator[sqlite3.Connection]:
+    def watch_changes(self) -> Iterator[Callable[[], bool]]:
+        """在同一空闲只读连接比较两次 data_version，不跨计算持有读事务。
+
+        调用方需先固定最终读快照或取得写事务，再检查期间是否有其他连接提交。
+        """
+        observer = self._connect(False)
+        try:
+            def version() -> int:
+                return observer.execute('PRAGMA data_version').fetchone()[0]
+            before = version()
+            def unchanged() -> bool:
+                self.check()
+                return before == version()
+            yield unchanged
+        finally:
+            observer.close()
+
+    @contextmanager
+    def read(self, *, purpose: str = 'read') -> Iterator[sqlite3.Connection]:
         """固定一致事务；同线程写用例可检查自己的候选，不向其他读者暴露。"""
         key = str(self.root)
         active = _LOCAL.leases.get(key)
@@ -225,18 +301,21 @@ class Database:
         try:
             connection = self._connect(False)
             connection.execute('BEGIN')
-            _LOCAL.reads[key] = connection
-            yield connection
-            self.check()
+            with self._access.reading(purpose):
+                _LOCAL.reads[key] = connection
+                try:
+                    yield connection
+                    self.check()
+                finally:
+                    _LOCAL.reads.pop(key, None)
+                    connection.rollback()
         except sqlite3.OperationalError as error:
             # 打开连接和读取快照都可能遇到写者。扩展错误码的低八位是 SQLite 主码。
             if (getattr(error, 'sqlite_errorcode', 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-                raise StorageError('storage_writer_busy') from error
+                raise StorageBusy('sqlite_read') from error
             raise
         finally:
-            _LOCAL.reads.pop(key, None)
             if connection is not None:
-                connection.rollback()
                 connection.close()
 
     @contextmanager
@@ -282,7 +361,7 @@ class Database:
             yield leases[key]['connection']
             return
         if not self._mutex.acquire(timeout=wait_seconds):
-            raise StorageError('storage_writer_busy')
+            raise StorageBusy('local_writer')
         descriptor = None
         connection = None
         try:
@@ -303,7 +382,7 @@ class Database:
                 try:
                     fcntl.flock(lease_descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as error:
-                    raise StorageError('storage_writer_busy') from error
+                    raise StorageBusy('file_lease') from error
             connection = self._connect(True)
             leases[key] = {'connection': connection, 'descriptor': lease_descriptor}
             yield connection
@@ -320,13 +399,14 @@ class Database:
             self._mutex.release()
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, commit_deadline: float | None = None,
+                    stop: threading.Event | None = None) -> Iterator[sqlite3.Connection]:
         """租约内原子变更；嵌套使用保存点，异常不提交半成品。"""
         active = _LOCAL.leases.get(str(self.root))
         if active is None:
             from .tasks import Task
             if Task.current(self.root) is not None:
-                with self.writer(), self.transaction() as connection:
+                with self.writer(), self.transaction(commit_deadline=commit_deadline, stop=stop) as connection:
                     yield connection
                 return
             raise StorageError('storage_writer_required')
@@ -336,16 +416,20 @@ class Database:
         connection.execute('SAVEPOINT ' + name if nested else 'BEGIN IMMEDIATE')
         try:
             yield connection
-            self.check()
             if nested:
+                self.check()
                 connection.execute('RELEASE ' + name)
             else:
-                try:
-                    _commit(connection)
-                except (sqlite3.Error, OSError) as error:
-                    if connection.in_transaction and (getattr(error, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
-                        raise StorageError("storage_writer_busy") from error
-                    raise CommitUncertain('storage_commit_uncertain') from error
+                turn = self._access.commit_turn(commit_deadline, stop) if commit_deadline is not None else nullcontext()
+                with turn:
+                    self.check()
+                    try:
+                        _commit(connection)
+                    except (sqlite3.Error, OSError) as error:
+                        if connection.in_transaction and (getattr(error, 'sqlite_errorcode', 0) & 255) in (
+                                sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                            raise StorageBusy('sqlite_commit') from error
+                        raise CommitUncertain('storage_commit_uncertain') from error
         except BaseException:
             if nested:
                 connection.execute('ROLLBACK TO ' + name)

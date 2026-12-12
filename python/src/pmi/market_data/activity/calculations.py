@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from calendar import monthrange
-from datetime import date, timedelta
+from datetime import date
+from pmi.market_data.periods import period_bounds
 from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
 from typing import TypedDict
 
 from pmi.market_data.index_history_calendar import period_calendar
-from .model import ActivityError, MARKET, MARKET_IDS, TWO_MARKET, MARKETS, SERIES, VERSION, identifier, number
+from .model import ActivityError, MARKET_IDS, TWO_MARKET, MARKETS, SERIES, VERSION, identifier, number
 
 FORMULA = 'market-activity-calculations-v1'
 TWO_FORMULA = 'market-activity-calculations-sse-szse-v1'
@@ -47,16 +48,6 @@ def _scalar(snapshot: dict, value: Decimal | None, reason: str | None, kind: str
             'complete': not incomplete, 'incomplete_reasons': incomplete}
 
 
-def _bounds(day: str, frequency: str) -> tuple[date, date]:
-    current = date.fromisoformat(day)
-    if frequency == 'daily':
-        return current, current
-    if frequency == 'weekly':
-        start = current - timedelta(days=current.weekday())
-        return start, start + timedelta(days=6)
-    return current.replace(day=1), current.replace(day=monthrange(current.year, current.month)[1])
-
-
 def _daily(snapshot: dict, kind: str) -> list[dict]:
     result = []
     for item in snapshot['rows']:
@@ -78,12 +69,12 @@ def _series(snapshot: dict, kind: str, frequency: str, *, periods: tuple[int, ..
             source_availability: list[dict] | None = None) -> dict:
     groups: list[list[dict]] = []
     for item in _daily(snapshot, kind):
-        if not groups or _bounds(groups[-1][0]['day'], frequency) != _bounds(item['day'], frequency):
+        if not groups or period_bounds(groups[-1][0]['day'], frequency) != period_bounds(item['day'], frequency):
             groups.append([])
         groups[-1].append(item)
     rows = []
     for group in groups:
-        start, end = _bounds(group[0]['day'], frequency)
+        start, end = period_bounds(group[0]['day'], frequency)
         reasons = []
         if frequency != 'daily':
             expected = period_calendar(start, end, snapshot['calendar_version'])

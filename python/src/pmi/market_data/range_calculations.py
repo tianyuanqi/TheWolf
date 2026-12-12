@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Context, ROUND_HALF_UP, localcontext
 
 from pmi.market_data import SnapshotError
+from .periods import period_bounds
 from pmi.market_data.index_history_calendar import from_manifest_window, period_calendar
 from pmi.market_data import index_calculations as price
 from pmi.market_data.activity import calculations as activity
@@ -13,7 +14,7 @@ from pmi.market_data.activity.model import ActivityError, MARKET_IDS, SERIES, VE
 def groups(dates: tuple[str, ...], frequency: str) -> list[list[str]]:
     result: list[list[str]] = []
     for day in dates:
-        if not result or price._bounds(result[-1][0], frequency) != price._bounds(day, frequency):
+        if not result or period_bounds(result[-1][0], frequency) != period_bounds(day, frequency):
             result.append([])
         result[-1].append(day)
     return result
@@ -23,7 +24,7 @@ def price_availability(snapshot: dict, source_dates: tuple[str, ...], frequency:
     """与完整输入的周期资格一致；裁剪不把历史周期误认成最后临时周期。"""
     count = 0
     for days in groups(source_dates, frequency):
-        expected = period_calendar(*price._bounds(days[0], frequency), snapshot['calendar_version'])
+        expected = period_calendar(*period_bounds(days[0], frequency), snapshot['calendar_version'])
         count += int(days[-1] == source_dates[-1] or bool(expected and expected[-1] == days[-1]))
     return [{'period': period, 'available': count >= period, 'sample_count': count,
              'required_count': period, 'reason': None if count >= period else 'insufficient_samples'} for period in price.PERIODS]
@@ -68,7 +69,7 @@ def activity_availability(snapshot: dict, presence: dict[str, bool], frequency: 
     """按完整源末端的连续周期统计缺失；SQL只提供是否缺失，不读取多余数值。"""
     valid = []
     for days in groups(tuple(presence), frequency):
-        known = frequency == 'daily' or period_calendar(*price._bounds(days[0], frequency), snapshot['calendar_version']) is not None
+        known = frequency == 'daily' or period_calendar(*period_bounds(days[0], frequency), snapshot['calendar_version']) is not None
         valid.append(known and all(presence[day] for day in days))
     result = []
     for period in activity.PERIODS:

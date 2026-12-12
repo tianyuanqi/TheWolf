@@ -1,7 +1,6 @@
 // 单次手动操作只打开指定 F10 文档，其他请求均不属于本次采集。
+const { launchChrome } = require('./stock_browser_runtime.cjs');
 const {beforeSend, httpFailure, fail} = require('./stock_browser_meter.cjs');
-const {join} = require('node:path');
-const {homedir} = require('node:os');
 
 async function read(address, limit) {
   const url = new URL(address);
@@ -14,9 +13,7 @@ async function read(address, limit) {
     /^\d{6}$/.test(q.get('code')) && Object.hasOwn(routes,q.get('index')) && routes[q.get('index')] === q.get('source');
   if(url.origin !== 'https://basic.10jqka.com.cn' || url.username || url.password || url.hash ||
     !(document || metric) || !Number.isSafeInteger(limit) || limit<=0 || limit>8*1024*1024) throw Error('invalid address');
-  const {chromium}=require(process.env.WOLF_PLAYWRIGHT_MODULE ||
-    join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright'));
-  const browser=await chromium.launch({channel:'chrome',chromiumSandbox:true,headless:true});
+  const browser = await launchChrome();
   try {
     const page=await browser.newPage({javaScriptEnabled:false,serviceWorkers:'block'});
     await page.route('**/*',route=>{

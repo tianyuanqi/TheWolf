@@ -638,6 +638,8 @@ class StockSource:
         with TemporaryFile() as output:
             try:
                 process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.PIPE, bufsize=0)
+            except FileNotFoundError:
+                raise StockError("stock_material_unavailable", provider + "缺少 Node 运行环境") from None
             except OSError:
                 raise StockError("stock_material_unavailable", provider + "浏览器不可用") from None
             with process:
@@ -664,6 +666,9 @@ class StockSource:
                         except subprocess.TimeoutExpired:
                             process.kill()
             if process.returncode:
+                if message in (b"Playwright unavailable", b"Chrome unavailable"):
+                    component = message.split()[0].decode("ascii")
+                    raise StockError("stock_material_unavailable", provider + "的 " + component + " 不可用，未发送请求")
                 status = re.fullmatch(rb"HTTP ([0-9]{3})(?: RETRY (.{1,50}))?", message)
                 if status:
                     headers = {"Retry-After": status[2].decode("ascii")} if status[2] else {}

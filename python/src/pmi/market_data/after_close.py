@@ -106,15 +106,14 @@ def run_after_close(market, module: str = "all") -> dict[str, UpdateResult]:
     return results
 
 
-def main() -> int:
+def _command(configuration) -> int:
     parser = argparse.ArgumentParser(description="按本地配置手动补齐盘后行情")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--module", choices=("index_daily", "etf_shares", "stock_daily", "all"), default="index_daily")
     args = parser.parse_args()
-    from pmi.managed_config import parse
 
     try:
-        _, config, _ = parse(args.config.read_text(), Path(__file__).resolve().parents[4], fixed_ports=True)
+        config = configuration(args.config)
         results = run_after_close(config.market_data, args.module)
         result = results if args.module == "all" else results[args.module]
         failed = any(item["result"] == "failed" for item in results.values())
@@ -123,6 +122,11 @@ def main() -> int:
         failed = True
     print(json.dumps(result, ensure_ascii=False))
     return int(failed)
+
+
+def main() -> int:
+    from pmi.market_commands import configuration
+    return _command(configuration)
 
 
 if __name__ == "__main__":

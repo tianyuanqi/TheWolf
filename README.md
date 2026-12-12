@@ -36,6 +36,8 @@ WOLF_CHECK_ROOT="$(mktemp -d /private/tmp/wolf-master-check-XXXXXX)"
 WOLF_VITE_CACHE="$WOLF_CHECK_ROOT/vite-cache" node apps/desktop/node_modules/vite/bin/vite.js build apps/desktop --config apps/desktop/vite.config.ts --configLoader runner --outDir "$WOLF_CHECK_ROOT/build"
 ```
 
+个股 F10、交易所浏览器读取和北交所目录共用 `tools/stock_browser_runtime.cjs`。托管启动拒绝继承 `WOLF_` 覆盖，使用已有 Node、用户目录下的 `.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright` 与本机 Chrome。运行条件缺失时只提示受影响的来源，不自动安装。
+
 实际页面检查使用已有 Playwright 和浏览器，禁止下载或真实取数。将`WOLF_PLAYWRIGHT_MODULE`指向已有模块绝对目录；可用`WOLF_BROWSER_EXECUTABLE`指定已有 Chrome 可执行文件。测试仅在专有临时根生成合成数据，结束核验自有进程、端口与文件恢复。`.harness.mjs`由对应 Python 入口提供夹具，不能直接按单元测试运行。
 
 ```bash
@@ -69,8 +71,9 @@ node apps/desktop/scripts/browser_entry_cache.mjs
 单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎和详情页。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
 
 ```bash
-PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_etf_query_catalog test_etf_history_sync test_etf_query_download test_etf_manager_nav test_etf_query_events test_etf_query_share_flow test_etf_query_view
+PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_etf_query_catalog test_etf_history_sync test_etf_query_download test_etf_manager_nav test_etf_query_events test_etf_query_share_flow test_etf_query_view test_etf_price_change
 node apps/desktop/scripts/etf_query_browser.mjs
+node apps/desktop/scripts/stock_download_poll_browser.mjs
 ```
 
 数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。
@@ -152,13 +155,13 @@ PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.etf_query.ca
 
 在「标的查询」里选择任一只沪深场内 ETF，点击「下载数据」开始入库。已有缓存时点「更新数据」。可从[沪市 510050](http://127.0.0.1:5173/?etf=510050) 或[深市 159919](http://127.0.0.1:5173/?etf=159919) 直接进入。首次下载以成立以来或近十年为目标，沪市日 K 保存可取得的全部上市历史。展开「同步记录与历史覆盖」可查看实际日期和仍待补的字段。[字段与来源](docs/Data-Sources-V0.1.md#stock-query-etf-detail-sources)
 
-如需这只基金每天更新，先勾选「盘后自动更新」，再点下载或更新。服务运行时在北京时间交易日 18:00、每日 23:30 和 09:30 检查。电脑关机或休眠几天后，下次启动会按已有记录追补。取消勾选再点更新即可停止。断网期间仍可浏览本地数据。已登记基金遇到请求或保存失败后，服务会在 30 分钟重试期满后的定时检查中补缺，也可手动点击「更新数据」。[验收用例](docs/tasks/TASK-20261118-stock-query-development.md#stock-query-etf-acceptance)
+如需这只基金每天更新，先勾选「盘后自动更新」，再点下载或更新。服务运行时在北京时间交易日 18:00、每日 23:30 和 09:30 检查。电脑关机或休眠几天后，下次启动会按已有记录追补。取消勾选再点更新即可停止后续自动更新。下载中可直接改选并点「保存盘后设置」，当前下载继续，取消后不再自动重试。断网期间仍可浏览本地数据。已登记基金遇到请求或保存失败后，服务会在 30 分钟重试期满后的定时检查中补缺，也可手动点击「更新数据」。[验收用例](docs/tasks/TASK-20261118-stock-query-development.md#stock-query-etf-acceptance)
 
 单股资料的可选配置 `stock_query.source_root` 与上述目录日更分开。旧的 `stock_query.daily_at` 只检查预先准备的同日三市文件，不能和正式项目的取数方法同时启用。
 
 在 `stock_query.source_root/markets/manual.json` 登记 `{"markets":["SH","SZ","BJ"]}` 后，当前目录内的普通 A 股可共用所属交易所的按需下载入口。服务沿用 `stock_query.hosts` 中对应的官网主机。搜索和预览读取本地，用户点击下载相关按钮后才查询这只股票。新任务分别固定最近收盘日和财报披露截止时间。要关闭某个市场的通用入口，从该文件移除对应市场即可，既有单股登记仍可独立使用。[单股手动下载来源](docs/Data-Sources-V0.1.md#stock-query-manual-catalog-sources)
 
-个股详情使用交易所日行情及正式披露链接。已核准正式保存的麦蕊证书可配置于私有来源根目录的 `mairui.licence`，仅属主可读写。个股下载按财务窗口选取利润、每股、现金流、期末股本和资产负债表所需列；沪深分红实施事件另存。当前及收盘回看的财务测算在同步时发布。同一证券同一天、同一范围的成功响应按表复用。服务在发送前按北京时间自然日在本地记账，每天最多 500 次，失败和重试也计数。五模块读取同一工作库，估值使用本地未复权收盘和该日核准股数。下载明细可打开已取得的正式公告链接。[可用字段与正式使用条件](docs/Data-Sources-V0.1.md#stock-query-free-supplement) · [当前实测](docs/status.md#stock-query-open-decisions)
+个股详情使用交易所日行情及正式披露链接。已核准正式保存的麦蕊证书可配置于私有来源根目录的 `mairui.licence`，仅属主可读写。个股下载按财务窗口选取利润、每股、现金流、期末股本和资产负债表所需列；沪深分红实施事件另存。当前及收盘回看的财务测算在同步时发布。同一证券同日同目标的未完成任务复用已核分表。主动更新与更正重查按[产品规则](docs/PRD-V0.1.md#stock-query-valuation-periods)执行。服务在发送前按北京时间自然日在本地记账，每天最多 500 次，失败和重试也计数。五模块读取同一工作库，估值使用本地未复权收盘和该日核准股数。下载明细可打开已取得的正式公告链接。[可用字段与正式使用条件](docs/Data-Sources-V0.1.md#stock-query-free-supplement) · [当前实测](docs/status.md#stock-query-open-decisions)
 
 首次仅导入沪深两市时，使用[本地导入工具](tools/migrations/seed_sh_sz_catalog.py)，不启用日更。按同一资料日期提供前两份文件，`--sh-count`、`--sz-count` 分别填写经交易所统计核对的普通A股数。参数说明：`PYTHONPATH=python/src python/.venv/bin/python tools/migrations/seed_sh_sz_catalog.py --help`。已有其他目录批次时工具拒绝覆盖。
 

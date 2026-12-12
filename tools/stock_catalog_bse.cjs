@@ -1,6 +1,5 @@
 // Read only the publicly displayed stock table, following its normal Next links.
-const { homedir } = require('node:os');
-const { join } = require('node:path');
+const { launchChrome } = require('./stock_browser_runtime.cjs');
 const { writeFileSync } = require('node:fs');
 
 async function readPages(page) {
@@ -35,9 +34,7 @@ async function readPages(page) {
 }
 
 async function main() {
-  const mod=process.env.WOLF_PLAYWRIGHT_MODULE || join(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
-  const {chromium}=require(mod);
-  const browser=await chromium.launch({channel:'chrome',chromiumSandbox:true,headless:true});
+  const browser = await launchChrome();
   try {
     const page=await browser.newPage();
     const url='https://www.bse.cn/nq/listedcompany.html';

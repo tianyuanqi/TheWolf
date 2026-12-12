@@ -1,7 +1,6 @@
 // Use ordinary Chrome on the exchange's own site. No persistent profile, background quotes or bulk search.
+const { launchChrome } = require('./stock_browser_runtime.cjs');
 const {beforeSend, httpFailure, fail} = require('./stock_browser_meter.cjs');
-const { homedir } = require('node:os');
-const { join } = require('node:path');
 
 async function readShanghai(page, address, limit) {
   const client = await page.context().newCDPSession(page);
@@ -73,10 +72,7 @@ async function readReport(address, limit) {
     /^\/disclosure\/20\d{2}\/20\d{2}-\d{2}-\d{2}\/[\w-]+\.pdf$/i.test(url.pathname));
   if ((!sse && !bse) || url.username || url.password || url.hash ||
       !Number.isSafeInteger(limit) || limit < 1 || limit > 32 * 1024 * 1024) throw Error('invalid request');
-  const modulePath = process.env.WOLF_PLAYWRIGHT_MODULE ||
-    join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
-  const { chromium } = require(modulePath);
-  const browser = await chromium.launch({channel: 'chrome', chromiumSandbox: true, headless: true});
+  const browser = await launchChrome();
   try {
     const target = capital ? origin + url.pathname + '?callback=wolfInfo' : address;
     const form = capital ? new URLSearchParams({'xxzqdm':url.searchParams.get('xxzqdm'),'xxfcbj[]':'2'}).toString() : null;
