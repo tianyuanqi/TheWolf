@@ -86,31 +86,6 @@ function sourceRef(source) {
   return `<a class="doc" href="../Data-Sources-V0.1.md#数据源清单" target="_blank" rel="noopener">来源清单 ${Object.values(source.refs).join(" / ")} ↗</a>`;
 }
 
-function information(rows) {
-  return `<dl class="info">${rows.map(([label, value]) =>
-    `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
-}
-
-function selectedLink(href, name, selected, cls = "") {
-  return `<a class="${cls}" href="${href}"${selected ? ' aria-current="true"' : ""}>${name}</a>`;
-}
-
-function detailHeader(source, feature, title, rowLabel) {
-  const route = routes.get(feature);
-  return `<div class="detail-heading">
-    <div>
-      <a class="crumb" href="#${route.key}">← ${route.page.name} / ${route.feature.name}</a>
-      <h2 id="detail-title" tabindex="-1">${title}<span class="tag">${rowLabel}</span></h2>
-    </div>
-    <div class="origin"><span>${source.exchange} · ${source.code}</span>${sourceRef(source)}</div>
-  </div>`;
-}
-
-function metricLinks(source, field) {
-  return metricList.filter(m => m.source === source.id && (!field || m.field === field))
-    .map(m => `<a class="jump" href="${metricURL(m)}">追溯${m.name} →</a>`).join("");
-}
-
 function dataColumn(source, name) {
   const i = source.fields.findIndex(field => field.id === name);
   return {i, field: source.fields[i], values: source.rows.map(row => row[i])};
@@ -123,6 +98,80 @@ function requestURL(source, rows = source.rows) {
   return source.endpoint + source.code + "?" + params;
 }
 
-function figure(icon) {
-  return `<svg class="art" aria-hidden="true" viewBox="0 0 184 100"><use href="#${icon}"/></svg>`;
+// 仅使用清单中的地址和文本拼装站内链接，保留浏览器返回、书签及复制地址的能力。
+function selectedLink(href, name, selected, cls = "", attrs = "") {
+  return `<a class="${cls}" href="${href}"${selected ? ' aria-current="true"' : ""}${attrs}>${name}</a>`;
+}
+
+function jump(href, label) {
+  return `<a class="wx-link" href="${href}">${label}${icon("right")}</a>`;
+}
+
+function metricLinks(source, field) {
+  return metricList.filter(m => m.source === source.id && (!field || m.field === field))
+    .map(m => jump(metricURL(m), "追溯" + m.name)).join("");
+}
+
+function information(rows) {
+  return `<dl class="wx-kv">${rows.map(([name, value]) => `<dt>${name}</dt><dd>${value}</dd>`).join("")}</dl>`;
+}
+
+function references(source, keys, more = "") {
+  return `<div class="wx-references">${fileLinks(keys)}${more}${sourceRef(source)}</div>`;
+}
+
+const sampleTag = '<span class="wx-tag wx-sample">合成示例</span>';
+
+function tag(text) {
+  return `<span class="wx-tag">${text}</span>`;
+}
+
+function heading(key, color, title, action = "") {
+  return `<div class="wx-row"><h2>${glyph(key, color)}${title}</h2>${action}</div>`;
+}
+
+function section(title, body) {
+  return `<div class="wx-div">${title ? `<h3>${title}</h3>` : ""}${body}</div>`;
+}
+
+function fold(title, body) {
+  return `<details class="wx-fold"><summary>${title}</summary>${body}</details>`;
+}
+
+function endpoint(source) {
+  const {origin, pathname} = new URL(source.endpoint + source.code);
+  return `<div class="wx-endpoint"><span class="wx-get">${source.method}</span>
+    <code>${textHTML(origin)}<wbr><b>${textHTML(pathname)}</b></code></div>`;
+}
+
+function vertical(active = false) {
+  return `<span class="wx-line${active ? " wx-active" : ""}" aria-hidden="true">${icon("chevron")}</span>`;
+}
+
+function splitView(plot, panel, kind = "") {
+  return `<div class="wx-body ${kind}">
+    <div class="wx-plot">${plot}</div>
+    <article class="wx-side" tabindex="-1" aria-label="所选项详情">
+      <button type="button" class="wx-back wx-link" data-do="back">↑ 返回所选项</button>
+      ${panel}
+    </article>
+  </div>`;
+}
+
+/** 两页按当前记录指回功能地图。跳转到另一页时沿用对应数据源的上次选择。 */
+function detailHeader(source, metric, cross) {
+  const route = routes.get(metric ? metric.feature : source.feature);
+  const title = metric ? "指标溯源" : "数据源详情";
+  const hint = metric ? displayDate(source.rows.at(-1)[0]) + " " + sampleTag
+    : `${source.exchange}<i></i><em>${source.code}</em>`;
+  const label = route.page.name + " / " + route.feature.name;
+  return `<header class="wx-banner">
+    <button type="button" data-do="expand" aria-controls="directory" aria-label="展开侧栏"
+      class="wm-openside wm-iconbtn">${icon("panel")}</button>
+    <div class="wm-titles">
+      <h1 id="detail-title" tabindex="-1">${title}</h1>
+      <div class="wx-sub"><a href="#${route.key}" title="回到${label}" aria-label="回到${label}"><b>${source.title}</b></a><i></i>${hint}</div>
+    </div>
+    <a class="wx-cross" href="${cross}">${icon(metric ? "db" : "trace")}${metric ? "数据源详情" : "指标溯源"}${icon("right")}</a>
+  </header>`;
 }

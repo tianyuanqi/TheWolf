@@ -33,57 +33,57 @@ function sampleOf(source, metric) {
   const shown = fixedDecimal(halfUp(base, money ? 100000000n : 100n), 2, true);
   const last = inputs.at(-1);
   const span = inputs.length > 1 ? inputs[0].day + " 至 " + last.day : last.day;
-  return {field, i, money, places, inputs, last, span, value, shown, sum: fixedDecimal(sum, places)};
-}
-
-// 收盘与成交额的小图按样本取值绘制。均线只有最后一天样本齐全，图示五个输入合成一个值。
-function previewGraph(source, metric) {
-  const values = dataColumn(source, metric.field).values.map(Number);
-  const max = Math.max(...values);
-  const min = Math.min(...values);
-  const points = values.map((v,i) => [7 + i * 15, 31 - (v - min) / (max - min || 1) * 24]);
-  let shapes;
-  if (metric.period) {
-    shapes = points.map((_, i) => `<path opacity=".55" d="M9 ${3+i*8}H19L52 19H65"/>
-      <circle fill="currentColor" cx="9" cy="${3+i*8}" r="1.8"/>`).join("") +
-      '<circle cx="65" cy="19" r="4" fill="currentColor"/>';
-  } else if (metric.field === "amount") {
-    shapes = values.map((v,i) => `<rect x="${3 + i * 15}" y="${36 - 32*v/max}" width="9" height="${32*v/max}"
-      rx="2" stroke="none" fill="currentColor" opacity="${i === values.length-1 ? 1 : .55}"/>`).join("");
-  } else {
-    shapes = `<polyline stroke-width="2" points="${points.map(p => p.join(",")).join(" ")}"/>` +
-      points.map(([x,y]) => `<circle cx="${x}" cy="${y}" r="2" fill="currentColor"/>`).join("");
-  }
-  return `<svg class="spark" viewBox="0 0 74 39" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${shapes}</svg>`;
+  return {field, i, money, places, inputs, last, span, value, shown, sum: fixedDecimal(sum, places, true),
+    exact: fixedDecimal(base, places, true)};
 }
 
 function metricPicker(source, metric) {
   const options = metricList.filter(m => m.source === source.id);
-  return `<nav class="metric-picks" aria-label="选择指标">${options.map(m => {
-    const {shown} = sampleOf(source, m);
-    return selectedLink(metricURL(m), `<span><span class="metric-name">${m.name}</span>
-        <strong>${shown} <small>${m.unit}</small></strong></span>${previewGraph(source,m)}`, m === metric);
-  }).join("")}</nav>`;
+  const cards = options.map(m => {
+    const sample = sampleOf(source, m);
+    const name = `<span>${m.name}<b>${sample.shown}<small>${m.unit}</small></b></span>`;
+    return selectedLink(metricURL(m), name + spark(source, m, sample), m === metric, "wx-metric");
+  });
+  return `<nav class="wx-metrics" aria-label="选择溯源指标" style="--metrics:${options.length}">${cards.join("")}</nav>`;
 }
 
 function inputsTable(sample) {
-  return `<div class="inputs" role="group" aria-label="合成原始行与保存值">
-    <div><span>交易日</span><span>原始位置</span><span>保存值</span></div>
-    ${sample.inputs.map(row => `<div><span>${row.day}</span><code>${row.locator}</code>
-      <b>${fixedDecimal(row.scaled,sample.places)}</b></div>`).join("")}
-  </div>`;
+  const unit = sample.field.unit;
+  return `<table class="wx-matrix" aria-label="合成原始行与保存值">
+    <thead><tr><th>交易日</th><th>原始位置</th><th>保存值（${unit}）</th></tr></thead>
+    <tbody>${sample.inputs.map(row => `<tr><td>${row.day}</td><td><code>${row.locator}</code></td>
+      <td>${fixedDecimal(row.scaled,sample.places)}</td></tr>`).join("")}</tbody>
+  </table>`;
 }
 
-function calculation(metric, sample) {
-  const {sum, money, value, last, shown} = sample;
-  let expression = last.raw + " 点";
-  if (metric.period) expression = `${sum} ÷ ${metric.period} ≈ ${value} 点`;
-  if (money) expression = `${value} 元 ÷ 100,000,000`;
-  return `<div class="math"><code>${expression}</code>
-      <strong>${shown} <small>${metric.unit}</small></strong></div>
-    <p>${metric.operation}</p>
-    ${metric.period ? inputsTable(sample) : ""}
-    <div class="note">${metric.missing}</div>`;
+function transform(from, a, to, b, unit) {
+  return `<div class="wx-calc"><span><small>${from}</small><b>${a}</b></span>${icon("right")}
+    <span><small>${to}</small><b>${b} <i>${unit}</i></b></span></div>`;
+}
+
+function displayReading(source, metric, sample) {
+  let caption = "显示精度", start = "原始收盘点位", raw = sample.exact, extra = "";
+  if (sample.money) {
+    caption = "单位换算";
+    start = "本地金额（元）";
+    raw = sample.value;
+    extra = `<p class="wx-muted">${raw} 元 ÷ 100,000,000 = ${sample.shown} ${metric.unit}</p>`;
+  } else if (metric.period) {
+    caption = "均线读数";
+    start = "后端均值（点）";
+    extra = `<p class="wx-muted">蓝线是每日收盘点位，紫色虚线是所选日的 ${metric.name}。</p>
+      ${fold("查看合成样本与计算公式", formula(metric, sample))}`;
+  }
+  return `<p class="wx-muted">读数来自${metric.place}。</p>${chartBox(source, metric, sample)}
+    ${section(caption, transform(start, raw, "页面显示", sample.shown, metric.unit) +
+      `<p class="wx-muted">${metric.operation}</p>` + extra)}`;
+}
+
+function formula(metric, sample) {
+  const total = sample.sum + " ÷ " + metric.period;
+  return `<p>${metric.operation}</p>${inputsTable(sample)}
+    ${transform("合计 ÷ " + metric.period, total, "均值", sample.exact, metric.unit)}
+    <p class="wx-muted">公式版本 <code>${metric.formula}</code>。均线随查询计算，没有单独的 ${metric.name} 存储列。</p>`;
 }
 
 function queryExplanation(source, metric, sample) {
@@ -92,114 +92,117 @@ function queryExplanation(source, metric, sample) {
     ? "activity_id、observation_id 和绑定的 price_snapshot_id"
     : "snapshot_id 和 observation_id";
   const options = ["detail=range", "frequency=daily", "ma=" + (metric.period || "none")];
-  if (sample.money) options.push("field=amount");
-  return `<pre class="code-block">GET ${endpoint}</pre>
-    <p>${metric.read}</p>
-    ${information([
-      [sample.money ? "series_id" : "index_id", `<code>${source.instrument}</code>`],
-      ["查询示例", `<code>${options.join(" · ")}</code>，另传 start、end 和 formula_version。这里仅选择当前指标。`],
-      ["固定版本", version + "。这些标识取自本次页面实际使用的版本。"],
-      ["返回字段", `<code>${metric.selector}</code><br>按交易日定位返回行 i，和原始响应的行号分别核对。`],
-      ["示例返回", `<code>${sample.value}</code> ${sample.field.unit}`]
-    ])}`;
+  if (sample.money) options.push("field=" + sample.field.metric);
+  const conditions = information([
+    [sample.money ? "series_id" : "index_id", `<code>${source.instrument}</code>`],
+    ["取值区间", sample.span],
+    ["查询示例", `<code>${options.join(" · ")}</code>，另传 start、end 和 formula_version。这里仅选择当前指标。`],
+    ["固定版本", version + "。这些标识取自本次页面实际使用的版本。"]
+  ]);
+  const result = `<pre class="wx-pre">${metric.selector} = ${sample.value} ${sample.field.unit}</pre>
+    <p class="wx-muted">按交易日定位返回行 i，和原始响应的行号分别核对。</p>`;
+  return `<p>${metric.read}</p><div class="wx-endpoint"><span class="wx-get">GET</span><code>${endpoint}</code></div>
+    ${section("查询条件", conditions)}${section("返回值", result)}`;
 }
 
+function storedReading(source, metric, sample) {
+  const {money, field, span} = sample;
+  const relation = money ? "量额日文档 → metric_projection.row_id → daily_metric.id" : "price_projection.row_id → price_row.id";
+  const note = money ? "先锁定量额发布及其绑定的价格版本，再取同日的 amount 行。"
+    : "从指定价格版本选择行，同一天有修订时按版本取值。";
+  const target = information([
+    ["目标字段", `<code>${field.target}</code> · ${field.unit}`],
+    ["标的", `<code>${source.instrument}</code>`],
+    ["条件", `<code>${money ? "metric = " + field.metric : "price_type = index_points"}</code>`],
+    ["交易日期", span]
+  ]);
+  return `<p>${note}${metric.period ? "读取五条原始日线，查询时再求平均。" : ""}</p>
+    <pre class="wx-pre">${relation}</pre>${target}${section("样例记录", inputsTable(sample))}
+    <div class="wx-foot">${jump(sourceURL(source, "storage", money ? "metric" : "price"), "查看版本和表的关系")}</div>`;
+}
+
+function evidenceTrail(sample) {
+  const steps = [
+    ["row_provenance", `按 <code>kind = ${sample.money ? "metric" : "price"}</code> 及事实行 id 找来源关系。`],
+    ["source_observation", "用 observation_id 关联获取记录，结合版本核对来源、获取时间和原件标识。请求地址保存在来源元数据中。"],
+    ["original_object", "按 object_id 核对内容指纹，按 locator 定位至 kline 对应行。实际行号随请求区间而变化。"]
+  ];
+  const records = steps.map(([title, text], i) =>
+    `<li><span>${i + 1}</span><div><strong>${title}</strong><p>${text}</p></div></li>`).join("");
+  return `<p>针对这个版本中的${sample.inputs.length === 1 ? "一条记录" : "每一条输入"}，逐行核对获取证据。</p>
+    <ol class="wx-rawpath">${records}</ol>${section("示例位置", inputsTable(sample))}
+    <p class="wx-muted">这里说明查找方法。实际请求时间、版本号和原件内容须以工作库记录为准。此处只展示合成样例。</p>`;
+}
+
+function originalColumn(source, sample) {
+  const {field, i, inputs} = sample;
+  const values = inputs.map(row => `${row.locator} = ${row.raw} ${field.unit}`).join("\n");
+  return `<p>${source.title}。返回数组下标从 0 开始，${field.name}是每行第 ${i+1} 项。</p>
+    ${endpoint(source)}<pre class="wx-pre">${values}</pre>
+    ${section("原始字段", information([["字段", `<code>${field.id}</code>`],["校验",field.rule],["转换",field.convert]]))}
+    ${fold("完整请求地址", `<pre class="wx-pre">${source.method} ${textHTML(requestURL(source))}</pre>`)}
+    <div class="wx-foot">${jump(sourceURL(source),"查看请求和返回示例")}</div>`;
+}
+
+/** 溯源步骤由指标类型和来源列决定。原始值与单位换算无需经过后端均线计算。 */
 function traceSteps(source, metric, sample) {
-  const {field, inputs, money, span, last, shown, value, i} = sample;
-  const where = money ? "metric = amount" : "price_type = index_points";
-  const relation = money
-    ? "量额日文档 → metric_projection.row_id → daily_metric.id"
-    : "price_projection.row_id → price_row.id";
-  const example = metric.period ? "五个交易日的收盘点位" : last.locator + " = " + last.raw;
-  const displayLinks = metric.period ? ["chart","format","sma"] : metric.links;
+  const {field, money, shown, i} = sample;
   const blocks = [
     {
-      id: "display", icon: money ? "fund-screen" : "price-screen", name: "页面展示",
-      short: shown + " " + metric.unit,
-      title: metric.place, content: calculation(metric,sample), links: displayLinks
+      id: "display", icon: money ? "bars" : "chart", color: "blue", name: "页面展示",
+      short: shown + " " + metric.unit, badge: metric.kind,
+      body: () => displayReading(source, metric, sample),
+      links: metric.period ? ["chart","format","sma"] : metric.links
     },
     {
-      id: "api", icon: "lookup-screen", name: "本地查询",
-      short: metric.selector, title: "从本地接口读取哪一项？",
-      content: queryExplanation(source, metric, sample),
+      id: "api", icon: "terminal", color: "teal", name: "本地查询",
+      short: metric.selector, badge: "GET", body: () => queryExplanation(source, metric, sample),
       links: money ? ["apiMetric","queryMetric","readMetric","contract"] : ["apiPrice","queryPrice","readPrice","contract"]
     }
   ];
   if (metric.period) blocks.push({
-    id: "formula", icon: "calc", name: "后端计算", short: "五日收盘点位的平均值",
-    title: "五个输入怎样算出 MA5？",
-    content: `<p>${metric.operation}</p>${inputsTable(sample)}
-      <div class="math"><code>合计 ${sample.sum} 点 ÷ ${metric.period}</code><strong>${value} 点</strong></div>
-      <p>公式版本 <code>${metric.formula}</code>。均线随查询计算，没有单独的 MA5 存储列。</p>`,
-    links: ["range","series","sma"]
+    id: "formula", icon: "calc", color: "amber", name: "后端计算", badge: metric.period + " 个交易日",
+    short: metric.period + " 个交易日的收盘均值", body: () => formula(metric, sample),
+    links: metric.links.filter(key => key !== "chart")
   });
   blocks.push(
     {
-      id: "table", icon: "db", name: "本地数据库", short: field.target,
-      title: "SQLite 里存了什么？",
-      content: `<p>${relation}</p>${information([
-        ["目标字段", `<code>${field.target}</code> · ${field.unit}`],
-        ["标的与条件", `<code>${source.instrument}</code><br><code>${where}</code>`],
-        ["交易日期", span]
-      ])}${inputsTable(sample)}
-      <p>${money ? "先锁定量额发布及其绑定的价格版本，再取同日的 amount 行。"
-        : "从指定价格版本选择行，同一天有修订时按版本取值。"}${metric.period ? "读取五条原始日线，查询时再求平均。" : ""}</p>
-      <a class="jump" href="${sourceURL(source,"storage")}">查看版本和表的关系 →</a>`,
-      links: ["schema","select",money ? "metricRow" : "priceRow"]
+      id: "table", icon: "db", color: "violet", name: "本地数据库", short: field.target, badge: "SQLite",
+      body: () => storedReading(source, metric, sample), links: ["schema","select",money ? "metricRow" : "priceRow"]
     },
     {
-      id: "evidence", icon: "report", name: "来源依据", short: "获取记录与原始行号",
-      title: "如何找回当时的请求？",
-      content: `<p>针对这个版本中的${inputs.length === 1 ? "一条记录" : "每一条输入"}，逐行核对获取证据。</p>
-        ${information([
-          ["数值行", `按 <code>kind = ${money ? "metric" : "price"}</code> 及事实行 id 找 <code>row_provenance</code>。`],
-          ["获取记录", "关联 source_observation，结合版本核对来源、获取时间和原件标识。请求地址保存在来源元数据中。"],
-          ["原件位置", "按 object_id 核对内容指纹，按 locator 定位至 kline 对应行。实际行号随请求区间而变化。"],
-          ["示例位置", example]
-        ])}
-        <div class="note">这里说明查找方法。实际请求时间、版本号和原件内容须以工作库记录为准。</div>`,
+      id: "evidence", icon: "filecheck", color: "amber", name: "来源依据", short: "row_provenance",
+      badge: "来源记录", body: () => evidenceTrail(sample),
       links: ["provenance","obs",money ? "activityStore" : "indexStore"]
     },
     {
-      id: "original", icon: "exchange", name: source.exchange, short: "kline[i][" + i + "] · " + field.id,
-      title: "回到交易所的原始列",
-      content: `<p>${source.refs[money ? "metric" : "price"]} · ${source.title}。返回数组下标从 0 开始，${field.name}是每行第 ${i+1} 项。</p>
-        <pre class="code-block">${source.method} ${textHTML(requestURL(source))}</pre>
-        <div class="values">${inputs.map(row => `<code>${row.locator} = ${row.raw} ${field.unit}</code>`).join("")}</div>
-        <p>${field.rule}${field.convert}</p>
-        <a class="jump" href="${sourceURL(source,"fields",field.id)}">查看字段映射 →</a>`,
+      id: "original", icon: "exchange", color: "blue", name: source.exchange, short: `kline[i][${i}] · ${field.id}`,
+      badge: source.refs[money ? "metric" : "price"], body: () => originalColumn(source, sample),
       links: ["endpoint","candles",money ? "bound" : "official"]
     }
   );
   return blocks;
 }
 
-function metricView(metric, item) {
+function metricView(metric, item, cross) {
   const source = sourceFor(metric);
   const sample = sampleOf(source, metric);
-  const blocks = traceSteps(source,metric,sample);
-  const active = blocks.find(b => b.id === item) ?? blocks[0];
-  const next = blocks[blocks.indexOf(active)+1];
-  const path = blocks.map(block => selectedLink(metricURL(metric,block.id),
-    `${figure(block.icon)}<span><strong>${block.name}</strong><small>${block.short}</small></span>`, block === active, "node")
-  ).join(connector("down"));
-  return detailHeader(source,metric.feature,source.title,"指标溯源") +
-    `<div class="sample-intro"><span>选一个读数，沿着下方路径反查。</span>
-      <span class="tag synthetic">合成示例 · ${sample.last.day}</span></div>
-    ${metricPicker(source,metric)}
-    <div class="workbench trace">
-      <nav class="sheet padded" aria-label="指标溯源路径">
-        <h3>${metric.name}的来源</h3>
-        <div class="trace-path">${path}</div>
-      </nav>
-      <article id="chosen" class="sheet padded selection-card">
-        <div class="eyebrow">${metric.kind} / ${active.name}</div>
-        <h3>${active.title}</h3>${active.content}
-        <div class="inline-actions">
-          ${next ? `<a class="next" href="${metricURL(metric,next.id)}">下一步 · ${next.name} →</a>` : ""}
-          <a class="jump" href="${sourceURL(source)}">查看数据源详情 →</a>
-        </div>
-        ${fileLinks(active.links)}
-      </article>
-    </div>`;
+  const blocks = traceSteps(source, metric, sample);
+  const current = Math.max(0, blocks.findIndex(b => b.id === item));
+  const active = blocks[current], next = blocks[current + 1];
+  const path = blocks.map((block, i) => {
+    const short = ["display","formula"].includes(block.id) ? block.short
+      : `<code>${textHTML(block.short).replaceAll(".", ".<wbr>")}</code>`;
+    const label = `${glyph(block.icon, block.color)}<span><strong>${block.name}</strong><small>${short}</small></span>${icon("chevron")}`;
+    return (i ? vertical(i <= current) : "") + selectedLink(metricURL(metric, block.id), label, i === current, "wx-stage");
+  }).join("");
+  const plot = `<nav class="wx-timeline" aria-label="从页面到数据源的溯源路径">${path}</nav>`;
+  const href = next ? metricURL(metric, next.id) : sourceURL(source, "fields", metric.field);
+  const following = `<a class="wx-next" href="${href}">${next ? "继续溯源" : "对应原始字段"}
+    <span>${next ? next.name : "查看字段映射"}${icon("right")}</span></a>`;
+  const note = ["display","api","formula"].includes(active.id) ? `<p class="wx-muted">${metric.missing}</p>` : "";
+  const panel = heading(active.icon, active.color, active.name, tag(active.badge)) +
+    active.body() + following + note + references(source, active.links, jump(sourceURL(source), "查看数据源详情"));
+  return detailHeader(source, metric, cross || sourceURL(source, "flow", "request")) +
+    metricPicker(source, metric) + splitView(plot, panel, "wx-chain");
 }

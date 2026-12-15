@@ -1,14 +1,14 @@
 "use strict";
 
 // 两张总览图共用的功能清单。页面 id 对应 Workspace，功能 id 在页内唯一，改名保留 id。
-// steps 依次为插图、环节名称、说明。ref 的路径从 docs/ 起算。
+// icon 是可选节点图标，省略时取第一步的图形。steps 依次为插图、环节名称、说明。ref 的路径从 docs/ 起算。
 const featureList = [
   {
     "id": "overview", "name": "行情总览", "art": "price-screen", "hint": "看指数走势和市场成交额",
     "groups": {
       "行情": [
         {
-          "id": "index", "name": "指数日 K",
+          "id": "index", "name": "指数日 K", "icon": "candle",
           "steps": [
             ["exchange", "官方日行情", "沪深交易所，深市早期用国证"],
             ["check", "本地校验", "核对指数、交易日、四价和单位"],
@@ -20,7 +20,7 @@ const featureList = [
           "ref": ["产品需求 §2", "PRD-V0.1.md#2-当前交付范围"]
         },
         {
-          "id": "activity", "name": "指数量额",
+          "id": "activity", "name": "指数量额", "icon": "bars",
           "steps": [
             ["exchange", "指数日行情", "深市早期量额由东方财富补充"],
             ["check", "校验数值", "核对指数、日期及成交量额单位"],
@@ -32,7 +32,7 @@ const featureList = [
           "ref": ["系统架构 · 总览手动更新", "Architecture-V0.1.md#data-save-read-flow"]
         },
         {
-          "id": "averages", "name": "周期与均线",
+          "id": "averages", "name": "周期与均线", "icon": "average",
           "steps": [
             ["db", "本地指数日线", "固定价格版本与可见区间"],
             ["calendar", "选择周期", "按交易日、周或月分组"],
@@ -44,7 +44,7 @@ const featureList = [
           "ref": ["产品需求 §2–3", "PRD-V0.1.md#2-当前交付范围"]
         },
         {
-          "id": "turnover", "name": "三市成交额",
+          "id": "turnover", "name": "三市成交额", "icon": "pie",
           "steps": [
             ["exchange", "沪深北交易所", "分别取得各市场的日报"],
             ["check", "核实 A 股分项", "按交易日检查市场范围与单位"],
@@ -56,7 +56,7 @@ const featureList = [
           "ref": ["数据模型 §7.1", "Data-Model-V0.1.md#market-data"]
         },
         {
-          "id": "refresh", "name": "按缺项更新",
+          "id": "refresh", "name": "按缺项更新", "icon": "refresh",
           "steps": [
             ["calendar", "确定目标窗口", "点击时的最近收盘日和配置年限"],
             ["db", "检查本地覆盖", "按已发布日值与可复用原件查缺"],
@@ -75,7 +75,7 @@ const featureList = [
     "groups": {
       "观察池": [
         {
-          "id": "flow", "name": "净申赎估算",
+          "id": "flow", "name": "净申赎估算", "icon": "flow",
           "steps": [
             ["db", "观察池日值", "按成员读取份额、净值和折算记录"],
             ["check", "核对可比份额", "检查相邻交易日及份额折算"],
@@ -87,7 +87,7 @@ const featureList = [
           "ref": ["ETF 需求 §3", "tasks/ETF-Requirements-Draft-20261105.md#3-计算口径"]
         },
         {
-          "id": "institution", "name": "机构持仓",
+          "id": "institution", "name": "机构持仓", "icon": "pie",
           "steps": [
             ["report", "基金定期报告", "中报和年报的持有人结构"],
             ["db", "保存报告版本", "区分报告期末和实际公开日"],
@@ -99,7 +99,7 @@ const featureList = [
           "ref": ["ETF 需求 §2.3", "tasks/ETF-Requirements-Draft-20261105.md#23-持有人报告圆环与股东明细"]
         },
         {
-          "id": "member", "name": "单只走势",
+          "id": "member", "name": "单只走势", "icon": "lines",
           "steps": [
             ["table-screen", "选择观察池成员", "确定基金、观察日和区间"],
             ["db", "读取本地日值", "按市场与代码复用同源 ETF 资料"],
@@ -111,7 +111,7 @@ const featureList = [
           "ref": ["ETF 需求 §6", "tasks/ETF-Requirements-Draft-20261105.md#6-页面与设计稿"]
         },
         {
-          "id": "events", "name": "事件与折算",
+          "id": "events", "name": "事件与折算", "icon": "calendar",
           "steps": [
             ["report", "公告与事件证据", "保留原件和表格定位"],
             ["calendar", "区分事件日期", "发生日、公开日与折算生效日"],
@@ -130,7 +130,7 @@ const featureList = [
     "groups": {
       "个股": [
         {
-          "id": "market-cap", "name": "个股市值",
+          "id": "market-cap", "name": "个股市值", "icon": "bars",
           "steps": [
             ["exchange", "所属交易所", "收盘行情与交易所总股数"],
             ["check", "核对股票与日期", "未复权收盘价与同日有效股数"],
@@ -142,7 +142,7 @@ const featureList = [
           "ref": ["产品需求 §5.5 · 总市值", "PRD-V0.1.md#stock-query-a-price-cap"]
         },
         {
-          "id": "stock-chart", "name": "走势概览",
+          "id": "stock-chart", "name": "走势概览", "icon": "lines",
           "steps": [
             ["exchange", "交易所日行情", "沪深北按所属市场取数"],
             ["check", "核对日线", "证券、交易日、价格和量额"],
@@ -154,7 +154,7 @@ const featureList = [
           "ref": ["产品需求 §5.2 · 个股行情", "PRD-V0.1.md#stock-query-price-update"]
         },
         {
-          "id": "business", "name": "经营分析",
+          "id": "business", "name": "经营分析", "icon": "pie",
           "steps": [
             ["report", "同花顺 F10", "收入分项、金额与占比"],
             ["check", "核对归属", "核实公司和报告期"],
@@ -166,7 +166,7 @@ const featureList = [
           "ref": ["产品需求 §5.4", "PRD-V0.1.md#stock-query-business-requirements"]
         },
         {
-          "id": "peers", "name": "行业对比",
+          "id": "peers", "name": "行业对比", "icon": "flow",
           "steps": [
             ["report", "同花顺 F10", "三级行业、成员与六项指标"],
             ["check", "核对同行范围", "检查本股、成员和数据日期"],
@@ -178,7 +178,7 @@ const featureList = [
           "ref": ["产品需求 §5.6", "PRD-V0.1.md#stock-query-peer-requirements"]
         },
         {
-          "id": "finance", "name": "财务趋势",
+          "id": "finance", "name": "财务趋势", "icon": "chart",
           "steps": [
             ["report", "麦蕊财务报表", "财务字段、报告期与披露日"],
             ["db", "本地分版保存", "保留原值和对应披露依据"],
@@ -190,7 +190,7 @@ const featureList = [
           "ref": ["产品需求 §5.5 · 财务趋势", "PRD-V0.1.md#stock-query-finance-trend-source"]
         },
         {
-          "id": "valuation", "name": "估值参考",
+          "id": "valuation", "name": "估值参考", "icon": "calc",
           "steps": [
             ["db", "本地市值与财报", "使用未舍入市值和对应报告版本"],
             ["calendar", "核对期间", "利润、收入取近四季，净资产取期末"],
@@ -204,7 +204,7 @@ const featureList = [
       ],
       "ETF": [
         {
-          "id": "etf-quotes", "name": "行情概览",
+          "id": "etf-quotes", "name": "行情概览", "icon": "candle",
           "steps": [
             ["exchange", "行情与基金资料", "交易所行情、份额与已核准的净值"],
             ["db", "分日保存", "区分数据归属日和可知日"],
@@ -216,7 +216,7 @@ const featureList = [
           "ref": ["产品需求 §5.9", "PRD-V0.1.md#stock-query-etf-page"]
         },
         {
-          "id": "etf-shares", "name": "份额与申赎",
+          "id": "etf-shares", "name": "份额与申赎", "icon": "flow",
           "steps": [
             ["db", "单只 ETF 日值", "取同一挂牌份额及净值"],
             ["check", "处理份额折算", "核对相邻交易日与生效日"],
@@ -228,7 +228,7 @@ const featureList = [
           "ref": ["产品需求 §5.9 · 份额与申赎", "PRD-V0.1.md#stock-query-etf-share-flow"]
         },
         {
-          "id": "etf-portfolio", "name": "ETF 持仓",
+          "id": "etf-portfolio", "name": "ETF 持仓", "icon": "pie",
           "steps": [
             ["report", "基金定期报告", "交易所披露的报告与持仓表"],
             ["db", "本地存档", "关联报告期、披露日和版本"],
@@ -240,7 +240,7 @@ const featureList = [
           "ref": ["产品需求 §5.8 · 定期报告", "PRD-V0.1.md#stock-query-etf-periodic-reports"]
         },
         {
-          "id": "etf-return", "name": "跟踪表现",
+          "id": "etf-return", "name": "跟踪表现", "icon": "lines",
           "steps": [
             ["db", "净值与基准资料", "含分红、折算和基金文件"],
             ["check", "核对可比区间", "检查期间、币种与约定基准"],
@@ -252,7 +252,7 @@ const featureList = [
           "ref": ["产品需求 §5.9 · 基金与基准", "PRD-V0.1.md#stock-query-etf-reinvested-return"]
         },
         {
-          "id": "etf-holders", "name": "持有人与公告",
+          "id": "etf-holders", "name": "持有人与公告", "icon": "report",
           "steps": [
             ["report", "持有人报告与公告", "基金中报、年报和披露材料"],
             ["calendar", "核对披露时间", "按观察日筛选可见的版本"],
@@ -264,7 +264,7 @@ const featureList = [
           "ref": ["产品需求 §5.9", "PRD-V0.1.md#stock-query-etf-page"]
         },
         {
-          "id": "etf-profile", "name": "基金档案",
+          "id": "etf-profile", "name": "基金档案", "icon": "book",
           "steps": [
             ["report", "ETF 目录与基金资料", "基金名称、挂牌市场与产品文件"],
             ["check", "核实产品身份", "区分交易代码和申赎代码"],
@@ -278,7 +278,7 @@ const featureList = [
       ],
       "共用": [
         {
-          "id": "search", "name": "搜索与自选",
+          "id": "search", "name": "搜索与自选", "icon": "search",
           "steps": [
             ["db", "本地标的目录", "沪深北普通 A 股与沪深场内 ETF"],
             ["lookup-screen", "搜索与选择", "按代码或名称匹配证券身份"],
@@ -290,7 +290,7 @@ const featureList = [
           "ref": ["产品需求 §5.3", "PRD-V0.1.md#stock-query-favorites-requirements"]
         },
         {
-          "id": "download", "name": "下载与更新",
+          "id": "download", "name": "下载与更新", "icon": "download",
           "steps": [
             ["lookup-screen", "选定一只标的", "确认本次下载或更新范围"],
             ["calendar", "确定资料期间", "结合交易日、上市日和披露时间"],
@@ -309,7 +309,7 @@ const featureList = [
     "groups": {
       "资料管理": [
         {
-          "id": "preview", "name": "更新预览",
+          "id": "preview", "name": "更新预览", "icon": "search",
           "steps": [
             ["db", "本机工作库", "读取缓存、任务和证书额度"],
             ["calendar", "检查缺项", "找出缺少的交易日和报告期"],
@@ -321,7 +321,7 @@ const featureList = [
           "ref": ["产品需求 §7.3", "PRD-V0.1.md#73-手动更新与任务记录"]
         },
         {
-          "id": "inventory", "name": "缓存清单",
+          "id": "inventory", "name": "缓存清单", "icon": "db",
           "steps": [
             ["db", "本地资料", "区分仅有目录和已有缓存"],
             ["check", "盘点实际覆盖", "按资料种类检查日期与报告期"],
@@ -333,7 +333,7 @@ const featureList = [
           "ref": ["产品需求 §7.1", "PRD-V0.1.md#71-缓存清单与待补明细"]
         },
         {
-          "id": "history", "name": "历史补缺",
+          "id": "history", "name": "历史补缺", "icon": "history",
           "steps": [
             ["calendar", "确定历史范围", "按配置年限和实际上市日查缺"],
             ["check", "确认更新预览", "单独选择补齐历史，核对缺日"],
@@ -345,7 +345,7 @@ const featureList = [
           "ref": ["产品需求 §7.3 · 补缺范围", "PRD-V0.1.md#daily-price-fill"]
         },
         {
-          "id": "runs", "name": "更新记录与重试",
+          "id": "runs", "name": "更新记录与重试", "icon": "refresh",
           "steps": [
             ["db", "原任务记录", "保留原请求号、范围和分项结果"],
             ["check", "核实未完成项", "排除后来已补齐的项目"],
@@ -357,7 +357,7 @@ const featureList = [
           "ref": ["产品需求 §7.3", "PRD-V0.1.md#73-手动更新与任务记录"]
         },
         {
-          "id": "quota", "name": "麦蕊额度",
+          "id": "quota", "name": "麦蕊额度", "icon": "calc",
           "steps": [
             ["check", "识别本次证书", "只在本地服务读取私有配置"],
             ["db", "按证书记账", "按北京时间自然日逐次登记"],

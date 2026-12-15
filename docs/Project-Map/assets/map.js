@@ -1,38 +1,7 @@
 "use strict";
+
 const $ = selector => document.querySelector(selector);
-const pages = $("#pages");
-const topics = $("#topics");
-const steps = $("#steps");
-const branches = $("#branches");
-const tree = $(".tree");
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
-}
-
-function vector(tag, attributes) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-  return node;
-}
-
-function illustration(icon) {
-  const svg = vector("svg", {class: "art", viewBox: "0 0 184 100", "aria-hidden": true});
-  svg.append(vector("use", {href: "#" + icon}));
-  return svg;
-}
-
-function arrow() {
-  const svg = vector("svg", {class: "arrow", "aria-hidden": true, stroke: "currentColor", "stroke-width": 1.6});
-  svg.append(vector("line", {x1: 1, y1: 7, x2: "98%", y2: 7}));
-  const head = vector("svg", {x: "98%", width: 1, height: 14, overflow: "visible"});
-  head.append(vector("path", {d: "M-7 2 0 7 -7 12"}));
-  svg.append(head);
-  return svg;
-}
+const all = selector => Array.from(document.querySelectorAll(selector));
 
 /** 从同一页的功能分组派生导航、详情和可直接定位的片段地址。 */
 function readFeatures() {
@@ -59,126 +28,145 @@ function readFeatures() {
 
 const {catalog, routes, byPage} = readFeatures();
 const lastChosen = new Map();
-let activePage;
 
-function choiceButton(style, label, controls, select) {
-  const button = element("button", style);
-  button.type = "button";
-  button.setAttribute("aria-label", label);
-  button.setAttribute("aria-controls", controls);
-  button.addEventListener("click", select);
-  return button;
+const pageIcons = {"price-screen": "lines", "fund-screen": "flow", "lookup-screen": "search", "table-screen": "console"};
+
+function groupPicker({page, group}) {
+  if (Object.keys(page.groups).length === 1) return "";
+  const buttons = Object.keys(page.groups).map((name, i) =>
+    `<button type="button" data-group="${i}" aria-pressed="${name === group}">${name}</button>`);
+  return `<div class="wm-groups" role="group" aria-label="功能分组">${buttons.join("")}</div>`;
 }
 
-function renderPages() {
-  pages.style.setProperty("--count", catalog.length);
-  for (const page of catalog) {
-    const button = choiceButton("page", page.name, "topics flow", () => {
-      location.hash = lastChosen.get(page.id) || byPage.get(page.id)[0].key;
-    });
-    button.dataset.page = page.id;
-    button.append(illustration(page.art), element("span", "page-name", page.name), element("span", "hint", page.hint));
-    pages.append(button);
-  }
-  $("#scope").textContent = catalog.length + " 个页面 · " + routes.size + " 条路径 · 离线说明，不读取工作库";
+function directory(route, opened) {
+  return catalog.map(page => {
+    const current = page === route.page;
+    const expanded = current && opened;
+    const button = `<button type="button" data-branch="${page.id}" class="wm-sidelink" aria-label="${page.name}"
+      title="${page.name} · ${page.hint}" aria-expanded="${expanded}" ${current ? "data-active" : ""}>
+      ${icon(pageIcons[page.art])}${page.name}${icon("chevron")}</button>`;
+    if (!expanded) return button;
+    const options = page.groups[route.group].map(f =>
+      selectedLink("#" + page.id + "/" + f.id, f.name, f === route.feature)).join("");
+    return button + groupPicker(route) + `<div class="wm-sublist">${options}</div>`;
+  }).join("");
 }
 
-function renderTopics(page) {
-  topics.replaceChildren();
-  topics.setAttribute("aria-label", page.name + "的功能");
-  for (const button of pages.children) {
-    button.setAttribute("aria-pressed", String(button.dataset.page === page.id));
-  }
-  const rows = new Map();
-  for (const {group, key, feature} of byPage.get(page.id)) {
-    if (!rows.has(group)) {
-      const row = element("div", "topic-row");
-      const choices = element("div", "choices");
-      choices.setAttribute("role", "group");
-      choices.setAttribute("aria-label", group);
-      row.append(element("span", "group", group), choices);
-      topics.append(row);
-      rows.set(group, choices);
-    }
-    const button = choiceButton("choice", feature.name, "flow", () => { location.hash = key; });
-    button.dataset.path = key;
-    button.textContent = feature.name;
-    rows.get(group).append(button);
-  }
+function pageNodes(route) {
+  return catalog.map((page, i) => `<button type="button" class="wm-box wm-page" data-page="${page.id}"
+    aria-pressed="${route.page === page}" title="${page.hint}">
+    ${glyph(pageIcons[page.art], palette[i % palette.length])}<span>${page.name}</span>
+    <span class="wm-n">${byPage.get(page.id).length}</span></button>`).join("");
 }
 
-function renderFlow({page, key, feature}) {
-  for (const button of topics.querySelectorAll("button")) {
-    button.setAttribute("aria-pressed", String(button.dataset.path === key));
-  }
-  $("#selection").textContent = page.name + " / " + feature.name;
-  $("#source").textContent = feature.ref[0];
-  $("#source").setAttribute("href", "../" + feature.ref[1]);
-  showRelated(key);
-  $("#question").textContent = feature.question;
-  $("#answer").textContent = feature.answer;
-  steps.style.setProperty("--count", feature.steps.length);
-  steps.replaceChildren(...feature.steps.map(([icon, title, text], index) => {
-    const item = element("li", "step");
-    const caption = element("div");
-    caption.append(element("h3", "", title), element("p", "hint", text));
-    item.append(illustration(icon), caption);
-    if (index < feature.steps.length - 1) item.append(arrow());
-    return item;
-  }));
+function leafNodes(route) {
+  return groupPicker(route) + route.page.groups[route.group].map(f => {
+    const chosen = f === route.feature;
+    return `<button type="button" class="wm-box wm-leaf" data-leaf="${route.page.id}/${f.id}"
+      ${f.name.length > 5 ? "data-wide" : ""} aria-pressed="${chosen}" ${chosen ? 'aria-haspopup="dialog"' : ""}>
+      ${icon(f.icon || f.steps[0][0])}${f.name}${chosen ? icon("chevron") : ""}</button>`;
+  }).join("");
 }
 
-/** 按按钮的实际位置连线。窄屏时把分支移到两列中间，给文字留出空间。 */
-function layout() {
-  if ($("#home").hidden) return;
-  const compact = tree.clientWidth / catalog.length < 160;
-  tree.classList.toggle("compact", compact);
-  const slot = steps.clientWidth / steps.children.length;
-  steps.classList.toggle("stacked", slot < 150);
-  steps.style.setProperty("--height", Math.min(106, Math.max(76, slot * .45)) + "px");
-
-  const rect = tree.getBoundingClientRect();
-  const center = rect.width / 2;
-  const top = $("#tree-heading").getBoundingClientRect().bottom - rect.top + 5;
-  const links = [];
-  for (const button of pages.children) {
-    const box = button.getBoundingClientRect();
-    const left = box.left - rect.left;
-    const selected = button.dataset.page === activePage;
-    const x = compact ? (left < center ? left + box.width : left) : left + box.width / 2;
-    const y = compact ? box.top - rect.top + box.height / 2 : box.top - rect.top - 4;
-    const bend = compact ? y : top + 14;
-    const line = vector("path", {
-      d: "M" + center + " " + top + " V" + bend + " H" + x + " V" + y,
-      stroke: selected ? "var(--link)" : "var(--rule)", "stroke-width": selected ? 2 : 1.3
-    });
-    if (selected) links.push(line, vector("circle", {cx:x, cy:y, r:3.2, fill:"var(--link)"}));
-    else links.unshift(line);
-  }
-  branches.replaceChildren(...links);
-}
+const flowArrow = `<svg class="wm-arrow" aria-hidden="true">
+  <line x1="0" y1="6" x2="100%" y2="6" stroke="currentColor" stroke-width="1.35"/>
+  <svg x="100%" y="0" width="1" height="12" overflow="visible">
+    <path d="M-6 1.5 -1 6 -6 10.5" stroke="currentColor" fill="none" stroke-width="1.45"
+      stroke-linecap="round" stroke-linejoin="round"/>
+  </svg></svg>`;
 
 function showFeature(route) {
-  lastChosen.set(route.page.id, route.key);
-  if (activePage !== route.page.id) {
-    activePage = route.page.id;
-    renderTopics(route.page);
+  const {page, group, key, feature} = route;
+  lastChosen.set(page.id, key);
+  $(".wm-pages").innerHTML = pageNodes(route);
+  $(".wm-leaves").innerHTML = leafNodes(route);
+  const names = [page.name];
+  if (Object.keys(page.groups).length > 1) names.push(group);
+  $(".wm-crumb").innerHTML = [...names, `<b>${feature.name}</b>`].join(icon("chevron"));
+  $(".wm-stages").style.setProperty("--steps", feature.steps.length);
+  $(".wm-stages").innerHTML = feature.steps.map(([kind, title, desc], i) =>
+    `<li><button type="button" data-do="detail" aria-haspopup="dialog">
+      ${glyph(kind, palette[i % palette.length])}<strong>${title}</strong>
+      <small>${desc.split(/(?<=[，、])/).map(part => `<span>${textHTML(part)}</span>`).join("")}</small>
+    </button>${i < feature.steps.length - 1 ? flowArrow : ""}</li>`).join("");
+  scheduleTree();
+}
+
+function relatedLinks(key) {
+  return sourceList.filter(s => s.feature === key || s.related.includes(key)).map(s => {
+    const metrics = metricList.filter(m => m.source === s.id && m.feature === key)
+      .map(m => jump(metricURL(m), "追溯" + m.name)).join("");
+    return jump(sourceURL(s), s.title + " · 数据源详情") + jump(sourceURL(s, "flow"), "采集流程") + metrics;
+  }).join("");
+}
+
+function featureDetail({page, key, group, feature}) {
+  const steps = feature.steps.map(([kind, title, desc], i) => `<li>${glyph(kind, palette[i % palette.length])}
+    <div><h3>${title}</h3><p>${desc}</p></div></li>`).join("");
+  const parent = Object.keys(page.groups).length > 1 ? page.name + " · " + group : page.name;
+  return `<p class="wm-desc">${parent} · ${page.hint}</p>
+    <ol class="wm-process">${steps}</ol>
+    <details open class="wm-note"><summary>${feature.question}</summary><p>${feature.answer}</p></details>
+    <nav class="wm-links" aria-label="相关资料">${relatedLinks(key)}
+      <a href="../${feature.ref[1]}" target="_blank" rel="noopener">${feature.ref[0]} ↗</a>
+    </nav>`;
+}
+
+function projectDocs() {
+  return `<p class="wm-desc">仅使用合成示例，不读取工作库，不请求行情接口。</p>
+    <nav class="wm-links" aria-label="项目文档">
+      <a href="../Functional-Structure.md" target="_blank" rel="noopener">功能结构 ↗</a>
+      <a href="../Architecture-V0.1.md" target="_blank" rel="noopener">系统架构 ↗</a>
+      <a href="../Data-Sources-V0.1.md" target="_blank" rel="noopener">数据来源 ↗</a>
+      ${sourceList.map(sourceRef).join("")}
+    </nav>`;
+}
+
+function openDrawer(route) {
+  const drawer = $(".wm-panel");
+  $(".wm-paneltop span").textContent = route ? "数据流转" : "THE WOLF";
+  $("#wm-panel-name").textContent = route ? route.feature.name : "离线文档";
+  $(".wm-explanation").innerHTML = route ? featureDetail(route) : projectDocs();
+  drawer.showModal();
+  drawer.scrollTop = 0;
+}
+
+/** 以实际节点边界连线。小屏把根移到顶部，主干从左侧绕回各页面。 */
+function drawTree() {
+  const area = $(".wm-tree").getBoundingClientRect();
+  if (!area.width) return;
+  const point = el => {
+    const r = el.getBoundingClientRect();
+    return {x: r.left - area.left, y: r.top - area.top + r.height / 2, end: r.right - area.left,
+      bottom: r.bottom - area.top, width: r.width};
+  };
+  const home = point($(".wm-root"));
+  const current = point($('.wm-page[aria-pressed="true"]'));
+  const small = $("#wolf-atlas").clientWidth <= 525;
+  const lines = [], dots = [];
+  function edge(from, el, turn = false) {
+    const to = point(el);
+    const lit = el.getAttribute("aria-pressed") === "true";
+    const dx = (to.x - from.end) * .47;
+    let d = `M${from.end} ${from.y} C${from.end + dx} ${from.y} ${to.x - dx} ${to.y} ${to.x} ${to.y}`;
+    if (turn) {
+      const x = from.x + from.width / 2, y = from.bottom;
+      d = `M${x} ${y} C${x} ${y + 24} -9 ${y} -9 ${y + 25} V${to.y - 8} Q-9 ${to.y} ${to.x} ${to.y}`;
+    }
+    lines.push({lit, d});
+    dots.push({x: to.x, y: to.y, lit});
   }
-  renderFlow(route);
-  layout();
+  all(".wm-page").forEach(el => edge(home, el, small));
+  all(".wm-leaf").forEach(el => edge(current, el));
+  dots.push({x: small ? home.x + home.width / 2 : home.end, y: small ? home.bottom : home.y, lit: true, on: true},
+    {x: current.end, y: current.y, lit: true, on: true});
+  $(".wm-wires").innerHTML = lines.sort((a, b) => Number(a.lit) - Number(b.lit)).map(line =>
+    `<path d="${line.d}" class="${line.lit ? "wm-lit" : ""}"/>`).join("") + dots.map(pt =>
+    `<circle cx="${pt.x}" cy="${pt.y}" r="${pt.lit ? 4 : 3.15}" class="${pt.on ? "wm-on" : pt.lit ? "wm-lit" : ""}"/>`).join("");
 }
 
-const systemTheme = matchMedia("(prefers-color-scheme: dark)");
-function useTheme(dark) {
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-  $("#theme use").setAttribute("href", dark ? "#sun" : "#moon");
-  $("#theme span").textContent = dark ? "浅色模式" : "深色模式";
+let pendingDraw = 0;
+function scheduleTree() {
+  cancelAnimationFrame(pendingDraw);
+  pendingDraw = requestAnimationFrame(drawTree);
 }
-useTheme(systemTheme.matches);
-systemTheme.addEventListener("change", event => useTheme(event.matches));
-$("#theme").addEventListener("click", () => useTheme(document.documentElement.dataset.theme !== "dark"));
-renderPages();
-
-const observer = new ResizeObserver(layout);
-observer.observe(tree);
-observer.observe(steps);

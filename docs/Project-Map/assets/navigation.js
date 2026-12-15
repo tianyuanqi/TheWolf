@@ -1,114 +1,259 @@
 "use strict";
 
-const home = $("#home");
-const detail = $("#detail");
-const mainNav = $("#sections");
-const visit = {home: "#" + routes.keys().next().value, source: sourceURL(sourceList[0]), metric: metricURL(metricList[0])};
-let previousView = "";
-let previousPart = "";
-const singleColumn = matchMedia("(max-width: 790px)");
+const frame = $(".wm-frame");
+const spread = $(".wx-area");
+const drawer = $(".wm-panel");
+const tree = $(".wm-tree");
+const narrow = matchMedia("(max-width: 707px)");
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const firstRoute = routes.values().next().value;
+const visit = {
+  home: "#" + firstRoute.key,
+  source: sourceURL(sourceList[0], "flow"),
+  metric: metricURL(metricList[0])
+};
+const selectedTabs = new Map();
+let current, zoom = 100, opened = true;
 
-function goToExplanation() {
-  const card = $("#chosen");
-  card.focus({preventScroll:true});
-  card.scrollIntoView({block:"start"});
-}
-
-// 窄屏上下排列时，提供往返选择项与说明的快捷操作，不额外增加浏览历史。
-function bindExplanation() {
-  const card = $("#chosen");
-  if (!card) return;
-  card.tabIndex = -1;
-  const back = element("button","back-to-path","↑ 返回所选项");
-  back.type = "button";
-  back.addEventListener("click", () => {
-    const selected = $(".workbench a[aria-current]");
-    selected.focus({preventScroll:true});
-    selected.scrollIntoView({block:"center"});
+function useTheme(dark) {
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  all(".wm-theme").forEach(button => {
+    button.innerHTML = icon(dark ? "sun" : "moon");
+    button.setAttribute("aria-label", dark ? "切换浅色模式" : "切换深色模式");
   });
-  card.prepend(back);
 }
 
-detail.addEventListener("click", event => {
-  const target = event.target.closest(".workbench nav a");
-  if (target && target.hash === location.hash && singleColumn.matches) goToExplanation();
-});
-
-function showRelated(key) {
-  const source = sourceList.find(s => s.feature === key || s.related.includes(key));
-  const related = $("#explore");
-  related.hidden = !source;
-  related.replaceChildren();
-  if (!source) return;
-  const metrics = metricList.filter(m => m.source === source.id && m.feature === key);
-  const links = metrics.map(m => `<a class="jump" href="${metricURL(m)}">追溯${m.name} →</a>`).join("");
-  related.innerHTML = `<strong>${source.title}</strong>
-    <a class="jump" href="${sourceURL(source)}">数据源详情 →</a>
-    <a class="jump" href="${sourceURL(source,"flow")}">采集流程 →</a>${links}`;
+function setZoom(value) {
+  if ($(".wm-canvas").hidden) return;
+  const maximum = $(".wm-field").clientWidth < 555 ? 105 : 115;
+  zoom = Math.min(maximum, Math.max(90, value));
+  tree.style.setProperty("--wm-scale", $("#wolf-atlas").clientWidth <= 525 ? 1 : zoom / 100);
+  $(".wm-percentage").textContent = zoom + "%";
+  $('[data-do="minus"]').disabled = zoom <= 90;
+  $('[data-do="plus"]').disabled = zoom >= maximum;
+  scheduleTree();
 }
 
-// 三类页面分别记住本次选择。地址中的 id 只用来匹配清单，禁止把输入的片段直接写入 HTML。
-function showSelection() {
-  const address = location.hash.slice(1);
-  const [section, id, tab, node] = address.split("/");
-  const view = ["source","metric"].includes(section) ? section : "home";
-  const changed = previousView !== view;
-  const route = routes.get(address) ?? routes.values().next().value;
-  const active = document.activeElement;
-  const focusTarget = detail.contains(active) ? active.getAttribute("href") : "";
-  home.hidden = view !== "home";
-  detail.hidden = !home.hidden;
-  $("#scope").hidden = home.hidden;
-  $("#example-note").hidden = !home.hidden;
-  let currentPart = "";
-  let title = "";
+function focusMap(on) {
+  frame.classList.toggle("wm-max", on);
+  $(".wm-focus").innerHTML = icon(on ? "unfit" : "focus");
+  $(".wm-focus").setAttribute("aria-label", on ? "退出专注看图" : "专注看图");
+  setZoom(zoom);
+}
+
+function mobileDirectory(on) {
+  frame.classList.toggle("wm-mobile-open", on);
+  $(".wm-main").inert = $(".wm-mobilehead").inert = on;
+  if (on) $('[data-do="collapse"]').focus({preventScroll:true});
+}
+
+function sideBar(on) {
+  if (on || !narrow.matches) frame.classList.toggle("wm-no-side", !on);
+  mobileDirectory(on && narrow.matches);
+  if (!on) {
+    const button = all('[data-do="expand"]').find(el => el.getClientRects().length);
+    button?.focus({preventScroll:true});
+  } else $('[data-do="collapse"]').focus({preventScroll:true});
+  setZoom(zoom);
+}
+
+/** 地址只用于标识匹配。输出的链接和内容来自清单，不能把传入的片段直接写到 HTML。 */
+function selection(address) {
+  const [view, id, tab, node] = address.split("/");
+  if (view === "source") {
+    const source = sourceList.find(s => s.id === id) ?? sourceList[0];
+    const part = Object.hasOwn(sourceTabs, tab) ? tab : "flow";
+    const valid = {
+      request: [], fields: source.fields.map(f => f.id), storage: ["price","metric"],
+      flow: source.flow.flatMap(step => step.branch ? [step.id, step.branch.id] : [step.id])
+    };
+    const item = valid[part].includes(node) ? node : "";
+    return {view, source, part, item, route: routes.get(source.feature), title: source.title + " · " + sourceTabs[part]};
+  }
+  if (view === "metric") {
+    const metric = metricList.find(m => m.id === id) ?? metricList[0];
+    const source = sourceFor(metric);
+    const steps = traceSteps(source, metric, sampleOf(source, metric));
+    const item = steps.find(step => step.id === tab)?.id ?? "display";
+    return {view, metric, source, item, route: routes.get(metric.feature), title: source.title + " · " + metric.name + "溯源"};
+  }
+  const route = routes.get(address) ?? firstRoute;
+  return {view: "home", route, title: route.page.name + " · " + route.feature.name};
+}
+
+function renderContent({view, route, source, part, item, metric}) {
   if (view === "home") {
     visit.home = "#" + route.key;
-    showFeature(route);
-    title = route.page.name + " · " + route.feature.name;
     const linked = metricList.find(m => m.feature === route.key);
-    if (linked) visit.metric = metricURL(linked);
+    if (linked && visit.metric.split("/")[1] !== linked.id) visit.metric = metricURL(linked);
+    spread.replaceChildren();
+    showFeature(route);
+    setZoom(zoom);
   } else if (view === "source") {
-    const source = sourceList.find(s => s.id === id) ?? sourceList[0];
-    const part = Object.hasOwn(sourceTabs,tab) ? tab : "request";
-    currentPart = part;
-    visit.source = location.hash;
-    detail.innerHTML = sourceView(source,part,node);
-    bindGapDemo();
-    title = source.title + " · " + sourceTabs[part];
+    visit.source = sourceURL(source, part, item);
+    const tabs = selectedTabs.get(source.id) ?? {};
+    tabs[part] = item;
+    selectedTabs.set(source.id, tabs);
+    spread.innerHTML = sourceView(source, part, item, visit.metric, tabs);
+    bindGapDemo(source);
   } else {
-    const metric = metricList.find(m => m.id === id) ?? metricList[0];
-    currentPart = metric.id;
-    visit.metric = location.hash;
-    detail.innerHTML = metricView(metric,tab);
-    title = sourceFor(metric).title + " · " + metric.name + "溯源";
+    visit.metric = metricURL(metric, item);
+    spread.innerHTML = metricView(metric, item, visit.source);
   }
-
-  for (const anchor of mainNav.children) {
-    const name = anchor.dataset.view;
-    if (visit[name]) anchor.setAttribute("href",visit[name]);
-    if (name === view) anchor.setAttribute("aria-current","page");
-    else anchor.removeAttribute("aria-current");
+  watchChart(metric);
+  for (const a of all("[data-view]")) {
+    a.setAttribute("href", visit[a.dataset.view]);
+    if (a.dataset.view === view) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
   }
-  document.title = title + " | TheWolf 项目地图";
-  if (view !== "home") bindExplanation();
-
-  // 更换节点时保持键盘焦点，窄屏把刚选中的讲解移入视野。
-  if (focusTarget) {
-    const next = [...detail.querySelectorAll("a")].find(a => a.getAttribute("href") === focusTarget);
-    (next || $("#detail-title")).focus({preventScroll:true});
-  }
-  const explicitNode = view === "source" ? node : view === "metric" && tab !== "display" && tab;
-  if (singleColumn.matches && $("#chosen") && explicitNode) goToExplanation();
-  else if (previousView && (changed || currentPart !== previousPart)) window.scrollTo(0,0);
-  else if (!changed && view !== "home" && $("#chosen")) {
-    const card = $("#chosen");
-    const box = card.getBoundingClientRect();
-    if (box.top > innerHeight * .6 || box.top < -30) card.scrollIntoView({block:"start"});
-  }
-  previousView = view;
-  previousPart = currentPart;
 }
 
+function goToExplanation() {
+  const panel = $(".wx-side");
+  if (!panel) return;
+  panel.scrollTop = 0;
+  panel.focus({preventScroll:true});
+  panel.scrollIntoView({block:"start"});
+}
+
+function returnToSelection() {
+  const selected = $('.wx-plot a[aria-current="true"]');
+  selected?.focus({preventScroll:true});
+  selected?.scrollIntoView({block:"center"});
+}
+
+// 重画路径会替换按钮和链接。先记录焦点所在区域，再找新节点，避免键盘从页面开头重新遍历。
+function restoreFocus(active, inTree, inDetail) {
+  let target;
+  if (inDetail) {
+    const href = active.getAttribute("href");
+    const matches = all(".wx-area a").filter(a => a.getAttribute("href") === href);
+    target = matches.find(a => a.className === active.className) || matches[0] || $("#detail-title");
+  } else if (active.closest(".wm-sublist")) {
+    target = $('.wm-sublist a[aria-current="true"]');
+  } else if (active.dataset.branch || active.dataset.page) {
+    target = active.dataset.page ? $('.wm-page[aria-pressed="true"]') : $(".wm-sidelink[data-active]");
+  } else if (active.dataset.leaf) {
+    target = $('.wm-leaf[aria-pressed="true"]');
+  } else if (active.dataset.group) {
+    const parent = inTree ? ".wm-leaves" : ".wm-side";
+    target = $(parent + ' .wm-groups [aria-pressed="true"]');
+  }
+  target?.focus({preventScroll:true});
+}
+
+function showSelection() {
+  const before = current;
+  const active = document.activeElement;
+  const inTree = active.closest(".wm-tree");
+  const inDirectory = active.closest(".wm-directory");
+  const inDetail = active.closest(".wx-area");
+  current = selection(location.hash.slice(1));
+  const {view, route, title, part, item} = current;
+  const home = view === "home";
+  const changed = before?.view !== view;
+  if (drawer.open) drawer.close();
+  if (!home && frame.classList.contains("wm-max")) focusMap(false);
+  if (changed || before?.route !== route) opened = true;
+  frame.classList.toggle("wx-detail", !home);
+  $(".wm-canvas").hidden = $(".wm-flow").hidden = !home;
+  spread.hidden = home;
+  $(".wm-catalog").innerHTML = directory(route, opened);
+  renderContent(current);
+  document.title = title + " | TheWolf 项目地图";
+
+  if (inDetail || inTree || inDirectory) restoreFocus(active, inTree, inDetail);
+  const node = view === "source" ? item : view === "metric" && item !== "display";
+  if (!home && node && spread.clientWidth <= 630) goToExplanation();
+  else if (changed || before?.part !== part || before?.metric !== current.metric) window.scrollTo(0,0);
+  else if (!home && $(".wx-side")?.getBoundingClientRect().top < 0) $(".wx-side").scrollIntoView({block:"start"});
+}
+
+function chooseFeature(button) {
+  const {branch, page, group, leaf} = button.dataset;
+  const route = current.route;
+  let key;
+  if (branch || page) {
+    const id = branch || page;
+    if (id === route.page.id && current.view === "home") {
+      opened = !branch || !opened;
+      $(".wm-catalog").innerHTML = directory(route, opened);
+      if (branch) $(".wm-sidelink[data-active]").focus({preventScroll:true});
+      return;
+    }
+    key = lastChosen.get(id) || byPage.get(id)[0].key;
+  } else if (group !== undefined) {
+    const name = Object.keys(route.page.groups)[+group];
+    key = route.page.id + "/" + route.page.groups[name][0].id;
+  } else if (leaf) {
+    if (route.key === leaf) return openDrawer(route);
+    key = leaf;
+  }
+  if (!key) return;
+  if (key === route.key && current.view === "home") {
+    opened = true;
+    $(".wm-catalog").innerHTML = directory(route, opened);
+  } else location.hash = key;
+}
+
+function handleLink(event, anchor) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  if (anchor.closest(".wm-side")) mobileDirectory(false);
+  if (!anchor.getAttribute("href").startsWith("#")) return;
+  if (drawer.open) drawer.close();
+  if (anchor.hash !== location.hash) return;
+  event.preventDefault();
+  if (anchor.closest(".wx-plot") && spread.clientWidth <= 630) goToExplanation();
+  else if (anchor.closest(".wx-plot")) $(".wx-side").scrollTop = 0;
+  else if (anchor.matches("[data-view],.wx-metric,.wx-tab")) window.scrollTo(0,0);
+}
+
+const commands = {
+  collapse: () => sideBar(false),
+  expand: () => sideBar(true),
+  focus: () => focusMap(!frame.classList.contains("wm-max")),
+  plus: () => setZoom(zoom + 5),
+  minus: () => setZoom(zoom - 5),
+  reset: () => setZoom(100),
+  theme: () => useTheme(document.documentElement.style.colorScheme !== "dark"),
+  detail: () => openDrawer(current.route),
+  docs: () => openDrawer(),
+  dismiss: () => drawer.close(),
+  back: returnToSelection
+};
+
+document.addEventListener("click", event => {
+  const target = event.target;
+  if (target === drawer && event.clientX < drawer.getBoundingClientRect().left) return drawer.close();
+  if (frame.classList.contains("wm-mobile-open") && !target.closest(".wm-side,.wm-panel")) return sideBar(false);
+  const anchor = target.closest("a");
+  if (anchor) return handleLink(event, anchor);
+  const button = target.closest("button");
+  if (!button) return;
+  if (button.dataset.do) commands[button.dataset.do]();
+  else if (button.closest(".wm-tree,.wm-directory")) chooseFeature(button);
+});
+
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || drawer.open) return;
+  if (frame.classList.contains("wm-mobile-open")) sideBar(false);
+  else if (frame.classList.contains("wm-max")) focusMap(false);
+});
+
+all("[data-wm-symbol]").forEach(el => {
+  const svg = icon(el.dataset.wmSymbol);
+  if (el.tagName === "BUTTON") el.innerHTML = svg;
+  else el.outerHTML = svg;
+});
+$("#scope").innerHTML = `${catalog.length} 个页面<i></i>${routes.size} 条路径`;
+useTheme(systemTheme.matches);
+systemTheme.addEventListener("change", event => useTheme(event.matches));
 showSelection();
-window.addEventListener("hashchange",showSelection);
+window.addEventListener("hashchange", showSelection);
+new ResizeObserver(() => {
+  if (narrow.matches && frame.classList.contains("wm-max")) focusMap(false);
+  if (!narrow.matches) mobileDirectory(false);
+  setZoom(zoom);
+}).observe($("#wolf-atlas"));
+new ResizeObserver(scheduleTree).observe(tree);
+document.fonts?.ready.then(scheduleTree);
