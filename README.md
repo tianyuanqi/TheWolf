@@ -10,7 +10,7 @@
 
 | 要查的问题 | 唯一入口 |
 |---|---|
-| 各页面能做什么，数据如何到达页面 | 双击[项目地图](docs/Project-Map.html)，选择页面和功能查看数据流转。可离线打开，无需启动服务。 |
+| 各页面能做什么，数据如何到达页面 | 双击[项目地图](docs/Project-Map/index.html)，离线查看功能全景与数据流转。从上证指数日 K 可查[接口与采集流程](docs/Project-Map/index.html#source/sse-dayk/request)和[指标溯源](docs/Project-Map/index.html#metric/close/display)。请保留同目录的 `assets/` 和 `data/`。 |
 | 已保存哪些字段、覆盖什么标的／期间、能否读取 | [数据目录与阅读说明](docs/Data-Model-V0.1.md#data-reading)；覆盖数字带盘点时点，区分已实现、样本和待定 |
 | 哪些功能已有页面、哪些只有后台 | [功能结构](docs/Functional-Structure.md) |
 | 数据如何关联、存在哪里、由谁校验 | [架构的数据关系与存储映射](docs/Architecture-V0.1.md#data-relationships) |

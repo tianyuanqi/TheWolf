@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>TheWolf 项目地图 · 功能全景与数据流转</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="assets/map.css">
+  <link rel="stylesheet" href="assets/detail.css">
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <h1 class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true" stroke="currentColor" stroke-width="1.9">
+          <path d="M3 5l8 5 5-4 5 4 8-5-4 17-9 6-9-6z" fill="var(--tint)"/>
+          <path d="M8 13l8 10 8-10M16 23v5"/>
+        </svg>
+        THE WOLF <span>项目地图</span>
+      </h1>
+      <nav id="sections" aria-label="项目地图分区">
+        <a data-view="home" href="#overview/index">全景与流转</a>
+        <a data-view="source" href="#source">数据源详情</a>
+        <a data-view="metric" href="#metric">指标溯源</a>
+      </nav>
+      <button id="theme" type="button">
+        <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><use href="#moon"/></svg>
+        <span>深色模式</span>
+      </button>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>请在浏览器中启用 JavaScript，打开本地项目地图。</noscript>
+    <div id="home">
+      <section class="sheet" aria-labelledby="tree-heading">
+        <div class="tree">
+          <h2 id="tree-heading">功能全景图</h2>
+          <svg id="branches" aria-hidden="true"></svg>
+          <div id="pages" role="group" aria-label="选择页面"></div>
+        </div>
+        <div id="topics" role="group" aria-label="选择功能"></div>
+      </section>
+      <section class="sheet flow" aria-labelledby="flow-heading" id="flow">
+        <div class="flow-head">
+          <h2 id="flow-heading">数据流转图 <span aria-live="polite" id="selection"></span></h2>
+          <a id="source" target="_blank" rel="noopener"></a>
+        </div>
+        <ol id="steps" aria-labelledby="flow-heading"></ol>
+        <nav id="explore" aria-label="关联的数据源和指标" hidden></nav>
+        <details open>
+          <summary id="question"></summary>
+          <p id="answer"></p>
+        </details>
+      </section>
+    </div>
+    <section id="detail" hidden aria-labelledby="detail-title"></section>
+    <footer>
+      <span id="scope"></span>
+      <span id="example-note" hidden>离线文档 · 仅使用合成数据 · 不读取工作库</span>
+      <nav aria-label="项目文档">
+        <a href="../Functional-Structure.md" target="_blank" rel="noopener">功能结构</a>
+        <a href="../Architecture-V0.1.md" target="_blank" rel="noopener">系统架构</a>
+        <a href="../Data-Sources-V0.1.md" target="_blank" rel="noopener">数据来源</a>
+      </nav>
+    </footer>
+  </main>
+  <!-- 两张图复用的图形。这里不放页面名称、数据来源或流程顺序。 -->
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <path id="moon" d="M21 14A9 9 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/>
+      <g id="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+      <g id="screen">
+        <path d="M0 80H130V0l2 4v80H2Z" stroke="var(--edge)" fill="var(--side)"/>
+        <path d="M0 0H130V80H0Z" stroke="var(--edge)" fill="var(--paper)"/>
+        <path d="M1 1H129V11H1Z" fill="var(--side)"/>
+        <path d="M0 11H130M22 11V80" stroke="var(--rule)"/>
+        <circle cx="6" cy="6" r="1.6" fill="var(--ink)"/>
+        <path d="M11 6h1m4 0h1m24 0h47M6 30h10M6 40h8M6 50h10M6 60h6" stroke="var(--rule)" stroke-width="2.5"/>
+        <rect x="3" y="16" width="16" height="8" rx="2" fill="var(--glow)"/>
+        <path d="M6 20h10M29 19h29" stroke="var(--ink)" stroke-width="3"/>
+      </g>
+      <path id="guides" d="M29 32h94M29 45h94M29 58h94M29 71h94" stroke="var(--rule)" stroke-width=".7"/>
+      <g id="price-screen" transform="matrix(1 .23 -.5 .72 46 4)">
+        <use href="#screen"/><use href="#guides"/>
+        <path d="M33 42v12m8-14v10m8-6v13m8-19v11m8-15v12m8-7v10m8-15v12m8-18v13m8-10v13m8-16v11m8-17v14m8-9v11" stroke="var(--ink)"/>
+        <path d="M33 45v6m8-8v4m16-6v6m8-11v7m16-6v6m8-12v6m16-6v5m8-10v7" stroke="var(--ink)" stroke-width="4.5" stroke-linecap="butt"/>
+        <path d="M49 47v7m24-12v5m24-13v7m24-10v5" stroke="var(--edge)" stroke-width="4.5" stroke-linecap="butt"/>
+        <path d="M30 52q24 0 40-7t34-5l18-6" stroke="var(--mark)" stroke-width="1.8"/>
+        <path d="M33 71v-7m8 7v-11m8 11v-6m8 6v-8m8 8v-11m8 11v-6m8 6v-4m8 4v-9m8 9v-7m8 7v-10m8 10v-5m8 5v-7" stroke="var(--rule)" stroke-width="4.5" stroke-linecap="butt"/>
+      </g>
+      <g id="fund-screen" transform="matrix(1 .23 -.5 .72 46 4)">
+        <use href="#screen"/><use href="#guides"/>
+        <path d="M33 50v10m24-10v14m8-14v7m24-7v14m24-14v10" stroke="var(--rule)" stroke-width="5" stroke-linecap="butt"/>
+        <path d="M41 50v-12m8 12v-8m24 8v-16m8 16v-11m16 11v-6m8 6v-18m16 18v-11" stroke="var(--ink)" stroke-width="5" stroke-linecap="butt"/>
+        <path d="M29 50h94" stroke="var(--edge)"/>
+        <path d="M29 43 42 36 49 31 65 41 79 27 89 36 97 33 106 25 113 29 122 22" stroke="var(--mark)" stroke-width="2.1"/>
+      </g>
+      <g id="lookup-screen" transform="matrix(1 .23 -.5 .72 46 4)">
+        <use href="#screen"/>
+        <rect x="28" y="15" width="94" height="10" rx="3" fill="var(--glow)"/>
+        <path d="M33 20h31M31 43h19" stroke="var(--ink)" stroke-width="2.5"/>
+        <path d="M31 33h22M31 53h18M31 63h22M31 71h14" stroke="var(--rule)" stroke-width="3"/>
+        <path d="M62 31v39h58M62 43h58M62 56h58" stroke="var(--rule)"/>
+        <path d="M65 55 75 45 85 50 97 38 107 46 119 30" stroke="var(--ink)" stroke-width="2.7"/>
+        <circle cx="97" cy="45" r="15" stroke="var(--ink)" stroke-width="3"/>
+        <path d="M108 56l12 12" stroke="var(--ink)" stroke-width="5"/>
+      </g>
+      <g id="table-screen" transform="matrix(1 .23 -.5 .72 46 4)">
+        <use href="#screen"/>
+        <rect x="28" y="15" width="95" height="14" rx="2" fill="var(--glow)"/>
+        <path d="M33 22h15m17 0h15m17 0h15M32 38h2m-2 10h2m-2 10h2m-2 10h2" stroke="var(--ink)" stroke-width="3"/>
+        <path d="M28 33h95M28 43h95M28 53h95M28 63h95M28 73h95" stroke="var(--rule)"/>
+        <path d="M41 38h18M41 48h22M41 58h16M41 68h20" stroke="var(--edge)" stroke-width="2.7"/>
+        <path d="M71 38h17M71 48h18M71 58h20M71 68h14" stroke="var(--rule)" stroke-width="3"/>
+        <path d="M103 38h13M103 58h13M103 68h13" stroke="var(--ink)" stroke-width="3"/>
+        <path d="M103 48h13" stroke="var(--mark)" stroke-width="3"/>
+      </g>
+      <g id="donut-screen" transform="matrix(1 .23 -.5 .72 46 4)">
+        <use href="#screen"/>
+        <circle cx="55" cy="49" r="17" stroke="var(--rule)" stroke-width="8"/>
+        <path d="M55 32a17 17 0 1 1-15 25" stroke="var(--ink)" stroke-width="8" stroke-linecap="butt"/>
+        <path d="M38 49a17 17 0 0 1 10-15" stroke="var(--mark)" stroke-width="8" stroke-linecap="butt"/>
+        <path d="M85 35h4M85 48h4M85 61h4" stroke="var(--ink)" stroke-width="5"/>
+        <path d="M96 35h22M96 48h17M96 61h22" stroke="var(--rule)" stroke-width="3"/>
+      </g>
+      <g id="paper" stroke="var(--edge)" fill="var(--paper)">
+        <path d="M-3 5h82v85H-3Z" fill="var(--side)"/>
+        <path d="M0 0h82v85H0Z"/>
+      </g>
+      <g id="report" transform="matrix(1 .23 -.5 .72 74 8)">
+        <use href="#paper"/>
+        <path d="M11 13h41" stroke="var(--ink)" stroke-width="4"/>
+        <path d="M10 21h61M10 73h61M49 33h19M49 42h23M49 51h18M49 60h22" stroke="var(--rule)" stroke-width="2.8"/>
+        <path d="M13 63V50M23 63V36M33 63V44" stroke="var(--ink)" stroke-width="6" stroke-linecap="butt"/>
+        <path d="M43 63V30" stroke="var(--mark)" stroke-width="6" stroke-linecap="butt"/>
+      </g>
+      <g id="check">
+        <g transform="matrix(1 .23 -.5 .72 74 8)">
+          <use href="#paper"/>
+          <path d="M11 13h43" stroke="var(--edge)" stroke-width="4"/>
+          <path d="M10 30l4 4 8-9M10 48l4 4 8-9M10 66l4 4 8-9" stroke="var(--ink)" stroke-width="3"/>
+          <path d="M28 30h36M28 48h29M28 66h20" stroke="var(--edge)" stroke-width="3"/>
+          <path d="M28 36h24M28 54h21M28 72h17" stroke="var(--rule)" stroke-width="2"/>
+        </g>
+        <circle cx="130" cy="78" r="16" fill="var(--paper)" stroke="var(--ink)" stroke-width="2"/>
+        <path d="M122 78l6 6 10-13" stroke="var(--ink)" stroke-width="3"/>
+      </g>
+      <g id="db-disk">
+        <path d="M44 16v20c0 17 96 17 96 0V16Z" fill="var(--side)" stroke="var(--edge)"/>
+        <ellipse cx="92" cy="16" rx="48" ry="13" fill="var(--paper)" stroke="var(--edge)"/>
+        <path d="M52 31q34 12 78 0" stroke="var(--rule)"/>
+        <circle cx="119" cy="39" r="2.2" fill="var(--ink)"/><circle cx="127" cy="37" r="2.2" fill="var(--ink)"/>
+      </g>
+      <g id="db">
+        <use href="#db-disk" y="46"/><use href="#db-disk" y="25"/><use href="#db-disk" y="4"/>
+        <ellipse cx="92" cy="20" rx="36" ry="8" fill="var(--glow)" stroke="var(--ink)"/>
+        <path d="M73 20h13m6 0h17" stroke="var(--ink)" stroke-width="2.5"/>
+      </g>
+      <g id="exchange" transform="translate(44 4) scale(.92)">
+        <path d="M-5 65 21 46 115 68 88 89Z M-5 65v6l93 24 27-21v-6" stroke="var(--edge)" fill="var(--side)"/>
+        <path d="M4 61 27 46 108 65 87 82Z" stroke="var(--edge)" fill="var(--paper)"/>
+        <g transform="matrix(1 .24 0 1 6 22)">
+          <path d="M0 0h78v39H0Z" stroke="var(--edge)" fill="var(--glow)"/>
+          <path d="M0 0h9v39H0ZM17 0h9v39h-9ZM34 0h9v39h-9ZM51 0h9v39h-9ZM68 0h10v39H68Z" stroke="var(--edge)" fill="var(--paper)"/>
+          <path d="M0 5h78M0 35h78" stroke="var(--ink)" stroke-width="1.3"/>
+        </g>
+        <path d="M84 40 104 28V67L84 81Z" stroke="var(--edge)" fill="var(--side)"/>
+        <path d="M1 20 42 1l48 40v5L1 25Z" stroke="var(--edge)" fill="var(--paper)"/>
+        <path d="M42 1 63 -3 109 29 90 41Z" stroke="var(--edge)" fill="var(--glow)"/>
+        <path d="M90 41 109 29V34L90 46Z" stroke="var(--edge)" fill="var(--side)"/>
+        <path d="M1 20 90 41M14 19 42 6 76 34Z" stroke="var(--ink)" stroke-width="1.6"/>
+        <circle cx="43" cy="19" r="3.8" fill="var(--ink)"/>
+      </g>
+      <g id="calendar" transform="matrix(1 .23 -.5 .72 74 8)">
+        <use href="#paper"/>
+        <path d="M1 1H81V19H1Z" fill="var(--glow)"/>
+        <path d="M14 -4V9M41 -4V9M68 -4V9" stroke="var(--ink)" stroke-width="5"/>
+        <path d="M13 31h56M13 44h56M13 57h56M13 70h56" stroke="var(--rule)" stroke-width="8" stroke-dasharray="4 9" stroke-linecap="butt"/>
+        <path d="M52 44h5" stroke="var(--mark)" stroke-width="8" stroke-linecap="butt"/>
+        <path d="M24 57h35" stroke="var(--ink)" stroke-width="4"/>
+      </g>
+      <g id="calc" transform="matrix(1 .23 -.5 .72 74 8)">
+        <use href="#paper"/>
+        <rect x="8" y="7" width="66" height="18" rx="2" fill="var(--glow)"/>
+        <path d="M43 16h25" stroke="var(--ink)" stroke-width="8" stroke-dasharray="5 5" stroke-linecap="butt"/>
+        <path d="M8 38h50M8 54h50M8 70h50" stroke="var(--rule)" stroke-width="12" stroke-linecap="butt" stroke-dasharray="13 4"/>
+        <path d="M60 38h14M60 54h14" stroke="var(--ink)" stroke-width="12" stroke-linecap="butt"/>
+        <path d="M60 70h14" stroke="var(--mark)" stroke-width="12" stroke-linecap="butt"/>
+        <path d="M64 38h6m-3-3v6M64 54h6M64 68h6M64 72h6" stroke="var(--paper)" stroke-width="1.5"/>
+      </g>
+    </defs>
+  </svg>
+  <!-- 经典脚本可直接从本地文件加载，三份清单先于视图。 -->
+  <script src="data/features.js"></script>
+  <script src="data/sources.js"></script>
+  <script src="data/metrics.js"></script>
+  <script src="assets/map.js"></script>
+  <script src="assets/links.js"></script>
+  <script src="assets/source.js"></script>
+  <script src="assets/metric.js"></script>
+  <script src="assets/navigation.js"></script>
+</body>
+</html>
