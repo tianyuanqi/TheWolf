@@ -4,7 +4,8 @@ from datetime import date, timedelta
 from hashlib import sha256
 from pathlib import Path
 
-from pmi.market_data.index_history_calendar import CALENDAR_VERSION, period_calendar
+from pmi.market_data.index_history_calendar import period_calendar
+from pmi.market_data.overview_policy import HISTORY_CALENDAR
 from pmi.market_data.stock_lookup import StockLookup, StockSource
 from pmi.market_data.stock_lookup.sources import KINDS, price_start
 from pmi.market_data.storage.database import canonical
@@ -131,7 +132,7 @@ def make_sources(root: Path) -> None:
     cursor, dates = start, []
     while cursor <= CUTOFF:
         end = min(cursor + timedelta(days=30), CUTOFF)
-        dates.extend(period_calendar(cursor, end, CALENDAR_VERSION))
+        dates.extend(period_calendar(cursor, end, HISTORY_CALENDAR))
         cursor = end + timedelta(days=1)
     put(
         root / "calendar-BJ.json",

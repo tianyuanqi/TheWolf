@@ -1,9 +1,10 @@
 """ETF 的长历史窗口、逐月披露凭据和按交易所日历核对的日期。"""
-from calendar import monthrange
+from functools import lru_cache
 from datetime import date, datetime, timedelta
 import json
 
 from ..etf_flow.calendar import trading_dates as recent_sessions
+from ..history_config import history_start
 from ..index_history_calendar import SHANGHAI
 
 # 两所休市通知及后来两次修订见数据源清单 R21b。2023 年起沿用原版本日历。
@@ -30,13 +31,12 @@ def window(clicked: datetime, established: str | None, saved_start: str | None =
     last = local.date() if local.hour >= 15 else local.date() - DAY
     sessions = trading_dates((last - timedelta(days=21)).isoformat(), last.isoformat())
     end = date.fromisoformat(sessions[-1])
-    year = end.year - 10
-    start = end.replace(year=year, day=min(end.day, monthrange(year, end.month)[1])).isoformat()
-    if saved_start:
-        start = min(start, saved_start)
-    return max(start, established or start), end.isoformat()
+    # 旧任务的起点只用于重放当时的请求，不能扩大新任务的取数范围。
+    start = history_start(end, date.fromisoformat(established) if established else None)
+    return start.isoformat(), end.isoformat()
 
 
+@lru_cache(maxsize=128)
 def trading_dates(start: str, end: str) -> tuple[str, ...]:
     if start > end:
         return ()
@@ -49,7 +49,7 @@ def trading_dates(start: str, end: str) -> tuple[str, ...]:
         if left.year not in _CLOSURES:
             from ..etf_flow.model import FlowError
             raise FlowError("etf_calendar_uncovered", 409)
-        marker = left.strftime("%m%d")
+        marker = f"{left.month:02d}{left.day:02d}"
         if left.weekday() < 5 and not any(span[:4] <= marker <= span[5:] for span in _CLOSURES[left.year]):
             days.append(left.isoformat())
         left += DAY

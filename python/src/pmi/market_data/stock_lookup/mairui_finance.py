@@ -10,10 +10,11 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
+from pmi.market_data import run_log
 from pmi.market_data.storage.database import digest
 from .quarter_eps import add_share_intervals
 from .research_finance import merge_annual_ratios, suitable_ratio_cell
-from .sources import STOCK_ID, SourceRequests, _NoRedirect, day, invalid, network_error
+from .sources import STOCK_ID, SourceRequests, StockError, _NoRedirect, day, invalid, network_error
 from .financial_dates import before_close, iso_day, number
 from .dividends import eps_share_adjustments
 
@@ -554,15 +555,19 @@ class MairuiClient:
         req = Request(url, headers={"User-Agent": "TheWolf/1.0"})
         def send():
             try:
-                with self.client.open(req, timeout=20) as response:
+                run_log.event("source.send", host="mairui")
+                with self.client.open(req, timeout=45) as response:
                     length = getattr(response, "length", None)
                     raw = response.read(8 * 1024 * 1024 + 1)
                     if type(length) is int and len(raw) < min(length, 8 * 1024 * 1024 + 1):
                         raise IncompleteRead(b"", length - len(raw))
+                    if not raw.strip():
+                        raise StockError("stock_finance_source", "麦蕊财务接口返回空响应", transient=True)
                     return raw
             except (URLError, OSError, IncompleteRead) as exc:
                 raise network_error(exc, "stock_finance_source", "麦蕊财务接口") from None
-        raw = self.requests.run("mairui", send, reserve=self.reserve)
+        with run_log.fields(asset=sid, kind=table, first=first, last=last):
+            raw = self.requests.run("mairui", send, reserve=self.reserve)
         if len(raw) > 8 * 1024 * 1024 or self.certificate.lower().encode() in raw.lower():
             raise invalid("麦蕊财务接口响应无效")
         return raw

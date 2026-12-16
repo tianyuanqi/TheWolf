@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Any
 
+from .. import _code_root
 from .budget import Budget, Request
 from .model import FlowError, decode, exact, instant
 
@@ -93,7 +94,8 @@ class Transport:
             command = [sys.executable, "-B", "-m", "pmi.market_data.etf_flow.transport_worker", request.url,
                        str(budget.grant.response_limit), str(budget.grant.timeout_seconds),
                        str(descriptors[0]), str(descriptors[1])]
-            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            process = subprocess.Popen(command, cwd=_code_root() / "python/src",
+                                       stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, pass_fds=(*descriptors, store.inherited_lock()))
             deadline = time.monotonic() + budget.grant.timeout_seconds
             while process.poll() is None:

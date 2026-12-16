@@ -7,7 +7,7 @@ from typing import TypedDict
 from pmi.market_data import SnapshotError
 from pmi.market_data.index_catalog import IndexDefinition
 from pmi.market_data.index_series_contract import Original, SeriesManifest, canonical, digest, utc
-ACTIVE = frozenset({"preparing", "fetching_csindex", "fetching_cnindex", "fetching_eastmoney", "validating", "publishing"})
+ACTIVE = frozenset({"preparing", "fetching_csindex", "fetching_cnindex", "fetching_sse", "fetching_szse", "fetching_eastmoney", "validating", "publishing"})
 TERMINAL = frozenset({"idle", "completed", "failed", "interrupted"})
 
 

@@ -12,7 +12,7 @@ from jsonschema import Draft202012Validator
 
 from pmi.service_config import ServiceConfig
 
-INDEX_SERIES_OPERATIONS = frozenset({"marketVersions", "storageStatus", "overviewUpdateStatus", "indexSeriesReady", "indexSeriesCatalog", "currentIndexSeries",
+INDEX_SERIES_OPERATIONS = frozenset({"marketVersions", "storageStatus", "overviewUpdateStatus", "overviewRun", "startOverviewRun", "indexSeriesReady", "indexSeriesCatalog", "currentIndexSeries",
     "fixedIndexSeries", "indexSeriesView", "indexSeriesCalculations", "indexSeriesEvidence", "indexSeriesRange", "indexSeriesStatus",
     "startIndexSeries", "indexSeriesOperationResult"})
 
@@ -25,7 +25,7 @@ ETF_OPERATIONS = frozenset({"etfFlowReady", "currentEtfFlow", "etfFlowView", "et
 
 CONSOLE_OPERATIONS = frozenset({"dataConsole", "dataConsolePreview", "startDataConsole"})
 
-STOCK_OPERATIONS = frozenset({"stockCatalog", "stockFavorites", "stockRecent", "stockDefault", "stockDetails",
+STOCK_OPERATIONS = frozenset({"stockCatalog", "stockQuotes", "stockFavorites", "stockRecent", "stockDefault", "stockDetails",
                               "stockResearch", "stockMaterialFile", "setStockFavorite", "recordStockVisit",
                               "startStockDownload", "stockPeerDownload", "startStockPeerDownload", "stockEtfQuery", "startStockEtfDownload"})
 
@@ -76,7 +76,8 @@ class Boundary:
                 if item.get(method, {}).get("operationId") != operation:
                     continue
                 schema = self.projection["paths"][path][method]["responses"][str(status)]["content"]["application/json"]["schema"]
-                if operation in {"indexSeriesView", "marketActivityView"}:
+                if operation in {"indexSeriesView", "marketActivityView", "dataConsole", "dataConsolePreview",
+                                 "stockCatalog", "stockResearch", "stockDetails", "stockEtfQuery", "etfFlowView"}:
                     from pmi.http_contract import validate_combined_schema
                     if validate_combined_schema(schema, value):
                         return
@@ -257,7 +258,10 @@ class Boundary:
                 raise Rejected(422, "invalid_request", "更新不接受自选参数")
             if not self.valid("RequestId", headers.get("x-wolf-request-id")):
                 raise Rejected(422, "invalid_request", "请求关联标识缺失或无效")
-            if operation != "startIndexSeries" or paths["index_id"] not in self.config.index_write_ids:
+            if operation == "startOverviewRun":
+                if not self.config.periodic_options or not self.config.periodic_options.manual:
+                    raise Rejected(403, "index_update_disabled", "总览手动更新未开放")
+            elif operation != "startIndexSeries" or paths["index_id"] not in self.config.index_write_ids:
                 raise Rejected(403, "index_update_disabled", "此操作未启用更新")
             paths["request_id"] = headers["x-wolf-request-id"]
         bound = operation not in {"health", "sessionReady", "indexSeriesReady", "marketActivityReady", "etfFlowReady"}

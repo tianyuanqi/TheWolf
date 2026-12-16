@@ -12,10 +12,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from pmi.market_data import SnapshotError
 from pmi.market_data.price_formulas import CHANGE_V1, change_pct_v1
 from pmi.market_data.index_catalog import CATALOG_VERSION, ROUNDING_LIMIT, IndexDefinition, get_index
-from pmi.market_data.index_history_calendar import FrozenWindow, TradingRange, from_manifest_window, missing_ranges, trading_range, validate_window
+from pmi.market_data.index_history_calendar import (FrozenWindow, TradingRange, from_manifest_window, history_range,
+                                                    validate_window)
+from . import overview_klines as klines
+from .overview_policy import PRICE_POLICY
 
 SCHEMA_VERSION = "index-series-price-snapshot-v2"
-SOURCES = ("csindex", "cnindex", "eastmoney")
+SOURCES = ("csindex", "cnindex", "eastmoney", "sse", "szse")
 FIELDS = ("open", "high", "low", "close")
 _CNI_ITEMS = ["timestamp", "current", "high", "open", "low", "close", "chg", "percent", "amount", "volume", "avg"]
 
@@ -143,8 +146,10 @@ def source_url(index: IndexDefinition, source: str, window: TradingRange) -> str
     _registered(index)
     if isinstance(window, FrozenWindow):
         validate_window(window)
-    elif type(window) is not TradingRange or not window.dates or window != trading_range(window.start, window.end):
+    elif type(window) is not TradingRange or not window.dates or window != history_range(window.start, window.end):
         raise SnapshotError("invalid_request_range")
+    if source in klines.EXCHANGE_HOSTS and source == klines.exchange(index):
+        return klines.endpoint(index, window)
     if source not in index.sources:
         raise SnapshotError("wrong_source")
     if source == "csindex":
@@ -165,8 +170,8 @@ def original_range(index: IndexDefinition, source: str, url: str) -> TradingRang
     """从真实原件的登记 URL 恢复当次下载范围，包括已滚出图表的日期。"""
     try:
         query = parse_qs(urlsplit(url).query)
-        first, last = ("beg", "end") if source == "eastmoney" else ("startDate", "endDate")
-        span = trading_range(date.fromisoformat(query[first][0]).isoformat(), date.fromisoformat(query[last][0]).isoformat())
+        first, last = {"eastmoney": ("beg", "end"), "sse": ("begin", "end")}.get(source, ("startDate", "endDate"))
+        span = history_range(date.fromisoformat(query[first][0]).isoformat(), date.fromisoformat(query[last][0]).isoformat())
     except (KeyError, IndexError, ValueError) as error:
         raise SnapshotError("wrong_source_url") from error
     if url != source_url(index, source, span):
@@ -246,8 +251,8 @@ def _row(day: str, values: list[object], locator: str, decimals: int, *, number:
     return _SourceRow(day, stored, raw, comparison, locator)
 
 
-def _parse(index: IndexDefinition, window: TradingRange, original: Original) -> list[_SourceRow]:
-    if original.source not in index.sources or original.url != source_url(index, original.source, window):
+def _parse(index: IndexDefinition, window: TradingRange, original: Original, *, check_empty=False) -> list[_SourceRow]:
+    if original.url != source_url(index, original.source, window):
         raise SnapshotError("wrong_source_url")
     started, completed = utc(original.started_at), utc(original.completed_at)
     if datetime.fromisoformat(started.replace("Z", "+00:00")) > datetime.fromisoformat(completed.replace("Z", "+00:00")):
@@ -255,8 +260,15 @@ def _parse(index: IndexDefinition, window: TradingRange, original: Original) -> 
     root = _load(original.content)
     rows = []
     try:
-        data = root["data"]
-        if original.source == "csindex":
+        data = root if original.source in klines.EXCHANGE_HOSTS else root["data"]
+        if original.source in klines.EXCHANGE_HOSTS:
+            for candle in klines.candles(index, original.source, root, window):
+                klines.quantity(candle.volume, candle.amount)
+                if original.source == 'szse':
+                    for price in candle.prices:
+                        _point(price, 2, number=False)
+                rows.append(_row(candle.day, list(candle.prices), candle.locator, 4, number=False))
+        elif original.source == "csindex":
             if not (_literal(root["code"], "200") and _literal(root["msg"], "Success") and root["success"] is True and isinstance(data, list)):
                 raise SnapshotError("invalid_csindex_response")
             identities = {"indexCode": index.code, "indexNameCn": index.name, "indexNameCnAll": index.full_name,
@@ -293,9 +305,13 @@ def _parse(index: IndexDefinition, window: TradingRange, original: Original) -> 
                     raise SnapshotError("invalid_eastmoney_row")
                 parts = line.split(",")
                 rows.append(_row(parts[0], [parts[column] for column in (1, 3, 4, 2)], f"data.klines[{position}]", 2, number=False))
-    except (KeyError, TypeError, IndexError, AttributeError) as error:
+    except SnapshotError:
+        raise
+    except (KeyError, TypeError, IndexError, AttributeError, ValueError) as error:
         raise SnapshotError("invalid_source_shape") from error
     days = [row.trade_date for row in rows]
+    if check_empty and not rows:
+        return []
     if not rows or len(days) != len(set(days)):
         raise SnapshotError("empty_or_duplicate_dates")
     if days != sorted(days, reverse=original.source == "cnindex"):
@@ -303,6 +319,24 @@ def _parse(index: IndexDefinition, window: TradingRange, original: Original) -> 
     if set(days) - set(window.dates):
         raise SnapshotError("unexpected_trade_dates")
     return sorted(rows, key=lambda row: row.trade_date)
+
+
+def complete_original(index: IndexDefinition, window: TradingRange, original: Original) -> bool:
+    """断点复用只接收一份可精确重放同一日期区间的原件。"""
+    try:
+        return tuple(row.trade_date for row in _parse(index, window, original)) == window.dates
+    except SnapshotError:
+        return False
+
+
+def awaiting_dates(index: IndexDefinition, window: TradingRange, original: Original) -> tuple[str, ...]:
+    """返回合规空表或连续前缀还缺的日期。其他异常交给来源归档和对应版本的严格校验。"""
+    try:
+        rows = _parse(index, window, original, check_empty=True)
+    except SnapshotError:
+        return ()
+    days = tuple(row.trade_date for row in rows)
+    return window.dates[len(days):] if days == window.dates[:len(days)] else ()
 
 
 def _evidence(original: Original, rows: list[_SourceRow]) -> Evidence:
@@ -324,10 +358,30 @@ def summarize(bars: list[dict]) -> dict:
             "reason": reason, "formula_version": CHANGE_V1, "input_refs": references}
 
 
-def _verify_pair(index: IndexDefinition, window: TradingRange, originals) -> tuple[list[dict], list[Evidence]]:
-    """对一次下载的日期逐日核验两份原件。"""
+def official_rows(index: IndexDefinition, window: TradingRange, item: Original) -> tuple[list[dict], Evidence]:
+    """交易所或编制机构的点位独立校验。没有第三方价格前置条件。"""
+    primary = klines.exchange(index)
+    if item.source != primary and (primary, item.source) != ('szse', 'cnindex'):
+        raise SnapshotError("wrong_source")
+    parsed = _parse(index, window, item)
+    dates = tuple(row.trade_date for row in parsed)
+    if dates != window.dates:
+        if dates == window.dates[:len(dates)]:
+            raise SourceNotReady("source_not_ready")
+        raise SnapshotError("incomplete_source_calendar")
+    proof = _evidence(item, parsed)
+    bars = [{"trade_date": row.trade_date, **dict(zip(FIELDS, row.values)),
+             "evidence_refs": [{"source": item.source, "object_id": proof["object_id"], "locator": row.locator}]}
+            for row in parsed]
+    return bars, proof
+
+
+def verify_pair(index: IndexDefinition, window: TradingRange, originals) -> tuple[list[dict], list[Evidence]]:
+    """重放旧版双源快照，旧证据的验证规则保持不变。"""
     _registered(index)
-    if not isinstance(originals, (tuple, list)) or len(originals) != 2 or not all(isinstance(original, Original) for original in originals) or tuple(original.source for original in originals) != index.sources:
+    if not isinstance(originals, (tuple, list)) or len(originals) != 2 or not all(isinstance(original, Original) for original in originals):
+        raise SnapshotError("wrong_source_set")
+    if tuple(original.source for original in originals) != index.sources:
         raise SnapshotError("wrong_source_set")
     parsed = [_parse(index, window, original) for original in originals]
     by_day = [{row.trade_date: row for row in rows} for rows in parsed]
@@ -360,23 +414,40 @@ def _manifest(index: IndexDefinition, window: FrozenWindow, bars: list[dict], ev
     if tuple(row["trade_date"] for row in bars) != window.dates:
         raise SnapshotError("incomplete_source_calendar")
     rounding = index.storage_decimals == 4
+    primary = klines.exchange(index) if window.years else index.provider
+    if window.years:
+        # 同一深交所滚动原件可被多个不相邻缺口命中。按原件保留唯一回执和精确行号。
+        unique = {}
+        for item in evidence:
+            row = unique.setdefault(item["object_id"], {**item, "rows": []})
+            row["rows"].extend(item["rows"])
+        evidence = list(unique.values())
+        for item in evidence:
+            item["rows"].sort(key=lambda row: row["trade_date"])
+        verification = {"mode": "official_only", "primary_source": primary,
+                        "verification_source": None, "comparison_decimals": None, "comparison_rounding": None,
+                        "result": "locally_validated", "limitations": ["按日核对官方标识、交易日完整性和四价关系，保留各日来源原值。"]}
+    else:
+        verification = {"mode": "rounding_aware" if rounding else "exact", "primary_source": primary,
+                        "verification_source": "eastmoney", "comparison_decimals": 2,
+                        "comparison_rounding": "ROUND_HALF_UP" if rounding else None,
+                        "result": "matched", "limitations": [ROUNDING_LIMIT] if rounding else []}
     return {"schema_version": SCHEMA_VERSION, "catalog_version": CATALOG_VERSION,
             "instrument": {"id": index.index_id, "code": index.code, "name": index.name, "full_name": index.full_name,
-                           "provider": index.provider, "return_type": "price", "frequency": "daily"},
-            "source_policy_version": index.source_policy_version, "calendar_version": window.calendar_version,
-            "unit": "点", "timezone": "Asia/Shanghai", "pit_grade": "latest_only", "storage_decimals": index.storage_decimals,
+                           "provider": primary, "return_type": "price", "frequency": "daily"},
+            "source_policy_version": PRICE_POLICY if window.years else index.source_policy_version, "calendar_version": window.calendar_version,
+            "unit": "点", "timezone": "Asia/Shanghai", "pit_grade": "latest_only", "storage_decimals": 4 if primary in klines.EXCHANGE_HOSTS else index.storage_decimals,
             "window": window.as_dict(), "calendar_dates": list(window.dates), "completion_basis": window.completion_basis,
-            "verification": {"mode": "rounding_aware" if rounding else "exact", "primary_source": index.sources[0],
-                             "verification_source": "eastmoney", "comparison_decimals": 2,
-                             "comparison_rounding": "ROUND_HALF_UP" if rounding else None,
-                             "result": "matched", "limitations": [ROUNDING_LIMIT] if rounding else []},
+            "verification": verification,
             "bars": bars, "summary": summarize(bars), "evidence": evidence}
 
 
 def build_manifest(index: IndexDefinition, window: FrozenWindow, originals) -> SeriesManifest:
     """整段原件的历史发布与重放；价格校验也用于增量。"""
     validate_window(window)
-    return _manifest(index, window, *_verify_pair(index, window, originals))
+    if window.years:
+        return extend_manifest(index, window, None, originals)
+    return _manifest(index, window, *verify_pair(index, window, originals))
 
 
 def _in_window(rows, window):
@@ -386,38 +457,60 @@ def _in_window(rows, window):
 def extend_manifest(index: IndexDefinition, window: FrozenWindow, previous: dict | None, originals) -> SeriesManifest:
     """旧行情保留原来的真实来源与行号，新行情只核对本次缺口。"""
     validate_window(window)
+    if previous and (previous["source_policy_version"] == PRICE_POLICY) != bool(window.years):
+        raise SnapshotError("incompatible_price_policy")
     bars = _in_window(previous["bars"], window) if previous else []
     evidence = []
     for source in previous["evidence"] if previous else ():
         rows = _in_window(source["rows"], window)
         if rows:
             evidence.append({**source, "rows": rows})
-    gaps = missing_ranges(window, (row["trade_date"] for row in bars))
-    if len(originals) != 2 * len(gaps):
+    gaps = klines.price_plan(index, window, (row["trade_date"] for row in bars))
+    if len(originals) != sum(len(expected) for _, expected in gaps):
         raise SnapshotError("wrong_source_set")
-    for i, gap in enumerate(gaps):
-        new_bars, pair = _verify_pair(index, gap, originals[i*2:i*2+2])
+    offset = 0
+    for gap, expected in gaps:
+        items = originals[offset:offset + len(expected)]
+        offset += len(expected)
+        if tuple(o.source for o in items) != expected:
+            raise SnapshotError("wrong_source_set")
+        if window.years:
+            new_bars, proof = official_rows(index, gap, items[0])
+            evidence.append(proof)
+        else:
+            new_bars, pair = verify_pair(index, gap, items)
+            evidence.extend(pair)
         bars.extend(new_bars)
-        evidence.extend(pair)
     return _manifest(index, window, bars, evidence)
 
 
 def rebuild_manifest(index: IndexDefinition, manifest: dict, originals: tuple[Original, ...] | list[Original]) -> dict:
     """按历史 D 重建完整内容并逐字节核对，拒绝派生事实被改写。"""
     window = from_manifest_window(manifest)
-    if len(originals) % 2 or not originals:
+    if not originals or len(originals) != len(manifest["evidence"]):
         raise SnapshotError("wrong_source_set")
     bars, evidence = [], []
-    for pos in range(0, len(originals), 2):
-        pair = originals[pos:pos+2]
-        span = original_range(index, pair[0].source, pair[0].url)
-        verified, sources = _verify_pair(index, span, pair)
-        bars.extend(_in_window(verified, window))
-        for source in sources:
-            rows = _in_window(source["rows"], window)
-            if not rows:
-                raise SnapshotError("evidence_replay_mismatch")
-            evidence.append({**source, "rows": rows})
+    if window.years:
+        for item in originals:
+            proof = parse_evidence(index, manifest, item)
+            evidence.append(proof)
+            for row in proof["rows"]:
+                bars.append({"trade_date": row["trade_date"], **{k: row[k] for k in FIELDS},
+                             "evidence_refs": [{"source": item.source, "object_id": proof["object_id"],
+                                                "locator": row["locator"]}]})
+    else:
+        if len(originals) % 2:
+            raise SnapshotError("wrong_source_set")
+        for pos in range(0, len(originals), 2):
+            pair = originals[pos:pos+2]
+            span = original_range(index, pair[0].source, pair[0].url)
+            verified, sources = verify_pair(index, span, pair)
+            bars.extend(_in_window(verified, window))
+            for source in sources:
+                rows = _in_window(source["rows"], window)
+                if not rows:
+                    raise SnapshotError("evidence_replay_mismatch")
+                evidence.append({**source, "rows": rows})
     rebuilt = _manifest(index, window, bars, evidence)
     if canonical(rebuilt) != canonical(manifest):
         raise SnapshotError("manifest_replay_mismatch")
@@ -425,19 +518,32 @@ def rebuild_manifest(index: IndexDefinition, manifest: dict, originals: tuple[Or
 
 
 def parse_evidence(index: IndexDefinition, manifest: dict, original: Original) -> Evidence:
-    """恢复并核对一份来源证据；调用者须先重放完整二源 manifest。"""
+    """恢复并核对一份来源证据；调用者须先重放该版本的完整 manifest。"""
     _registered(index)
     if (manifest.get("schema_version") != SCHEMA_VERSION or manifest.get("catalog_version") != CATALOG_VERSION
             or manifest.get("instrument", {}).get("id") != index.index_id
-            or manifest.get("source_policy_version") != index.source_policy_version):
+            or manifest.get("source_policy_version") not in (index.source_policy_version, PRICE_POLICY)):
         raise SnapshotError("wrong_manifest_identity")
     window = from_manifest_window(manifest)
-    span = original_range(index, original.source, original.url)
-    result = _evidence(original, _parse(index, span, original))
-    if tuple(row["trade_date"] for row in result["rows"]) != span.dates:
+    matches = [item for item in manifest["evidence"] if item["object_id"] == digest(original.content)]
+    if len(matches) != 1 or not matches[0]["rows"]:
         raise SnapshotError("evidence_replay_mismatch")
-    result["rows"] = _in_window(result["rows"], window)
-    matches = [item for item in manifest.get("evidence", []) if item.get("object_id") == result["object_id"]]
-    if len(matches) != 1 or not result["rows"] or canonical(matches[0]) != canonical(result):
+    saved = matches[0]
+    if original.source == "szse" and window.years:
+        # 滚动接口没有日期参数。用本版价格引用的日期复核原件，排除盘中行和历史已覆盖行。
+        dates = {row["trade_date"] for row in saved["rows"]}
+        span = history_range(min(dates), max(dates))
+        _, result = official_rows(index, span, original)
+        result["rows"] = [r for r in result["rows"] if r["trade_date"] in dates]
+    else:
+        span = original_range(index, original.source, original.url)
+        if window.years:
+            _, result = official_rows(index, span, original)
+        else:
+            result = _evidence(original, _parse(index, span, original))
+            if tuple(row["trade_date"] for row in result["rows"]) != span.dates:
+                raise SnapshotError("evidence_replay_mismatch")
+        result["rows"] = _in_window(result["rows"], window)
+    if not result["rows"] or canonical(saved) != canonical(result):
         raise SnapshotError("evidence_replay_mismatch")
     return result

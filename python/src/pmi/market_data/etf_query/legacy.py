@@ -9,18 +9,16 @@ from urllib.parse import parse_qs, urlsplit
 
 from pmi.market_data.stock_lookup.sources import SHANGHAI
 from pmi.market_data.storage.documents import Documents
+from pmi.market_data.storage.etf_store import pool_reference
 
 _lock = RLock()
 _cache: dict = {}
 
 
 def _context(c):
-    row = c.execute(
-        "SELECT publication_id FROM current_publication WHERE domain_id='etf' AND subject='etf-flow' AND binding=''"
-    ).fetchone()
-    if not row:
+    ref, _ = pool_reference(c)
+    if not ref:
         return None
-    ref = row[0]
     with _lock:
         if ref not in _cache:
             docs = Documents(c)
@@ -57,7 +55,7 @@ def reports(c, sid: str) -> list[dict]:
     fund, evi = ctx[0][sid], ctx[1]
     sources = {s["object_id"]: s for s in evi["sources"]}
     result = []
-    for report in evi["holder_reports"]:
+    for report in evi.get("holder_reports", []):
         if report["member_id"] != fund["id"] or not report["published_date"]:
             continue
         source = sources.get(report["source_id"], {})

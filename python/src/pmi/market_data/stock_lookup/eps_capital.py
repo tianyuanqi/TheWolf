@@ -6,6 +6,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from .quarter_roe import ordinary_profit, same_basis
 from .research_finance import Figure, missing
 
+CAPITAL_PENDING = "年初至季末股本记录缺失、冲突或公开日待核"
+
 
 def capital_points(report, opening):
     releases_by_day = {}
@@ -74,7 +76,7 @@ def checked_capital(trend, report, previous, notes):
     prior, current = (capital_points(r, opening) for r in pair)
     if not ({opening, previous.period} <= prior.keys() and {opening, previous.period, report.period} <= current.keys()):
         why = "库存股金额不能换算股数，" if any(r.field("treasury_amount").value not in (None, 0) for r in pair) else ""
-        return missing(why + "年初至季末股本记录缺失、冲突或公开日待核")
+        return missing(why + CAPITAL_PENDING)
     if prior[opening] != current[opening] or changes(prior, opening, previous.period) != changes(current, opening, previous.period):
         return missing("相邻两份报告采用的前期股本变动记录不一致")
 

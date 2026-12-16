@@ -131,14 +131,16 @@ def search_indices(query: str | None = None) -> list[IndexDefinition]:
     return [index for index in INDICES if any(value in alias for alias in index.aliases)]
 
 
-def public_index(index: IndexDefinition, writable: bool = False) -> dict:
+def public_index(index: IndexDefinition, writable: bool = False, *, dayk: bool = False) -> dict:
     """生成公开身份与能力，不暴露存储路径。"""
     if get_index(index.index_id) != index:
         raise SnapshotError("unknown_index_definition")
+    from .overview_policy import PRICE_POLICY
+    by_exchange = dayk and index.index_id in OVERVIEW_IDS
     return {"index_id": index.index_id, "code": index.code, "name": index.name,
-            "full_name": index.full_name, "provider": index.provider, "return_type": "price",
-            "frequency": "daily", "aliases": list(index.aliases), "storage_decimals": index.storage_decimals,
-            "source_policy_version": index.source_policy_version,
+            "full_name": index.full_name, "provider": index.index_id.split(':')[0] if by_exchange else index.provider, "return_type": "price",
+            "frequency": "daily", "aliases": list(index.aliases), "storage_decimals": 4 if by_exchange else index.storage_decimals,
+            "source_policy_version": PRICE_POLICY if dayk else index.source_policy_version,
             "capabilities": {"ohlc": "available", "amount": "unavailable", "valuation": "unavailable"},
-            "limitations": list(LIMITATIONS) + ([ROUNDING_LIMIT] if index.storage_decimals == 4 else []),
+            "limitations": [LIMITATIONS[0], "按官方原始日行情及其精度入库。"] if dayk else list(LIMITATIONS) + ([ROUNDING_LIMIT] if index.storage_decimals == 4 else []),
             "writable": writable}

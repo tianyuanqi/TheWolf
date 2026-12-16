@@ -8,6 +8,7 @@ import hashlib
 import re
 from urllib.parse import urlparse, parse_qs
 
+from pmi.market_data.history_config import history_start
 from pmi.market_data.storage.database import StorageError
 
 SERIES = ('UST:PAR:10Y', 'UST:PAR:30Y')
@@ -123,6 +124,11 @@ class YieldRow:
                      for series, value in zip(SERIES, (self.ten, self.thirty)))
 
 
+def earliest(until: str) -> str:
+    """统一取数范围，仅影响新请求，不重写以往的审计依据。"""
+    return history_start(date.fromisoformat(until), date.fromisoformat(START)).isoformat()
+
+
 def months_since(last: dict[str, str], until: str) -> list[str]:
     """从较早的序列末条所在月取至本月，包含跨月时尚无数据的新月。"""
     day(until)
@@ -130,7 +136,7 @@ def months_since(last: dict[str, str], until: str) -> list[str]:
         raise YieldError('两条美债序列尚未完成初始化，请先回补历史')
     for value in last.values():
         day(value)
-    start = min(last.values())
+    start = max(min(last.values()), earliest(until))
     if start > until:
         raise YieldError('截止日期早于已存数据')
     year, month = int(start[:4]), int(start[5:7])

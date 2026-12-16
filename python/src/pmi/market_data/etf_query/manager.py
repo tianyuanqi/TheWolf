@@ -1,6 +1,7 @@
 """管理人官方净值登记。各源翻译请求和原表，共用日期、数值与分页校验。"""
 from __future__ import annotations
 
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -298,6 +299,7 @@ def cached_product(store, c, source, sid):
     return None
 
 
+@lru_cache(maxsize=2048)
 def locator_ok(url: str, sid: str) -> bool:
     """校验管理人净值原件可归属到所选 ETF。"""
     return any(s.matches(url, sid) for s in SOURCES.values())

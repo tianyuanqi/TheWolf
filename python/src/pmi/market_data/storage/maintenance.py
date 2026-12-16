@@ -1,4 +1,5 @@
 """服务存活期间的本地完整性维护；与金融采集调度完全分开。"""
+from pmi.market_data import run_log, work
 from threading import Event, Lock, Thread
 from typing import Callable
 
@@ -16,6 +17,7 @@ class Maintenance:
         self._thread = None
         self.failure = None
 
+    @work.active()
     def check_once(self) -> None:
         state = self.integrity.status()
         if state['quarantined']:
@@ -24,7 +26,8 @@ class Maintenance:
         kind = 'full' if state['full_due'] else 'structure' if state['structure_due'] else None
         if kind is not None:
             self.clear()
-            self.integrity.run(kind, semantic_check=lambda connection: check_all(self.database, connection, include_query=False))
+            with run_log.operation("integrity", kind=kind):
+                self.integrity.run(kind, semantic_check=lambda connection: check_all(self.database, connection, include_query=False))
 
     def start(self) -> None:
         with self._mutex:

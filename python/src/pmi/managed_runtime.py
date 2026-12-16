@@ -101,7 +101,8 @@ def main() -> None:
         record_read, record_write = os.pipe()
         read_fd, write_fd = os.pipe(); watches.append(write_fd)
         stream = (run/'service.log').open('wb'); streams.append(stream); register('service.log')
-        command = [value['python'], '-B', '-m', 'pmi.service', *service_arguments(value), '--managed-run-id', run_id,
+        command = [value['python'], '-B', '-m', 'pmi.service', *service_arguments(value),
+                   '--log-dir', str(Path(payload['config_path']).parent / 'logs'), '--managed-run-id', run_id,
                    '--managed-control-fd', str(record_write), '--managed-watch-fd', str(read_fd)]
         service = subprocess.Popen(command, cwd=repo, env=env, pass_fds=(read_fd,record_write), stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
         children.append(service);os.close(read_fd);os.close(record_write)

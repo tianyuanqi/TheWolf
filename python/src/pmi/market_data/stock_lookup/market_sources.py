@@ -1,5 +1,6 @@
 """由本地登记生成市场下载范围，在用户点击后按股、按期间取得对应资料。"""
 
+from pmi.market_data.history_config import history_years
 from dataclasses import dataclass, field
 from datetime import date
 from hashlib import sha256
@@ -266,7 +267,7 @@ class MarketDownload:
                 or str(period) in gaps
             ):
                 raise invalid("未披露期间的公司、时点或依据无法核对")
-            if period.year >= self.cutoff.year - 5:
+            if period.year >= self.cutoff.year - history_years():
                 gaps[str(period)] = item
         return gaps
 
@@ -403,15 +404,15 @@ class MarketDownload:
 
     def read_finance(self, reports: list[dict], material: Material) -> None:
         """逐期核对。已保存且披露版本相同的报告沿用原件，更正与待补期间重新提取。"""
-        first = date(self.cutoff.year - 5, 1, 1).isoformat()
+        first = date(self.cutoff.year - history_years(), 1, 1).isoformat()
         latest = {r["period_end"]: r for r in reports if r["period_end"] >= first}
-        absent = self.previous_finance.keys() - latest.keys()
+        absent = {end for end in self.previous_finance if end >= first} - latest.keys()
         if absent:
             raise FinanceFailure({end:"公告版本 · 新目录缺少之前核验的期间" for end in absent},
                                  material.spec.get("index_issue"), "本次披露索引缺少已核验期间，已保留上次的财报")
         remote = self.remote if material.spec.get("provider") else None
         gaps = {} if remote else self.financial_gaps()
-        year_ends = {f"{y}-12-31" for y in range(self.cutoff.year - 5, self.cutoff.year)}
+        year_ends = {f"{y}-12-31" for y in range(self.cutoff.year - history_years(), self.cutoff.year)}
         pending = {end: "尚缺该年度的正式披露索引或未披露依据" for end in sorted(year_ends - latest.keys() - gaps.keys())}
         listed = None
         if self.listing_folder:
@@ -421,6 +422,9 @@ class MarketDownload:
                 listed, evidence, path = listing
                 material.spec.update(listed_on=str(listed), listing_evidence=evidence)
                 material.originals[sha256(local_bytes(path, MAX_FILE)).hexdigest()] = path
+        if listed:
+            latest = {on: row for on, row in latest.items() if on >= str(listed)}
+            pending = {on: issue for on, issue in pending.items() if on >= str(listed)}
         checks = period_checks(latest, gaps, self.cutoff, listed)
         rows, versions, refresh_issues = [], {}, {}
         for end, filing in latest.items():

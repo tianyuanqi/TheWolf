@@ -38,9 +38,16 @@ def szse_parts(content: bytes, day: str) -> list[tuple[str, str]]:
             return []
         if meta['subname'] != day:
             raise ActivityError('source_date_mismatch')
-        wanted = ('主板A股', '创业板A股')
-        selected = [(unescape(r['lbmc']).strip(), r['cjje']) for r in rows if unescape(r['lbmc']).strip() in wanted]
-        if len(selected) != 2 or {x[0] for x in selected} != set(wanted):
+        wanted = {'主板A股', '创业板A股'}
+        if day < '2021-04-06':
+            wanted.add('中小板')
+        selected = []
+        for r in rows:
+            label = unescape(r['lbmc']).strip()
+            if label in wanted or label == '创业板' and day < '2021-04-06':
+                selected.append((label, r['cjje']))
+        if (len(selected) != len(wanted) or
+                {'创业板A股' if name == '创业板' else name for name, _ in selected} != wanted):
             raise ValueError()
         result = []
         for name, value in selected:
@@ -57,7 +64,7 @@ def szse_parts(content: bytes, day: str) -> list[tuple[str, str]]:
 
 
 def original_parts(original: Original, market: str, day: str) -> list[tuple[str, str]]:
-    """逐份检查与重放共用；不为校验单份日报构造整个三年快照。"""
+    """逐份检查与重放共用；不为校验单份日报构造整个历史快照。"""
     if len(original.content) > MARKET_MAX_BYTES:
         raise ActivityError('source_size_exceeded')
     if original.source != market or original.url != daily_url(market, day):

@@ -374,6 +374,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/overview-update/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["overviewRun"];
+        put?: never;
+        /** @description 仅手动更新配置内的总览指数与量额。请求号绑定本次任务，重复请求仅重放首次回执。 */
+        post: operations["startOverviewRun"];
+        delete?: never;
+        options: operations["preflightOverviewRun"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/overview-update/status": {
         parameters: {
             query?: never;
@@ -597,6 +614,22 @@ export interface paths {
         post?: never;
         delete?: never;
         options: operations["preflightstockCatalog"];
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stocks/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["stockQuotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options: operations["preflightstockQuotes"];
         head?: never;
         patch?: never;
         trace?: never;
@@ -911,6 +944,8 @@ export interface components {
             legacy_used: number;
             assets: components["schemas"]["DataConsoleAsset"][];
             runs: components["schemas"]["DataConsoleRun"][];
+            /** @description 仅 quick=1 冷启动时可返回。清单只含首批已核实的标的，须随后完整读取，再计数或开启更新。 */
+            inventory_pending?: boolean;
         };
         DataConsolePriceWindow: {
             asset: components["schemas"]["StockLookupId"];
@@ -1195,9 +1230,9 @@ export interface components {
         /** @enum {string} */
         IndexSeriesId: "csi:000300:price" | "sse:000001:price" | "csi:000852:price" | "szse:399001:price" | "szse:399006:price" | "sse:000688:price";
         /** @enum {string} */
-        IndexSeriesSource: "csindex" | "cnindex" | "eastmoney";
+        IndexSeriesSource: "csindex" | "cnindex" | "eastmoney" | "sse" | "szse";
         /** @enum {string} */
-        IndexSeriesSourcePolicy: "index-csindex-eastmoney-exact-v1" | "index-cnindex-eastmoney-rounding-aware-v1";
+        IndexSeriesSourcePolicy: "index-csindex-eastmoney-exact-v1" | "index-cnindex-eastmoney-rounding-aware-v1" | "index-official-daily-v3";
         /** @description 官方原值以十进制字符串保留两位或四位；深圳四位值仅核验时HALF_UP到两位，不改写存储或计算输入。 */
         IndexSeriesPoint: string;
         IndexSeriesRawPoint: string;
@@ -1230,10 +1265,10 @@ export interface components {
             feature_version: "index-series-v2";
             /** @constant */
             catalog_version: "index-catalog-v1";
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
-            /** @constant */
-            window_years: 3;
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
+            /** @enum {integer} */
+            window_years: 3 | 5 | 10;
             source_policy_versions: components["schemas"]["IndexSeriesSourcePolicy"][];
             network: components["schemas"]["IndexSeriesNetworkPolicy"];
             periodic?: components["schemas"]["OverviewPeriodicPolicy"];
@@ -1264,7 +1299,7 @@ export interface components {
             name: string;
             full_name: string | null;
             /** @enum {string} */
-            provider: "csindex" | "cnindex";
+            provider: "csindex" | "cnindex" | "sse" | "szse";
             /** @constant */
             return_type: "price";
             /** @constant */
@@ -1297,7 +1332,7 @@ export interface components {
             name: string;
             full_name: string | null;
             /** @enum {string} */
-            provider: "csindex" | "cnindex";
+            provider: "csindex" | "cnindex" | "sse" | "szse";
             /** @constant */
             return_type: "price";
             /** @constant */
@@ -1305,7 +1340,7 @@ export interface components {
         };
         IndexSeriesWindow: {
             /** @enum {string} */
-            version: "three-natural-years-before-shanghai-day-v1" | "three-natural-years-through-shanghai-close-v1";
+            version: "three-natural-years-before-shanghai-day-v1" | "three-natural-years-through-shanghai-close-v1" | "overview-before-shanghai-day-v2" | "overview-through-shanghai-close-v2";
             anchor_date: components["schemas"]["Day"];
             natural_start: components["schemas"]["Day"];
             start: components["schemas"]["Day"];
@@ -1329,22 +1364,20 @@ export interface components {
             /** @constant */
             timezone: "Asia/Shanghai";
             exclude_anchor_day: boolean;
-            supported_years: (2023 | 2024 | 2025 | 2026)[];
+            supported_years: (2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026)[];
             sources: components["schemas"]["IndexSeriesCalendarSource"][];
             limitations: string[];
         };
         IndexSeriesVerification: {
             /** @enum {string} */
-            mode: "exact" | "rounding_aware";
+            mode: "exact" | "rounding_aware" | "official_only";
             /** @enum {string} */
-            primary_source: "csindex" | "cnindex";
-            /** @constant */
-            verification_source: "eastmoney";
-            /** @constant */
-            comparison_decimals: 2;
+            primary_source: "csindex" | "cnindex" | "sse" | "szse";
+            verification_source: "eastmoney" | null;
+            comparison_decimals: 2 | null;
             comparison_rounding: "ROUND_HALF_UP" | null;
-            /** @constant */
-            result: "matched";
+            /** @enum {string} */
+            result: "matched" | "locally_validated";
             limitations: string[];
         };
         IndexSeriesEvidenceRef: {
@@ -1411,8 +1444,8 @@ export interface components {
             catalog_version: "index-catalog-v1";
             instrument: components["schemas"]["IndexSeriesInstrument"];
             source_policy_version: components["schemas"]["IndexSeriesSourcePolicy"];
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
             /** @constant */
             unit: "点";
             /** @constant */
@@ -1509,7 +1542,7 @@ export interface components {
             job_id: string | null;
             trigger: ("manual" | "startup") | null;
             /** @enum {string} */
-            stage: "idle" | "preparing" | "fetching_csindex" | "fetching_cnindex" | "fetching_eastmoney" | "validating" | "publishing" | "completed" | "failed" | "interrupted";
+            stage: "idle" | "preparing" | "fetching_csindex" | "fetching_cnindex" | "fetching_sse" | "fetching_szse" | "fetching_eastmoney" | "validating" | "publishing" | "completed" | "failed" | "interrupted";
             result: ("business_changed" | "evidence_changed" | "unchanged" | "source_not_ready" | "failed" | "interrupted") | null;
             started_at: string | null;
             finished_at: string | null;
@@ -1625,8 +1658,8 @@ export interface components {
             snapshot_id: components["schemas"]["ObjectId"];
             /** @constant */
             formula_version: "index-price-calculations-v1";
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
             anchor_date: components["schemas"]["Day"];
             /** @constant */
             pit_grade: "latest_only";
@@ -1652,7 +1685,8 @@ export interface components {
         MarketActivityPolicy: {
             version: string;
             binding_version: string;
-            window_years: number;
+            /** @enum {integer} */
+            window_years: 3 | 5 | 10;
             sources: {
                 series: string;
                 source: string;
@@ -1887,8 +1921,8 @@ export interface components {
                 activity_object_id: components["schemas"]["ObjectId"];
                 /** @enum {string} */
                 relation: "same_source_object" | "different_source_objects";
-                /** @constant */
-                comparison: "exact_available_values_match";
+                /** @enum {string} */
+                comparison: "exact_available_values_match" | "instrument_and_date";
                 rows: {
                     trade_date: string;
                     price_object_id?: components["schemas"]["ObjectId"];
@@ -1955,7 +1989,7 @@ export interface components {
                 components: {
                     sse: components["schemas"]["MarketActivityFact"][];
                     szse: components["schemas"]["MarketActivityFact"][];
-                    bse: components["schemas"]["MarketActivityFact"][];
+                    bse?: components["schemas"]["MarketActivityFact"][];
                 };
             }[];
             completion_basis: components["schemas"]["IndexSeriesCompletionBasis"] | components["schemas"]["ThreeMarketCompletionBasis"];
@@ -2040,6 +2074,13 @@ export interface components {
             /** @constant */
             ledger_version: "overview-periodic-ledger-v1";
             scope_id: string;
+            manual?: {
+                since: components["schemas"]["Day"];
+                first_day: components["schemas"]["Day"];
+                index_requests?: number;
+                activity_requests?: number;
+                daily_requests?: number;
+            };
         };
         ThreeMarketCalendarSource: {
             /** @enum {integer} */
@@ -2058,7 +2099,7 @@ export interface components {
             timezone: "Asia/Shanghai";
             /** @constant */
             exclude_anchor_day: true;
-            supported_years: (2023 | 2024 | 2025 | 2026)[];
+            supported_years: (2016 | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025 | 2026)[];
             sources: components["schemas"]["ThreeMarketCalendarSource"][];
             limitations: string[];
         };
@@ -2273,6 +2314,13 @@ export interface components {
             input_selected_at: string;
             holder_reports: components["schemas"]["EtfHolderCatalog"];
             amount_60?: string | null;
+            daily_sources?: {
+                /** @enum {string} */
+                field: "shares" | "nav" | "close" | "amount" | "volume";
+                public_day: components["schemas"]["Day"];
+                host: string;
+                reference: components["schemas"]["PublicDigest"];
+            }[];
         };
         EtfGroup: {
             id: components["schemas"]["PublicDigest"];
@@ -2433,6 +2481,7 @@ export interface components {
             data_status: components["schemas"]["EtfDataStatus"];
             rule: components["schemas"]["EtfRule"];
             pool: components["schemas"]["EtfPool"];
+            daily_end?: components["schemas"]["Day"];
         };
         EtfOperation: {
             request_id: string;
@@ -2631,8 +2680,8 @@ export interface components {
             snapshot_id: components["schemas"]["ObjectId"];
             /** @constant */
             formula_version: "index-price-calculations-v1";
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
             anchor_date: components["schemas"]["Day"];
             /** @constant */
             pit_grade: "latest_only";
@@ -2719,8 +2768,8 @@ export interface components {
             snapshot_id: components["schemas"]["ObjectId"];
             /** @constant */
             formula_version: "index-price-calculations-v1";
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
             anchor_date: components["schemas"]["Day"];
             /** @constant */
             pit_grade: "latest_only";
@@ -2738,8 +2787,8 @@ export interface components {
             snapshot_id: components["schemas"]["ObjectId"];
             /** @constant */
             formula_version: "index-price-calculations-v1";
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
             anchor_date: components["schemas"]["Day"];
             /** @constant */
             pit_grade: "latest_only";
@@ -2768,6 +2817,7 @@ export interface components {
             first_observation_id: components["schemas"]["ObjectId"] | null;
             source_coverage: components["schemas"]["StoredDateRange"];
             binding: string;
+            daily_revision?: components["schemas"]["PublicDigest"];
         };
         MarketVersions: {
             store_id: string;
@@ -2796,8 +2846,8 @@ export interface components {
             snapshot_id: components["schemas"]["ObjectId"];
             /** @constant */
             formula_version: "index-price-calculations-v1";
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
             anchor_date: components["schemas"]["Day"];
             /** @constant */
             pit_grade: "latest_only";
@@ -2835,8 +2885,8 @@ export interface components {
             snapshot_id: components["schemas"]["ObjectId"];
             /** @constant */
             formula_version: "index-price-calculations-v1";
-            /** @constant */
-            calendar_version: "cn-indices-sse-szse-2023-2026-v1";
+            /** @enum {string} */
+            calendar_version: "cn-indices-sse-szse-2023-2026-v1" | "cn-indices-sse-szse-2016-2026-v2";
             anchor_date: components["schemas"]["Day"];
             /** @constant */
             pit_grade: "latest_only";
@@ -2915,8 +2965,8 @@ export interface components {
                 activity_object_id: components["schemas"]["ObjectId"];
                 /** @enum {string} */
                 relation: "same_source_object" | "different_source_objects";
-                /** @constant */
-                comparison: "exact_available_values_match";
+                /** @enum {string} */
+                comparison: "exact_available_values_match" | "instrument_and_date";
             } | null;
             /** @description 固定发布全覆盖的实际周期起止日，仅日期导航，不含范围外行情值。 */
             navigation_periods: components["schemas"]["StoredDateRange"][];
@@ -3102,6 +3152,15 @@ export interface components {
             /** @enum {string} */
             kind?: "etf";
         };
+        StockListQuote: {
+            id: components["schemas"]["StockLookupId"];
+            date: components["schemas"]["Day"];
+            close: string;
+            change_pct: string | null;
+        };
+        StockQuotes: {
+            items: components["schemas"]["StockListQuote"][];
+        };
         StockCatalog: {
             items: components["schemas"]["StockIdentity"][];
             total: number;
@@ -3145,6 +3204,8 @@ export interface components {
             job_active?: boolean;
             /** @description 本次下载的五个模块全部应有字段已从 SQLite 核实可读。 */
             page_complete?: boolean;
+            /** @enum {integer} */
+            history_years?: 3 | 5 | 10;
             local_plan_id?: components["schemas"]["PublicDigest"];
             requested_id: components["schemas"]["StockLookupId"];
             stock: components["schemas"]["StockIdentity"];
@@ -3493,6 +3554,8 @@ export interface components {
             source: string;
         };
         EtfQueryView: {
+            /** @description 仅 quick=1 时可返回。旧报告的分红证据仍需解析，依赖它的涨跌幅和跟踪收益留空。以相同参数去掉 quick 重读完整结果。 */
+            reports_pending?: boolean;
             latest_rows?: {
                 quote?: components["schemas"]["EtfQueryRow"];
                 shares?: components["schemas"]["EtfQueryRow"];
@@ -3582,6 +3645,21 @@ export interface components {
             code: "source_not_connected" | "mapping_missing" | "request_failed" | "save_failed" | "interrupted" | "not_published" | "missing_input" | "history_incomplete" | "inapplicable";
             reason: string;
         };
+        OverviewRun: {
+            request_id: components["schemas"]["RequestId"];
+            instance_id: components["schemas"]["PublicInstanceId"];
+            config_id: components["schemas"]["PublicDigest"];
+            /** @enum {string} */
+            state: "running" | "completed" | "failed" | "unknown";
+            stage: string;
+            results: {
+                name: string;
+                /** @enum {string} */
+                state: "success" | "no_new_data" | "failed";
+                message: string;
+                updated_dates: components["schemas"]["Day"][];
+            }[];
+        };
     };
     responses: never;
     parameters: {
@@ -3604,7 +3682,9 @@ export type $defs = Record<string, never>;
 export interface operations {
     dataConsole: {
         parameters: {
-            query?: never;
+            query?: {
+                quick?: "1";
+            };
             header: {
                 "X-Wolf-Client": components["parameters"]["ClientMarker"];
                 "X-Wolf-Expected-Instance": components["parameters"]["ExpectedInstance"];
@@ -7161,6 +7241,274 @@ export interface operations {
             };
         };
     };
+    overviewRun: {
+        parameters: {
+            query: {
+                request_id: components["schemas"]["RequestId"];
+            };
+            header: {
+                "X-Wolf-Client": components["parameters"]["ClientMarker"];
+                "X-Wolf-Expected-Instance": components["parameters"]["ExpectedInstance"];
+                "X-Wolf-Expected-Config": components["parameters"]["ExpectedConfig"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewRun"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            400: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError400"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            403: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError403"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexSeriesError"] | components["schemas"]["BoundaryError409"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            422: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError422"];
+                };
+            };
+            /** @description 未处理异常不泄露内部资料；写入结果不能据此推定回滚。 */
+            500: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["InternalError"];
+                };
+            };
+        };
+    };
+    startOverviewRun: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Wolf-Client": components["parameters"]["ClientMarker"];
+                "X-Wolf-Expected-Instance": components["parameters"]["ExpectedInstance"];
+                "X-Wolf-Expected-Config": components["parameters"]["ExpectedConfig"];
+                "X-Wolf-Request-Id": components["parameters"]["RequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            202: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewRun"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            400: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError400"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            403: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError403"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexSeriesError"] | components["schemas"]["BoundaryError409"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            415: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError415"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            422: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError422"];
+                };
+            };
+            /** @description 未处理异常不泄露内部资料；写入结果不能据此推定回滚。 */
+            500: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["InternalError"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            503: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError503"];
+                };
+            };
+        };
+    };
+    preflightOverviewRun: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: string;
+                "Access-Control-Request-Method": "GET" | "POST";
+                "Access-Control-Request-Headers": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Valid metadata-only preflight. No body or business I/O. */
+            204: {
+                headers: {
+                    "Access-Control-Allow-Origin"?: string;
+                    "Access-Control-Allow-Methods"?: string;
+                    "Access-Control-Allow-Headers"?: string;
+                    "Access-Control-Max-Age"?: "0";
+                    Vary?: "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed preflight. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError400"];
+                };
+            };
+            /** @description Host, Origin or metadata denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError403"];
+                };
+            };
+            /** @description Preflight route/method fallback; no business I/O. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError404"];
+                };
+            };
+            /** @description Preflight route/method fallback; no business I/O. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError405"];
+                };
+            };
+        };
+    };
     overviewUpdateStatus: {
         parameters: {
             query?: never;
@@ -7640,6 +7988,7 @@ export interface operations {
                 period: "20" | "60" | "120" | "260";
                 end?: string;
                 group?: components["schemas"]["PublicDigest"];
+                daily_revision?: components["schemas"]["PublicDigest"];
             };
             header: {
                 "X-Wolf-Client": components["parameters"]["ClientMarker"];
@@ -8684,7 +9033,9 @@ export interface operations {
     };
     marketVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                etf_daily?: "1";
+            };
             header: {
                 "X-Wolf-Client": components["parameters"]["ClientMarker"];
                 "X-Wolf-Expected-Instance": components["parameters"]["ExpectedInstance"];
@@ -9010,6 +9361,7 @@ export interface operations {
         parameters: {
             query: {
                 end: string;
+                daily_revision?: components["schemas"]["PublicDigest"];
             };
             header: {
                 "X-Wolf-Client": components["parameters"]["ClientMarker"];
@@ -9294,6 +9646,183 @@ export interface operations {
         };
     };
     preflightstockCatalog: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: string;
+                "Access-Control-Request-Method": "GET";
+                "Access-Control-Request-Headers": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Valid metadata-only preflight. No body or business I/O. */
+            204: {
+                headers: {
+                    "Access-Control-Allow-Origin"?: string;
+                    "Access-Control-Allow-Methods"?: string;
+                    "Access-Control-Allow-Headers"?: string;
+                    "Access-Control-Max-Age"?: "0";
+                    Vary?: "Origin, Access-Control-Request-Method, Access-Control-Request-Headers";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed preflight. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError400"];
+                };
+            };
+            /** @description Host, Origin or metadata denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError403"];
+                };
+            };
+            /** @description Preflight route/method fallback; no business I/O. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError404"];
+                };
+            };
+            /** @description Preflight route/method fallback; no business I/O. */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError405"];
+                };
+            };
+        };
+    };
+    stockQuotes: {
+        parameters: {
+            query: {
+                quick?: "1";
+                ids: string;
+            };
+            header: {
+                "X-Wolf-Client": components["parameters"]["ClientMarker"];
+                "X-Wolf-Expected-Instance": components["parameters"]["ExpectedInstance"];
+                "X-Wolf-Expected-Config": components["parameters"]["ExpectedConfig"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 当前绑定实例的股票查询结果。 */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockQuotes"];
+                };
+            };
+            /** @description 新指数特性响应；身份已接受的业务响应携带实例与新配置摘要。 */
+            400: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoundaryError400"];
+                };
+            };
+            /** @description 请求未完成，按错误原因和实例绑定处理。 */
+            403: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessError"] | components["schemas"]["BoundaryError403"];
+                };
+            };
+            /** @description 请求未完成，按错误原因和实例绑定处理。 */
+            404: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessError"] | components["schemas"]["BoundaryError404"];
+                };
+            };
+            /** @description 请求未完成，按错误原因和实例绑定处理。 */
+            409: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessError"] | components["schemas"]["BoundaryError409"];
+                };
+            };
+            /** @description 请求未完成，按错误原因和实例绑定处理。 */
+            422: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessError"] | components["schemas"]["BoundaryError422"];
+                };
+            };
+            /** @description 未处理异常不泄露内部资料；写入结果不能据此推定回滚。 */
+            500: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": components["schemas"]["InternalError"];
+                };
+            };
+            /** @description 请求未完成，按错误原因和实例绑定处理。 */
+            503: {
+                headers: {
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Wolf-Instance": components["headers"]["ResponseInstance"];
+                    "X-Wolf-Config": components["headers"]["ResponseConfig"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BusinessError"] | components["schemas"]["BoundaryError503"];
+                };
+            };
+        };
+    };
+    preflightstockQuotes: {
         parameters: {
             query?: never;
             header: {
@@ -11390,6 +11919,7 @@ export interface operations {
     stockEtfQuery: {
         parameters: {
             query?: {
+                quick?: "1";
                 as_of?: string;
                 report?: string;
                 days?: "20" | "60" | "120" | "250";

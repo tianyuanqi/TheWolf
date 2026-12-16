@@ -21,8 +21,10 @@ from http_test_support import ReadClient, disk
 from sqlite_fixture import initialize
 
 REPO = Path(__file__).resolve().parents[2]
-CONFIG_IMPORTS = {('pmi.service','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.service_config','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.managed_config','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.periodic_scheduler','pmi.market_data.index_history_calendar.SHANGHAI')}
-PUBLIC = {"MarketData", "ReadUnavailable", "SnapshotError", "ActivityError", "ActivityOptions", "ACTIVITY_SERIES", "ACTIVITY_MARKET", "EtfOptions", "EtfError", "decode_etf_request", "etf_request_id", "PeriodicBudgetError", "StorageError", "StockSource", "StockError", "StockReadErrors", "check_catalog_root"}
+CONFIG_IMPORTS = {('pmi.service','pmi.market_data.periodic_budget.ManualGrant.parse'),
+                  ('pmi.managed_config','pmi.market_data.periodic_budget.ManualGrant.parse'),
+                  ('pmi.service','pmi.market_data.periodic_budget.ManualGrant'), ('pmi.managed_config','pmi.market_data.periodic_budget.ManualGrant'), ('pmi.service','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.service_config','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.managed_config','pmi.market_data.periodic_budget.PeriodicOptions'), ('pmi.periodic_scheduler','pmi.market_data.index_history_calendar.SHANGHAI')}
+PUBLIC = {"run_log", "work", "MarketData", "ReadUnavailable", "SnapshotError", "ActivityError", "ActivityOptions", "ACTIVITY_SERIES", "ACTIVITY_MARKET", "EtfOptions", "EtfError", "decode_etf_request", "etf_request_id", "PeriodicBudgetError", "StorageError", "StockSource", "StockError", "StockReadErrors", "check_catalog_root"}
 OLD_MODULES = {"index_calendar", "index_contract", "index_snapshot", "index_update",
                "index_fetch", "read_only", "writer_lock", "snapshot", "data_update",
                "sina_slice", "source_fetch", "trading_calendar", "read_service"}
@@ -30,6 +32,11 @@ OLD_MODULES = {"index_calendar", "index_contract", "index_snapshot", "index_upda
 # 非行情访问仅为安装包HTTP契约资源；同样固定到具体函数，不放行任意文件读取。
 # 固定到实际处理契约资源／受控配置／自有进程的函数；不能给任意金融I/O放行。
 RESOURCE_READS = {
+    # 热更新只能读取本地 Python 源码，不进入配置、数据和日志目录。
+    'pmi.hot_reload:_source': '36cbb12f20dc8de12c2f3b331183fad9bc8c0aed49821c654080dcaf99ad8bdc',
+    # 服务临时目录只固定行情源码、子进程入口及本地读取脚本。
+    'pmi.runtime_sources:_copy_code': '90d4af70737b1fcd188a5522f610a18c74816c571e77038452a2ea4519a934c2',
+    'pmi.runtime_sources:pinned_sources': 'b9945a68694e4a170999d6dae8e807ca34b188107dcf5a2f43cc990a70c87a99',
     'pmi.http_boundary:Boundary.__init__': 'b9143671d6fc5a61b0e55cfe6bbd414b8ee3d607c37f54e289dabbb172144b13',
     'pmi.http_contract:_validator': '58b51524010fe1f817eac199949e4cd86316d0d222ddfaf4f8b736bfdad69259',
     'pmi.http_contract:response_value': 'c706667bd67b5d9a21dace969f7a517597f6c0e2ff1e492984142c6f98611e40',
@@ -39,11 +46,11 @@ RESOURCE_READS = {
     'pmi.managed_config:unique': '843cf6d79e9eb1b5591e6ac83b6880fef4f87010edc6aae7913f446247395c1d',
     'pmi.managed_config:location': '884b93371ae4a2d21edffe99a19cf7a6bd7542bd223cd3976796641ac1893397',
     'pmi.managed_config:disjoint': 'e771f3e5b903be0540dccf7a9450cc4461951e7e2e5c0344d525c14272c19f01',
-    'pmi.managed_config:parse': '047c91195bcaeebd52ea13cf3a0cb29c3edf2463aa22d195ed2be72b5b464b9e',
+    'pmi.managed_config:parse': '38c35c7b429c0aa72088d2ccb77ec6ba4938cdbc7dc29975d7aa7a8e905ef3b7',
     'pmi.managed_config:service_arguments': '0ebd84e44cd2e5531b686206926f97b1971c3ab07a4daf0801b40756d5e266aa',
     'pmi.managed_runtime:members': '1ba0d43b09e6d236ec1b1a6d65ca463ea0e32f77202fc8b34e8055a8647f4bbd',
     'pmi.managed_runtime:remove_tree': '326eeeeef74e166ed814a586d44af1680020f181daa2953e4a76aa3384973589',
-    'pmi.managed_runtime:main': 'b75b557060f858250f486bd52c6010706ad6b9d7c259c173d9f65fcd9bab0c9c',
+    'pmi.managed_runtime:main': 'b2458df728568dc1f21a2331ded7a94964e251f97c599e571c7c82cddbc422a7',
     'pmi.managed_runtime:main.request': 'b71c7e235696a6137d38ed9c2c3ae3f2ed44c527d1178124e3ab5a36c9d07fe6',
     'pmi.managed_runtime:main.wait_ready': '15f231276d38062d405a11e92e88059cc91487bcd62a425bd22a5220eb7a4cae',
     'pmi.managed_runtime:main.read_record': '2b4e95018a1c7db49ec595f439ddd57e7933217eaf6aa62bae440a4acc0a8896',
@@ -51,7 +58,7 @@ RESOURCE_READS = {
     'pmi.managed_runtime:main.browser_ready': 'f92a83c62602b0792f77218bf3f643377896f8b8ac8e1b7cfae8e43ee0dd720e',
     'pmi.managed_service:serve': 'df8b115f92a25eeb230194701d174cde238748d71534475580c98650fb2c0ecf',
     'pmi.managed_service:serve.watch': '9e13b95c29ba680c8f29a28322df4fd5cba3cf995a5dc26170742e674d638457',
-    'pmi.service:main': '8faea3ef9a199d8fa0475213f31a2e48b0525e49fb76abc61de806f3d2f02ac1',
+    'pmi.service:main': 'f832dfd7ccace2f891b81230efacbd2fcab898f5cbf39137dacfd0e17ca3c977',
     'pmi.http_contract.schema_graph:validator.build': '91526194d09e1a092343b829935ff3ee4067cbbc202875fef6eb1495f87569d4',
     'pmi.market_commands:configuration': '8b53b52153420cce8a12182b2a31835d037dc1d370bebe0b59b8431197521836',
 }
@@ -81,13 +88,13 @@ OPTIONAL_FIELDS = {
     "close_results:etf_failure_reason": {"code"},
     "etf_query.benchmark:history": {"upstream_status"},
     "etf_query.download:save_batch": {"raw", "mapping", "archive_evidence", "checkpoint"},
-    "etf_query.download:EtfDownloads._run": BATCH_FIELDS,
+    "etf_query.download:EtfDownloads._collect": BATCH_FIELDS,
     "etf_query.payouts:report_evidence": {"objid"},
     "etf_query.official:OfficialSources.collect": {"issues"},
     "etf_query.daily:sync": {"requested_period", "disclosure_dates"},
     "storage.database:Database.read": {"sqlite_errorcode"},
     "storage.database:Database.transaction": {"sqlite_errorcode"},
-    "stock_lookup.structured_service:StructuredStockLookup._download.failed.record": {"preview", "code"},
+    "stock_lookup.structured_service:StructuredStockLookup._collect_stock.failed.record": {"preview", "code"},
     "stock_lookup.mairui_finance:MairuiClient.fetch.send": {"length"},
     "stock_lookup.sse_prices:read_sse_prices.fetch": {"code"},
     "stock_lookup.sources:network_error": {"errno"},
@@ -188,6 +195,8 @@ def python_boundary(sources: dict[str, str]) -> dict:
             approved = {"requests", "akshare", "py_mini_racer"} if data else {"fastapi", "starlette", "uvicorn", "pydantic", "jsonschema"}
             # schema_graph沿用已锁定的Pydantic依赖，仅此模块可用其纯校验API。
             if module == 'pmi.http_contract.schema_graph': approved.add('pydantic_core')
+            if module == 'pmi.hot_reload' and full in {'watchfiles.PythonFilter', 'watchfiles.watch'}:
+                approved.add('watchfiles')
             if module.removeprefix("pmi.market_data.") in PDF_MODULES and data:
                 approved.update({"pdfminer", "pdfplumber"})
             if top not in sys.stdlib_module_names | approved | {"pmi", "__future__"}:
@@ -253,8 +262,7 @@ const input = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
 const violations = [], classified = [];
 const forbidden = new Set(['localStorage','indexedDB','caches','require','eval','Function',
   'showOpenFilePicker','showSaveFilePicker','FileReader','XMLHttpRequest','WebSocket','__TAURI_INTERNALS__']);
-const allowedSession = new Set(['sessionStorage.getItem(key)',
-  'sessionStorage.setItem(key,JSON.stringify({pending:current??null,history:previous}))']);
+const overviewOrder = new Set(['sessionStorage.getItem(key)', 'sessionStorage.removeItem(key)', 'sessionStorage.setItem(key,id)']);
 for (const [file, source] of Object.entries(input)) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true,
     file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
@@ -264,13 +272,13 @@ for (const [file, source] of Object.entries(input)) {
       const module = node.moduleSpecifier.text;
       const local = module.startsWith('./') && Object.keys(input).some(name => name === module.slice(2)+'.ts' || name === module.slice(2)+'.tsx');
       const contract = ['../../../contracts/generated/http','../../../contracts/generated/validators.mjs','../../../contracts/generated/manifest.json'].includes(module);
-      const etfStyle = file === 'EtfFlowPage.tsx' && ['./overview.css','./etfFlow.css'].includes(module);
-      const featureStyle = (file === 'StockLookupPage.tsx' && ['./overview.css', './stockLookup.css'].includes(module))
-        || (file === 'EtfQueryDetail.tsx' && module === './EtfQuery.css')
-        || (file === 'StockResearch.tsx' && module === './stockResearch.css');
-      const style = etfStyle || featureStyle || file === 'main.tsx' && module === './styles.css' || file === 'ProductionOverview.tsx' && module === './overview.css';
+      const etfStyle = file === 'EtfFlowPage.tsx' && module === './etfFlow.css';
+      const featureStyle = file === 'StockLookupPage.tsx' && module === './stockLookup.css'
+        || file === 'EtfQueryDetail.tsx' && module === './EtfQuery.css';
+      const style = etfStyle || featureStyle || file === 'main.tsx' && ['./styles.css', './dataConsole.css'].includes(module);
       const chart = ['OverviewCharts.tsx','EtfFlowChart.tsx','StockDetailCharts.tsx','EtfQueryChart.tsx'].includes(file) && ['echarts/core','echarts/charts','echarts/components','echarts/renderers'].includes(module);
-      if (!local && !contract && !style && !chart && !['react','react-dom/client'].includes(module)) issue(node, '未登记的浏览器依赖');
+      const header = file === 'InstrumentIdentity.tsx' && module === 'react-dom';
+      if (!local && !contract && !style && !chart && !header && !['react','react-dom/client'].includes(module)) issue(node, '未登记的浏览器依赖');
     }
     if (ts.isIdentifier(node) || ts.isStringLiteral(node)) {
       const word = node.text;
@@ -280,13 +288,13 @@ for (const [file, source] of Object.entries(input)) {
         const text = call?.getText(tree).replace(/\s/g,'');
         const recordCall = file === 'operationSession.ts' && ts.isCallExpression(call) && ['sessionStorage.getItem(key)','sessionStorage.setItem(key,text)','sessionStorage.key(i)'].includes(text);
         const recordLength = file === 'operationSession.ts' && ts.isPropertyAccessExpression(node.parent) && node.parent.getText(tree) === 'sessionStorage.length';
-        if (!recordCall && !recordLength && (file !== 'ManualUpdate.tsx' || !ts.isCallExpression(call) || !allowedSession.has(text))) issue(node, '操作身份以外的浏览器存储访问');
+        if (!recordCall && !recordLength && (file !== 'useOverviewUpdate.tsx' || !ts.isCallExpression(call) || !overviewOrder.has(text))) issue(node, '操作身份以外的浏览器存储访问');
         else classified.push({file, line: tree.getLineAndCharacterOfPosition(node.getStart()).line+1, usage:'操作身份，不是行情缓存'});
       }
       if (word === 'fetch' && !['apiClient.ts','indexSeriesClient.ts','activityClient.ts','etfFlowClient.ts','browserHost.ts'].includes(file)) issue(node, '页面绕过公共Client');
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const pages = file === 'App.tsx' ? ['./EtfFlowPage', './StockLookupPage', './DataConsolePage']
+      const pages = file === 'App.tsx' ? ['./OperationCenter', './EtfFlowPage', './StockLookupPage', './DataConsolePage']
         : file === 'ProductionOverview.tsx' ? ['./OverviewCharts'] : [];
       const arg = node.arguments[0];
       if (node.arguments.length !== 1 || !ts.isStringLiteral(arg) || !pages.includes(arg.text)
@@ -345,10 +353,10 @@ class DataLayerBoundaryTests(unittest.TestCase):
         self.assertEqual(public, {'scope_id', 'check_location', 'check_write_paths',
                                  'read_daily', 'latest_date', 'read_evidence',
                                  'status', 'is_active', 'update', 'index_policy', 'index_catalog',
-                                 'resolve_index', 'read_index_range', 'read_index_calculations', 'close_updates', 'wait_updates', 'storage_identity', 'storage_status', 'start_maintenance',
+                                 'resolve_index', 'read_index_range', 'read_index_calculations', 'close_updates', 'wait_updates', 'storage_identity', 'storage_status', 'start_maintenance', 'clear_views',
                                  'market_versions', 'price_view', 'activity_view', 'read_index_view',
                                  'read_index_original', 'activity', 'activity_scope_id', 'activity_anchor_date', 'activity_market_anchors', 'periodic_status', 'periodic_check', 'etf_flow',
-                                 'update_index_daily', 'update_etf_shares', 'update_stock_daily', 'stock_lookup'})
+                                 'update_overview', 'update_index_daily', 'update_etf_shares', 'update_stock_daily', 'stock_lookup'})
         self.assertFalse(hasattr(data.stock_lookup, 'store'))
         self.assertFalse(hasattr(data.stock_lookup, 'source'))
         self.assertIs(type(data.scope_id), str)

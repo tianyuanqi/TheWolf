@@ -16,7 +16,9 @@ from . import models
 
 logger = logging.getLogger(__name__)
 _COMBINED_COMPONENTS = frozenset({'StoredPriceView', 'StoredPriceOverview', 'StoredPriceRange', 'StoredActivityView', 'StoredActivityRange', 'StoredMarketOverview', 'IndexSeriesCombinedView', 'IndexSeriesOverviewView',
-                                 'IndexSeriesViewResponse', 'MarketActivityCombinedView'})
+                                 'IndexSeriesViewResponse', 'MarketActivityCombinedView',
+                                 'DataConsoleSnapshot', 'DataConsolePreview', 'StockCatalog', 'StockResearch',
+                                 'StockDetail', 'EtfView', 'EtfQueryView'})
 
 
 class ContractResponseError(ValueError):

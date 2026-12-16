@@ -19,7 +19,7 @@ def one_year(day: str) -> str:
     return current.replace(year=current.year - 1, day=min(current.day, monthrange(current.year - 1, current.month)[1])).isoformat()
 
 
-def selected_sources(rows: list[dict], sources: list[dict]) -> list[dict]:
+def selected_sources(rows: list[dict], docs: Documents, source_list: int) -> list[dict]:
     """仅返回本次计算输入实际引用的来源说明；原件仍须显式证据请求。"""
     references = set()
     def visit(value):
@@ -32,7 +32,7 @@ def selected_sources(rows: list[dict], sources: list[dict]) -> list[dict]:
             for item in value:
                 visit(item)
     visit(rows)
-    return [source for source in sources if source['object_id'] in references]
+    return docs.matching_items(source_list, 'object_id', references)
 
 
 def activity_context(header: dict) -> dict:
@@ -86,11 +86,17 @@ class Views:
             return {'store_id': identity, 'indices': indices, 'markets': markets,
                     'etf': self._descriptor(connection, 'etf', 'etf-flow') if etf else None}
 
-    def _observation(self, connection, publication: str, observed: str) -> dict:
+    def _observation(self, connection, publication: str, observed: str, *, activity: bool = False) -> dict:
         if connection.execute('SELECT 1 FROM publication_observation WHERE publication_id=? AND observation_id=?',
                               (identifier(publication), identifier(observed))).fetchone() is None:
             raise StorageError('storage_observation_not_member')
-        receipt = Documents(connection).get(observed)
+        docs = Documents(connection)
+        if activity:
+            fields = docs.fields(docs.reference(observed).node_id)
+            if 'activity_id' not in fields or 'sources' not in fields or docs.decode(fields['activity_id']) != publication:
+                raise StorageError('storage_observation_not_member')
+            return {'source_list': fields['sources']}
+        receipt = docs.get(observed)
         if receipt.get('snapshot_id', receipt.get('activity_id')) != publication:
             raise StorageError('storage_observation_not_member')
         return receipt
@@ -141,15 +147,16 @@ class Views:
                        field: str, frequency: str, periods: tuple[int, ...], version: str) -> dict:
         with self.database.read() as connection:
             reader = Ranges(connection)
-            header = reader.header(publication, 'activity', series)
+            header = reader.header(publication, 'activity', series, for_view=True)
             if (header['price_snapshot_id'] or header['anchor_date']) != binding:
                 raise StorageError('storage_activity_binding_invalid')
-            receipt = self._observation(connection, publication, observed)
+            receipt = self._observation(connection, publication, observed, activity=True)
             dates = reader.dates(publication, 'activity', series)
             selection = plan(dates, start, end, frequency, periods)
             rows = reader.rows(publication, 'activity', series, selection)
             snapshot = {**header, 'activity_id': publication, 'rows': rows}
-            presence = reader.activity_presence(publication, series, field)
+            presence = reader.activity_presence(publication, series, field,
+                start=range_calculations.availability_start(dates, frequency))
             result = range_calculations.activity_series(snapshot, dates, presence, selection.visible_periods,
                                                        field, frequency, periods, version)
             return {'series_id': series, 'activity_id': publication, 'observation_id': observed,
@@ -159,7 +166,7 @@ class Views:
                 'field': field, 'frequency': frequency, 'ma_periods': sorted(periods), 'formula_version': version,
                 'calendar_version': header['calendar_version'], 'pit_grade': 'latest_only',
                 'navigation_periods': [{'start': group[0], 'end': group[-1]} for group in range_calculations.groups(dates, frequency)],
-                'series': result, 'sources': selected_sources(rows, receipt['sources']), 'source_policy_version': header['source_policy_version'], **activity_context(header)}
+                'series': result, 'sources': selected_sources(rows, reader.documents, receipt['source_list']), 'source_policy_version': header['source_policy_version'], **activity_context(header)}
 
     def market_overview(self, series: str, publication: str, observed: str, anchor: str, version: str) -> dict:
         from pmi.market_data.activity.calculations import formula_for
@@ -167,15 +174,16 @@ class Views:
             raise StorageError('range_parameters_invalid')
         with self.database.read() as connection:
             reader = Ranges(connection)
-            header = reader.header(publication, 'activity', series)
+            header = reader.header(publication, 'activity', series, for_view=True)
             if header['price_snapshot_id'] is not None or header['anchor_date'] != anchor:
                 raise StorageError('storage_activity_binding_invalid')
-            receipt = self._observation(connection, publication, observed)
+            receipt = self._observation(connection, publication, observed, activity=True)
             dates = reader.dates(publication, 'activity', series)
             selection = plan(dates, max(dates[0], one_year(dates[-1])), dates[-1], 'daily', ())
             rows = reader.rows(publication, 'activity', series, selection)
             snapshot = {**header, 'activity_id': publication, 'rows': rows}
-            presence = reader.activity_presence(publication, series, 'amount')
+            presence = reader.activity_presence(publication, series, 'amount',
+                start=range_calculations.availability_start(dates, 'daily'))
             trend = range_calculations.activity_series(snapshot, dates, presence, selection.visible_periods,
                                                        'amount', 'daily', (), version)
             return {'series_id': series, 'activity_id': publication, 'observation_id': observed,
@@ -184,4 +192,4 @@ class Views:
                 'requested_range': selection.requested, 'returned_range': selection.returned,
                 'calendar_version': header['calendar_version'], 'source_policy_version': header['source_policy_version'],
                 'navigation_periods': [{'start': day, 'end': day} for day in dates],
-                'sources': selected_sources(rows, receipt['sources']), 'series': trend, 'comparisons': range_calculations.market_comparison(snapshot), **activity_context(header)}
+                'sources': selected_sources(rows, reader.documents, receipt['source_list']), 'series': trend, 'comparisons': range_calculations.market_comparison(snapshot), **activity_context(header)}

@@ -412,7 +412,7 @@ class ShareCapitalTests(TestCase):
         exchange.baseline()
 
         def read(url, limit, *, json_body=None):
-            if url == ANNOUNCEMENTS and json_body["pageSize"] == 100:
+            if url == ANNOUNCEMENTS and json_body["pageSize"] == 50:
                 raise StockError("stock_material_unavailable", "隔离财报下载失败")
             if url.partition("?")[0] == HISTORY:
                 q = parse_qs(urlsplit(url).query)

@@ -160,7 +160,7 @@ class ThreeMarketTests(unittest.TestCase):
         with patch.object(fetch,'build_opener') as opener:
             opener.return_value.open.return_value=Response(item.content)
             got=fetch.fetch('bse-a-json',[WINDOW.end],self.rt.options,cancel)
-            self.assertEqual(got.content,item.content);self.assertEqual(cancel.waits,[60]);self.assertEqual(opener.return_value.open.call_count,1)
+            self.assertEqual(got.content,item.content);self.assertEqual(cancel.waits,[0]);self.assertEqual(opener.return_value.open.call_count,1)
         event=Event();event.set()
         with patch.object(fetch,'build_opener') as opener,self.assertRaisesRegex(ActivityError,'activity_cancelled'):
             fetch.fetch('bse-a-json',[WINDOW.end],self.rt.options,event)

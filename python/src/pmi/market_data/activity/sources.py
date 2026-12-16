@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal, localcontext
 from io import BytesIO
 import re
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 import zipfile
 from xml.etree import ElementTree
 
@@ -26,8 +26,18 @@ def url(series: str, dates: list[str]) -> str:
         'indexCode': index.code, 'startDate': dates[0], 'endDate': dates[-1], 'frequency': 'day'})
 
 
-def parse_index(series: str, original: Original, dates: list[str]) -> list[dict]:
-    """读取官方原数值及同记录OHLC；不以解析成功取代来源准入。"""
+def raw_dates(address: str) -> tuple[str, ...]:
+    """恢复国证量额分段原件的完整交易日，来源和精确 URL 仍由 parse_index 核验。"""
+    from pmi.market_data.index_history_calendar import trading_range
+    try:
+        query = parse_qs(urlsplit(address).query, strict_parsing=True)
+        return trading_range(query['startDate'][0], query['endDate'][0]).dates
+    except (KeyError, ValueError) as error:
+        raise ActivityError('source_identity_mismatch') from error
+
+
+def parse_index(series: str, original: Original, dates: list[str], *, check_empty: bool = False) -> list[dict]:
+    """读取官方原数值及同记录OHLC。仅取数时允许辨认合规空表，发布仍拒绝空表。"""
     expected = url(series, dates)
     # B来源补证原件省略frequency；同一固定端点的两种已登记日线URL均保留。
     accepted = {expected}
@@ -62,6 +72,7 @@ def parse_index(series: str, original: Original, dates: list[str]) -> list[dict]
                 raise ActivityError('invalid_source_response')
             if not isinstance(data['data'], list) or len(data['data']) > 1100:
                 raise ActivityError('invalid_source_response')
+            # 国证原值接口有行时 total 也可能是 0。行数以通过身份、日期核验的明细为准。
             for i, item in enumerate(data['data']):
                 if not isinstance(item, list) or len(item) != 11 or not isinstance(item[0], str) or not re.fullmatch('[0-9]{13}', item[0]):
                     raise ActivityError('source_date_mismatch')
@@ -74,25 +85,36 @@ def parse_index(series: str, original: Original, dates: list[str]) -> list[dict]
     except (KeyError, TypeError, IndexError, OverflowError, OSError) as error:
         raise ActivityError('invalid_source_response') from error
     found = [x['trade_date'] for x in rows]
-    if not rows or len(found) != len(set(found)) or set(found) - set(dates):
+    if (not rows and not check_empty) or len(found) != len(set(found)) or set(found) - set(dates):
         raise ActivityError('source_date_mismatch')
     return sorted(rows, key=lambda x: x['trade_date'])
 
 
 def sse_parts(content: bytes, day: str) -> list[tuple[str, str]]:
-    """沪市01主板A和03科创板原亿元分项；仅解析原值，不存两项相加的衍生结果。"""
+    """仅取对应日期的主板 A 和已开市科创板原亿元分项。"""
     root = load(content, source=True)
     try:
         records = root['result']
-        selected = [r for r in records if r['PRODUCT_CODE'] in ('01', '03')]
-        if len(selected) != 2 or {r['PRODUCT_CODE'] for r in selected} != {'01', '03'} or any(r['TRADE_DATE'] != day.replace('-', '') for r in selected):
+        if not isinstance(records, list) or len(records) > 100:
+            raise ActivityError('invalid_source_response')
+        if day <= '2021-12-24':
+            category, amount = 'PRODUCT_TYPE', 'TX_AMOUNT'
+            codes = {'1', '48'} if day >= '2019-07-22' else {'1'}
+            if any(r['CAL_DATE'][:10] != day for r in records):
+                raise ActivityError('source_date_mismatch')
+        else:
+            category, amount = 'PRODUCT_CODE', 'TRADE_AMT'
+            codes = {'01', '03'}
+        selected = [r for r in records if r[category] in codes]
+        if (len(selected) != len(codes) or {r[category] for r in selected} != codes or
+                category == 'PRODUCT_CODE' and any(r['TRADE_DATE'] != day.replace('-', '') for r in selected)):
             raise ActivityError('source_date_mismatch')
         with localcontext() as ctx:
             ctx.prec = 48
-            values = [number(r['TRADE_AMT']) for r in selected]
+            values = [number(r[amount]) for r in selected]
             if any(x != x.quantize(Decimal('.01')) for x in values):
                 raise ActivityError('source_precision_mismatch')
-            return [(r['PRODUCT_CODE'], r['TRADE_AMT']) for r in selected]
+            return [(r[category], r[amount]) for r in selected]
     except (KeyError, TypeError) as error:
         raise ActivityError('invalid_source_response') from error
 
@@ -136,6 +158,9 @@ def market_url(market: str, day: str) -> str:
     """沪市已核对的固定日报请求；深圳日期和北交所入口未核准时不构造请求。"""
     if market != 'sse':
         raise ActivityError('source_unverified')
+    if day <= '2021-12-24':
+        return 'https://query.sse.com.cn/commonQuery.do?' + urlencode({
+            'searchDate': day, 'sqlId': 'COMMON_SSE_SJ_GPSJ_CJGK_DAYCJGK_C', 'stockType': '90'})
     return 'https://query.sse.com.cn/commonQuery.do?' + urlencode({
         'sqlId': 'COMMON_SSE_SJ_GPSJ_CJGK_MRGK_C', 'PRODUCT_CODE': '01,02,03,11,17',
         'type': 'inParams', 'SEARCH_DATE': day})

@@ -1,5 +1,6 @@
 """同一原件的字段覆盖，以及与已命中目录独立的自然季度核对。"""
 
+from pmi.market_data.history_config import history_years
 from datetime import date
 import re
 
@@ -79,7 +80,7 @@ def period_checks(known: dict, excused: dict, cutoff: date, listed: date | None 
                   missing_reason="公告索引待核，尚无该期全文或明确未披露的依据") -> dict:
     """完整年度逐季核对。本年用已见较晚期次或上一年该期实际披露日作复核线索。"""
     checks = {}
-    for year in range(cutoff.year - 5, cutoff.year + 1):
+    for year in range(cutoff.year - history_years(), cutoff.year + 1):
         for suffix in ENDS:
             end = f"{year}-{suffix}"
             if end >= cutoff.isoformat() or listed and end < listed.isoformat() or end in known or end in excused:

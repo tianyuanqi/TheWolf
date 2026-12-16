@@ -1,4 +1,4 @@
-"""上交所官网 A 股日 K 原始成交价、股数和元金额，限定所选股票和三年日期窗口。"""
+"""上交所官网 A 股日 K 原始成交价、股数和元金额，限定所选股票和指定日期窗口。"""
 
 from datetime import datetime
 from decimal import Decimal
@@ -16,6 +16,13 @@ FIELDS = ("date", "open", "high", "low", "close", "volume", "amount")
 def price_url(sid, first, last):
     params = dict(begin=first.strftime("%Y%m%d"), end=last.strftime("%Y%m%d"), period="day", select=",".join(FIELDS))
     return f"https://{PRICE_HOST}:32042/v1/sh1/dayk/{sid[:6]}?" + urlencode(params)
+
+
+def _empty_close(raw, sid):
+    data = json.loads(raw)
+    return (isinstance(data, dict) and data.get("code") == sid[:6] and data.get("kline") == []
+            and all(type(data.get(k)) is int for k in ("begin", "end", "total"))
+            and 0 <= data["begin"] == data["end"] <= data["total"])
 
 
 def price_rows(raw, sid, first, last):
@@ -57,7 +64,7 @@ def read_sse_prices(inputs, sid, last, material, previous=None):
         attempted.add(url)
         stage = "request"
         try:
-            raw = inputs.fetch("prices", url, 2 * 1024 * 1024)
+            raw = window.fetch_prices(url, 2 * 1024 * 1024, span.dates, lambda data: _empty_close(data, sid))
             stage = "parse"
             rows = price_rows(raw, sid, start, end)
         except (StockError, ValueError, TypeError, KeyError) as exc:

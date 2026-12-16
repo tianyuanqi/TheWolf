@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from concurrent.futures import ThreadPoolExecutor
+from pmi.market_data.history_config import history_years
 from datetime import date, datetime, timedelta
 import logging
 import sqlite3
@@ -11,6 +11,7 @@ from threading import Event, Thread, RLock
 from time import time
 from urllib.parse import urlsplit
 
+from pmi.market_data import run_log, work
 from pmi.market_data.storage import Database, StorageError
 from pmi.market_data.storage.database import digest, now
 from pmi.market_data.storage.documents import Documents
@@ -35,7 +36,7 @@ def periods(as_of: date) -> dict[str, str]:
     """用同一个上海观察日计算首次下载窗口，实际报告期以已公开的来源清单为准。"""
     return {
         "prices": f"{price_start(as_of)} 至 {as_of}（含成交量、成交额）",
-        "finance": f"{as_of.year-5}—{as_of.year-1} 完整年度及 {as_of.year} 年已披露各期",
+        "finance": f"{as_of.year - history_years()}—{as_of.year-1} 完整年度及 {as_of.year} 年已披露各期",
         "annual": "截至 " + str(as_of) + " 最新已披露年报",
         "interim": "截至 " + str(as_of) + " 最新已披露中报",
     }
@@ -73,7 +74,7 @@ def parts_for(as_of: date, plan: dict | None) -> list[dict]:
 def plan_version(plan: dict) -> str:
     """本地范围沿用既有标识；涉及外部请求时一并固定来源、上限与授权期限。"""
     if "market" in plan:
-        scope = ["local-stock-market", plan["stock_id"], plan["market"], plan["as_of"]]
+        scope = ["local-stock-market", plan["stock_id"], plan["market"], plan["as_of"], history_years()]
         if plan.get("archived_reports"):
             return digest(["saved-report-extract", *scope, plan["parts"]])
         if plan.get("max_requests"):
@@ -111,16 +112,16 @@ class StockLookup:
         self.check_writes = check_writes or database.check
         self.source = source
         self.catalog_root = catalog_root
-        self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="stock-material")
+        self.pool = work.WorkerPool(max_workers=3, thread_name_prefix="stock-material")
         from .peer_download import PeerDownload
         self.peers = PeerDownload(self)
+        from pmi.market_data.data_console import DataConsole
         from pmi.market_data.etf_query.download import EtfDownloads
-        self.etf_downloads = EtfDownloads(self.store, self.check_writes, enabled=source is not None)
         self.work_lock = RLock()
         self.running = set()
-        self.console_updates = set()
-        from pmi.market_data.data_console import DataConsole
         self.console = DataConsole(self)
+        self.etf_downloads = EtfDownloads(self.store, self.check_writes, enabled=source is not None,
+                                          console_busy=self.console.updating)
         self.stop_event = Event()
         self.timer: Thread | None = None
 
@@ -150,6 +151,7 @@ class StockLookup:
                     _LOG.warning("股票目录更新未完成，保留已有目录（%s）", type(exc).__name__)
             self.stop_event.wait(20)
 
+    @work.active()
     def refresh_if_due(self, current: datetime) -> None:
         """正式模式当天首次运行即检查。旧离线资料目录仍可按配置时刻导入。"""
         if self.catalog_root is not None:
@@ -187,6 +189,10 @@ class StockLookup:
     def catalog(self, query, offset, *, include_etf):
         return self.store.search(query, offset, include_etf=include_etf)
 
+    def quotes(self, ids, *, quick=False):
+        from .watch_quotes import read_quotes
+        return read_quotes(self, ids, quick=quick)
+
     def recent(self):
         with self.store.db.read() as c:
             return {"items": self.store.recent(c)}
@@ -199,7 +205,12 @@ class StockLookup:
 
     def read_etf(self, sid, **options):
         from ..etf_query.view import read_view
-        return read_view(self, sid, **options)
+        # 在固定日值前读取任务状态，恰好在查询中完成时，页面还能再读一次最终版本。
+        updating = self.console.updating(sid)
+        view = read_view(self, sid, **options)
+        if updating or self.console.updating(sid):
+            view["job"] = dict(view["job"], active=True)
+        return view
 
     def download_etf(self, sid, request_id, *, after_close=None):
         with self.store.db.read() as c:
@@ -350,6 +361,7 @@ class StockLookup:
             "enabled": enabled,
             "reason": reason,
             "plan_id": plan_id,
+            "history_years": history_years(),
         }
 
     def details(self, sid: str) -> dict:
@@ -550,7 +562,7 @@ class StockLookup:
             market.remote = reader(plan["stock_id"], day(plan["as_of"]), market.inputs)
             market.remote.review_periods = plan.get("review_periods", ())
         if plan.get("manual"):
-            # 先定位点击时可见的公告。深市三年行情可能包含较多单日归档查询。
+            # 先定位点击时可见的公告。深市长历史行情可能包含较多单日归档查询。
             kinds.sort(key=("annual", "interim", "finance", "prices", "capital").index)
             if "capital" in kinds and "prices" not in kinds:
                 kinds.remove("capital")
@@ -581,10 +593,13 @@ class StockLookup:
                         raw = self.source.fetch(sid, spec)
                     else:
                         self.source.check_url(spec["url"])
+                        host = urlsplit(spec["url"]).hostname
                         def count():
                             if not self._change(sid, request_id, kind, lambda c, job, part: count_request(job, plan)):
                                 raise invalid("当前下载任务已变更")
-                        raw = requests.run(urlsplit(spec["url"]).hostname, lambda: self.source.fetch(sid, spec), reserve=count)
+                            run_log.event("source.send", host=host)
+                        with run_log.fields(asset=sid, request=request_id, kind=kind):
+                            raw = requests.run(host, lambda: self.source.fetch(sid, spec), reserve=count)
                     material = Material(raw, spec)
                 raw, spec = material.raw, material.spec
 
@@ -847,7 +862,7 @@ class StockLookup:
                     versions = proof.get("finance_versions", {})
                     changed = []
                     for end, filing in latest.items():
-                        if day(end).year < market.cutoff.year - 5:
+                        if day(end).year < market.cutoff.year - history_years():
                             continue
                         candidate = filing
                         if channel and not filing.get("issue"):

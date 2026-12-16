@@ -19,6 +19,11 @@ class SnapshotError(ValueError):
     """待发布或已保存的快照不符合切片契约。"""
 
 
+def _code_root() -> Path:
+    """子进程从当前行情包所在的代码目录启动。单独运行命令时沿用项目目录。"""
+    return Path(__path__[0]).resolve().parents[3]
+
+
 from pmi.market_data.activity.model import ActivityError, Options as ActivityOptions, SERIES as ACTIVITY_SERIES, MARKET as ACTIVITY_MARKET
 from pmi.market_data.etf_flow.options import Options as EtfOptions
 from pmi.market_data.etf_flow.model import FlowError as EtfError, decode as decode_etf_request, identifier as etf_request_id
@@ -77,12 +82,12 @@ class MarketData:
         object.__setattr__(self, '_database', database)
         object.__setattr__(self, '_storage_identity', identity)
         object.__setattr__(self, '_range_cache', ResultCache())
-        object.__setattr__(self, '_maintenance', Maintenance(database, self._range_cache.clear))
         object.__setattr__(self, '_storage_views', Views(database))
         from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
         from .stock_lookup.application import StockApplication
         lookup = StructuredStockLookup(database, stock_source, self.check_write_paths, catalog_root=stock_catalog_daily_root)
         object.__setattr__(self, '_stock_lookup', lookup)
+        object.__setattr__(self, '_maintenance', Maintenance(database, self.clear_views))
         object.__setattr__(self, 'stock_lookup', StockApplication(lookup))
         object.__setattr__(self, "_series_budget", NetworkBudget(index_max_attempts, index_max_bytes))
         object.__setattr__(self, "_series_runtime", Runtime())
@@ -108,6 +113,8 @@ class MarketData:
                 raise ValueError("周期预算仅支持四指数和显式量额根")
             if not set(activity_options.write_series) <= {*INDEX_IDS, MARKET_ID, "cn-a-turnover"}:
                 raise ValueError("周期预算不得扩大市场范围")
+            if periodic_options.manual and (any(writes.values()) or activity_options.write_series):
+                raise ValueError("手动总览授权不与单项或自动更新共用")
             periodic = Coordinator(self, Budget(root, activity_options.root, periodic_options))
         object.__setattr__(self, "_periodic", periodic)
         etf_runtime = None
@@ -143,6 +150,14 @@ class MarketData:
         self._require_code(index_id)
         self.check_location()
 
+    def clear_views(self) -> None:
+        """维护检查和代码热更新共用内存缓存清理，保留所有任务及已保存数据。"""
+        self._range_cache.clear()
+        self._stock_lookup.store.etf_views.clear()
+        self._stock_lookup.store.coverage.clear()
+        self._stock_lookup.store.documents.clear()
+        self._stock_lookup.console.clear_snapshot()
+
     def start_maintenance(self) -> None:
         self._maintenance.start()
 
@@ -153,10 +168,13 @@ class MarketData:
     def index_policy(self) -> dict:
         """公开影响新特性配置身份的固定策略，不暴露存储布局或金融数据。"""
         from pmi.market_data.index_catalog import CATALOG_VERSION, search_indices
-        from pmi.market_data.index_history_calendar import CALENDAR_VERSION
+        from .history_config import history_years
+        from .overview_policy import PRICE_POLICY, HISTORY_CALENDAR
+        sources = {item.source_policy_version for item in search_indices(None)}
+        sources.add(PRICE_POLICY)
         return {"feature_version": "index-series-v2", "catalog_version": CATALOG_VERSION,
-                "calendar_version": CALENDAR_VERSION, "window_years": 3,
-                "source_policy_versions": sorted({item.source_policy_version for item in search_indices(None)}),
+                "calendar_version": HISTORY_CALENDAR, "window_years": history_years(),
+                "source_policy_versions": sorted(sources),
                 **({"periodic": {**self._periodic.budget.options.public(), "scope_id": self._periodic.budget.scope}} if self._periodic is not None else {}),
                 "network": {"max_attempts": self._series_budget.max_attempts,
                             "max_bytes": self._series_budget.max_bytes, "max_response_bytes": 1048576,
@@ -172,7 +190,7 @@ class MarketData:
             except SnapshotError:
                 pass
         return {"catalog_version": CATALOG_VERSION, "query": query, "resolved_index_id": resolved,
-                "indices": [public_index(item, self._writes.get(item.index_id, False))
+                "indices": [public_index(item, self._writes.get(item.index_id, False), dayk=True)
                             for item in search_indices(query)]}
 
     def resolve_index(self, query: str) -> str:
@@ -279,17 +297,16 @@ class MarketData:
 
         checked_guard()
         from pmi.market_data.index_catalog import OVERVIEW_IDS, get_index
-        from pmi.market_data.index_history_calendar import closed_window, complete_window
+        from pmi.market_data.index_history_calendar import overview_window
         from pmi.market_data import index_series_update
         item = get_index(code)
-        incremental = code in OVERVIEW_IDS
-        calendar = closed_window if incremental and trigger == "manual" else complete_window
-        window = _periodic[1] if _periodic is not None else calendar(datetime.now(timezone.utc))
+        window = _periodic[1] if _periodic is not None else overview_window(
+            datetime.now(timezone.utc), code, include_close=code in OVERVIEW_IDS and trigger == "manual")
         return index_series_update.start_update(self._root, item, window,
             budget=_periodic[2] if _periodic is not None else self._series_budget, guard=checked_guard,
             remember_locations=lambda: self._remember_index_locations(code),
             accepted=accepted, notify=notify, uncertain=uncertain, trigger=trigger, only_missing=only_missing,
-            runtime=self._series_runtime, incremental=incremental)
+            runtime=self._series_runtime, incremental=True)
 
     def close_updates(self, timeout: float = 50) -> bool:
         """停止新指数的后续采集并等待本实例worker退出，不干预其他实例。"""
@@ -321,6 +338,12 @@ class MarketData:
             except (OSError, ValueError, sqlite3.Error):
                 return update_result(reason=reason.rstrip("。") + "，本地也未能确认记录。")
         return result
+
+    def update_overview(self, config_id: str, instance: str, progress) -> None:
+        from .overview_update import run
+        if self._periodic is None or self._periodic.budget.options.manual is None:
+            raise SnapshotError("periodic_disabled")
+        run(self, self._periodic, config_id, instance, progress)
 
     def update_index_daily(self) -> dict:
         """盘后手动补数，只包括现有四条走势中已配置可写的指数。"""
@@ -390,14 +413,19 @@ class MarketData:
                 'rows': [{'trade_date': row['trade_date'], 'values': {name: row[name] for name in names}}
                          for row in bars if start <= row['trade_date'] <= end]}
 
-    def market_versions(self) -> dict:
+    def market_versions(self, *, etf_daily: bool = False) -> dict:
         from pmi.market_data.index_history_calendar import SHANGHAI
         self.check_location()
         self._maintenance.require_available()
         runtime = self._activity_runtime
-        return self._storage_views.versions(datetime.now(SHANGHAI).date().isoformat(),
-            activity=runtime is not None, etf=self._etf_runtime is not None,
-            blocked=tuple(runtime.blocked) if runtime else ())
+        today = datetime.now(SHANGHAI).date().isoformat()
+        with self._database.read() as c:
+            result = self._storage_views.versions(today, activity=runtime is not None,
+                etf=self._etf_runtime is not None, blocked=tuple(runtime.blocked) if runtime else ())
+            if etf_daily and self._etf_runtime is not None:
+                from .etf_flow.shared import version
+                result["etf"] = version(c, result["etf"], today)
+            return result
 
     def price_view(self, index_id: str, configuration: str, parameters: dict) -> dict:
         self._require_code(index_id)
@@ -553,7 +581,7 @@ class MarketData:
 
     def periodic_check(self, indices: tuple[str, ...], config_id: str, instance: str) -> bool:
         """服务生命周期显式调用；只执行启写集合内的固定自动目标。"""
-        if self._periodic is None or any(not self._writes.get(x, False) for x in indices):
+        if self._periodic is None or self._periodic.budget.options.manual or any(not self._writes.get(x, False) for x in indices):
             raise SnapshotError("periodic_disabled")
         return self._periodic.automatic(indices, config_id, instance)
 
@@ -575,6 +603,22 @@ class MarketData:
             self._maintenance.require_available()
         if action == "start":
             return operations[action](*args, **kwargs)
+        revision = kwargs.pop("daily_revision", None)
+        if action in {"view", "holder_report"} and revision:
+            from .etf_flow import shared, view
+            from .etf_flow.model import SHANGHAI, instant
+            runtime.check()
+            now = runtime.now()
+            today = instant(now).astimezone(SHANGHAI).date().isoformat()
+            key = ("shared-etf", action, runtime.settings.id, args, tuple(sorted(kwargs.items())), today, revision)
+
+            def calculate():
+                inputs = shared.load(runtime.repository, self._stock_lookup.store, args[0], revision, now, kwargs.get("end"))
+                if action == "holder_report":
+                    return runtime.repository.holder_report(*args, daily_end=inputs[0].calculator.end)
+                return view.build(runtime.repository, args[0], **kwargs, server_day=today, calculated_at=now, shared=inputs)
+
+            return self._range_cache.get(key, calculate)
         with self._database.read():
             if action in {'view', 'holder_report'}:
                 # 固定发布包含名单、规则、输入及公式；同日命中保留原计算时刻。

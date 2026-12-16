@@ -73,6 +73,19 @@ class SQLiteStorageTests(unittest.TestCase):
             self.assertEqual(connection.execute('SELECT count(*) FROM price_row').fetchone()[0], 0)
             self.assertEqual(connection.execute('SELECT count(*) FROM instrument').fetchone()[0], 0)
 
+    def test_list_tail_preserves_order_repeated_nodes_and_final_partial_chunk(self):
+        with self.database.writer(), self.database.transaction() as connection:
+            docs = Documents(connection)
+            for length in (0, 1, 2, 63, 64, 65, 127, 128, 129):
+                values = [{"position": i // 2} for i in range(length)]
+                root = docs.encode(values)
+                for limit in (1, 2, 64):
+                    self.assertEqual(docs.list_tail(root, limit), values[-limit:])
+            with self.assertRaises(StorageError):
+                docs.list_tail(docs.encode({"invalid": True}), 2)
+            with self.assertRaises(StorageError):
+                docs.list_tail(docs.node("list", "2"), 2)
+
     def test_batch_read_exceeds_sqlite_compound_select_limit(self):
         from datetime import date, timedelta
         with self.database.writer(), self.database.transaction() as connection:
@@ -106,6 +119,23 @@ class SQLiteStorageTests(unittest.TestCase):
         with self.assertRaisesRegex(StorageError, 'storage_original_corrupt'):
             store.get(reference)
         self.assertEqual(path.read_bytes(), b'broken synthetic original')
+
+    def test_batch_registration_binds_each_original_and_releases_sql_before_read(self):
+        store = Originals(self.database)
+        with self.database.writer():
+            left, right = store.put(b"first"), store.put(b"other")
+        with patch.object(self.database, "read", wraps=self.database.read) as query:
+            refs = store.registered([left, right, left, "f" * 64])
+            self.assertEqual(set(refs), {left, right})
+            self.assertEqual(refs[left].read(), b"first")
+            self.assertEqual(refs[right].read(), b"other")
+            query.assert_called_once()
+        with self.assertRaisesRegex(StorageError, "storage_original_too_large"):
+            refs[left].read(limit=4)
+        (self.root / "objects" / right).write_bytes(b"first")
+        with self.assertRaisesRegex(StorageError, "storage_original_corrupt"):
+            refs[right].read()
+        self.assertEqual(refs[left].read(), b"first")
 
     def test_original_link_retry_syncs_destination_before_registration(self):
         import pmi.market_data.storage.originals as module

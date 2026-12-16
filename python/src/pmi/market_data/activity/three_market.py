@@ -4,14 +4,22 @@ from __future__ import annotations
 from datetime import date, timedelta
 import json
 
+from ..overview_policy import BSE_OPEN
 from . import two_market
 from .facts import fact, missing
 from .model import ActivityError, MARKET, MARKET_MAX_BYTES, Original, Snapshot, unique
 
 POLICY = 'activity-source-policy-sse-szse-bse-v1'
 CALENDAR = 'cn-markets-sse-szse-bse-2023-2026-v1'
-# 独立从北交所四份年度公告提取；不借用沪深休市常量。
-HOLIDAYS = {2023: (('2022-12-31', '2023-01-02'),
+HISTORY_MARKET_CALENDAR = 'cn-markets-sse-szse-bse-2016-2026-v2'
+# 北交所从开市日起按年度公告核对，开市前没有北交所分项。
+HOLIDAYS = {
+ 2021: (),
+ 2022: (('2022-01-01', '2022-01-03'), ('2022-01-31', '2022-02-06'),
+        ('2022-04-03', '2022-04-05'), ('2022-04-30', '2022-05-04'),
+        ('2022-06-03', '2022-06-05'), ('2022-09-10', '2022-09-12'),
+        ('2022-10-01', '2022-10-07')),
+ 2023: (('2022-12-31', '2023-01-02'),
         ('2023-01-21', '2023-01-27'),
         ('2023-04-05', '2023-04-05'),
         ('2023-04-29', '2023-05-03'),
@@ -64,7 +72,8 @@ def bse_dates(start: str, anchor: str) -> list[str]:
     day, end = date.fromisoformat(start), date.fromisoformat(anchor)
     if day > end:
         raise ActivityError('invalid_range')
-    if day == end:
+    day = max(day, date.fromisoformat(BSE_OPEN))
+    if day >= end:
         return []
     last = end - timedelta(days=1)
     if any(year not in HOLIDAYS for year in range(day.year, last.year + 1)):
@@ -121,8 +130,9 @@ def original_parts(original: Original, market: str, day: str) -> list[tuple[str,
 
 def calendars(window) -> dict[str, list[str]]:
     """分别生成日历，合计按并集逐日保留缺市。"""
+    end = date.fromisoformat(window.anchor_date) + timedelta(days=int(window.include_close))
     return {'sse': list(window.dates), 'szse': list(window.dates),
-            'bse': bse_dates(window.natural_start, window.anchor_date)}
+            'bse': bse_dates(window.natural_start, end.isoformat())}
 
 
 def manifest(window, originals: list[Original]) -> Snapshot:
@@ -144,11 +154,13 @@ def manifest(window, originals: list[Original]) -> Snapshot:
     basis = window.completion_basis
     basis['sources'] += [dict(x) for x in SOURCES]
     basis['limitations'] += ['北交所日历独立依据年度公告；临时休市及交易方式细分未穷尽核验。']
-    result.update(series_id=MARKET, calendar_version=CALENDAR, calendar_dates=dates,
+    if window.years:
+        basis['limitations'].append('北交所开市前仅合计沪深；2022 年按北交所年度休市公告核对。')
+    result.update(series_id=MARKET, calendar_version=HISTORY_MARKET_CALENDAR if window.years else CALENDAR, calendar_dates=dates,
                   window={**window.as_dict(), 'start': dates[0], 'end': dates[-1], 'expected_count': len(dates), 'actual_count': len(dates)},
                   market_calendars=cal, completion_basis=basis, source_policy_version=POLICY,
                   parser_version='activity-parser-sse-szse-bse-v1',
                   source_scope='SSE-main-A+STAR;SZSE-main-A+ChiNext;BSE-stocks-xxzrlx-2;single-official-source;trading-method-scope-unverified',
                   sources=sorted(members, key=lambda m: m['url']),
-                  rows=[{'trade_date': d, 'components': {m: values.get((m, d), [missing(m+'-a-json', 'amount', 'source_missing' if d in cal[m] else 'calendar_unknown')]) for m in cal}} for d in dates])
+                  rows=[{'trade_date': d, 'components': {m: values.get((m, d), [missing(m+'-a-json', 'amount', 'source_missing' if d in cal[m] else 'calendar_unknown')]) for m in cal if m != 'bse' or d >= BSE_OPEN}} for d in dates])
     return result

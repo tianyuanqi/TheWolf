@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from pmi.market_data.etf_query.view import project
 from test_etf_query_view import FUND, JOB, fact
@@ -95,6 +96,74 @@ class PriceChangeTests(TestCase):
         self.assertEqual(detail["rows"][-1]["price_change_note"], "缺同日场内收盘价")
         self.assertIsNone(quote(self.before, self.after, review(income_reviewed=False))["price_change"])
 
+    def test_legacy_report_parsing_starts_on_demand_and_matches_in_process(self):
+        from pmi.market_data.etf_query import payouts
+        from stock_market_fixture import report_pdf
+
+        raw = report_pdf(["基金利润分配情况的说明......1", "本基金本报告期实施了利润分配一次。",
+                          "本基金于2026年5月14日进行了利润分配。"])
+        expected = payouts.report_evidence(raw)
+        self.assertEqual(expected, (True, ("2026-05-14",)))
+        with (patch.object(payouts, "ProcessPoolExecutor", wraps=payouts.ProcessPoolExecutor) as start,
+              patch.object(payouts.run_log, "event") as log):
+            with payouts._legacy_reader() as read:
+                start.assert_not_called()
+                self.assertEqual(read(raw), expected)
+                self.assertEqual(read(raw), expected)
+                self.assertEqual(start.call_count, 1)
+            log.assert_not_called()
+        with (patch.object(payouts, "ProcessPoolExecutor", side_effect=OSError("isolated")) as start,
+              patch.object(payouts.run_log, "event") as log, payouts._legacy_reader() as read):
+            self.assertEqual(read(raw), expected)
+            self.assertEqual(read(raw), expected)
+            self.assertEqual(start.call_count, 1)
+            self.assertEqual(log.call_args.args[0], "report.worker_unavailable")
+
+    def test_legacy_report_check_is_shared_while_a_quick_read_never_waits(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import nullcontext
+        from threading import Event
+        from unittest.mock import Mock
+        from pmi.market_data.etf_query import payouts
+
+        database = object()
+        report = "https://www.sse.com.cn/disclosure/synthetic.pdf"
+        notice = "https://www.sse.com.cn/disclosure/dividend.pdf"
+        facts = [dict(fact("notice", "2026-05-12", {"title": "合成基金分红公告"}), source=notice),
+                 dict(fact("notice", "2026-06-30", {"title": "合成基金2026年中期报告"}, public=SAT), source=report)]
+        started, release = Event(), Event()
+
+        def check(raw):
+            started.set()
+            if not release.wait(5):
+                raise AssertionError("首屏不应等待原件解析")
+            return True, ()
+
+        def read(deferred=None, doc="original", db=database):
+            return payouts.payout_bounds(facts, documents={report:doc}, database=db, deferred=deferred)
+
+        parse = Mock(side_effect=check)
+        with (patch.object(payouts, "Originals") as files,
+              patch.object(payouts, "_legacy_reader", side_effect=lambda: nullcontext(parse)),
+              ThreadPoolExecutor(3) as pool):
+            first = pool.submit(read)
+            try:
+                self.assertTrue(started.wait(2))
+                second = pool.submit(read)
+                blocked = set()
+                self.assertEqual(pool.submit(read, blocked).result(2), {})
+                self.assertEqual(blocked, {"original"})
+            finally:
+                release.set()
+            expected = {notice: ("2026-06-30", False)}
+            self.assertEqual(first.result(2), expected)
+            self.assertEqual(second.result(2), expected)
+            self.assertEqual(read(set()), expected)
+            files.return_value.get.assert_called_once_with("original")
+            parse.assert_called_once()
+            self.assertEqual(read(set(), doc="revision"), {})
+            self.assertEqual(read(set(), db=object()), {})
+
     def test_saved_kline_and_complete_empty_index_reach_browser_without_new_download(self):
         from http_test_support import ReadClient
         from pmi.market_data.etf_query.daily import kline_url
@@ -125,8 +194,10 @@ class PriceChangeTests(TestCase):
                     original = Originals(store.db).put(batch.raw, "application/json")
                     append_facts(c, FUND["id"], batch, SAT, original)
 
-                def request(version, on):
+                def request(version, on, *, quick=False):
                     path = f"/api/stocks/{FUND['id']}/etf-query?as_of={on}&days=20&nav_page=1"
+                    if quick:
+                        path += "&quick=1"
                     response = client.request(path, headers={"accept": f"application/json;profile=etf-estimates-v{version}"})
                     self.assertEqual(response.status, 200, response.body[:250])
                     return response.json()
@@ -140,5 +211,36 @@ class PriceChangeTests(TestCase):
                 self.assertEqual(current["rows"][-1]["price_change"], 1)
                 self.assertIsNone(request(3, FRI)["latest_rows"]["quote"]["price_change"])
                 self.assertFalse(current["job"]["attempted"])
+                self.assertEqual(request(3, SAT, quick=True), current)
+                # 旧快照已有分红公告与已核验的中报，但下载时未提取分配章节。
+                # 快读不解析原件，不把迟到的核验结果写回另一窗口。
+                report = "https://www.sse.com.cn/disclosure/synthetic.pdf"
+                with store.transaction() as c:
+                    append_facts(c, FUND["id"], [
+                        dict(fact("notice", "2026-05-12", {"title":"合成基金分红公告"}),
+                             source="https://www.sse.com.cn/disclosure/dividend.pdf"),
+                        dict(fact("notice", "2026-06-30", {"title":"合成基金2026年中期报告"}, public=SAT),
+                             source=report),
+                    ], SAT)
+                with (patch("pmi.market_data.etf_query.view.payout_documents", return_value={report:"legacy"}),
+                      patch("pmi.market_data.etf_query.payouts._report", return_value=(True, ())) as parse):
+                    early = request(3, SAT, quick=True)
+                    parse.assert_not_called()
+                    self.assertTrue(early["reports_pending"])
+                    self.assertIsNone(early["latest_rows"]["quote"]["price_change"])
+                    self.assertIsNone(early["performance"]["fund"])
+                    self.assertTrue(all(row["fund_return"] is None for row in early["rows"]))
+                    self.assertTrue(all("return_issue" not in row for row in early["rows"]))
+                    checked = request(3, SAT)
+                    parse.assert_called_once()
+                    db, key, reader = parse.call_args.args
+                    self.assertEqual((db, key), (store.db, "legacy"))
+                    self.assertTrue(callable(reader))
+                    self.assertNotIn("reports_pending", checked)
+                    self.assertEqual(checked["latest_rows"]["quote"]["price_change"], 1)
+                    for row, compared in zip(early["rows"], checked["rows"], strict=True):
+                        for field in ("date", "close", "nav", "shares", "amount", "volume", "flow"):
+                            self.assertEqual(row[field], compared[field])
+                    self.assertEqual(request(2, SAT, quick=True), request(2, SAT))
             finally:
                 service.close()

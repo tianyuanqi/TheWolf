@@ -52,7 +52,7 @@ def certificates(root, current="a1.licence"):
 def populate(lookup):
     store = lookup.store
     lookups = dict(zip(STOCKS, STOCK_NAMES))
-    stocks = [dict(id=sid, code=sid[:6], market="SH", name=name) for sid, name in lookups.items()]
+    stocks = [dict(id=sid, code=sid[:6], market="SH", name=name, pinyin=None) for sid, name in lookups.items()]
     funds = [dict(id=sid, code=sid[:6], market="SH", name=name, listed_on="2026-12-01")
              for sid, name in zip(FUNDS, FUNDS_NAMES)]
     with store.transaction() as c:
@@ -105,6 +105,208 @@ class DataConsoleTest(unittest.TestCase):
         self.moment = NOW
         self.console.clock = lambda: self.moment
         populate(self.lookup)
+
+    def test_local_watch_prices_follow_detail_clock_gaps_and_fund_versions(self):
+        store = self.lookup.store
+        today = TODAY
+        sid, fund = STOCKS[0], FUNDS[0]
+        base = dict(stock_id=sid, price_type="不复权", turnover_basis="sse_day_k", rows=[
+            dict(date=on, open=close, high=close, low=close, close=close, volume="100", amount="500")
+            for on, close in (("2026-12-01", "5"), (today, "5.25"))])
+        with store.transaction() as c:
+            store.write(c, "api-prices:" + sid, dict(data=base, version="v1"))
+            store.write(c, "price-gap:" + sid, dict(base="v1", missing=["2026-12-02"], data=base))
+        with (patch.object(StockSource, "read_url", side_effect=AssertionError("列表只能查本地")),
+              patch("pmi.market_data.stock_lookup.watch_quotes.datetime", wraps=datetime) as clock):
+            clock.now.return_value = NOW
+            with patch.object(self.lookup, "read_etf", side_effect=AssertionError("快读不得重算整份基金")):
+                prices = self.lookup.quotes([sid, fund, sid, STOCKS[-1], FUNDS[-1]], quick=True)["items"]
+            self.assertEqual([row["id"] for row in prices], [sid, fund])
+            self.assertEqual(prices[0], dict(id=sid,date=today,close="5.25",change_pct=None))
+            self.assertEqual(float(prices[1]["close"]), 2)
+            self.assertEqual(prices[1]["date"], today)
+            with store.transaction() as c:
+                store.write(c, "price-gap:" + sid, None)
+            current = self.lookup.quotes([sid, fund])["items"]
+            self.assertEqual(current[0]["change_pct"], "5.00")
+            self.assertEqual(float(current[1]["close"]), float(prices[1]["close"]))
+            with self.assertRaises(StockError):
+                self.lookup.quotes([sid]*21)
+            with self.assertRaises(StockError):
+                self.lookup.quotes(["../inputs"])
+
+    def test_stock_list_reads_only_two_published_rows_and_keeps_previous_traded_close(self):
+        store, sid = self.lookup.store, STOCKS[0]
+        rows = [dict(date=(NOW.date() - timedelta(days=64-i)).isoformat(), open="5", close="5",
+                     high="5", low="5", volume="100", amount="500") for i in range(65)]
+        rows[-1].update(close="5.25", high="5.25")
+
+        def publish():
+            data = dict(stock_id=sid, price_type="不复权", turnover_basis="sse_day_k", rows=rows)
+            with store.transaction() as c:
+                store.write(c, "api-prices:" + sid, dict(data=data, version="v1", calendar_checked=True,
+                                                        through=TODAY, values=[]))
+
+        publish()
+        expected = dict(id=sid, date=TODAY, close="5.25", change_pct="5.00")
+        # 末两行跨越存储分块。不应为了列表再装配旧单、三年全量或整份详情。
+        with patch("pmi.market_data.stock_lookup.watch_quotes.read_prices",
+                   side_effect=AssertionError("完整行情应只需末两条")):
+            self.assertEqual(self.lookup.quotes([sid], quick=True)["items"], [expected])
+            self.assertEqual(self.lookup.quotes([sid])["items"], [expected])
+        rows[-2]["volume"] = "0"
+        rows[-3]["close"] = "4.20"
+        rows[-3]["low"] = "4.20"
+        publish()
+        self.assertEqual(self.lookup.quotes([sid])["items"], [dict(expected, change_pct="25.00")])
+        with store.transaction() as c:
+            store.write(c, "price-gap:" + sid, dict(base="v1", missing=["2026-12-02"], data={
+                "turnover_basis": "sse_day_k", "rows": []}))
+        rows.pop(-2)
+        publish()
+        self.assertEqual(self.lookup.quotes([sid])["items"], [dict(expected, change_pct=None)])
+
+    def test_opening_rows_are_verified_and_never_replace_complete_inventory(self):
+        from pmi.http_contract.models import DataConsoleSnapshot
+        gate = Event()
+        with patch.object(self.console, "measure_storage", side_effect=lambda: gate.wait(6)):
+            self.console.start_inventory()
+            try:
+                partial = self.console.snapshot(quick=True)
+                DataConsoleSnapshot.model_validate(partial)
+                self.assertIs(partial["inventory_pending"], True)
+                self.assertIsNone(self.console._snapshot)
+                self.assertEqual(len(partial["assets"]), 4)
+                self.assertTrue(all(item["cached"] for item in partial["assets"]))
+                full = self.console.snapshot()
+                self.assertNotIn("inventory_pending", full)
+                self.assertEqual(partial["assets"], full["assets"][:4])
+                self.assertEqual(partial["certificates"], full["certificates"])
+                self.assertEqual(len(full["assets"]), len(STOCKS) + len(FUNDS))
+                self.assertEqual(self.console.snapshot(quick=True), full)
+                self.assertEqual(full["runs"], [])
+            finally:
+                gate.set()
+
+    def test_inventory_finance_timestamps_check_all_versions_and_fall_back_for_old_rows(self):
+        from pmi.market_data.data_console_inventory import InventoryInputs, last_saved
+        from pmi.market_data.storage.documents import Documents
+        sid, store = STOCKS[0], self.lookup.store
+        def inputs():
+            with store.db.read() as c:
+                return InventoryInputs(store, c, selected_sid=sid)
+
+        self.assertEqual(inputs().finance_stamps(sid), set())
+        versions = [{"observed": (NOW - timedelta(minutes=i)).isoformat(),
+                     "edition": {"fields": {"label": str(i)}}} for i in range(66)]
+        alternate = "2026-12-03T16:00:00+00:00"
+        key = "api-finance-observations:" + sid
+        with store.transaction() as c:
+            store.write(c, key, {"one": versions, "two": [{"observed": alternate}]})
+        before = inputs()
+        with patch.object(Documents, "get", side_effect=AssertionError("仅盘点时间")):
+            stamps = before.finance_stamps(sid)
+        self.assertEqual(stamps, {r["observed"] for r in versions} | {alternate})
+        self.assertEqual(last_saved(stamps), "2026-12-04T00:00:00+08:00")
+        with store.transaction() as c:
+            store.write(c, key, {"one": versions, "old": [{}, {"observed": None}], "empty": []})
+        self.assertEqual(inputs().finance_stamps(sid), {r["observed"] for r in versions})
+        with patch.object(store.db, "read", side_effect=AssertionError("已核对相同版本")):
+            self.assertEqual(before.finance_stamps(sid), stamps)
+
+    def test_inventory_displays_existing_years_but_only_counts_gaps_in_requested_window(self):
+        from pmi.market_data.data_console_inventory import etf_coverage_materials
+        sid = STOCKS[-1]
+        store = self.lookup.store
+        saved = ("2021-04-01", "2026-12-01", TODAY)
+        with store.transaction() as c:
+            store.write(c, "api-prices:" + sid, dict(version="old", data=dict(rows=[dict(date=saved[0])])))
+            store.write(c, "price-gap:" + sid, dict(base="old",
+                data=dict(rows=[dict(date=d) for d in saved]), missing=["2021-04-02", "2026-12-02"]))
+        asset = next(row for row in self.console.snapshot()["assets"] if row["id"] == sid)
+        prices = asset["materials"]["price"]
+        self.assertEqual((prices["first"], prices["count"]), (saved[0], 3))
+        self.assertEqual(prices["gaps"][0], "2023-12-04")
+        self.assertIn("2026-12-02", prices["gaps"])
+        self.assertNotIn("2021-04-02", prices["gaps"])
+        fund = dict(id=FUNDS[0], established="2026-12-02")
+        projected = [dict(kind="notice", date=d, data=dict(type="定期报告"))
+                     for d in ("2020-09-30", "2026-12-02")]
+        coverage = etf_coverage_materials(fund, NOW, [], projected, dict(start="2016-12-01"), {})
+        for kind in ("price", "shares"):
+            self.assertEqual(coverage[kind]["gaps"], ["2026-12-02", TODAY])
+        self.assertEqual(coverage["holdings"]["gaps"], ["2026-12-02"])
+
+    def test_segment_inventory_uses_saved_days_not_bounds_and_invalidates_on_fill(self):
+        from pmi.market_data.stock_lookup.price_update import price_segment_prefix
+        sid = STOCKS[-1]
+        prefix = price_segment_prefix(sid)
+        key = prefix + "2026-12-01:" + TODAY
+        store = self.lookup.store
+
+        def asset():
+            return next(row for row in self.console.snapshot()["assets"] if row["id"] == sid)
+
+        with store.transaction() as c:
+            store.write(c, key, dict(rows=[{"date": "2026-12-01"}, {"date": TODAY}],
+                                     saved_at="2026-12-03T15:12:00+08:00"))
+            store.write(c, f"price-segment:{sid}:old-basis:2026-12-02:2026-12-02",
+                        dict(rows=[{"date": "2026-12-02"}], saved_at="2026-12-03T18:00:00+08:00"))
+        missing = asset()
+        self.assertEqual(missing["saved_at"], "2026-12-03T15:12:00+08:00")
+        self.assertEqual(missing["materials"]["price"]["gaps"], ["2026-12-02"])
+        with store.transaction() as c:
+            store.write(c, prefix + "2026-12-02:2026-12-02",
+                        dict(rows=[{"date": "2026-12-02"}], saved_at="2026-12-03T15:42:00+08:00"))
+        filled = asset()
+        self.assertEqual(filled["saved_at"], "2026-12-03T15:42:00+08:00")
+        self.assertEqual(filled["materials"]["price"]["count"], 3)
+        self.assertEqual(filled["materials"]["price"]["gaps"], [])
+
+    def test_service_snapshot_isolated_and_invalidated_on_commit_clock_and_certificate(self):
+        store = self.lookup.store
+        with patch.object(self.console, "measure_storage"):
+            self.console.start_inventory()
+            self.console._warmer.join(4)
+        self.assertIsNotNone(self.console._snapshot)
+        with patch.object(self.console, "_read_snapshot", wraps=self.console._read_snapshot) as read:
+            first = self.console.snapshot()
+            first["assets"].clear()
+            with ThreadPoolExecutor(2) as pool:
+                a, b = [future.result(timeout=3) for future in
+                        [pool.submit(self.console.snapshot) for _ in range(2)]]
+            self.assertEqual(a, b)
+            self.assertTrue(a["assets"])
+            read.assert_not_called()
+            # 改动来自其它连接和同日同一时间点，不能靠 TTL 或最大行号猜测有效性。
+            store.save_response(lambda c: store.write(c, "mairui-used:" + TODAY, 33))
+            self.assertEqual(self.console.snapshot()["legacy_used"], 33)
+            certificates(self.lookup.source.root, "a2.licence")
+            self.assertTrue(self.console.snapshot()["certificates"][1]["current"])
+            self.assertEqual(read.call_count, 2)
+            self.moment += timedelta(days=1)
+            self.assertEqual(self.console.snapshot()["day"], self.moment.date().isoformat())
+            self.moment = self.moment.replace(hour=14)
+            self.console.snapshot()
+            self.moment += timedelta(hours=1)
+            self.console.snapshot()
+            self.assertEqual(read.call_count, 5)
+
+    def test_console_cache_stops_at_disclosure_without_new_write(self):
+        store = self.lookup.store
+        link = {"stock_id": STOCKS[0], "period_end": "2026-09-30", "published_at": TODAY, "evidence": "synthetic",
+                "published_time": (NOW + timedelta(seconds=10)).isoformat()}
+        store.save_response(lambda c: store.write(c, "api-links:" + STOCKS[0], [link]))
+        with patch.object(self.console, "measure_storage"):
+            self.console.start_inventory()
+            self.console._warmer.join(4)
+        with patch.object(self.console, "_read_snapshot", wraps=self.console._read_snapshot) as read:
+            self.moment += timedelta(seconds=9)
+            self.console.snapshot()
+            read.assert_not_called()
+            self.moment += timedelta(seconds=1)
+            self.console.snapshot()
+            read.assert_called_once()
 
     def test_slow_projections_release_readers_and_keep_the_original_version(self):
         """慢计算期间另一个线程必须能提交，不能把新资料拼进先开始的查询。"""
@@ -485,6 +687,36 @@ class DataConsoleTest(unittest.TestCase):
             run = self._wait(self._start(STOCKS[0], ["price"]))
         self.assertIn("未发送", run["items"][0]["note"])
         self.assertTrue(run["retry"])
+        self.assertFalse(self.console.updating(STOCKS[0]))
+
+    def test_query_follows_console_until_last_fund_material_and_does_not_start_again(self):
+        sid = FUNDS[2]
+        arrived, release = Event(), Event()
+        observed = []
+
+        def execute(item, fund, now):
+            observed.append((item["kind"], self.console.updating(sid)))
+            if len(observed) == 2:
+                arrived.set()
+                if not release.wait(5):
+                    raise AssertionError("未释放合成控制台任务")
+            item.update(status="current", note="无新增")
+
+        with patch.object(self.console, "_update_etf", side_effect=execute):
+            token = self._start(sid, ["shares", "holdings"])
+            try:
+                self.assertTrue(arrived.wait(5))
+                self.assertFalse(self.console.updating(FUNDS[0]))
+                self.assertTrue(self.lookup.read_etf(sid)["job"]["active"])
+                with self.assertRaises(StockError) as duplicate:
+                    self.lookup.download_etf(sid, str(uuid4()))
+                self.assertEqual(duplicate.exception.code, "etf_console_busy")
+            finally:
+                release.set()
+            run = self._wait(token)
+        self.assertCountEqual(observed, [("shares", True), ("holdings", True)])
+        self.assertFalse(run["active"])
+        self.assertFalse(self.lookup.read_etf(sid)["job"]["active"])
 
     def test_correction_only_reopens_affected_table(self):
         sid, store = STOCKS[2], self.lookup.store
@@ -715,6 +947,27 @@ class DataConsoleTest(unittest.TestCase):
         self.assertNotIn("总股本待补", price()["issue"])
         self.assertFalse(self.console.snapshot()["runs"][0]["retry"])
 
+    def test_capital_only_fill_uses_persisted_time_not_preview_or_recheck(self):
+        from pmi.market_data.stock_lookup.exchange_capital import METHOD
+        sid = STOCKS[0]
+
+        def saved_at():
+            return next(row["saved_at"] for row in self.console.snapshot()["assets"] if row["id"] == sid)
+
+        def capital(when, **kwargs):
+            record = dict(stock_id=sid, method=METHOD, date=TODAY, shares=105, proof="合成股本",
+                          sources=[{"object_id": "local", "retrieved_at": when}], **kwargs)
+            with self.lookup.store.transaction() as c:
+                self.lookup.store.write(c, f"api-total-shares:{sid}:{TODAY}", record)
+
+        self.assertEqual(saved_at(), "2026-12-02T17:31:00+08:00")
+        first = "2026-12-03T09:40:00+00:00"
+        capital(first)
+        self.assertEqual(saved_at(), "2026-12-03T17:40:00+08:00")
+        self.console.preview(sid, ["price"])
+        capital("2026-12-03T09:50:00+00:00", acquired=first)
+        self.assertEqual(saved_at(), "2026-12-03T17:40:00+08:00")
+
     def test_whole_fund_response_respects_dates_and_public_cutoff(self):
         class Provider:
             def collect(self, store, fund, job, rows, stop):
@@ -778,6 +1031,75 @@ class DataConsoleTest(unittest.TestCase):
             self.console.start(token,dict(asset=sid,kinds=["finance"],preview_id=plans["preview_id"]))
             self._wait(token)
             self.assertEqual([call.args[1] for call in fetch.call_args_list], ["dividends"])
+
+    def test_price_and_share_updates_do_not_queue_behind_reports(self):
+        seen = []
+        def run(item, certificate, now):
+            seen.append(item["kind"])
+            item.update(status="current")
+        with patch.object(self.console, "_execute_item", side_effect=run):
+            self._wait(self._start(STOCKS[0], ["finance", "price"]))
+            self._wait(self._start(FUNDS[2], ["nav", "holdings", "shares", "price"]))
+        self.assertEqual(seen, ["price", "finance", "price", "shares", "nav", "holdings"])
+
+    def test_current_fund_limits_daily_reads_to_the_confirmed_window_and_counts_reuse(self):
+        from pmi.market_data import data_console
+        sid = FUNDS[0]
+        with (patch.object(data_console, "load_fact_rows", wraps=data_console.load_fact_rows) as loading,
+              patch.object(self.lookup.etf_downloads.provider, "collect", side_effect=AssertionError("已覆盖，无需请求"))):
+            result = self._wait(self._start(sid, ["price", "shares"]))
+        self.assertEqual([(row["status"], row["reused"]) for row in result["items"]], [("current", 1)]*2)
+        self.assertEqual([c.kwargs["daily_from"] for c in loading.call_args_list], [TODAY, TODAY])
+
+    def test_empty_share_response_then_disconnect_rechecks_only_missing_date(self):
+        from pmi.market_data.etf_flow.sources import SHARES_QUERY
+        from pmi.market_data.stock_lookup.sources import SourceRequests
+        from urllib.parse import parse_qs, urlsplit
+        sid = FUNDS[2]
+        empty = json.dumps(dict(sqlId=SHARES_QUERY, result=[])).encode()
+        complete = json.dumps(dict(sqlId=SHARES_QUERY, result=[
+            dict(SEC_CODE=sid[:6], STAT_DATE=TODAY, TOT_VOL="8.32")])).encode()
+        with patch("pmi.market_data.stock_lookup.sources.build_opener") as opener, patch.object(SourceRequests, "wait") as wait:
+            send = opener.return_value.open
+            send.side_effect = [BytesIO(empty), TimeoutError(), BytesIO(complete)]
+            item, = self._wait(self._start(sid, ["shares"]))["items"]
+            self.assertEqual((item["status"], item["dates"], item["used"]), ("updated", [TODAY], 0), item)
+            self.assertEqual(self._wait(self._start(sid, ["shares"]))["items"][0]["status"], "current")
+        self.assertEqual((send.call_count, wait.call_count), (3, 2))
+        for call in send.call_args_list:
+            query = parse_qs(urlsplit(call.args[0].full_url).query)
+            self.assertEqual((query["SEC_CODE"], query["STAT_DATE"]), ([sid[:6]], [TODAY]))
+        with self.lookup.store.db.read() as c:
+            sends = c.execute("SELECT sum(sends) FROM etf_query_usage WHERE fund=?", (sid,)).fetchone()[0]
+            rows = read_facts(self.lookup.store, c, sid)
+        self.assertEqual(sends, 3)
+        self.assertEqual([r["data"].get("shares") for r in rows if r["date"] == TODAY and r["data"].get("shares")], ["83200.00"])
+
+    def test_share_empty_exhaustion_and_wrong_date_never_publish(self):
+        from pmi.market_data.etf_flow.sources import SHARES_QUERY
+        from pmi.market_data.stock_lookup.sources import SourceRequests
+        sid = FUNDS[2]
+        empty = json.dumps(dict(sqlId=SHARES_QUERY, result=[])).encode()
+        wrong = json.dumps(dict(sqlId=SHARES_QUERY, result=[
+            dict(SEC_CODE=sid[:6], STAT_DATE="2026-12-02", TOT_VOL="8.32")])).encode()
+        with patch("pmi.market_data.stock_lookup.sources.build_opener") as opener, patch.object(SourceRequests, "wait"):
+            send = opener.return_value.open
+            send.side_effect = [TimeoutError(), *(BytesIO(empty) for _ in range(4)), BytesIO(wrong)]
+            token = self._start(sid, ["shares"])
+            item, = self._wait(token)["items"]
+            self.assertEqual(item["status"], "failed")
+            self.assertIn(TODAY, item["note"])
+            self.assertEqual(send.call_count, 5)
+            with self.lookup.store.db.read() as c:
+                issue, = self.lookup.store.read(c, f"console-item:{token}:{sid}:shares")["issues"]
+            self.assertEqual((issue["code"], issue["stage"], issue["first"]), ("not_published", "coverage", TODAY))
+            item, = self._wait(self._start(sid, ["shares"]))["items"]
+            self.assertEqual(item["status"], "failed")
+            self.assertIn("日期或单位待核", item["note"])
+            self.assertEqual(send.call_count, 6)
+        with self.lookup.store.db.read() as c:
+            rows = read_facts(self.lookup.store, c, sid)
+        self.assertFalse(any(r["date"] == TODAY and r["data"].get("shares") is not None for r in rows))
 
     def test_selected_etf_material_preserves_other_fields_and_recovers(self):
         calls = []

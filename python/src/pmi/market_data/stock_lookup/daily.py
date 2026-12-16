@@ -11,12 +11,12 @@ from pathlib import Path
 import subprocess
 from time import monotonic
 
+from .. import _code_root
 from .catalog import read_catalog
 from .exchanges import make_row, sh_catalog, sz_catalog, write_json
 from .repository import StockRepository
 from .sources import SHANGHAI, StockError, local_bytes
 
-ROOT = Path(__file__).resolve().parents[5]
 BJ = "https://www.bse.cn/nq/listedcompany.html"
 
 
@@ -39,7 +39,7 @@ def day_lock(root):
 def browser_pages(evidence, stopping):
     """停止项目时终止自有的浏览器采集进程，不启动后续翻页。"""
     try:
-        process = subprocess.Popen(["node", str(ROOT / "tools/stock_catalog_bse.cjs"), str(evidence)],
+        process = subprocess.Popen(["node", str(_code_root() / "tools/stock_catalog_bse.cjs"), str(evidence)],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     except FileNotFoundError:
         raise ValueError("北交所名录读取缺少 Node 运行环境") from None

@@ -22,6 +22,8 @@ from test_stock_lookup import material_files, settled, states, DAY
 
 class OnDemandTests(TestCase):
     def setUp(self):
+        # 这组固定原件覆盖 2021 至 2025 五个完整财年。
+        self.enterContext(patch("pmi.market_data.history_config.HISTORY_YEARS", 5))
         temp = TemporaryDirectory(dir="/private/tmp")
         self.addCleanup(temp.cleanup)
         self.app = seed(Path(temp.name))

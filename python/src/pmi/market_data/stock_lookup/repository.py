@@ -8,8 +8,10 @@ from contextlib import contextmanager, ExitStack
 from threading import RLock
 from time import monotonic, sleep
 
+from pmi.market_data import run_log
 from pmi.market_data.storage import Database, StorageError
 from pmi.market_data.storage import state
+from pmi.market_data.storage.result_cache import ResultCache
 from pmi.market_data.storage.database import WRITE_WAIT_SECONDS, digest, now
 from pmi.market_data.storage.documents import Documents
 from pmi.market_data.storage.publications import Publications
@@ -30,6 +32,10 @@ LEGACY_NAMES = {
 class StockRepository:
     def __init__(self, database: Database):
         self.db = database
+        # 独立缓存避免全市场盘点阻塞单只查询。只按不可变版本或完整输入指纹命中。
+        self.etf_views = ResultCache(independent=True)
+        self.coverage = ResultCache(entries=128)
+        self.documents = ResultCache(entries=192)
         self._catalog_lock = RLock()
         self._catalog_ref = None
         self._catalog_batch = None
@@ -58,9 +64,9 @@ class StockRepository:
                 yield connection
 
     def save_response(self, save, stop=None):
-        """在原三次各两秒的预算内协调读写，仅在未取得租约或已回滚时重放本地保存。"""
-        attempts, seconds = 3, 2
-        deadline = monotonic() + attempts * seconds + .25 + .5
+        """最多等待一分钟，限于未取得租约或已经回滚的本地保存。提交结果不明时禁止重放。"""
+        attempts, seconds, writes = 24, 2, 0
+        deadline = monotonic() + 60
         for attempt in range(attempts):
             if stop is not None and stop.is_set():
                 raise InterruptedError("下载已取消")
@@ -70,13 +76,16 @@ class StockRepository:
                     if stop is not None and stop.is_set():
                         raise InterruptedError("下载已取消")
                     c.execute(f"PRAGMA busy_timeout={int(wait_seconds * 1000)}")
+                    writes += 1
                     return save(c)
             except (StorageError, sqlite3.OperationalError) as exc:
                 busy = (str(exc) == "storage_writer_busy" or
                         (getattr(exc, "sqlite_errorcode", 0) & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
-                if not busy or attempt == attempts - 1 or monotonic() >= deadline:
+                if not busy or attempt == attempts - 1 or writes >= 3 or monotonic() >= deadline:
                     raise
-            delay = 0.25 * (attempt + 1)
+                run_log.event("save.busy", stage=vars(exc).get("stage", "sqlite").split(":")[0],
+                              attempt=attempt+1, error=exc)
+            delay = min(.5, max(0, deadline - monotonic()))
             if stop is None:
                 sleep(delay)
             elif stop.wait(delay):
@@ -140,6 +149,45 @@ class StockRepository:
         current = aliases.get(sid, sid)
         return [current, *(old for old, new in aliases.items() if new == current and old != current)]
 
+    def published_price_version(self, c: sqlite3.Connection, sid: str) -> str | None:
+        """只读拟替换行情的版本。早期无独立版本字段的记录仍按原逻辑解码。"""
+        key = "api-prices:" + sid
+        version = c.execute(
+            """SELECT v.atom FROM state s JOIN document d ON d.id=s.revision
+               JOIN node root ON root.id=d.root AND root.kind='dict'
+               JOIN node_edge e ON e.parent=d.root AND e.name='version'
+               JOIN node v ON v.id=e.child AND v.kind='str'
+               WHERE s.domain_id=? AND s.key=?""", (DOMAIN, key)).fetchone()
+        if version is not None:
+            return version[0]
+        return (self.read(c, key) or {}).get("version")
+
+    @staticmethod
+    def published_price_tail(c: sqlite3.Connection, sid: str) -> list[dict]:
+        """自选列表只需前收与末收。限本股已核日历、不复权且无续传记录的发布版本。"""
+        head = c.execute(
+            """SELECT records.child FROM state s JOIN document d ON d.id=s.revision
+               JOIN node_edge checked ON checked.parent=d.root AND checked.name='calendar_checked'
+               JOIN node flag ON flag.id=checked.child AND flag.kind='bool' AND flag.atom='1'
+               JOIN node_edge data ON data.parent=d.root AND data.name='data'
+               JOIN node_edge instrument ON instrument.parent=data.child AND instrument.name='stock_id'
+               JOIN node identity ON identity.id=instrument.child AND identity.kind='str' AND identity.atom=?
+               JOIN node_edge basis ON basis.parent=data.child AND basis.name='price_type'
+               JOIN node mode ON mode.id=basis.child AND mode.kind='str' AND mode.atom='不复权'
+               JOIN node_edge records ON records.parent=data.child AND records.name='rows'
+               WHERE s.domain_id=? AND s.key=?
+               AND NOT EXISTS (SELECT 1 FROM state WHERE domain_id=s.domain_id AND key=?)""",
+            (sid, DOMAIN, "api-prices:" + sid, "price-gap:" + sid)).fetchone()
+        if not head:
+            return []
+        tail = Documents(c).list_tail(head[0], 2)
+        # 控制台和个股下载都先保存分段。即使尚未写入缺口摘要，列表也应跟随详情选日。
+        if tail and c.execute("""
+                SELECT 1 FROM state WHERE domain_id=? AND key GLOB ? AND substr(key,-10)>? LIMIT 1""",
+                (DOMAIN, "price-segment:" + sid + ":*", tail[-1]["date"])).fetchone():
+            return []
+        return tail
+
     def stock_material(self, c, ids, prefix, suffix=""):
         for candidate in ids:
             record = self.read(c, prefix + candidate + suffix)
@@ -177,22 +225,26 @@ class StockRepository:
 
     def search(self, query: str, offset: int, *, include_etf: bool = False) -> dict:
         """名称匹配忽略排版空白，按最佳匹配等级稳定分页并返回目录原名。"""
+        term = query.strip().casefold()
         with self.db.read() as c:
             batch = self.catalog_data(c)
             issue = self.read(c, "catalog-issue")
             funds = self.etf_catalog(c)[0] if include_etf else None
-            local_names = saved_names(c, datetime.now(SHANGHAI).date().isoformat()) if include_etf else {}
-        term = query.strip().casefold()
+            local_names = saved_names(c, datetime.now(SHANGHAI).date().isoformat()) if include_etf and term else {}
         name_term = "".join(term.split())
         hits = []
         all_rows = [(row, ()) for row in batch["stocks"]]
         if funds:
-            all_rows.extend((public_identity(f), [*etf_aliases(f), *local_names.get(f["id"], ())]) for f in funds["funds"])
+            all_rows.extend((public_identity(f), [*etf_aliases(f), *local_names.get(f["id"], ())] if term else ())
+                            for f in funds["funds"])
         for row, extra in all_rows:
+            if not term:
+                hits.append((0, row["id"], row))
+                continue
             name = "".join((row["name"] or "").split()).casefold()
             fields = ((row["code"], term), (name, name_term), ((row["pinyin"] or "").casefold(), term))
             fields += tuple(("".join(label.split()).casefold(), name_term) for label in extra)
-            if not term or any(value == needle for value, needle in fields):
+            if any(value == needle for value, needle in fields):
                 rank = 0
             elif any(value.startswith(needle) for value, needle in fields):
                 rank = 1

@@ -35,6 +35,30 @@ class PeriodicBudgetTests(unittest.TestCase):
         if self.budget.active: self.budget.active.finish('test_cleanup')
         self.temp.cleanup()
 
+    def test_receipts_match_full_encoding_with_out_of_order_responses_and_older_missing_index(self):
+        from pmi.market_data.storage.documents import Documents
+        lease = self.budget.begin([('a', 65536), ('b', 65536)], target='test', automatic=False)
+        a, b = (lease.charge(name, 65536) for name in ('a', 'b'))
+        lease.settle(b, 400, True)
+        first = self.budget.read()
+        self.assertIsNone(first['attempts'][0]['success'])
+        lease.settle(a, 100, False)
+        lease.finish()
+        prior = self.budget.read()
+        db = self.budget.database
+        with db.writer(), db.transaction() as connection:
+            connection.execute("DELETE FROM attempt WHERE attempt_id=?", (a,))
+        more = self.budget.begin([('c', 65536)], target='test', automatic=False)
+        more.settle(more.charge('c', 65536), 200, True)
+        more.finish()
+        saved = self.budget.read()
+        self.assertEqual(saved['attempts'][:2], prior['attempts'])
+        self.assertEqual([entry['success'] for entry in saved['attempts']], [False, True, True])
+        with db.writer(), db.transaction() as connection:
+            current = connection.execute("SELECT revision FROM state WHERE domain_id='periodic' AND key='ledger'").fetchone()
+            # 写入同一摘要但不同根节点会被 Documents 拒绝。
+            self.assertEqual(Documents(connection).put(saved), current[0])
+
     def test_whole_batch_rejected_without_charge(self):
         before = self.budget.path.read_bytes()
         with self.assertRaisesRegex(BudgetError, 'daily_exhausted'):

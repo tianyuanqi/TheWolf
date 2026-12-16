@@ -18,7 +18,7 @@ from pmi.market_data.storage.database import location, CommitUncertain
 from pmi.market_data.storage.integrity import Integrity
 from pmi.market_data.storage.validation import check_all
 from .download import Downloads, fred_api_url, private_key, treasury_url
-from .model import START, SourceFile, YieldError, day, months_since
+from .model import START, SourceFile, YieldError, day, earliest, months_since
 from .parsing import fred_api
 from .store import TreasuryStore
 
@@ -99,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
         today = datetime.now(ZoneInfo('America/New_York')).date().isoformat()
         if not START <= args.end <= today:
             raise YieldError('截止日超出1990-01-02至美国今天的范围')
+        # 本地历史原件的审计/修订保留其原有口径，新出站任务才使用当前取数配置。
+        first = START if args.command == 'import' else earliest(args.end)
         if args.output.exists():
             raise YieldError('报告文件已存在，请指定新的报告文件名')
         if args.root is not None and (args.output.resolve() == args.root.resolve() or args.root.resolve() in args.output.resolve().parents):
@@ -121,10 +123,10 @@ def main(argv: list[str] | None = None) -> int:
             key = private_key(args.fred_config)
             records = []
             for series in ('DGS10', 'DGS30'):
-                receipt = downloads.fetch(fred_api_url(series, START, args.end), 'fred-' + series, fred_key=key)
-                values = fred_api(downloads.raw(receipt), series, START, args.end)
+                receipt = downloads.fetch(fred_api_url(series, first, args.end), 'fred-' + series, fred_key=key)
+                values = fred_api(downloads.raw(receipt), series, first, args.end)
                 records.append({**receipt, 'series': series, 'format': 'fred-json', 'rows': len(values)})
-            result = {'files': records, 'start': START, 'end': args.end, 'status': 'downloaded_for_audit'}
+            result = {'files': records, 'start': first, 'end': args.end, 'status': 'downloaded_for_audit'}
         else:
             if args.root is None:
                 raise YieldError('请明确指定数据根目录，不自动选择工作库')
@@ -143,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
                 decisions = json.loads(args.decisions.read_text()) if args.decisions else None
                 mode = 'revision' if decisions else 'backfill'
             material = sources(downloads, records)
-            preview = store.preview(material, START, args.end, mode=mode, decisions=decisions)
+            preview = store.preview(material, first, args.end, mode=mode, decisions=decisions)
             result = {**preview, 'files': records, 'status': 'preview', 'mode': mode}
             if args.apply:
                 if mode == 'backfill':
@@ -154,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
                             or acceptance.get('end') != args.end or acceptance.get('source_hashes') != sorted({s.sha256 for s in material})
                             or not all(acceptance.get(k) is True for k in ('samples_passed', 'fred_passed', 'calendar_passed', 'independent_review_passed'))):
                         raise YieldError('验收尚有缺口或原件不匹配，工作库未写入')
-                result.update(protected_ingest(store, material, START, args.end, mode, args.backup_parent, preview, decisions))
+                result.update(protected_ingest(store, material, first, args.end, mode, args.backup_parent, preview, decisions))
                 committed = result.get('status') == 'published'
         result['requests_used'] = downloads.read()['prior_document_queries'] + len(downloads.read()['attempts'])
         save(args.output, result, pending)

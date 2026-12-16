@@ -38,6 +38,71 @@ class ResultCacheTests(unittest.TestCase):
                 self.assertEqual(future.result(timeout=3), {'value': 'calculated'})
         self.assertEqual(state, {'calls': 2, 'active': 0, 'maximum': 1})
 
+    def test_fund_calculations_only_wait_for_the_same_input_version(self):
+        cache = ResultCache(independent=True)
+        started, release = Event(), Event()
+        def slow():
+            started.set()
+            self.assertTrue(release.wait(5))
+            return {"close": "2.000"}
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            first = pool.submit(cache.get, ("first", 1), slow)
+            try:
+                self.assertTrue(started.wait(2))
+                same = pool.submit(cache.get, ("first", 1), lambda: self.fail("同一基金重复计算"))
+                other = pool.submit(cache.get, ("other", 1), lambda: {"close": "3.120"})
+                self.assertEqual(other.result(timeout=2)["close"], "3.120")
+                self.assertFalse(same.done())
+            finally:
+                release.set()
+            self.assertEqual(same.result(timeout=2), first.result(timeout=2))
+        self.assertFalse(cache._by_key)
+
+    def test_preview_avoids_busy_report_and_never_replaces_a_complete_view(self):
+        cache = ResultCache(independent=True)
+        held, release = Event(), Event()
+        def full():
+            held.set()
+            self.assertTrue(release.wait(5))
+            return {"close": "2", "pct": "1"}
+        def preview():
+            return cache.get(("same",), lambda: {"close": "2"}, preview_if=lambda v: "pct" not in v)
+        self.assertEqual(preview(), {"close": "2"})
+        self.assertEqual(cache.get(("same",), lambda: self.fail("首屏不应重新解析"), preview_if=lambda v: True),
+                         {"close": "2"})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = pool.submit(cache.get, ("same",), full)
+            try:
+                self.assertTrue(held.wait(1))
+                self.assertEqual(pool.submit(preview).result(timeout=1), {"close": "2"})
+            finally:
+                release.set()
+            self.assertEqual(pending.result(timeout=1), preview())
+        self.assertEqual(preview()["pct"], "1")
+
+    def test_late_preview_does_not_replace_full_and_clear_invalidates_both(self):
+        cache = ResultCache(entries=1, independent=True)
+        started, release = Event(), Event()
+        key = ("snapshot", 1)
+        def slow():
+            started.set()
+            self.assertTrue(release.wait(3))
+            return {"pending": True}
+
+        with ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(cache.get, key, slow, preview_if=lambda v: True)
+            try:
+                self.assertTrue(started.wait(1))
+                full = cache.get(key, lambda: {"close": 1})
+            finally:
+                release.set()
+            self.assertEqual(waiting.result(1), full)
+        self.assertEqual(cache.get(key, lambda: self.fail("不能被首屏覆盖")), full)
+        cache.clear()
+        self.assertEqual(cache.get(key, lambda: {"pending": True}, preview_if=lambda v: True), {"pending": True})
+        self.assertEqual(cache.get(key, lambda: {"close": 2}), {"close": 2})
+        self.assertGreater(cache._bytes, 0)
+
     def test_clear_during_calculation_does_not_repopulate_old_generation(self):
         cache, started, release = ResultCache(), Event(), Event()
         def old():

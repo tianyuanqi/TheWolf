@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from .fact_selection import _equal_value, display_facts
 from functools import lru_cache
+from hashlib import sha256
+from dataclasses import dataclass
+from collections.abc import Callable
+from pmi.market_data import run_log, work
 import json
 import logging
 import os
@@ -71,15 +74,36 @@ def read_facts(store, c, sid: str, as_of: str | None = None, *, include_local_pc
                           review_saved_indexes=review_saved_indexes)()
 
 
+@dataclass(frozen=True)
+class FactRead:
+    """固定 SQL 原始行和旧发布，锁外校验。更正、原件登记或取得时刻变动都使结果失效。"""
+    load: Callable[[], list[dict]]
+    rows: list
+    existing: list
+    cleared_pcf_through: int = 0
+
+    def __call__(self) -> list[dict]:
+        return self.load()
+
+    def version(self) -> str:
+        # 不只依赖最大序号，旧行被意外改动时也必须走完整校验。
+        return sha256(json.dumps([self.existing, [tuple(r) for r in self.rows], self.cleared_pcf_through],
+                                 ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
 def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_saved_indexes=False,
-                   legacy_rows=None, through=None):
+                   legacy_rows=None, through=None, daily_from: str | None = None):
     """在同一事务固定输入，解析和校验留到释放读锁后。盘点按最初固定的追加序号取行。"""
     if legacy_rows is None:
         legacy_rows = legacy.facts(c, sid)
     existing = [r for r in legacy_rows if as_of is None or r["public"] <= as_of]
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='etf_query_fact'").fetchone():
-        return lambda: sorted(existing, key=lambda r: r["public"])
+        return FactRead(lambda: sorted(existing, key=lambda r: r["public"]), [], existing)
     where, args = "fund=?", [sid]
+    if daily_from:
+        # 每条日值链限定在同一类别、同一归属日。保留完整公告、档案和折算依据。
+        where += " AND (kind NOT IN ('daily','kline','manager_nav','exchange_nav','pcf') OR as_of>=?)"
+        args.append(daily_from)
     if through is not None:
         where += " AND f.ordinal<=?"
         args.append(through)
@@ -88,24 +112,41 @@ def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_
         where += " AND public_day<=?"
         args.append(as_of)
     rows = fact_rows(c, where, args).fetchall()
-    return lambda: _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes)
+    # 一份申赎清单可同时证明基金档案和净值。清理行情后只读页面不能由旧档案重新生成已清空的日值。
+    cleared = 0
+    if include_local_pcf and sid.endswith(".SH"):
+        cleared = store.read(c, "etf-pcf-cleared-through:" + sid) or 0
+        if type(cleared) is not int or cleared < 0:
+            raise ValueError("invalid_pcf_boundary")
+    return FactRead(lambda: _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared),
+                    rows, existing, cleared)
 
 
-def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes):
+def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared):
     ranked = [(-1,row) for row in existing]
     originals = {}
     checked = set()
-    reviews = []
+    reviews, notices, dividends = [], [], []
     locator = pcf_locator(sid) if include_local_pcf and sid.endswith(".SH") else None
     for ordinal, k, d, p, u, data, doc in verified_rows(rows):
-        ranked.append((ordinal,dict(kind=k,date=d,public=p,source=u,data=data)))
+        row = dict(kind=k, date=d, public=p, source=u, data=data)
+        ranked.append((ordinal, row))
         if review_saved_indexes and k == "share_review" and data.get("basis") == "notices":
             reviews.append((data, doc))
+        if review_saved_indexes and k == "notice" and doc:
+            notices.append((row, doc))
+        if review_saved_indexes and k == "event" and data.get("type") == "dividend" and doc:
+            dividends.append((row, doc))
         if doc and u == locator:
-            if k == "profile":
+            if k == "profile" and ordinal > cleared:
                 originals.setdefault(doc,(ordinal,p))
             elif k == "daily" and "nav_currency" in data:
                 checked.add(doc)
+    if notices:
+        from .share_review import verify_notice_rows
+        # 只核对现有日值所涉及月份。完整标题仍保留，用于查找跨期折算和更正。
+        first = min((r["date"] for _, r in ranked if r["kind"] == "daily" and "shares" in r["data"]), default="")
+        verify_notice_rows(store.db, sid, [(r, doc) for r, doc in notices if r["public"][:7] >= first[:7]], dividends)
     return _restore_rows(store, sid, ranked, originals, checked, locator, reviews)
 
 
@@ -326,14 +367,15 @@ def save_batch(store, c, sid: str, batch, records: list[dict], stamp: str, *, do
 class EtfDownloads:
     """单一正式服务持有任务；重开只读中断状态，下一次点击补未完成部分。"""
 
-    def __init__(self, store, check_writes, enabled: bool = True, *, provider=None, clock=None):
+    def __init__(self, store, check_writes, enabled: bool = True, *, provider=None, clock=None,
+                 console_busy: Callable[[str], bool] = lambda sid: False):
         self.store, self.check_writes, self.enabled = store, check_writes, enabled
         self.provider = provider or OfficialSources()
         self.clock = clock or (lambda: datetime.now(SHANGHAI))
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="etf-query")
+        self.pool = work.WorkerPool(max_workers=2, thread_name_prefix="etf-query")
         self.lock, self.stop = RLock(), Event()
         self.owner = uuid4().hex
-        self.console_updates = set()
+        self.console_busy = console_busy
         self.running = set()
 
     def request_meter(self, sid, request, stop):
@@ -379,7 +421,7 @@ class EtfDownloads:
         if not STOCK_ID.fullmatch(sid) or not sid.endswith((".SH", ".SZ")):
             raise StockError("etf_not_found", "不支持的场内基金身份", 404)
         with self.lock:
-            if sid in self.console_updates:
+            if self.console_busy(sid):
                 raise StockError("etf_console_busy", "数据控制台正在更新这只基金")
             with self.store.transaction() as c:
                 self.check_writes()
@@ -421,12 +463,10 @@ class EtfDownloads:
                     self.store.write(c, key, job)
                     return dict(self._status(job), note="沿用正在进行的下载，盘后自动更新" + ("已开启" if scheduled else "已关闭"))
                 clicked = self.clock().astimezone(SHANGHAI)
-                start, end = window(clicked, item.get("established"), job.get("start"))
-                if job.get("history_version") == 2:
-                    start = job["start"]
+                start, end = window(clicked, item.get("established"))
                 job = dict(
                     owner=self.owner,
-                    pid=os.getpid(), history_version=2, after_close=scheduled,
+                    pid=os.getpid(), after_close=scheduled,
                     request=request_id, slot=slot, completed_slot=job.get("completed_slot",""),
                     active=True,
                     start=start,
@@ -440,6 +480,7 @@ class EtfDownloads:
             future.add_done_callback(lambda _: self.running.discard(request_id))
         return self._status(job)
 
+    @work.active()
     def run_due(self, moment):
         """同一时段只完成一次。休眠跨过多个时段时，最近一次同步会补齐整个尾部。"""
         if not self.enabled or self.stop.is_set():
@@ -462,7 +503,7 @@ class EtfDownloads:
                 return
             with self.lock, self.store.db.read() as c:
                 job = self.store.read(c, "etf-job:" + sid)
-                if (not job or not job.get("after_close") or sid in self.console_updates or self._status(job)["active"]
+                if (not job or not job.get("after_close") or self.console_busy(sid) or self._status(job)["active"]
                         or job.get("completed_slot","") >= slot and not job.get("retry_at") and not job.get("active")):
                     continue
                 retry_at = job.get("retry_at")
@@ -474,6 +515,11 @@ class EtfDownloads:
                 LOG.info("ETF 盘后任务暂缓 %s (%s)",sid,error.code)
 
     def _run(self, sid: str, job: dict) -> None:
+        with run_log.operation("etf", request=job.get("request"), asset=sid,
+                               first=job.get("start"), last=job.get("end")) as outcome:
+            self._collect(sid, job, outcome)
+
+    def _collect(self, sid: str, job: dict, outcome: dict) -> None:
         inserted, notes, issues = 0, [], []
         available = False
         result = "failed"
@@ -552,6 +598,7 @@ class EtfDownloads:
             issues.append(dict(issue.issues[0], asset=sid))
             note = "下载已中断，已存资料保留，下次点击后补取"
         except Exception as error:
+            run_log.event("batch.exception", kind=kind, stage=stage, error=error, first=first, last=last)
             LOG.warning("ETF 查询下载未完成 %s (%s, %s)", sid, type(error).__name__,
                         error.stage if isinstance(error, StorageBusy) else stage)
             code = "save_failed" if stage == "save" else "request_failed"
@@ -577,6 +624,12 @@ class EtfDownloads:
                     current["completed_slot"] = job["slot"]
                 self.store.write(c, "etf-job:" + sid, current)
         self.store.save_response(finish)
+        for issue in issues:
+            run_log.event("validation.issue", kind=issue.get("kind"), stage=issue.get("stage"),
+                          code=issue.get("code"), first=issue.get("first"), last=issue.get("last"))
+        if result in ("updated", "current"):
+            run_log.event("validation.passed", kind="fund", saved=inserted)
+        outcome.update(state=result, saved=inserted, failed=len(issues))
 
     def close(self) -> None:
         self.stop.set()

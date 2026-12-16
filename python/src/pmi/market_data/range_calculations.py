@@ -65,6 +65,14 @@ def price_overview(snapshot: dict, source_dates: tuple[str, ...], version: str) 
     return {**price._header(index, snapshot), 'performance': price._performance(index, snapshot)}
 
 
+def availability_start(source_dates: tuple[str, ...], frequency: str) -> str:
+    """可用均线只依赖最近的最大周期。周月从该周期首个实际交易日开始。"""
+    limit = max(activity.PERIODS)
+    if frequency == 'daily':
+        return source_dates[-min(limit, len(source_dates))]
+    return groups(source_dates, frequency)[-limit:][0][0]
+
+
 def activity_availability(snapshot: dict, presence: dict[str, bool], frequency: str) -> list[dict]:
     """按完整源末端的连续周期统计缺失；SQL只提供是否缺失，不读取多余数值。"""
     valid = []
@@ -92,8 +100,12 @@ def activity_series(snapshot: dict, source_dates: tuple[str, ...], presence: dic
     identifier(snapshot['activity_id'])
     days = tuple(row['trade_date'] for row in snapshot['rows'])
     if (days != tuple(sorted(set(days))) or not set(days) <= set(source_dates)
-            or tuple(presence) != source_dates or any(type(value) is not bool for value in presence.values())):
+            or not source_dates or any(type(value) is not bool for value in presence.values())):
         raise ActivityError('activity_calendar_invalid')
+    if tuple(presence) != source_dates:
+        start = availability_start(source_dates, frequency)
+        if tuple(presence) != source_dates[source_dates.index(start):]:
+            raise ActivityError('activity_calendar_invalid')
     with localcontext(Context(prec=48, rounding=ROUND_HALF_UP)):
         result = activity._series(snapshot, field, frequency, periods=periods,
             source_availability=activity_availability(snapshot, presence, frequency))

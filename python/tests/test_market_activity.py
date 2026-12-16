@@ -148,6 +148,23 @@ class ActivityTests(unittest.TestCase):
             self.assertEqual(client.update(price['snapshot_id']).json(),result.json())
             self.assertEqual(client.update(price['snapshot_id'],aid).status,409)
 
+    def test_reused_source_is_verified_on_disk_before_activity_publish(self):
+        from pmi.market_data.storage.database import StorageError
+        price = self.price_fixture()
+        with admitted():
+            client = self.client(write_series=(SID,))
+            rt = client.config.market_data._activity_runtime
+            item = rt._obtain(SID, price)
+            marker = self.price / 'objects' / item.object_id
+            raw = marker.read_bytes()
+            marker.write_bytes(b'!' + raw[1:])
+            with (patch.object(rt, '_obtain', return_value=item),
+                  patch('pmi.market_data.storage.originals.Originals.put', side_effect=AssertionError('不能重写原件')),
+                  self.assertRaisesRegex(StorageError, 'storage_original_corrupt')):
+                rt.start(SID, 'damaged', {'price_snapshot_id': price['snapshot_id'], 'expected_activity_id': None},
+                         client.config.activity_config_id, client.app.state.boundary.instance)
+            self.assertIsNone(rt.current(SID, price['snapshot_id']))
+
     def test_changed_price_is_rejected_not_rounded_or_nullified(self):
         price=self.price_fixture();item=synthetic()[0];raw=json.loads(item.content)
         raw['data'][0]['close']=str(Decimal(str(raw['data'][0]['close']))+Decimal('0.00001'))
@@ -452,6 +469,60 @@ class ActivityTests(unittest.TestCase):
     def test_retained_financial_contracts_match_accepted_baseline(self):
         current=json.loads((Path(__file__).resolve().parents[2]/"contracts/openapi.yaml").read_bytes())["components"]["schemas"]
         expected={'IndexSeriesId': '748022b1caacf04039da02fdf3aebb02e3538423d496911a2dc8c8b11d41bc4b', 'IndexSeriesSource': 'c6ef5676a2ae472fd7936caed750cb65e6879613d8d2e4471ec2f6e912ad7a07', 'IndexSeriesSourcePolicy': '92f1fceff3d6d92ef0ed5682982df05aaa247bd7de78907b49c8e07e4f172c43', 'IndexSeriesPoint': '6c56d062a8105620e855ba3709249edb882600e27135aab36a25a85773234090', 'IndexSeriesRawPoint': 'cd6f7aa11327b34de3366ce7b373c51373f4d5c7ef7596d7f8f84345689f01c1', 'IndexSeriesRawPriceFields': 'a5a38749e9bb3bd98111e4b34d301dc1796ef009d7d3f6b839d1f0470632f5df', 'IndexSeriesComparisonFields': '063281b082f04f4d825bb3f7405fd2b57030d9a1ac0aeb51bcc84e12971465ca', 'IndexSeriesField': 'bac74eac7958d22542f9b2a35b7caf2658e05ad07ecf049f5f5a72b8a1ba9a7c', 'IndexSeriesNetworkPolicy': '8337e8f0b66cdd0caf724fce054860334e5f48f421375b6e1be06ed60825bc9f', 'IndexSeriesPolicy': 'f1604bbd763e18e57bd5f62e5699eb5739404ce15b76c140c9faaba7020b1f2e', 'IndexSeriesReady': 'd9f7f946ec5a0330b83253ba0361af06db88b3b5c1176a0d0e3b07ef5008a39a', 'IndexSeriesCatalogEntry': 'def44e8ed3479349ace567f4fa5846cffaba9da84765e4abdeee29b165290414', 'IndexSeriesCatalog': '2c7b006665d18c12a6fba5858feda8b880ba201122635f61a4f1db048213626c', 'IndexSeriesInstrument': '2ea1060c4f88130bee80aa16dd665519c35c625f003a2a3bd1bc0198cce04d21', 'IndexSeriesWindow': 'b89fa676b222512f9c0d51f4f9b335c5db02a7a0ec7be755e33a83f81bc366d7', 'IndexSeriesCalendarSource': '1611858990f74080752185c46242a034240ee7823f0c36a3a3b2fe8d42a47072', 'IndexSeriesCompletionBasis': 'e2060339af456485bdb907fefb7608df7a933e75ca98c0d13996fd122044232c', 'IndexSeriesVerification': '1eafb036e5cd570fdea508acf29d8b324adb1ab77fcae1ea2b287a68d645e646', 'IndexSeriesEvidenceRef': 'a6b312644fb1148a9efdf3552fedd26f0f3dd69fdc0f190cbe1f304c580b629f', 'IndexSeriesBar': 'f0246e77bec34a9dfc9f2b6f92f8c8ee42633ef9f98555fa116c1e3b858233e7', 'IndexSeriesSourceRow': 'e34f4e8be3828acca458245520cb55521c35b14bc8dcb320ae6fa7428c26a5c0', 'IndexSeriesEvidence': '39f6f1f763d5ce5e44ff88149be3d995f87f0755c7bd8809905a433985493411', 'IndexSeriesSummaryInput': 'ba3ea7e2b3e94f7066afcf9c073764b5aff80fa0ab3e1a5ef5f9d48303af8b35', 'IndexSeriesSummary': '6225488aefebdf871989dd793205d33bc7a927439f234931d5038d8ab130e535', 'IndexSeriesRetrievalSource': '7c520816cfde595a69da297f3bb85f440cca948cc767e20a2e97f33eee947375', 'IndexSeriesRetrieval': '7f4839f9ac4f97d52e0b1b90b5dbb9f4977a33f9e5ab0d0ce681f176c9aeb631', 'IndexSeriesSnapshot': '2d5b7a8a2060aaf2b679a70dfec09d4527e8c6f28712e2cbcbbdfa81e33de883', 'IndexSeriesEvidenceDetail': 'cf715aadc8b880525a29859fa08ce96ea29fdb2d3fa64fa9df6db9f7c991ac0f', 'IndexSeriesEvidenceView': 'f9ea325505248a8a1aa9bd3f14ab1bc56289578cc43b604c3308e6afb992d90f', 'IndexSeriesRangeRow': '4218816e53d5ed2ed117873135d9499e5744d2577d5488f87fc8f08d29a50bc4', 'IndexSeriesRange': 'cf605dfe5495f34ee2a7a532a3267bdb1daf2d637252a07c3853be656b39c9ef', 'IndexSeriesDifference': '03faa248d48fb9eaf2d05b52c91ab657fb17ae3ec6e85217bd92b798ea7b04c2', 'IndexSeriesUpdateStatus': 'a87d06faf27683cf0c5261b47db7372ede0e9898c7ccd64d5fd316e992c8f410', 'IndexSeriesError': 'e600527e7b09db20011ed1d31995a28befd81ef19acd0cfc964f00cc2214206b', 'IndexSeriesRecordedRejection': 'e3e2473a47df26f4c4c5099a6934f3f57b4fd9db83bf1b17e2fac7819d74079e', 'IndexSeriesOperationKind': '4b37f7c29633327a2fd6b12cbc2dbd0e7dbd82863658a88d7757e4c362723f05', 'IndexSeriesAcceptedOperation': '297cf8c601768d259c8c7dbd054a091bf217c1cf03d5a915ea8ddbb225128abb', 'IndexSeriesOperationResult': '719d9003cc55c9e18edb9af665fc66ef23e1264d3dcdd6c5598ad2b46227287d', 'IndexSeriesCalculationInput': '45b75eb36e8f74d124a5d3e9e58ca66a07fbf001617c29fd7cb02b71d8a09184', 'IndexSeriesCalculationParameters': '57dd77d9aa25ef7cf4b34d49ca4b7266f76c7e481dcf68abe3baa019636c351a', 'IndexSeriesCalculationScalar': 'dd6b1a22ab18193e122e09726f3cb068c2fb0f0c09de47d17246d5ba568aa153', 'IndexSeriesCalculationBar': '048e1a437f7f95408d97186cfc713a56a43c54560182fa7b211e6ba3495b128f', 'IndexSeriesCalculationAvailability': 'a68191ca9743c97b5c75dbb27f747f388e02ee508526fe1d5b32145a3d3a2e7c', 'IndexSeriesCalculationSeries': '3f28f1955e32c74ee14b56dabd7f27deba0f4dea90c5e90d127d5b58f351c041', 'IndexSeriesCalculations': '270b87f801633996a41d1cb8a4402dda6651104563518ef49c398f94c19cb723', 'IndexSeriesCalculationError': 'dbecbd09ab88f5dee7e17b17dcf7f600e2d05eecf51e50100f5a7746cacd7778', 'MarketActivityPolicy': '89e640a630157f1bf4fe603f052d2f2ddd96c96c99cac5ccea7d0d9a57e50038', 'MarketActivitySeriesId': 'da22a05a175d43245ef2a8f0adadceb8dd876b8788229339aaf6cd233d265507', 'MarketActivityFact': '882736d8f5c11f02fd2e20c56ce8c743c70dedf7eb0c4c197cb0ecd9e450c759', 'MarketActivitySnapshot': 'a49e3647f8228867bd8b47b363d7f3393bef4b828845f16cdcd656eec6348e11', 'MarketActivityCurrent': 'd82bc92145a1a49c29a6f5eaf2cf4dbc9aad7d98e84be3bb1b70a011c1d3eeea', 'MarketActivityScalar': '79dbac29899123dc019509a57c83e08c8246064d16c4fc0f16656a357f5b8306', 'MarketActivityCalculations': '0bd9f497bfc130bdc49e876a9f7528219d1a69cb773d3f7a0b6ea72ed3148017', 'MarketActivityEvidence': '241cfbf17cf07d6ca231fabec4c4bfcae630cc656c93adae084f85730f28bdb0', 'MarketActivityOperation': 'fb79a6a9c0ead06d09b31e44bdca477890ddc665018751fe0da3dc211d1f8dac', 'MarketActivityUpdateBody': 'cfe32b3b598da1bbe130524991232b9a3860c122e8a94210d11c632162b74ba5', 'MarketActivityError': 'b319f2a9a0f4e0df4441c63ddee4c5caf73b70be711c35b2e47400ee7041e1d1', 'MarketActivityReady': '983f77ce236a6db9891b905afa6d3c237474961d8b45b0afa4d802f4cc0a84d8', 'MarketActivityIndexSnapshot': '70a63d1fb5cdc1e6162ff089b8fd685cdb41b1e217329d1a8100918539bb8ede', 'MarketActivityMarketSnapshot': 'bbba37ec1bdf6d082fd05466eefd50ae773652bf9b51c54a7ed22b6f869bb5a2', 'MarketActivityObservedSource': '29a426e2fdb5cad851baa045dee1c657b7ffd92b9955b0990e1e79f83a7b801c', 'MarketActivityObservation': '55044596ba72e227db29ef9556e1f94fa7552f3456d2d77d6392000402d571fd', 'MarketActivityTwoMarketSnapshot': '9df49971b4a3b6a84958c58d32075485aa912bdd09ba1b5e59b3b85792a34b5b', 'OverviewPeriodicPolicy': 'bbd55d1b56ada6e227e2039e9c92938921be3caa3f192bf78fc83aae4962968d', 'OverviewBudgetCounter': '6e7a6c2bf496754a7794d82cc6737fea36069916fc7c89d484b977bbea403687', 'OverviewUpdateStatus': 'fbecb0e0157e654006007a72e1f37210d8e2797ba2b930b1edaf9a79ba7bbceb', 'MarketActivityAnchors': 'c57e77c9351d788c8cf1cf3afd1d61d20bc17e1d2e8cd737992c9747c73bdde9'}
+        # 新下载使用官方原值、可配置自然年和按交易所开市日期拼出的三市。
+        # 逐项断言新增字段及边界，再核对历史验收指纹。
+        def field(schema, key):
+            return current[schema]["properties"][key]
+
+        def added(values, *items):
+            self.assertEqual(values[-len(items):], list(items))
+            del values[-len(items):]
+
+        added(current["IndexSeriesSource"]["enum"], "sse", "szse")
+        added(current["IndexSeriesSourcePolicy"]["enum"], "index-official-daily-v3")
+        for schema in ("IndexSeriesCatalogEntry", "IndexSeriesInstrument"):
+            added(field(schema, "provider")["enum"], "sse", "szse")
+        added(field("IndexSeriesWindow", "version")["enum"], "overview-before-shanghai-day-v2", "overview-through-shanghai-close-v2")
+        for schema in ("IndexSeriesPolicy", "IndexSeriesSnapshot", "IndexSeriesCalculations"):
+            p = field(schema, "calendar_version")
+            self.assertEqual(p.pop("enum"), ["cn-indices-sse-szse-2023-2026-v1", "cn-indices-sse-szse-2016-2026-v2"])
+            p["const"] = "cn-indices-sse-szse-2023-2026-v1"
+        for schema in ("IndexSeriesPolicy", "MarketActivityPolicy"):
+            self.assertEqual(field(schema, "window_years").pop("enum"), [3, 5, 10])
+        field("IndexSeriesPolicy", "window_years")["const"] = 3
+        years = field("IndexSeriesCompletionBasis", "supported_years")
+        self.assertEqual(years["items"]["enum"], list(range(2016, 2027)))
+        years["items"]["enum"] = list(range(2023, 2027))
+        for prop, new, old in ((years, 11, 4), (field("IndexSeriesPolicy", "source_policy_versions"), 3, 2),
+                               (field("IndexSeriesCalculationSeries", "rows"), 3660, 1100),
+                               (field("MarketActivityObservation", "sources"), 10980, 2200)):
+            self.assertEqual(prop["maxItems"], new)
+            prop["maxItems"] = old
+        for schema, name in (("IndexSeriesBar", "evidence_refs"), ("IndexSeriesSummaryInput", "evidence_refs"),
+                             ("IndexSeriesSnapshot", "evidence"), ("IndexSeriesRetrieval", "sources")):
+            self.assertEqual(field(schema, name)["minItems"], 1)
+            field(schema, name)["minItems"] = 2
+        v = current["IndexSeriesVerification"]["properties"]
+        added(v["primary_source"]["enum"], "sse", "szse")
+        added(v["mode"]["enum"], "official_only")
+        self.assertEqual(v["result"].pop("enum"), ["matched", "locally_validated"])
+        v["result"]["const"] = "matched"
+        for name in ("verification_source", "comparison_decimals"):
+            original, empty = v[name]["anyOf"]
+            self.assertEqual(empty, {"type": "null"})
+            v[name] = original
+        stages = field("IndexSeriesUpdateStatus", "stage")["enum"]
+        for stage in ("fetching_sse", "fetching_szse"):
+            stages.remove(stage)
+        for schema in ("MarketActivityMarketSnapshot", "MarketActivityTwoMarketSnapshot"):
+            markets = field(schema, "rows")["items"]["properties"]["components"]
+            self.assertEqual(markets["properties"]["szse"]["maxItems"], 3)
+            markets["properties"]["szse"]["maxItems"] = 2
+            if schema == "MarketActivityMarketSnapshot":
+                markets["required"].append("bse")
+        comparison = field("MarketActivityIndexSnapshot", "binding")["anyOf"][0]["properties"]["comparison"]
+        self.assertEqual(comparison.pop("enum"), ["exact_available_values_match", "instrument_and_date"])
+        comparison["const"] = "exact_available_values_match"
         # 协议主版本按获准迁移升为3；金融结构仍与原验收指纹逐项一致。
         for ready in ("IndexSeriesReady", "MarketActivityReady"):
             current[ready]["properties"]["contract_version"]["const"] = "2.0.0"
@@ -480,6 +551,17 @@ class ActivityTests(unittest.TestCase):
         rows = current['MarketActivityIndexSnapshot']['properties']['binding']['anyOf'][0]['properties']['rows']
         for field in ('price_object_id', 'activity_object_id'):
             self.assertEqual(rows['items']['properties'].pop(field), {'$ref': '#/components/schemas/ObjectId'})
+        # 手动总览策略只要求日期，兼容旧服务的可选计数。未启用时，周期策略继续使用原验收指纹。
+        manual = current["OverviewPeriodicPolicy"]["properties"].pop("manual")
+        self.assertEqual(manual, {
+            "type": "object", "additionalProperties": False,
+            "required": ["since", "first_day"],
+            "properties": {
+                **{k: {"$ref": "#/components/schemas/Day"} for k in ("since", "first_day")},
+                **{k: {"type": "integer", "minimum": 1}
+                   for k in ("index_requests", "activity_requests", "daily_requests")},
+            },
+        })
         for name, fingerprint in expected.items():
             self.assertEqual(hashlib.sha256(json.dumps(current[name],sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest(),fingerprint,name)
 

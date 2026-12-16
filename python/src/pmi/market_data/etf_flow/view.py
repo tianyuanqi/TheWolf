@@ -10,7 +10,7 @@ from .calculation import Calculator, Metrics, cumulative, streak
 from .context import select as select_context
 from .holders import report_catalog
 from .model import FlowError, FORMULA_VERSION, SHANGHAI, adjustment_for, day, digest, instant, number
-from .repository import Repository
+from .repository import Loaded, Repository
 
 PERIODS = (20, 60, 120, 260)
 
@@ -24,13 +24,18 @@ def _metrics(calc: Calculator, member: str, on: str) -> Metrics:
 
 
 def build(repository: Repository, snapshot: str, *, mode: str, period: int, end: str | None,
-          group: str | None, server_day: str, calculated_at: str | None = None) -> dict[str, Any]:
+          group: str | None, server_day: str, calculated_at: str | None = None,
+          shared: tuple[Loaded, dict[str, list[dict]]] | None = None) -> dict[str, Any]:
     """固定范围只读回算；实际计算时刻与输入选择时刻分开，不保存结果。"""
     if mode != "current" or type(period) is not int or period not in PERIODS:
         raise FlowError("etf_invalid_view", 422)
-    loaded = repository.load(snapshot, verify=False, window=(end, period, group, mode))
-    end = day(end) if end is not None else loaded.manifest["end"]
-    if end > loaded.manifest["end"] or preceding_window(end, 1)[-1] != end:
+    if shared:
+        loaded, daily_sources = shared
+    else:
+        loaded = repository.load(snapshot, verify=False, window=(end, period, group, mode))
+        daily_sources = {}
+    end = day(end) if end is not None else loaded.calculator.end
+    if end > loaded.calculator.end or preceding_window(end, 1)[-1] != end:
         raise FlowError("etf_invalid_evaluation_date", 422)
     dates = preceding_window(end, period)
     calc, evidence, context_ref = loaded.calculator, loaded.evidence, loaded.manifest["context_ref"]
@@ -112,6 +117,7 @@ def build(repository: Repository, snapshot: str, *, mode: str, period: int, end:
             "amount_60": calc.member_cumulative(member.id, end, 60) if end in calc.positions else None,
             "series": member_series, "input_basis": material_mode, "input_version": calc.input_version,
             "input_selected_at": calc.selection_at,
+            **({"daily_sources": daily_sources[member.id]} if member.id in daily_sources else {}),
             "holder_reports": report_catalog(evidence.holder_reports, {s.object_id: s for s in evidence.sources}, member.id, end)})
     public = evidence.public(end)
     allowed_ids = {m.id for m in members}
@@ -130,6 +136,7 @@ def build(repository: Repository, snapshot: str, *, mode: str, period: int, end:
             source_map[digest(asdict(source))] = asdict(source)
     rule_public = next(r for r in calc.config.raw["rule_versions"] if r["version"] == rule.version)
     return {"schema_version": "etf-flow-view-v3", "snapshot_id": snapshot, "formula_version": FORMULA_VERSION,
+        **({"daily_end": calc.end} if shared else {}),
         "mode": mode, "end": end, "period": period, "group_id": group,
         "selection_at": calc.selection_at, "selected_member_ids": evaluation["valid_ids"] if evaluation else [],
         "pool_version": pool.version, "rule_version": rule.version, "input_version": calc.input_version,

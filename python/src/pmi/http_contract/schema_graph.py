@@ -108,6 +108,13 @@ def validator(schemas: dict, name: str) -> _Compiled | Draft202012Validator:
             children = [build(s) for s in choices]
             return children[0] if len(children) == 1 else core.union_schema(children, mode='left_to_right')
         kind = rule.pop('type', None)
+        # 只接受等价的基础类型组合。带其它断言时保留原引擎语义。
+        if kind == 'number' and not rule:
+            return core.union_schema([core.int_schema(strict=True), core.float_schema(strict=True)], mode='left_to_right')
+        if isinstance(kind, list):
+            if rule or kind not in (['string', 'null'], ['integer', 'null']):
+                raise _Unsupported('compound type')
+            return core.nullable_schema(compile_node({'type': kind[0]}))
         allowed = {
             'string': {'pattern', 'minLength', 'maxLength'}, 'integer': {'minimum'},
             'boolean': set(), 'null': set(),

@@ -1,6 +1,7 @@
 """在同步事务内发布可追溯的财务测算。历史以当日收盘前的披露版本选数。"""
 
 from collections import defaultdict
+from collections.abc import Iterator
 from copy import copy
 from datetime import datetime, timedelta
 
@@ -381,11 +382,18 @@ def financial_gaps(reports: dict, cutoff: str, listed: str | None) -> dict:
     return dict(sorted(gaps.items()))
 
 
-def missing_fields(history: list, inapplicable: dict) -> int:
+def missing_metrics(history: list, inapplicable: dict) -> Iterator[tuple[str, dict]]:
     """累计或单季缺项按指标计一次，排除行业不适用项。"""
-    return sum(1 for row in history for m in row["metrics"]
-               if m["key"] not in inapplicable.get(row["period"], ())
-               and (m["value"] is None or m["quarter"] is None))
+    for row in history:
+        excluded = inapplicable.get(row["period"], ())
+        for metric in row["metrics"]:
+            if metric["key"] not in excluded and (metric["value"] is None or metric["quarter"] is None):
+                yield row["period"], metric
+
+
+def missing_fields(history: list, inapplicable: dict) -> int:
+    """与个股下载明细共用扣除行业不适用项后的计数。"""
+    return sum(1 for _ in missing_metrics(history, inapplicable))
 
 
 def input_versions(reports: dict) -> dict:

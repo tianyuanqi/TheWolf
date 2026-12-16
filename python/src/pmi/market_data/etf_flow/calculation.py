@@ -114,7 +114,8 @@ class Calculator:
     """一份输入/事件/准入版本对应一个实例；时点由调用者固定，不读当前时钟。"""
 
     def __init__(self, configuration: Configuration, inputs: tuple[Input, ...], adjustments: tuple[Adjustment, ...],
-                 admissions: tuple[Admission, ...], *, selection_at: str, end: str):
+                 admissions: tuple[Admission, ...], *, selection_at: str, end: str,
+                 shared: dict[tuple[str, str], dict] | None = None):
         self.config, self.selection_at, self.end = configuration, selection_at, day(end)
         if self.end > instant(selection_at).astimezone(SHANGHAI).date().isoformat():
             raise FlowError("etf_future_evaluation", 422)
@@ -132,7 +133,8 @@ class Calculator:
             self.inputs[key] = value
         self.adjustments = adjustments
         self.admissions = admissions
-        start = min((x.date for x in inputs), default=self.end)
+        self.shared = shared or {}
+        start = min([self.end, *(x.date for x in inputs), *(on for _, on in self.shared)])
         self.calendar = trading_dates(start, max([self.end, *(x.date for x in inputs)]))
         if any(x.date not in self.calendar for x in inputs):
             raise FlowError("etf_non_trading_input", 422)
@@ -172,6 +174,14 @@ class Calculator:
         position = self.positions[on]
         previous = self.inputs.get((member_id, self.calendar[position - 1])) if position else None
         values = {field: row.value(field) if row else None for field in ("shares", "nav", "close", "turnover", "volume")}
+        daily = self.shared.get(key)
+        prior_shares = previous.value("shares") if previous else None
+        if daily is not None:
+            prior = self.shared.get((member_id, self.calendar[position - 1])) if position else None
+            prior_shares = prior["shares"] if prior else None
+            values = dict(shares=daily["shares"], nav=daily["nav"] if daily["nav_currency"] == "CNY" else None,
+                          close=daily["close"] if daily["trade_currency"] == "CNY" else None,
+                          turnover=daily["amount"] if daily["trade_currency"] == "CNY" else None, volume=daily["volume"])
         shares, nav, close, turnover = (values[x] for x in ("shares", "nav", "close", "turnover"))
         adjustment = adjustment_for(self.adjustments, member_id, on, self.selection_at)
         comparable = delta = change = amount = assets = premium = ratio = None
@@ -180,13 +190,21 @@ class Calculator:
             context.prec = 180
             if shares is None:
                 reason = "shares_missing"
-            elif previous is None or previous.value("shares") is None:
+            elif prior_shares is None:
                 reason = "previous_day_missing"
-            elif adjustment is None:
+            elif daily is not None and (daily["change"] is None or daily["conversion_status"] != "verified"):
                 reason = "adjustment_unverified"
             else:
-                comparable = previous.value("shares") * adjustment.factor + adjustment.tail
-                if comparable < 0:
+                # 观察池保留核实尾差要求。单只页暂按 1 估算的日期不作已核实普通日。
+                if adjustment:
+                    comparable = prior_shares * adjustment.factor + adjustment.tail
+                    if daily is not None and shares - daily["change"] != prior_shares * adjustment.factor:
+                        comparable = None
+                elif daily is not None and daily["change"] == daily["raw_change"]:
+                    comparable = prior_shares
+                if comparable is None:
+                    reason = "adjustment_unverified"
+                elif comparable < 0:
                     reason = "invalid_comparable_shares"
                     comparable = None
                 else:

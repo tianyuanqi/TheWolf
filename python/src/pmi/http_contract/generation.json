@@ -10,13 +10,13 @@
     "requirements.lock": "a49693eaa30a0f925f2c3f258b8847bb13bad39e6afb9d63b7c6f862b60d1e10"
   },
   "outputs": {
-    "http.d.ts": "e6510af87be306b9ca341606340cd9fbec23b9c9568692c1392559509ddfa131",
-    "http_dto.py": "642c72a1101da3d9406d05a39750de5c141a8327da062772ca92b34460c7278f",
-    "openapi.resource": "f5fd844c9409afc702a7389373fc0b1eda9f66c27499f793f7bc09dc1be76c5c",
-    "operations.json": "40584e6a44cc4f59da531c3999ea26c53ae0579cd401d8cf147f85c60db83804",
-    "schemas.json": "f8fd1a04ef70afd36a0b66bc4dd308dddfb41970318bec961e6c22d59d790575",
-    "validators.d.mts": "a82cc43fcdd6f96a90402a468d669b82ecfbc28a8d4f1677ae696105bb46d832",
-    "validators.mjs": "023f875131cdba150656a1f92e18c60a39cedfe270c3fa673811cdc4e88cb1c1"
+    "http.d.ts": "a99ad786e903dfc4f416451d9393529fdf275ad205e219cdf5b9d8600bb744dd",
+    "http_dto.py": "9379f2659c08f7c01999f9ce105022bb552e61f802944c0e928ebe01442695e2",
+    "openapi.resource": "fa536e9e9de7b73946bb4e7c4b02c138fc93b4ac19a204c4082621349ece60ba",
+    "operations.json": "ed0d6a340c3c7c7cbe8d9b5a1f849568558a0e5d639da6de1bbe9979541ded03",
+    "schemas.json": "b569e19cb0a2ba210cc4d2310605486cedf388374220a8c90f37a03da935d3de",
+    "validators.d.mts": "d476e114130ed3429f9012fd38df808fe83a1380f2cf7fcf720e691a6490b3a4",
+    "validators.mjs": "9006b496b2008cc0e8880366c7e07089f9d4ddebbb57115fb64c52f3c0bfed5d"
   },
   "product_runtime_integrated_operations": [
     "GET /api/data-console",
@@ -62,6 +62,9 @@
     "OPTIONS /api/market-activity/{series_id}/snapshots/{activity_id}/evidence/{object_id}",
     "POST /api/market-activity/{series_id}/update",
     "OPTIONS /api/market-activity/{series_id}/update",
+    "GET /api/overview-update/run",
+    "POST /api/overview-update/run",
+    "OPTIONS /api/overview-update/run",
     "GET /api/overview-update/status",
     "OPTIONS /api/overview-update/status",
     "OPTIONS /api/etf-flow/session",
@@ -88,6 +91,8 @@
     "GET /api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}",
     "GET /api/stocks/catalog",
     "OPTIONS /api/stocks/catalog",
+    "GET /api/stocks/quotes",
+    "OPTIONS /api/stocks/quotes",
     "GET /api/stocks/favorites",
     "OPTIONS /api/stocks/favorites",
     "POST /api/stocks/{stock_id}/favorite",
@@ -115,7 +120,7 @@
     "POST /api/stocks/{stock_id}/etf-download",
     "OPTIONS /api/stocks/{stock_id}/etf-download"
   ],
-  "product_runtime_profile": "9 POST operations; writes subject to runtime configuration",
+  "product_runtime_profile": "10 POST operations; writes subject to runtime configuration",
   "python": {
     "PyYAML": "6.0.3",
     "datamodel-code-generator": "0.85.0",
@@ -123,6 +128,6 @@
     "openapi-spec-validator": "0.8.5",
     "pydantic": "2.13.5"
   },
-  "source_sha256": "f5fd844c9409afc702a7389373fc0b1eda9f66c27499f793f7bc09dc1be76c5c",
+  "source_sha256": "fa536e9e9de7b73946bb4e7c4b02c138fc93b4ac19a204c4082621349ece60ba",
   "source_version": "4.0.0"
 }

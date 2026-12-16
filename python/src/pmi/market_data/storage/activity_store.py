@@ -1,16 +1,16 @@
 """量额SQL适配器：独立指标事实、价格绑定、观察和操作同事务发布。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import date
 import hashlib
 from pathlib import Path
 import re
-import time
 from threading import Event
 from typing import Iterator
 
 from pmi.market_data.activity.model import ActivityError, MARKET, MARKET_IDS, TWO_MARKET, SERIES, canonical, digest, identifier, load
+from ..index_history_calendar import FrozenWindow
 from .database import Database, StorageError, now
 from .documents import Documents
 from .facts import Facts
@@ -44,21 +44,14 @@ class Store:
             with self.database.read():
                 yield
             return
-        deadline = time.monotonic() + 30
-        while True:
-            lease = task_writer(self.root)
+        with ExitStack() as stack:
             try:
-                lease.__enter__()
-                break
+                stack.enter_context(task_writer(self.root, cancel=cancel))
+            except InterruptedError as error:
+                raise ActivityError('activity_cancelled') from error
             except StorageError as error:
-                if str(error) != 'storage_writer_busy' or cancel is None or time.monotonic() >= deadline:
-                    raise ActivityError('activity_busy' if str(error) == 'storage_writer_busy' else 'activity_storage_unavailable') from error
-                if cancel.wait(.05):
-                    raise ActivityError('activity_cancelled') from error
-        try:
+                raise ActivityError('activity_busy' if str(error) == 'storage_writer_busy' else 'activity_storage_unavailable') from error
             yield
-        finally:
-            lease.__exit__(None, None, None)
 
     @staticmethod
     def location(series: str, target: str) -> tuple[str, ...]:
@@ -120,6 +113,38 @@ class Store:
                 raise ActivityError('activity_identity_mismatch')
             return value
 
+    def complete_window(self, series: str, window: FrozenWindow) -> tuple[dict, dict] | None:
+        """同一只读事务中核对当前价格、量额、日期和观察回执，不装配多年数值。"""
+        from .activity_coverage import price_binding, complete_header
+        from .ranges import Ranges
+        with self.database.read() as connection:
+            reader = Ranges(connection)
+            binding = (window.anchor_date, window.dates) if series == MARKET else price_binding(reader, series, window)
+            if not binding:
+                return None
+            target, dates = binding
+            pointer = self.current(series, target)
+            if pointer is None:
+                return None
+            header = complete_header(reader, series, target, pointer, dates)
+            if header is None:
+                return None
+            header['observations'] = self.observations(pointer['activity_id'], header, metadata_only=True)
+            return pointer, header
+
+    def earlier(self, series: str, policy: str, start: str, before: str):
+        from .history import earlier
+        with self.database.read() as connection:
+            return earlier(connection, 'activity', series, policy, start, before)
+
+    def latest_index(self, series: str) -> str | None:
+        """跨价格版本只选该指数最近一次已发布的量额原件。"""
+        with self.database.read() as connection:
+            row = connection.execute("""SELECT c.publication_id FROM current_publication c
+                JOIN publication p ON p.id=c.publication_id WHERE c.domain_id='activity' AND c.subject=?
+                ORDER BY p.coverage_end DESC, p.sequence DESC LIMIT 1""", (series,)).fetchone()
+            return row[0] if row else None
+
     def latest_anchor(self, series: str, before: str) -> str | None:
         with self.database.read() as connection:
             if series == MARKET:
@@ -133,7 +158,8 @@ class Store:
             row = connection.execute("SELECT 1 FROM publication WHERE id=? AND domain_id='activity' AND legacy_status='published'", (identifier(activity_id),)).fetchone()
             return Documents(connection).get(activity_id) if row else None
 
-    def observations(self, activity_id: str, manifest: dict, *, originals: dict[str, bytes] | None = None) -> list[dict]:
+    def observations(self, activity_id: str, manifest: dict, *, originals: dict[str, bytes] | None = None,
+                     metadata_only: bool = False) -> list[dict]:
         """SQL成员和已提交操作证明归属；普通读不逐原件复验。"""
         if originals is not None:
             if (set(originals) != {source['object_id'] for source in manifest['sources']}
@@ -153,7 +179,18 @@ class Store:
                 committed = Documents(connection).get(operation[0])
                 if committed['observation_id'] != entry['observation_id']:
                     raise ActivityError('activity_observation_invalid')
-                receipt = Documents(connection).get(entry['observation_id'])
+                docs = Documents(connection)
+                if metadata_only:
+                    fields = docs.fields(docs.reference(entry['observation_id']).node_id)
+                    if set(fields) != {*binding, 'sources'}:
+                        raise ActivityError('activity_observation_invalid')
+                    fields.pop('sources')
+                    receipt = docs.decode_fields(fields)
+                    if receipt != binding:
+                        raise ActivityError('activity_observation_invalid')
+                    result.append({**receipt, **entry})
+                    continue
+                receipt = docs.get(entry['observation_id'])
                 if (not isinstance(receipt, dict) or set(receipt) != {*binding, 'sources'}
                         or any(receipt[k] != v for k, v in binding.items())):
                     raise ActivityError('activity_observation_invalid')
@@ -164,7 +201,7 @@ class Store:
         return Originals(self.database).get(identifier(object_id), limit=4 * 1024 * 1024)
 
     def originals(self, object_ids: list[str]) -> dict[str, bytes]:
-        return {ref: self.original(ref) for ref in object_ids}
+        return Originals(self.database).get_many(object_ids, limit=4 * 1024 * 1024)
 
     def publish(self, manifest: dict, originals: dict[str, bytes], expected: str | None, operation: dict, observation: dict) -> str:
         """防降级、来源重放、观察时点检查在同一候选事务完成后发布。"""
@@ -181,14 +218,19 @@ class Store:
                     if row['trade_date'] not in previous:
                         continue
                     pairs = [(previous[row['trade_date']][k], row[k]) for k in ('volume', 'amount')] if series not in MARKET_IDS else [
-                        (x, next((v for v in row['components'][k] if v['locator'] == x['locator']), {'value': None}))
-                        for k in (('sse', 'szse') if series == TWO_MARKET else ('sse', 'szse', 'bse')) for x in previous[row['trade_date']]['components'][k]]
+                        (x, next((v for v in row['components'].get(k, []) if v['locator'] == x['locator']), {'value': None}))
+                        for k, parts in previous[row['trade_date']]['components'].items() for x in parts]
                     if any(before['value'] is not None and after['value'] is None for before, after in pairs):
                         raise ActivityError('activity_degradation_rejected')
             if set(originals) != {source['object_id'] for source in manifest['sources']}:
                 raise ActivityError('activity_evidence_invalid')
+            pool = Originals(self.database)
+            registered = pool.registered(originals)
             for reference, raw in originals.items():
-                if hashlib.sha256(raw).hexdigest() != identifier(reference) or Originals(self.database).put(raw) != reference:
+                if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != identifier(reference):
+                    raise ActivityError('activity_evidence_invalid')
+                # 已登记的旧原件无需重复入池。下方 check_activity 仍逐件读盘复算后才移动指针。
+                if reference not in registered and pool.put(raw) != reference:
                     raise ActivityError('activity_evidence_invalid')
             identity, rows = Snapshots(connection).activity(manifest)
             receipt = {**observation, 'activity_id': identity, 'price_snapshot_id': manifest['price_snapshot_id']}
@@ -228,4 +270,9 @@ class Store:
             head = publications.head('activity', series, target)
             publications.select(identity, domain='activity', subject=series, binding=target, observation=receipt_id,
                                 metadata=docs.put(pointer), expected=head[0] if head else None)
+            if series == 'cn-a-turnover':
+                from ..activity.daily_cache import published
+                from ..activity.three_market import HISTORY_MARKET_CALENDAR
+                if manifest['calendar_version'] == HISTORY_MARKET_CALENDAR:
+                    published(connection, manifest)
             return identity

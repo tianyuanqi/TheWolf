@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from hashlib import sha256
+from itertools import groupby
 
 from collections import defaultdict
 from datetime import date, timedelta
@@ -12,10 +14,11 @@ from urllib.parse import urljoin, urlsplit
 from pdfminer.psexceptions import PSException
 from pdfplumber.utils.exceptions import PdfminerException
 
+from pmi.market_data import run_log
 from pmi.market_data.index_catalog import ETF_DAY_K, ETF_MANUAL_DAY_K
 from .history import PRICE_FIELDS, checkpoints, months, needs_period, trading_dates
 from . import daily, manager, pcf
-from .performance import MISSING_RETURN_SERIES, currency_code
+from .performance import MISSING_RETURN_SERIES, currency_code, daily_rows, performance_window
 from pmi.market_data.stock_lookup.sources import SourceRequests, StockSource, StockError
 from pmi.market_data.stock_lookup.szse import (
     ANNOUNCEMENTS, SzseReports, announcement_pdf_url,
@@ -24,7 +27,7 @@ from pmi.market_data.storage.originals import Originals
 from . import legacy
 from .reports import extract_report, numeric, report_period
 
-from .receipts import Batch, PAGE, SSE, _date, _amount, _params, _sse_list, fact
+from .receipts import Batch, PAGE, SSE, _date, _amount, _params, _sse_list, fact, sse_page
 from .szse_daily import ARCHIVE, CURRENT, SZ, _sz_records, _sz_rows, saved_sz_price_references
 
 SIZE = "COMMON_SSE_ZQPZ_ETFZL_ETFJBXX_JJGM_MOREN_L"
@@ -44,6 +47,7 @@ PARSER_VERSION = 4
 QUARTERLY_VERSION = 6
 
 
+@lru_cache(maxsize=2048)
 def benchmark_index(url: str) -> str | None:
     """只有已登记人民币价格指数可从这条独立行情通道取数。"""
     u = urlsplit(url)
@@ -55,6 +59,7 @@ def benchmark_index(url: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=2048)
 def official_url(url: str, sid: str) -> bool:
     """只用于基金本身的交易与披露来源，基准指数单独验证。"""
     u = urlsplit(url)
@@ -160,6 +165,44 @@ def pcf_locator(sid):
     return _params(PCF, dict(FUNDID2=sid[:6]))
 
 
+def _notice_entries(sid: str, items: list) -> list[tuple[str, str, str]]:
+    """按挂牌市场核对每条公告归属，保留披露日期、原题及官方链接。"""
+    code = sid[:6]
+    rows = []
+    for item in items:
+        if sid.endswith(".SH"):
+            link = urljoin("https://www.sse.com.cn", item.get("URL", ""))
+            if (str(item.get("SECURITY_CODE", "")).strip() != code or not official_url(link, sid)
+                    or not urlsplit(link).path.startswith("/disclosure/fund/announcement/")):
+                raise ValueError("上交所公告身份无法核实")
+            rows.append((_date(item["SSEDATE"]), item["TITLE"], link))
+        else:
+            codes = item.get("secCode")
+            if not isinstance(codes, list) or codes.count(code) != 1:
+                raise ValueError("深交所公告身份无法核实")
+            rows.append((_date(item["publishTime"][:10]), item["title"], announcement_pdf_url(item["attachPath"])))
+    return rows
+
+
+def stored_notice_entries(sid: str, raw: bytes) -> list[tuple[str, str, str]]:
+    """复核原件中的公告行。单页只能证明行内容，覆盖区间另取完整查询回执。"""
+    doc = json.loads(raw)
+    if sid.endswith(".SH"):
+        meta = doc["pageHelp"]
+        page, size = int(meta["pageNo"]), int(meta["pageSize"])
+        if page < 1 or size < 1:
+            raise ValueError("上交所公告分页参数无效")
+        count, items = sse_page(doc, ANN, page, size)
+        if meta.get("pageCount") is not None and int(meta["pageCount"]) != (count + size - 1) // size:
+            raise ValueError("上交所公告报告的总页数不符")
+    else:
+        page, size = doc.get("pageNum", 1), doc.get("pageSize", 100)
+        if type(page) is not int or type(size) is not int or page < 1 or size < 1:
+            raise ValueError("深交所公告分页参数无效")
+        _, items = SzseReports.index_page(raw, page, size=size)
+    return _notice_entries(sid, items)
+
+
 def notice_pages(get, sid, left, right):
     """读取该代码、披露日期区间的全部公告页，空页也保留响应。"""
     code = sid[:6]
@@ -171,31 +214,19 @@ def notice_pages(get, sid, left, right):
             count = int(meta["total"])
             if meta.get("pageCount") is not None and int(meta["pageCount"]) != (count + PAGE-1)//PAGE:
                 raise ValueError("上交所公告报告的总页数不符")
-            rows = []
-            for item in items:
-                link = urljoin("https://www.sse.com.cn", item.get("URL", ""))
-                if (str(item.get("SECURITY_CODE", "")).strip() != code or not official_url(link, sid)
-                        or not urlsplit(link).path.startswith("/disclosure/fund/announcement/")):
-                    raise ValueError("上交所公告身份无法核实")
-                rows.append((_date(item["SSEDATE"]), item["TITLE"], link))
-            yield url, raw, rows, count
+            yield url, raw, _notice_entries(sid, items), count
     else:
-        page, total = 1, None
+        # ETF 与上市公司公告共用解析器，分页按本通道发出的请求核验。
+        page, total, page_size = 1, None, 100
         while True:
             raw = get(ANNOUNCEMENTS, {"stock":[code], "channelCode":["etfNotice_disc"],
-                                      "seDate":[left, right], "pageNum":page, "pageSize":100})
-            count, items = SzseReports.index_page(raw, page)
-            if total not in (None, count) or not 0 <= count <= 30000 or len(items) != min(100, max(0, count-(page-1)*100)):
+                                      "seDate":[left, right], "pageNum":page, "pageSize":page_size})
+            count, items = SzseReports.index_page(raw, page, size=page_size)
+            if total not in (None, count) or not 0 <= count <= 30000:
                 raise ValueError("深交所公告分页不完整")
-            rows = []
-            for item in items:
-                codes = item.get("secCode")
-                if not isinstance(codes,list) or codes.count(code) != 1:
-                    raise ValueError("深交所公告身份无法核实")
-                rows.append((_date(item["publishTime"][:10]), item["title"], announcement_pdf_url(item["attachPath"])))
-            yield ANNOUNCEMENTS, raw, rows, count
+            yield ANNOUNCEMENTS, raw, _notice_entries(sid, items), count
             total = count
-            if page * 100 >= count:
+            if page * page_size >= count:
                 break
             page += 1
 
@@ -216,6 +247,44 @@ def checked_notice_pages(get, sid, left, right):
 
 def complete_notice_pages(get, sid, left, right):
     return list(checked_notice_pages(get, sid, left, right))
+
+
+def _flow_coverage(rows, sessions):
+    """盘点更新目标内的可比份额、同日净值与折算依据。只报告缺口，不安排补取。"""
+    if not sessions:
+        return
+    target = [r for r in rows if sessions[0] <= r["date"] <= sessions[-1]]
+    comparable = [r for r in target if r["raw_change"] is not None]
+    if not comparable:
+        return  # 缺份额及刚上市没有基准日由日值覆盖检查说明。
+    verified = sum(r["conversion_status"] == "verified" for r in comparable)
+    complete = sum(r["conversion_status"] == "verified" and r["flow"] is not None for r in comparable)
+    yield [], (f"相邻份额可比较 {len(comparable)} 日，折算已核实 {verified} 日，"
+               f"同时具备同日单位净值 {complete} 日")
+    # 单只页可显示普通日估算。单列影响当日和此前 60 日基线的缺口，不能算成已核验。
+    window = sessions[-61:]
+    recent = [r for r in target if r["date"] >= window[0]]
+    ready = sum(r["conversion_status"] == "verified" and r["flow"] is not None for r in recent)
+    yield [], f"{window[0]} 至 {window[-1]}，相邻份额、同日净值和折算依据齐备 {ready}/{len(window)} 日"
+
+    def review_issue(row):
+        if row["raw_change"] is None or row["conversion_status"] == "verified":
+            return None
+        return row["change_issue"] or "折算依据不足，单只页暂按比例 1 估算"
+
+    for reason, group in groupby(recent, key=review_issue):
+        if reason:
+            dates = [row["date"] for row in group]
+            yield Batch([], None).problem("share_review", "份额折算核验", dates[0], dates[-1],
+                reason, code="missing_input", stage="coverage")
+    def missing_nav(row):
+        return row["raw_change"] is not None and (row["nav"] is None or not row["nav_currency"])
+
+    for missing, group in groupby(recent, key=missing_nav):
+        if missing:
+            dates = [row["date"] for row in group]
+            yield Batch([], None).problem("nav", "净申赎估算", dates[0], dates[-1],
+                f"有相邻份额，缺同日单位净值或币种 {len(dates)} 日", code="missing_input", stage="coverage")
 
 
 class OfficialSources:
@@ -537,7 +606,12 @@ class OfficialSources:
         from . import benchmark
 
         sid = fund["id"]
-        reader = StockSource(store.db.root, hosts=HOSTS, before_send=job.get("reserve"))
+        def before_send(host):
+            if job.get("reserve"):
+                job["reserve"](host)
+            run_log.event("source.send", asset=sid, host=host)
+
+        reader = StockSource(store.db.root, hosts=HOSTS, before_send=before_send)
         requests = SourceRequests(stop, store=store if job.get("reserve") else None, check_writes=job.get("check_writes"))
         source = manager.for_company(fund.get("manager"))
 
@@ -554,9 +628,10 @@ class OfficialSources:
                 allowed = official_url(url, sid) or is_kline or pcf.file_matches(url, sid)
             if form is not None or not allowed:
                 raise ValueError("来源地址不属于该交易所")
+            pending = daily.pending_shares(url, sid, job)
             return requests.run(urlsplit(url).hostname, lambda: reader.read_url(
                 url, 20 * 1024 * 1024 if url.lower().endswith(".pdf") else 4 * 1024 * 1024, json_body=body
-            ), key=key)
+            ), key=key, pending=pending)
 
         known = list(old)
         nav_failures = set()
@@ -621,23 +696,29 @@ class OfficialSources:
             yield Batch([], None).problem("top_stock_weight", portfolio["source"], portfolio["date"], portfolio["date"],
                 "本期报告明确无股票持仓，股票重仓合计不适用", code="inapplicable", stage="calculation")
         yield from benchmark.history(lambda url:get(url,benchmark=True), fund, job, known, stop)
-        # 用与详情相同的窗口、公告和普通日估算规则说明实际缺项。
-        if sessions and not any(values.intersection(("nav", "total_return_index")) for values in fields.values()):
-            recent = sessions[-60:]
-            yield Batch([], None).problem("fund_return", "基金收益窗口", recent[0], recent[-1],
-                MISSING_RETURN_SERIES, code="missing_input", stage="calculation")
-        elif visible:
-            from itertools import groupby
+        # 在本次已收到及已存资料上核对，既有公告月账不用重新发请求。
+        rows = []
+        if visible:
             from .payouts import payout_bounds
-            from .view import notice_coverage, payout_documents, project
+            from .view import notice_coverage, payout_documents, prepare_daily
             cutoff = job["clicked"][:10]
             with store.db.read() as c:
                 catalog_day = store.etf_catalog(c)[0].get("as_of")
                 notices = notice_coverage(checkpoints(c, sid))
                 documents = payout_documents(c, sid, cutoff)
-            page = project(fund, catalog_day, visible, {}, estimates=True, today=date.fromisoformat(cutoff),
-                           notice_segments=notices, payout_limits=payout_bounds(visible, documents=documents, database=store.db))
-            for reason, group in groupby(page["rows"], key=lambda row: row.get("return_issue")):
+            ctx = prepare_daily(fund, catalog_day, visible, today=date.fromisoformat(cutoff), cutoff=cutoff,
+                                estimates=True, dated_metrics=True, notice_segments=notices,
+                                payout_limits=payout_bounds(visible, documents=documents, database=store.db))
+            rows = daily_rows(ctx.sessions, ctx.daily, ctx.event_rows, ctx.flow_calendar, ctx.ranges,
+                              estimates=True, fixed_nav=money_market(ctx.identity), price_reviews=ctx.price_reviews)
+            yield from _flow_coverage(rows, sessions)
+        if sessions and not any(values.intersection(("nav", "total_return_index")) for values in fields.values()):
+            recent = sessions[-60:]
+            yield Batch([], None).problem("fund_return", "基金收益窗口", recent[0], recent[-1],
+                MISSING_RETURN_SERIES, code="missing_input", stage="calculation")
+        elif rows:
+            window, _ = performance_window(rows[-60:], ctx.daily, True)
+            for reason, group in groupby(window, key=lambda row: row.get("return_issue")):
                 if reason:
                     dates = [row["date"] for row in group]
                     yield Batch([], None).problem("fund_return", "基金收益窗口", dates[0], dates[-1],

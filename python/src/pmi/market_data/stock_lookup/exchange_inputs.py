@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from urllib.parse import urlsplit
 
+from pmi.market_data import run_log
 from pmi.market_data.storage.database import digest, now
 from pmi.market_data.storage.originals import Originals
 from .. import szse_archive
@@ -41,27 +42,41 @@ class ExchangeInputs:
             return action(conn, record, part)
         return self._apply(kind, checked)
 
-    def fetch(self, kind: str, url: str, limit: int, *, json_body: dict | None = None) -> bytes:
+    def fetch(self, kind: str, url: str, limit: int, *, json_body: dict | None = None,
+              closing_shares: bool = False, pending=None) -> bytes:
         if self.plan.get("local_report_kind"):
             raise StockError("stock_material_unavailable", "本地尚缺这一段已核验目录或报告原件")
         self.source.check_url(url)
         if json_body is not None and url != "https://www.szse.cn/api/disc/announcement/annList":
             raise invalid("该来源未登记公告查询请求")
+        host = urlsplit(url).hostname
+        sid = self.plan["stock_id"]
+
         def reserve():
+            if closing_shares and self.requests.capital_sends.get(sid, 0) >= SourceRequests.CAPITAL_LIMIT:
+                raise StockError("stock_budget", "本单该股的股本请求已达上限")
             def count(c, record, part):
                 if self.requests.stop is not None and self.requests.stop.is_set():
                     raise InterruptedError("下载已取消")
                 count_request(record, self.plan)
             if not self.change(kind, count):
                 raise invalid("当前下载任务已变更")
-        host = urlsplit(url).hostname
-        if json_body is None and self.plan["max_requests"] == UNLIMITED and host in ("www.bse.cn", "static.sse.com.cn"):
-            return self.requests.run(host, lambda: self.source.read_exchange_browser(url, limit, before_send=reserve), key=url)
+            if closing_shares:
+                self.requests.capital_sends[sid] = self.requests.capital_sends.get(sid, 0) + 1
+            run_log.event("source.send", host=host)
+
         def send():
             if json_body is not None:
                 return self.source.read_url(url, limit, json_body=json_body)
             return self.source.read_url(url, limit)
-        return self.requests.run(host, send, reserve=reserve, key=(url, json.dumps(json_body, sort_keys=True)))
+        channel = "capital" if closing_shares else "disclosures" if kind in ("finance", "annual", "interim") else "default"
+        with run_log.fields(asset=sid, kind=kind):
+            if json_body is None and self.plan["max_requests"] == UNLIMITED and host in ("www.bse.cn", "static.sse.com.cn"):
+                return self.requests.run(host, lambda: self.source.read_exchange_browser(url, limit, before_send=reserve), key=url, channel=channel)
+            # 最后一次实发失败时保留真实网络原因，避免为已超出本单股本额度的下一次请求空等。
+            remaining = SourceRequests.CAPITAL_LIMIT - self.requests.capital_sends.get(sid, 0) if closing_shares else 5
+            return self.requests.run(host, send, reserve=reserve, attempts=max(1, remaining),
+                                     key=(url, json.dumps(json_body, sort_keys=True)), channel=channel, pending=pending)
 
     def key(self, locator: str, as_of=None) -> str:
         channel = {"BJ": "bse-periodic", "SH": "sse-periodic", "SZ": "szse-periodic"}[self.plan["market"]]
@@ -213,7 +228,11 @@ class ExchangeInputs:
                 key = f"price-segment:{self.plan['stock_id']}:{basis}:{rows[0]['date']}:{rows[-1]['date']}"
                 prior = self.store.read(c, key) or {}
                 stamp = prior.get("saved_at") if prior.get("rows") == rows else now()
-                segment = self.store.write(c, key, dict(rows=rows, files=refs, first=str(first), history=history, saved_at=stamp))
+                segment = self.store.write(c, key, dict(rows=rows, files=refs, first=str(first), history=history,
+                                                        target=self.plan.get("price_day"), saved_at=stamp))
+                # 与目标日分段一起提交，触发现有页面刷新一次。后续逐日补缺不反复重绘。
+                if part and part.get("state") == "downloading" and rows[-1]["date"] == self.plan.get("price_day"):
+                    part["count"] = len(rows)
                 c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",
                               ((segment, ref["object_id"]) for ref in refs))
                 c.executemany("INSERT OR IGNORE INTO document_original VALUES (?,?)",

@@ -1,14 +1,20 @@
 """用本基金已保存的定期报告限定未读分红公告的影响时间，不推算除息日或再投资价格。"""
 from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 from io import BytesIO
+from multiprocessing import get_context
 import re
+from threading import Lock
 
 import pdfplumber
 from pdfminer.pdfdocument import PDFNoOutlines
 from pdfminer.psexceptions import PSException
 from pdfplumber.utils.exceptions import PdfminerException
 
+from .. import run_log
 from ..storage.originals import Originals
 from .events import _on
 from .reports import report_period
@@ -37,10 +43,53 @@ def _statement(text):
     return single, anchors
 
 
+class _ReportCheck:
+    def __init__(self):
+        self.lock = Lock()
+        self.evidence: tuple[bool, tuple[str, ...]] | None = None
+
+
 @lru_cache(maxsize=128)
-def _report(database, original):
-    """复用已核过基金身份的原件。只读利润分配、日后事项及目录定位的管理人报告。"""
-    return report_evidence(Originals(database).get(original))
+def _check(database, original) -> _ReportCheck:
+    """按工作库和不可变原件身份共用一次核对，不保存报告原文。"""
+    return _ReportCheck()
+
+
+@contextmanager
+def _legacy_reader():
+    """只有首次读旧 PDF 才启动一个进程。核对结束即回收，工作库和配置留在服务端。"""
+    with ExitStack() as stack:
+        pool = None
+        unavailable = False
+
+        def read(raw):
+            nonlocal pool, unavailable
+            if not unavailable:
+                try:
+                    if pool is None:
+                        pool = stack.enter_context(ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")))
+                    job = pool.submit(report_evidence, raw)
+                except (OSError, RuntimeError) as error:
+                    run_log.event("report.worker_unavailable", error=error)
+                else:
+                    try:
+                        return job.result()
+                    except BrokenProcessPool as error:
+                        run_log.event("report.worker_stopped", error=error)
+                # 运行环境无法起子进程时，用同一份已核验原件和相同解析器完成本次读取。
+                unavailable = True
+            return report_evidence(raw)
+
+        yield read
+
+
+def _report(database, original, read):
+    """仅同一份旧报告的完整请求相互等待。只有提取成功才保留核对结果。"""
+    check = _check(database, original)
+    with check.lock:
+        if check.evidence is None:
+            check.evidence = read(Originals(database).get(original))
+        return check.evidence
 
 
 def report_evidence(raw):
@@ -77,7 +126,7 @@ def report_evidence(raw):
         return single, tuple(sorted(anchors))
 
 
-def payout_bounds(facts, *, documents=None, database=None):
+def payout_bounds(facts, *, documents=None, database=None, deferred=None):
     notices = sorted({(r["public"], r["source"], _title(r["data"]["title"])) for r in facts
                       if r["kind"] == "notice" and CASH.search(_title(r["data"]["title"]))
                       and not SPLIT.search(_title(r["data"]["title"]))})
@@ -104,21 +153,29 @@ def payout_bounds(facts, *, documents=None, database=None):
     reports = {(r["date"],r["public"],r["source"]) for r in facts if r["kind"]=="notice"
                and r["source"] in documents and report_period(r["data"]["title"]) == r["date"]
                and re.search(r"年度报告|中期报告", _title(r["data"]["title"]))}
-    for period, published, source in sorted(reports, key=lambda r:r[1]):
-        year = period[:4] + "-01-01"
-        candidates = [(d,u,end) for d,u,end in pending if u not in bounds and year <= d <= published]
-        if not candidates:
-            continue
-        try:
-            evidence = documents[source]
-            single, anchors = _report(database, evidence) if isinstance(evidence, str) else evidence
-        except (KeyError, ValueError, TypeError, OSError, PSException, PdfminerException):
-            continue
-        in_period = [d for d in declared_dates if year <= d <= period]
-        for d, url, end in candidates:
-            observed = [on for on in anchors if d <= on < end and on <= published]
-            if len(observed) == 1:
-                bounds[url] = (period if observed[0] <= period else published, False)
-            elif single and in_period == [d]:
-                bounds[url] = (period, False)
+    with _legacy_reader() as read:
+        for period, published, source in sorted(reports, key=lambda r:r[1]):
+            year = period[:4] + "-01-01"
+            candidates = [(d,u,end) for d,u,end in pending if u not in bounds and year <= d <= published]
+            if not candidates:
+                continue
+            try:
+                evidence = documents[source]
+                if deferred is not None and isinstance(evidence, str):
+                    # 已核过同一原件时，切换区间可立即复用。首屏绝不排在正在解析的 PDF 后面。
+                    known = _check(database, evidence).evidence
+                    if known is None:
+                        deferred.add(evidence)
+                        continue
+                    evidence = known
+                single, anchors = _report(database, evidence, read) if isinstance(evidence, str) else evidence
+            except (KeyError, ValueError, TypeError, OSError, PSException, PdfminerException):
+                continue
+            in_period = [d for d in declared_dates if year <= d <= period]
+            for d, url, end in candidates:
+                observed = [on for on in anchors if d <= on < end and on <= published]
+                if len(observed) == 1:
+                    bounds[url] = (period if observed[0] <= period else published, False)
+                elif single and in_period == [d]:
+                    bounds[url] = (period, False)
     return bounds

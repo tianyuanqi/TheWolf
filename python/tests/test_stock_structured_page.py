@@ -39,6 +39,55 @@ def filing(day, url, **other):
 
 
 class StockStructuredPageTest(unittest.TestCase):
+    def test_unpublished_cap_requires_traded_target_and_same_stock_date_and_units(self):
+        from pmi.market_data.stock_lookup.price_update import PRICE_BASES
+        previous, target = "2026-12-07", "2026-12-09"
+        with TemporaryDirectory() as tmp, closing(StructuredStockLookup(initialize(Path(tmp).resolve(), activity=False))) as app:
+            ids = ("601232.SH", "001234.SZ", "920123.BJ")
+            with app.store.transaction() as c:
+                app.store.ensure_domain(c)
+                app.store.write(c, "catalog", dict(stocks=[dict(id=s, code=s[:6], market=s[-2:], name="隔离公司") for s in ids]))
+            for sid in ids:
+                bar = dict(date=target, open="10", close="10", high="11", low="9", volume="100", amount="1000")
+                data = dict(stock_id=sid, price_type="不复权", kind="prices", currency="CNY", volume_unit="股", amount_unit="元",
+                            rows=[dict(bar, date=previous), bar], turnover_basis=PRICE_BASES[sid[-2:]])
+                capital = dict(method=METHOD, stock_id=sid, date=target, shares=123456, proof="合成股本",
+                               sources=[dict(object_id="合成回执")])
+                for name, prices, receipt, valid in [
+                    ("同日", data, capital, True),
+                    ("换股", data, dict(capital, stock_id="003456.SZ"), False),
+                    ("旧日", data, dict(capital, date=previous), False),
+                    ("缺凭据", data, dict(capital, sources=[]), False),
+                    ("异股价格", dict(data, stock_id="003456.SZ"), capital, False),
+                    ("量额口径", dict(data, turnover_basis="other"), capital, False),
+                    ("币种", dict(data, currency="EUR"), capital, False),
+                    ("单位", dict(data, volume_unit="手"), capital, False),
+                    ("复权", dict(data, price_type="前复权"), capital, False),
+                    ("零量", dict(data, rows=[dict(bar, volume="0")]), capital, False),
+                    ("停牌", dict(data, suspensions=[dict(date=target, evidence="合成停牌依据")]), capital, False),
+                    ("缺目标日", dict(data, rows=[dict(bar, date=previous)]), capital, False),
+                    ("四价", dict(data, rows=[dict(bar, high="5")]), capital, False),
+                    ("重复", dict(data, rows=[bar, bar]), capital, False),
+                ]:
+                    with self.subTest(sid=sid, name=name):
+                        with app.store.transaction() as c:
+                            app.store.write(c, "price-gap:" + sid, dict(data=prices, target=target, source="隔离行情",
+                                base=None, missing=["2026-12-08"], note="待补一天"))
+                            app.store.write(c, f"api-total-shares:{sid}:{target}", receipt)
+                            app.store.write(c, f"api-total-shares:{sid}:{previous}", dict(capital, date=previous))
+                        view = app.research(sid)
+                        self.assertEqual(view["valuation"]["cap"], "1234560" if valid else None)
+                        self.assertTrue(all(item["value"] is None for item in view["valuation"]["items"]))
+                        if name in ("异股价格", "量额口径", "币种", "单位", "复权", "零量", "四价", "重复"):
+                            self.assertFalse(view["prices"]["daily"])
+                            self.assertIsNone(view["valuation"]["close"])
+                            self.assertEqual(app.quotes([sid])["items"], [])
+                        if name in ("停牌", "缺目标日"):
+                            self.assertEqual([row["end"] for row in view["prices"]["daily"]], [previous])
+                        if valid:
+                            self.assertIsNone(view["prices"]["daily"][-1]["change"])
+                            self.assertIsNone(app.research(sid, as_of=target)["valuation"]["cap"])
+
     def test_download_summarizes_saved_target_separately_from_older_gaps(self):
         from pmi.market_data.stock_lookup.szse import REPORT_BASIS
         sid, first, target = "001234.SZ", "2026-12-07", "2026-12-10"
@@ -439,6 +488,7 @@ class StockStructuredPageTest(unittest.TestCase):
                 used = registered.balance(lookup.store, c, datetime.now(SHANGHAI).date().isoformat())
                 self.assertEqual(used["used"], 2)
 
+    @patch("pmi.market_data.history_config.HISTORY_YEARS", 5)
     def test_same_day_and_range_reuses_provider_receipts(self):
         billing_day = datetime.now(SHANGHAI).date().isoformat()
         with TemporaryDirectory(prefix="wolf-stock-reuse-") as name:
@@ -474,6 +524,7 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertIsNone(issue)
                 self.assertEqual([call.args[1] for call in fetch.call_args_list], list(TABLES))
 
+    @patch("pmi.market_data.history_config.HISTORY_YEARS", 5)
     def test_download_shows_provider_history_when_exchange_index_fails(self):
         sid = "601232.SH"
         with TemporaryDirectory(prefix="wolf-stock-provider-history-") as name:
@@ -518,6 +569,14 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertEqual(make.return_value.open.call_count, len(TABLES))
                 make.return_value.open.side_effect = AssertionError("打开详情只读本地")
                 view = app.research(sid)
+                finance = next(p for p in app.details(sid)["materials"] if p["kind"] == "finance")
+                self.assertEqual((finance["coverage"], finance["count"]), ("partial", 2))
+                self.assertIn("扣非归母净利润（累计、单季）", finance["note"])
+                self.assertIn("2021 年一、二季度", finance["note"])
+                self.assertNotIn("基本每股收益", finance["note"])
+                for gap in view["finance_gaps"]:
+                    self.assertIn(gap["period"], finance["note"])
+                    self.assertIn(gap["reason"], finance["note"])
                 report, half_report = view["finance"]
                 self.assertEqual((report["period"], report["published"]), ("2021-03-31", "2021-05-05"))
                 value = next(m for m in report["metrics"] if m["key"] == "revenue")
@@ -661,7 +720,11 @@ class StockStructuredPageTest(unittest.TestCase):
 
                 clock.now.return_value = datetime(2026, 11, 27, 16, tzinfo=SHANGHAI)
                 delayed = True
-                self.assertEqual(states(download())["prices"], "failed")
+                # 收盘当天合法空表会在本单短暂复查。持续为空仍须保留旧版，不能补写虚假的收盘日。
+                with patch("pmi.market_data.stock_lookup.sources.SourceRequests.wait") as backoff:
+                    self.assertEqual(states(download())["prices"], "failed")
+                self.assertEqual([c.args[0] for c in backoff.call_args_list], [.5, 1, 2, 4])
+                self.assertEqual(price_requests[2:], ["2026-11-27"] * 5)
                 stale = app.research(sid)
                 self.assertEqual(stale["prices"]["daily"][-1], latest)
                 self.assertEqual(stale["valuation"]["shares"], "2600")
@@ -672,7 +735,7 @@ class StockStructuredPageTest(unittest.TestCase):
                 self.assertEqual(app.research(sid)["valuation"]["shares"], "2700")
             self.assertEqual(business_requests.count(ths_url(sid, annual)), 6)
             self.assertEqual(business_requests.count(em_url(sid)), 6)
-            self.assertEqual(price_requests, ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-27"])
+            self.assertEqual(price_requests, ["2026-11-25", "2026-11-26"] + ["2026-11-27"] * 6)
             self.assertEqual(price_starts[1:], price_requests[1:])
             self.assertEqual(share_requests, ["2026-11-25", "2026-11-26", "2026-11-27"])
 
@@ -717,6 +780,22 @@ class StockStructuredPageTest(unittest.TestCase):
                     r, = app.research(sid)["business"]
                     self.assertEqual((r["period"], r["published"], r["source_totals"]["product"]), (period, "", "61.00"))
                     self.assertEqual((r["lines"][0]["amount"], r["lines"][0]["pct"]), (expected, "77"))
+                    current = next(p for p in app.details(sid)["materials"] if p["kind"] == "interim")
+                    self.assertEqual(current["coverage"], "complete" if click < 3 else "partial")
+                    if click == 1:
+                        # 旧订单拿到收入分项后仍沿用先前的“部分”。读取时修正展示，不回写历史订单。
+                        with app.store.transaction() as c:
+                            job = app.store.read(c, "api-job:" + sid)
+                            saved = next(p for p in job["materials"] if p["kind"] == "interim")
+                            self.assertEqual(saved["coverage"], "complete")
+                            saved["coverage"] = "partial"
+                            app.store.write(c, "api-job:" + sid, job)
+                        reopened = next(p for p in app.details(sid)["materials"] if p["kind"] == "interim")
+                        self.assertEqual(reopened["coverage"], "complete")
+                        with app.store.db.read() as c:
+                            self.assertEqual(app.store.read(c, "api-job:" + sid), job)
+                    if click == 3:
+                        self.assertIn("上次下载", current["note"])
                     app.start(sid, token)
                     self.assertEqual(calls.count(target), click)
                 with app.store.db.read() as c:

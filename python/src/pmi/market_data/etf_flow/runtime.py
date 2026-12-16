@@ -1,6 +1,8 @@
 """ETF用例编排：有限异步更新、原请求优先重放、显式跨账本恢复。"""
 from __future__ import annotations
 
+from pmi.market_data import run_log, work
+
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
@@ -9,12 +11,12 @@ import threading
 from typing import Any, Callable
 
 from pmi.market_data.close_results import UpdateResult, etf_failure_reason, record_update, update_result
-from pmi.market_data.index_history_calendar import closed_window
+from pmi.market_data.index_history_calendar import overview_window
 from pmi.market_data.periodic_budget import Budget as PeriodicBudget, BudgetError
 from .budget import Budget, Request
 from .cache import merge
 from pmi.market_data.storage.etf_cache import Cache
-from .calendar import preceding_window, trading_dates
+from .calendar import preceding_window
 from .model import Configuration, FlowError, Input, SHANGHAI, day, digest, exact, identifier, instant, object_id
 from .options import Options, Settings
 from .repository import Loaded, Repository
@@ -96,7 +98,7 @@ class Runtime:
     def _plan(self, now: str, current: str | None, old: Loaded | None, *, shares_only: bool = False) -> Plan:
         """复用同次事务已装配的发布与输入，不跨请求缓存更新计划。"""
         today = instant(now).astimezone(SHANGHAI).date()
-        window = closed_window(instant(now))
+        window = overview_window(instant(now))
         other_end = preceding_window((today - timedelta(days=1)).isoformat(), 1)[-1]
         pool, rule = self.settings.config.selected(now)
         other_start = preceding_window(other_end, rule.required_days)[0]
@@ -110,8 +112,6 @@ class Runtime:
         for member in members:
             saved = [on for identity, on in published_days if identity == member.id]
             first = window.start
-            if saved and max(saved) < first:
-                first = (datetime.fromisoformat(max(saved)).date() + timedelta(days=1)).isoformat()
             listed = self._listing_dates.get(member.id)
             if listed is None and (not saved or min(saved) > window.start):
                 listed = self.settings.evidence.report_listing(member.id, member.code, self.store.get)
@@ -124,10 +124,7 @@ class Runtime:
                 if saved and min(saved) < listed:
                     raise FlowError("etf_listing_conflict")
                 first = max(first, listed)
-            if first < window.start:
-                share_dates[member.id] = trading_dates(first, window.end)
-            else:
-                share_dates[member.id] = tuple(on for on in window.dates if on >= first)
+            share_dates[member.id] = tuple(on for on in window.dates if on >= first)
         missing = {(member, on) for member, dates in share_dates.items() for on in dates} - published_days
         cached_inputs = self.cache.inputs(reuse=published)
         if shares_only:
@@ -143,7 +140,7 @@ class Runtime:
             if not dates:
                 continue
             starts.append(dates[0])
-            requests_list.extend(source_plan(member, max(other_start, listed), other_end, lookup, share_dates=dates,
+            requests_list.extend(source_plan(member, max(window.start, other_start, listed), other_end, lookup, share_dates=dates,
                 shares_only=shares_only or listed > other_end, refresh=self.settings.options.refresh_revision is not None))
         requests = tuple(requests_list)
         cached = self.cache.reusable_responses(requests)
@@ -464,8 +461,14 @@ class Runtime:
                 lease.finish()
             return result
 
+    @work.active()
     def _run(self, record: dict[str, Any], planned: Plan) -> None:
-        """worker持根锁直至本地回执及外部租约结束；未决失败留给显式恢复。"""
+        with run_log.operation("flow", request=record.get("request_id")) as result:
+            result["state"] = "unknown"
+            self._run_flow(record, planned, result)
+
+    def _run_flow(self, record: dict[str, Any], planned: Plan, result: dict) -> None:
+        """worker持根锁直至本地回执及外部租约结束，未决失败留给显式恢复。"""
         lease = None
         try:
             with self.store.writer():
@@ -482,6 +485,7 @@ class Runtime:
                     # 随后能读到发布不证明这次提交已获确认；只由显式原请求恢复收口。
                     raise
                 except Exception as error:
+                    run_log.event("flow.exception", error=error)
                     # 发布可能已成功但回执写失败；先沿current链确认，不以异常冒充回滚。
                     snapshot = self._commit(record)
                     code = error.code if isinstance(error, (FlowError, BudgetError)) else "etf_update_failed"
@@ -497,14 +501,17 @@ class Runtime:
                             orphan.finish(None if record["state"] == "completed" else "etf_update_failed")
                 record = {**record, "lease_closed": True, "updated_at": self.now()}
                 self._save(record)
-        except CommitUncertain:
+                result.update(state=record["state"], code=record.get("reason"))
+        except CommitUncertain as error:
+            run_log.event("flow.commit_uncertain", error=error)
             if lease is not None and not lease.closed:
                 try:
                     lease.finish('periodic_unresolved_batch')
                 except Exception:
                     pass
             self._preserve_uncertain(record)
-        except Exception:
+        except Exception as error:
+            run_log.event("flow.unconfirmed", error=error)
             # 不明写入/回执保留queued/running及外部占位；GET只报告recovery_required。
             if lease is not None and not lease.closed:
                 try:

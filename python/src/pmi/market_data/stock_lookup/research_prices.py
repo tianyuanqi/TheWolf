@@ -35,7 +35,7 @@ def edge_coverage(raw: dict, frequency: str, bars: list) -> None:
             bar["coverage"] = "截至 " + bar["end"]
 
 
-def price_history(raw: dict, version: str | None, source: str, issue: str, *, missing=()) -> dict:
+def price_history(raw: dict, version: str | None, source: str, issue: str, *, missing=(), latest_only=False) -> dict:
     history = dict(daily=[], weekly=[], monthly=[], source=source, version=version, note=issue)
     if not raw:
         return history
@@ -50,7 +50,10 @@ def price_history(raw: dict, version: str | None, source: str, issue: str, *, mi
     if raw.get("turnover_basis") == "szse_history_all_trades":
         history["note"] = "。".join(filter(None, (issue, "成交量、成交额为深交所股票报表的所有交易方式合计")))
     rows = [r for r in raw["rows"] if Decimal(r["volume"]) > 0]
-    for frequency in ("daily", "weekly", "monthly"):
+    if latest_only:
+        # 遇到缺日仍会按下方相同逻辑清除前收。列表不需要周/月线及长周期均线。
+        rows = rows[-2:]
+    for frequency in (("daily",) if latest_only else ("daily", "weekly", "monthly")):
         closes = []
 
         def bucket(stamp):

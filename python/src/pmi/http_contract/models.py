@@ -497,8 +497,10 @@ class IndexSeriesId(
     ]
 
 
-class IndexSeriesSource(RootModel[Literal['csindex', 'cnindex', 'eastmoney']]):
-    root: Literal['csindex', 'cnindex', 'eastmoney']
+class IndexSeriesSource(
+    RootModel[Literal['csindex', 'cnindex', 'eastmoney', 'sse', 'szse']]
+):
+    root: Literal['csindex', 'cnindex', 'eastmoney', 'sse', 'szse']
 
 
 class IndexSeriesSourcePolicy(
@@ -506,11 +508,14 @@ class IndexSeriesSourcePolicy(
         Literal[
             'index-csindex-eastmoney-exact-v1',
             'index-cnindex-eastmoney-rounding-aware-v1',
+            'index-official-daily-v3',
         ]
     ]
 ):
     root: Literal[
-        'index-csindex-eastmoney-exact-v1', 'index-cnindex-eastmoney-rounding-aware-v1'
+        'index-csindex-eastmoney-exact-v1',
+        'index-cnindex-eastmoney-rounding-aware-v1',
+        'index-official-daily-v3',
     ]
 
 
@@ -591,7 +596,7 @@ class IndexSeriesCatalogEntry(BaseModel):
     code: StrictStr = Field(..., pattern='^[0-9]{6}$(?![\\s\\S])')
     name: StrictStr = Field(..., min_length=1)
     full_name: StrictStr | None
-    provider: Literal['csindex', 'cnindex']
+    provider: Literal['csindex', 'cnindex', 'sse', 'szse']
     return_type: Literal['price']
     frequency: Literal['daily']
     aliases: list[Alias]
@@ -625,7 +630,7 @@ class IndexSeriesInstrument(BaseModel):
     code: StrictStr = Field(..., pattern='^[0-9]{6}$(?![\\s\\S])')
     name: StrictStr = Field(..., min_length=1)
     full_name: StrictStr | None
-    provider: Literal['csindex', 'cnindex']
+    provider: Literal['csindex', 'cnindex', 'sse', 'szse']
     return_type: Literal['price']
     frequency: Literal['daily']
 
@@ -637,6 +642,8 @@ class IndexSeriesWindow(BaseModel):
     version: Literal[
         'three-natural-years-before-shanghai-day-v1',
         'three-natural-years-through-shanghai-close-v1',
+        'overview-before-shanghai-day-v2',
+        'overview-through-shanghai-close-v2',
     ]
     anchor_date: Day
     natural_start: Day
@@ -667,9 +674,9 @@ class IndexSeriesCompletionBasis(BaseModel):
     ]
     timezone: Literal['Asia/Shanghai']
     exclude_anchor_day: StrictBool
-    supported_years: list[Literal[2023, 2024, 2025, 2026]] = Field(
-        ..., max_length=4, min_length=4
-    )
+    supported_years: list[
+        Literal[2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026]
+    ] = Field(..., max_length=11, min_length=4)
     sources: list[IndexSeriesCalendarSource] = Field(..., max_length=8, min_length=8)
     limitations: list[StrictStr]
 
@@ -678,12 +685,12 @@ class IndexSeriesVerification(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
     )
-    mode: Literal['exact', 'rounding_aware']
-    primary_source: Literal['csindex', 'cnindex']
-    verification_source: Literal['eastmoney']
-    comparison_decimals: Literal[2]
+    mode: Literal['exact', 'rounding_aware', 'official_only']
+    primary_source: Literal['csindex', 'cnindex', 'sse', 'szse']
+    verification_source: Literal['eastmoney'] | None
+    comparison_decimals: Literal[2] | None
     comparison_rounding: Literal['ROUND_HALF_UP'] | None
-    result: Literal['matched']
+    result: Literal['matched', 'locally_validated']
     limitations: list[StrictStr]
 
 
@@ -705,7 +712,7 @@ class IndexSeriesBar(BaseModel):
     high: IndexSeriesPoint
     low: IndexSeriesPoint
     close: IndexSeriesPoint
-    evidence_refs: list[IndexSeriesEvidenceRef] = Field(..., max_length=2, min_length=2)
+    evidence_refs: list[IndexSeriesEvidenceRef] = Field(..., max_length=2, min_length=1)
 
 
 class IndexSeriesSourceRow(BaseModel):
@@ -738,7 +745,7 @@ class IndexSeriesSummaryInput(BaseModel):
     )
     trade_date: Day
     close: IndexSeriesPoint
-    evidence_refs: list[IndexSeriesEvidenceRef] = Field(..., max_length=2, min_length=2)
+    evidence_refs: list[IndexSeriesEvidenceRef] = Field(..., max_length=2, min_length=1)
 
 
 class IndexSeriesSummary(BaseModel):
@@ -771,7 +778,7 @@ class IndexSeriesRetrieval(BaseModel):
     )
     index_id: IndexSeriesId
     snapshot_id: ObjectId
-    sources: list[IndexSeriesRetrievalSource] = Field(..., min_length=2)
+    sources: list[IndexSeriesRetrievalSource] = Field(..., min_length=1)
     observed_at: StrictStr
 
 
@@ -783,7 +790,9 @@ class IndexSeriesSnapshot(BaseModel):
     catalog_version: Literal['index-catalog-v1']
     instrument: IndexSeriesInstrument
     source_policy_version: IndexSeriesSourcePolicy
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
     unit: Literal['点']
     timezone: Literal['Asia/Shanghai']
     pit_grade: Literal['latest_only']
@@ -794,7 +803,7 @@ class IndexSeriesSnapshot(BaseModel):
     verification: IndexSeriesVerification
     bars: list[IndexSeriesBar] = Field(..., min_length=1)
     summary: IndexSeriesSummary
-    evidence: list[IndexSeriesEvidence] = Field(..., min_length=2)
+    evidence: list[IndexSeriesEvidence] = Field(..., min_length=1)
     snapshot_id: ObjectId
     observation_id: ObjectId
     retrieval: IndexSeriesRetrieval
@@ -932,6 +941,8 @@ class IndexSeriesUpdateStatus(BaseModel):
         'preparing',
         'fetching_csindex',
         'fetching_cnindex',
+        'fetching_sse',
+        'fetching_szse',
         'fetching_eastmoney',
         'validating',
         'publishing',
@@ -1141,7 +1152,7 @@ class IndexSeriesCalculationSeries(BaseModel):
     )
     frequency: Literal['daily', 'weekly', 'monthly']
     ma_availability: list[IndexSeriesCalculationAvailability] = Field(..., max_length=8)
-    rows: list[IndexSeriesCalculationBar] = Field(..., max_length=1100)
+    rows: list[IndexSeriesCalculationBar] = Field(..., max_length=3660)
 
 
 class Performance(BaseModel):
@@ -1161,7 +1172,9 @@ class IndexSeriesCalculations(BaseModel):
     index_id: IndexSeriesId
     snapshot_id: ObjectId
     formula_version: Literal['index-price-calculations-v1']
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
     anchor_date: Day
     pit_grade: Literal['latest_only']
     unit: Literal['点']
@@ -1253,7 +1266,7 @@ class MarketActivityPolicy(BaseModel):
     )
     version: StrictStr
     binding_version: StrictStr
-    window_years: StrictInt
+    window_years: Literal[3, 5, 10]
     sources: list[Source2]
     network: Network
     parser: Parser
@@ -1549,7 +1562,7 @@ class Binding(BaseModel):
     price_object_id: ObjectId
     activity_object_id: ObjectId
     relation: Literal['same_source_object', 'different_source_objects']
-    comparison: Literal['exact_available_values_match']
+    comparison: Literal['exact_available_values_match', 'instrument_and_date']
     rows: list[Row1]
 
 
@@ -1597,8 +1610,8 @@ class Components(BaseModel):
         extra='forbid',
     )
     sse: list[MarketActivityFact] = Field(..., max_length=2, min_length=1)
-    szse: list[MarketActivityFact] = Field(..., max_length=2, min_length=1)
-    bse: list[MarketActivityFact] = Field(..., max_length=2, min_length=1)
+    szse: list[MarketActivityFact] = Field(..., max_length=3, min_length=1)
+    bse: list[MarketActivityFact] | None = Field(None, max_length=2, min_length=1)
 
 
 class Row4(BaseModel):
@@ -1653,7 +1666,7 @@ class MarketActivityObservation(BaseModel):
     observation_id: ObjectId
     request_id: RequestId
     sources: list[MarketActivityObservedSource] = Field(
-        ..., max_length=2200, min_length=1
+        ..., max_length=10980, min_length=1
     )
 
 
@@ -1662,7 +1675,7 @@ class Components1(BaseModel):
         extra='forbid',
     )
     sse: list[MarketActivityFact] = Field(..., max_length=2, min_length=1)
-    szse: list[MarketActivityFact] = Field(..., max_length=2, min_length=1)
+    szse: list[MarketActivityFact] = Field(..., max_length=3, min_length=1)
 
 
 class Row5(BaseModel):
@@ -1708,6 +1721,17 @@ class MarketActivityTwoMarketSnapshot(BaseModel):
     observations: list[MarketActivityObservation] = Field(..., min_length=1)
 
 
+class Manual(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    since: Day
+    first_day: Day
+    index_requests: StrictInt | None = Field(None, ge=1)
+    activity_requests: StrictInt | None = Field(None, ge=1)
+    daily_requests: StrictInt | None = Field(None, ge=1)
+
+
 class OverviewPeriodicPolicy(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -1722,6 +1746,7 @@ class OverviewPeriodicPolicy(BaseModel):
     charging: Literal['response-limit-no-refund']
     ledger_version: Literal['overview-periodic-ledger-v1']
     scope_id: StrictStr = Field(..., pattern='^[a-f0-9]{64}$')
+    manual: Manual | None = None
 
 
 class ThreeMarketCalendarSource(BaseModel):
@@ -1744,9 +1769,9 @@ class ThreeMarketCompletionBasis(BaseModel):
     ]
     timezone: Literal['Asia/Shanghai']
     exclude_anchor_day: Literal[True]
-    supported_years: list[Literal[2023, 2024, 2025, 2026]] = Field(
-        ..., max_length=4, min_length=4
-    )
+    supported_years: list[
+        Literal[2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026]
+    ] = Field(..., max_length=11, min_length=4)
     sources: list[ThreeMarketCalendarSource] = Field(..., max_length=12, min_length=12)
     limitations: list[StrictStr]
 
@@ -2165,6 +2190,16 @@ class Amount60(RootModel[StrictStr]):
     root: StrictStr = Field(
         ..., max_length=400, pattern='^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$'
     )
+
+
+class DailySource(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    field: Literal['shares', 'nav', 'close', 'amount', 'volume']
+    public_day: Day
+    host: StrictStr = Field(..., max_length=255)
+    reference: PublicDigest
 
 
 class MemberId(RootModel[StrictStr]):
@@ -2893,7 +2928,7 @@ class CompactIndexSeries(BaseModel):
     )
     frequency: Literal['daily', 'weekly', 'monthly']
     ma_availability: list[IndexSeriesCalculationAvailability] = Field(..., max_length=8)
-    rows: list[CompactIndexBar] = Field(..., max_length=1100)
+    rows: list[CompactIndexBar] = Field(..., max_length=3660)
 
 
 class Performance1(BaseModel):
@@ -2913,7 +2948,9 @@ class CompactIndexCalculations(BaseModel):
     index_id: IndexSeriesId
     snapshot_id: ObjectId
     formula_version: Literal['index-price-calculations-v1']
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
     anchor_date: Day
     pit_grade: Literal['latest_only']
     unit: Literal['点']
@@ -3044,7 +3081,9 @@ class IndexSeriesOverviewCalculations(BaseModel):
     index_id: IndexSeriesId
     snapshot_id: ObjectId
     formula_version: Literal['index-price-calculations-v1']
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
     anchor_date: Day
     pit_grade: Literal['latest_only']
     unit: Literal['点']
@@ -3068,7 +3107,9 @@ class CompactIndexOverviewCalculations(BaseModel):
     index_id: IndexSeriesId
     snapshot_id: ObjectId
     formula_version: Literal['index-price-calculations-v1']
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
     anchor_date: Day
     pit_grade: Literal['latest_only']
     unit: Literal['点']
@@ -3107,6 +3148,7 @@ class StoredVersion(BaseModel):
     first_observation_id: ObjectId | None
     source_coverage: StoredDateRange
     binding: StrictStr
+    daily_revision: PublicDigest | None = None
 
 
 class Indice(BaseModel):
@@ -3177,7 +3219,9 @@ class StoredPriceOverview(BaseModel):
     index_id: IndexSeriesId
     snapshot_id: ObjectId
     formula_version: Literal['index-price-calculations-v1']
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
     anchor_date: Day
     pit_grade: Literal['latest_only']
     unit: Literal['点']
@@ -3204,7 +3248,9 @@ class StoredPriceRange(BaseModel):
     index_id: IndexSeriesId
     snapshot_id: ObjectId
     formula_version: Literal['index-price-calculations-v1']
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
     anchor_date: Day
     pit_grade: Literal['latest_only']
     unit: Literal['点']
@@ -3224,7 +3270,7 @@ class StoredPriceRange(BaseModel):
     navigation_periods: list[StoredDateRange] = Field(
         ...,
         description='固定发布全覆盖的实际周期起止日，仅日期导航，不含范围外行情值。',
-        max_length=1100,
+        max_length=3660,
         min_length=1,
     )
 
@@ -3265,7 +3311,7 @@ class Binding2(BaseModel):
     price_object_id: ObjectId
     activity_object_id: ObjectId
     relation: Literal['same_source_object', 'different_source_objects']
-    comparison: Literal['exact_available_values_match']
+    comparison: Literal['exact_available_values_match', 'instrument_and_date']
 
 
 class StoredActivityRange(BaseModel):
@@ -3307,7 +3353,7 @@ class StoredActivityRange(BaseModel):
     navigation_periods: list[StoredDateRange] = Field(
         ...,
         description='固定发布全覆盖的实际周期起止日，仅日期导航，不含范围外行情值。',
-        max_length=1100,
+        max_length=3660,
         min_length=1,
     )
 
@@ -3358,6 +3404,17 @@ class Comparisons2(BaseModel):
     year_1: Year12
 
 
+class Binding3(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    version: StrictStr
+    price_object_id: ObjectId
+    activity_object_id: ObjectId
+    relation: Literal['same_source_object', 'different_source_objects']
+    comparison: Literal['exact_available_values_match']
+
+
 class StoredMarketOverview(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3389,11 +3446,11 @@ class StoredMarketOverview(BaseModel):
     comparisons: Comparisons2 | None
     source_scope: StrictStr
     source_revision_relation: Literal['unknown']
-    binding: Binding2 | None
+    binding: Binding3 | None
     navigation_periods: list[StoredDateRange] = Field(
         ...,
         description='固定发布全覆盖的实际周期起止日，仅日期导航，不含范围外行情值。',
-        max_length=1100,
+        max_length=3660,
         min_length=1,
     )
 
@@ -3621,6 +3678,23 @@ class StockIdentity(BaseModel):
     kind: Literal['etf'] | None = None
 
 
+class StockListQuote(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    id: StockLookupId
+    date: Day
+    close: StrictStr = Field(..., pattern='^[0-9]+(\\.[0-9]+)?$')
+    change_pct: StrictStr | None = Field(..., pattern='^-?[0-9]+(\\.[0-9]+)?$')
+
+
+class StockQuotes(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    items: list[StockListQuote] = Field(..., max_length=20)
+
+
 class StockCatalog(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -3692,6 +3766,7 @@ class StockDetail(BaseModel):
     page_complete: StrictBool | None = Field(
         None, description='本次下载的五个模块全部应有字段已从 SQLite 核实可读。'
     )
+    history_years: Literal[3, 5, 10] | None = None
     local_plan_id: PublicDigest | None = None
     requested_id: StockLookupId
     stock: StockIdentity
@@ -4223,6 +4298,28 @@ class EtfDownloadIssue(BaseModel):
     reason: StrictStr
 
 
+class Result(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    name: StrictStr = Field(..., max_length=80)
+    state: Literal['success', 'no_new_data', 'failed']
+    message: StrictStr = Field(..., max_length=400)
+    updated_dates: list[Day]
+
+
+class OverviewRun(BaseModel):
+    model_config = ConfigDict(
+        extra='forbid',
+    )
+    request_id: RequestId
+    instance_id: PublicInstanceId
+    config_id: PublicDigest
+    state: Literal['running', 'completed', 'failed', 'unknown']
+    stage: StrictStr = Field(..., max_length=120)
+    results: list[Result] = Field(..., max_length=6)
+
+
 class DataConsoleCoverage(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
@@ -4299,6 +4396,10 @@ class DataConsoleSnapshot(BaseModel):
     legacy_used: StrictInt
     assets: list[DataConsoleAsset]
     runs: list[DataConsoleRun]
+    inventory_pending: StrictBool | None = Field(
+        None,
+        description='仅 quick=1 冷启动时可返回。清单只含首批已核实的标的，须随后完整读取，再计数或开启更新。',
+    )
 
 
 class DataConsolePriceWindow(BaseModel):
@@ -4379,10 +4480,12 @@ class IndexSeriesPolicy(BaseModel):
     )
     feature_version: Literal['index-series-v2']
     catalog_version: Literal['index-catalog-v1']
-    calendar_version: Literal['cn-indices-sse-szse-2023-2026-v1']
-    window_years: Literal[3]
+    calendar_version: Literal[
+        'cn-indices-sse-szse-2023-2026-v1', 'cn-indices-sse-szse-2016-2026-v2'
+    ]
+    window_years: Literal[3, 5, 10]
     source_policy_versions: list[IndexSeriesSourcePolicy] = Field(
-        ..., max_length=2, min_length=2
+        ..., max_length=3, min_length=2
     )
     network: IndexSeriesNetworkPolicy
     periodic: OverviewPeriodicPolicy | None = None
@@ -4809,6 +4912,7 @@ class EtfMemberView(BaseModel):
     )
     holder_reports: EtfHolderCatalog
     amount_60: Amount60 | None = None
+    daily_sources: list[DailySource] | None = None
 
 
 class EtfView(BaseModel):
@@ -4846,11 +4950,16 @@ class EtfView(BaseModel):
     data_status: EtfDataStatus
     rule: EtfRule
     pool: EtfPool
+    daily_end: Day | None = None
 
 
 class EtfQueryView(BaseModel):
     model_config = ConfigDict(
         extra='forbid',
+    )
+    reports_pending: StrictBool | None = Field(
+        None,
+        description='仅 quick=1 时可返回。旧报告的分红证据仍需解析，依赖它的涨跌幅和跟踪收益留空。以相同参数去掉 quick 重读完整结果。',
     )
     latest_rows: LatestRows | None = None
     stock_holdings_status: Literal['none_held', 'inapplicable'] | None = None

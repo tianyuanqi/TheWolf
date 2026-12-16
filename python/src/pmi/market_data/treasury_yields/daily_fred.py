@@ -8,6 +8,7 @@ from pmi.market_data.storage.publications import Publications
 from .audit import difference
 from .daily_state import State, MonthlyDownloads
 from .download import fred_url
+from .model import earliest
 from .model import DOMAIN, SERIES, YieldError, day
 from .parsing import fred
 from .store import TreasuryStore, current
@@ -73,6 +74,7 @@ class IncrementalFred:
                 raise YieldError('FRED活动轮次仍是旧全段核对，不能续跑')
             return
         cutoff = (date.fromisoformat(slot + '-01') - timedelta(days=1)).isoformat()
+        first = earliest(cutoff)
         batches = []
         with self.state.database.read() as connection:
             head = Publications(connection).head(DOMAIN, DOMAIN)
@@ -80,10 +82,10 @@ class IncrementalFred:
                 raise YieldError('FRED核对没有已发布的主源数据')
             for series in SERIES:
                 progress = self.state.value['fred_incremental']['progress'][series]
-                pending = [d for d in progress['pending'] if d <= cutoff]
+                pending = [d for d in progress['pending'] if first <= d <= cutoff]
                 for dates in consecutive(pending):
                     batches.append({'series': series, 'start': dates[0], 'end': dates[-1], 'dates': dates})
-                start = following(progress['through'])
+                start = max(first, following(progress['through']))
                 if start <= cutoff:
                     stored = current(connection, head[0], start=start, end=cutoff, series=series)
                     dates = sorted(d for _, d in stored)
@@ -131,8 +133,9 @@ class IncrementalFred:
             return {'status': 'no_new_data', 'scope': SCOPE, 'cutoff': active['cutoff'], 'comparisons': 0}
         differences = [d for b in completed for d in b['differences']]
         expected = [d for b in completed for d in b['expected_differences']]
-        pending = {s: [d for d in self.state.value['fred_incremental']['progress'][s]['pending']
-                       if d <= active['cutoff']] for s in SERIES}
+        # 报告只认这次冻结的批次。重启后即使缩短年限，也不能把未核对的日期报成通过。
+        pending = {s: sorted({d for batch in completed if batch['series'] == s
+                              for d in batch['pending_dates']}) for s in SERIES}
         passed = not differences and not any(pending.values())
         return {'scope': SCOPE, 'cutoff': active['cutoff'], 'status': 'passed' if passed else 'incomplete',
                 'passed': passed, 'comparisons': sum(len(b['checked_dates']) for b in completed),

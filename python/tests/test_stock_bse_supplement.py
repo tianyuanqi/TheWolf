@@ -89,6 +89,10 @@ class BseSupplementTests(TestCase):
                 price_rows(body(invalid_rows), start, end)
         partial = price_rows(body([dict(bar, cjje=None), dict(last, jrsp="6.0", cjl="2,309")]), start, end)
         self.assertEqual([(r["date"], r["volume"]) for r in partial], [(str(end), "2309")])
+        with self.assertRaisesRegex(StockError, "2026-11-20 的收盘、成交额缺失"):
+            price_rows(body([bar, dict(last, jrsp="-", cjje=None)]), start, end, wanted={str(end)})
+        with self.assertRaisesRegex(StockError, "只返回到 2026-11-19"):
+            price_rows(body([bar]), end, end)
         with self.assertRaises(StockError):
             price_rows(body([dict(bar, companyCode="920002"), last]), start, end, {"920001"})
         with TemporaryDirectory(dir="/private/tmp") as root:

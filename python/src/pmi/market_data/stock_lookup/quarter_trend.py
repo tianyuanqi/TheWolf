@@ -9,6 +9,8 @@ from .quarter_eps import single_quarter_eps
 from .quarter_roe import single_quarter_roe
 from .research_finance import ENDS, Figure, Report, calculate, missing, period_key, verified_quarter_table
 
+QUARTER_AMOUNT_PENDING = "缺少同口径的相邻累计报告或可唯一拆出的单季金额"
+
 
 class QuarterTrend:
     """固定一份展示报告的披露日。较晚的年报只可补全其自身视图中的历史季度。"""
@@ -134,7 +136,7 @@ class QuarterTrend:
                         for item in sub:
                             value = calculate(value, item, "差")
                         return value
-        return missing("缺少同口径的相邻累计报告或可唯一拆出的单季金额")
+        return missing(QUARTER_AMOUNT_PENDING)
 
     def cash_per_share(self, end: str, report: Report | None) -> Figure:
         if not report:

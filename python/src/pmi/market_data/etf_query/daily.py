@@ -1,4 +1,5 @@
 """交易所行情、份额和净值，以及管理人正式净值的分段同步。"""
+from functools import lru_cache
 from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
@@ -15,12 +16,14 @@ from .history import PRICE_FIELDS, months, needs_period, trading_dates
 from .nav_coverage import failure, pending_fields, reported_days
 
 from .receipts import SOURCE_ERRORS, Batch, _amount, _date, _params, _sse_list, fact
-from .szse_daily import _sz_records, saved_sz_price_references
+from .szse_daily import _sz_records, _sz_rows, saved_sz_price_references
 from .daily_gaps import _dates_in_fields, _missing_windows
 SSE_SCALE = "COMMON_JJZWZ_JJLB_JJXQ_JJGM_CKLSGM_L"
 
 
+@lru_cache(maxsize=2048)
 def kline_url(code):
+    """仅为重放早期未设日期边界的原件识别旧 URL。"""
     query = urlencode(dict(begin=0, end=-1, period="day", select=",".join(FIELDS)))
     return f"https://yunhq.sse.com.cn:32042/v1/sh1/dayk/{code}?" + query
 
@@ -36,16 +39,16 @@ def kline_matches(url, sid, on=None):
     return first <= last and (on is None or first.isoformat() <= on <= last.isoformat()) and url == price_url(sid, first, last)
 
 
-def sh_prices(get, fund, end, clicked, wanted=None):
-    first = date.fromisoformat(min(wanted)) if wanted else date.min
-    last = date.fromisoformat(max(wanted)) if wanted else date.fromisoformat(clicked)
-    url = price_url(fund["id"], first, last) if wanted else kline_url(fund["code"])
+def sh_prices(get, fund, end, clicked, wanted):
+    wanted = frozenset(wanted)
+    first, last = date.fromisoformat(min(wanted)), date.fromisoformat(max(wanted))
+    url = price_url(fund["id"], first, last)
     raw = get(url)
     rows = price_rows(raw, fund["id"], first, last)
     result = []
     for row in rows:
         on = row.pop("date")
-        if on > end or on < (fund.get("listed_on") or "") or wanted is not None and on not in wanted:
+        if on > end or on < (fund.get("listed_on") or "") or on not in wanted:
             continue
         op, hi, lo, close, volume, amount = (Decimal(row[name]) for name in PRICE_FIELDS)
         if not (0 < lo <= min(op, close) <= max(op, close) <= hi and volume >= 0 and amount >= 0):
@@ -54,16 +57,36 @@ def sh_prices(get, fund, end, clicked, wanted=None):
     return Batch(result, raw)
 
 
-def sh_share(get, code, on, observed):
-    url = _params(SHARES_QUERY, dict(SEC_CODE=code, STAT_DATE=on))
-    raw = get(url)
+def _share_rows(raw):
     doc = json.loads(raw)
     rows = doc["result"]
     if (doc.get("sqlId") != SHARES_QUERY or doc.get("actionErrors") or doc.get("fieldErrors")
             or not isinstance(rows, list) or len(rows) > 1):
         raise ValueError("上交所日终份额来源待核")
+    return rows
+
+
+def pending_shares(url, sid, job):
+    """仅复查手动更新当天、单日、同一基金且返回合法空表的查询。错码错日交给原校验。"""
+    on = job["end"]
+    if job.get("slot") or on != job["clicked"][:10]:
+        return None
+    code = sid[:6]
+    if sid.endswith(".SH") and url == _params(SHARES_QUERY, dict(SEC_CODE=code, STAT_DATE=on)):
+        return lambda raw: not _share_rows(raw)
+    if sid.endswith(".SZ") and "scsj_fund_jjgm" in url:
+        params = parse_qs(urlsplit(url).query)
+        expected = dict(CATALOGID="scsj_fund_jjgm", txtDm=code, txtStart=on, txtEnd=on, PAGENO="1")
+        if all(params.get(k) == [v] for k, v in expected.items()):
+            return lambda raw: not _sz_rows(raw, code, "scsj_fund_jjgm", 1)[1]
+    return None
+
+
+def sh_share(get, code, on, observed):
+    url = _params(SHARES_QUERY, dict(SEC_CODE=code, STAT_DATE=on))
+    raw = get(url)
     facts = []
-    for row in rows:
+    for row in _share_rows(raw):
         value = _amount(row.get("TOT_VOL"), 10000)
         if row.get("SEC_CODE") != code or _date(row["STAT_DATE"]) != on or value is None:
             raise ValueError("上交所份额身份、日期或单位待核")
@@ -105,7 +128,7 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
         calendar = TradingRange(tuple(on for on in sessions if wanted is None or on in wanted))
         def price_windows():
             # 首单先保存整份响应内的有效行，再按交易日补其中的空洞。
-            if not covered and wanted is None:
+            if not covered and wanted is None and calendar.dates:
                 yield None
             for gap in reversed(missing_ranges(calendar, covered)):
                 for right in range(len(gap.dates), 0, -60):
@@ -117,7 +140,7 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
                 raise InterruptedError
             first, last = (dates[0], dates[-1]) if dates else (listed, end)
             try:
-                prices = sh_prices(get, fund, end, observed, dates)
+                prices = sh_prices(get, fund, end, observed, dates or calendar.dates)
                 covered.update(r["date"] for r in prices)
                 yield prices, ""
                 consecutive = 0
@@ -224,9 +247,19 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
                 yield from manager.nav_pages(get, feed, code, left, right, observed, product)
         elif feed == "sh_scale":
             yield from sh_scale(get, code, left, right, observed)
-        elif feed == "1833" or (feed == "shares" and sid.endswith(".SZ")):
-            catalog = "1833" if feed == "1833" else "scsj_fund_jjgm"
-            yield from _sz_records(get, fund, catalog, left, right, observed)
+        elif feed == "1833":
+            yield from _sz_records(get, fund, feed, left, right, observed)
+        elif feed == "shares" and sid.endswith(".SZ"):
+            # 只有当日这一项仍未发布时，单独复核最后一天。单日空表由同一请求的重试处理。
+            remaining = set(days)
+            valid = True
+            for batch, note in _sz_records(get, fund, "scsj_fund_jjgm", left, right, observed):
+                valid = valid and not batch.issues
+                remaining.difference_update(r["date"] for r in batch if r["data"].get("shares") is not None)
+                yield batch, note
+            if valid and not job.get("slot") and left < right == observed and remaining == {right}:
+                checked()
+                yield from _sz_records(get, fund, "scsj_fund_jjgm", right, right, observed)
         elif feed == "shares":
             yield sh_share(get, code, left, observed), ""
         else:
@@ -354,6 +387,14 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
                     yield [], f"{label}连续三段失败，已存日期保留，余下区间待补"
         if failed:
             continue
+        if wanted is not None and session_feed:
+            # 控制台单日补缺不推进整月检查点，但空表和字段缺项必须留下可追溯回执。
+            missing = [on for on in days if not set(required) <= known.get(on, set())]
+            if missing:
+                label = "日终份额" if feed == "shares" else "日行情"
+                yield Batch([], None).problem("shares" if feed == "shares" else "price", feed,
+                    missing[0], missing[-1], f"交易所未返回 {len(missing)} 个交易日的完整{label}，最近缺 {missing[-1]}",
+                    code="not_published" if missing == [observed] else "history_incomplete", stage="coverage")
         if wanted is None:
             receipt = Batch([], None)
             expected = {field: days for field in required} if session_feed else {}

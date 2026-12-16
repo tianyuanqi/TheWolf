@@ -7,11 +7,12 @@ from pathlib import Path
 import sqlite3
 from typing import Callable
 
-from pmi.market_data import SnapshotError
+from pmi.market_data import SnapshotError, run_log
 from pmi.market_data.index_catalog import IndexDefinition, get_index
-from pmi.market_data.index_history_calendar import FrozenWindow
-from pmi.market_data.index_series_contract import Original, SeriesManifest, build_manifest, canonical, digest, extend_manifest, parse_evidence
-from .database import Database, StorageError, now
+from pmi.market_data.index_history_calendar import FrozenWindow, SHANGHAI, TradingRange
+from pmi.market_data.index_series_contract import (Original, SeriesManifest, build_manifest, canonical, digest,
+                                                   complete_original, extend_manifest, parse_evidence, source_url, verify_pair)
+from .database import Database, StorageError, digest as metadata_digest, now
 from .documents import Documents
 from .observations import observation, provenance
 from .originals import Originals
@@ -64,6 +65,71 @@ def record_original(parent: Path, index: IndexDefinition, value: dict) -> None:
     database = Database(parent)
     with database.transaction() as connection:
         observation(connection, 'price-v2', value['job_id'], value)
+
+
+def unpublished_pairs(parent: Path, index: IndexDefinition, gaps: list[TradingRange], *,
+                      dayk_plan=None) -> dict[str, Original]:
+    """同一区间只复用可重放的官方原件。旧版仍需原始同单双源。"""
+    if not gaps:
+        return {}
+    database = Database(parent)
+    pairs = dayk_plan if dayk_plan is not None else [(span, index.sources) for span in gaps]
+    needed = {source_url(index, source, gap) for gap, sources in pairs for source in sources}
+    names = sorted({source for _, sources in pairs for source in sources})
+    placeholders = ",".join("?" for _ in names)
+    latest = {}
+    with database.read() as connection:
+        docs = Documents(connection)
+        # 按登记顺序取最后一次观察。不能跳过较新的不一致记录，去找过去一致的两份。
+        rows = connection.execute(f"""SELECT id, source, object_id, started_at, retrieved_at, metadata
+            FROM source_observation WHERE domain_id='price-v2' AND retrieved_at>=?
+            AND source IN ({placeholders}) ORDER BY rowid DESC""", (min(gap.end for gap in gaps), *names))
+        for row in rows:
+            value = docs.get(row['metadata'])
+            url = value.get('url')
+            if url not in needed or value.get('index_id') != index.index_id or not value.get('job_id'):
+                continue
+            if (metadata_digest(['price-v2', value['job_id'], value]) != row['id']
+                    or (value['source'], value['object_id'], value['started_at'], value['completed_at'])
+                    != (row['source'], row['object_id'], row['started_at'], row['retrieved_at'])):
+                raise StorageError('storage_price_observation_invalid')
+            published = connection.execute(
+                "SELECT 1 FROM operation WHERE domain_id='price-v2' AND request_id=? AND state='completed'",
+                (value['job_id'],)).fetchone()
+            if published is None:
+                latest[url] = value
+            needed.remove(url)
+            if not needed:
+                break
+
+    retained = {}
+    observed_before = datetime.now(timezone.utc)
+    invalid = set()
+    for gap, sources in pairs:
+        items = [latest.get(source_url(index, source, gap)) for source in sources]
+        if dayk_plan is None and (not all(items) or items[0]['job_id'] != items[1]['job_id']):
+            continue
+        close = datetime.fromisoformat(gap.end + 'T15:00:00').replace(tzinfo=SHANGHAI)
+        valid = [item for item in items if item and _instant(item['started_at']) >= close
+                 and _instant(item['completed_at']) <= observed_before]
+        invalid.update(item['url'] for item in items if item and item not in valid)
+        if not valid or dayk_plan is None and len(valid) != 2:
+            continue
+        raw = Originals(database).get_many([item['object_id'] for item in valid], limit=1024 * 1024)
+        pair = tuple(Original(item['source'], raw[item['object_id']], item['started_at'], item['completed_at'],
+                              item['url']) for item in valid)
+        try:
+            if len(pair) == 2:
+                verify_pair(index, gap, pair)
+            elif not complete_original(index, gap, pair[0]):
+                raise SnapshotError('incomplete_source_calendar')
+        except SnapshotError as exc:
+            invalid.update(item.url for item in pair)
+            run_log.event("prices.reuse_rejected", asset=index.index_id, first=gap.start, last=gap.end, error=exc)
+            continue
+        retained.update((item.url, item) for item in pair)
+        run_log.event("prices.reused", asset=index.index_id, first=gap.start, last=gap.end, count=len(pair))
+    return {url: item for url, item in retained.items() if url not in invalid}
 
 
 def network_entries(parent: Path) -> list[dict]:
@@ -128,6 +194,57 @@ def published_dates(parent: Path, index: IndexDefinition) -> tuple[str, ...]:
             AND subject=? AND binding='' AND row_kind='price' AND instrument_id=? AND metric='' ORDER BY trade_date""",
                                   (index.index_id, index.index_id))
         return tuple(row[0] for row in rows)
+
+
+def covered_dates(parent: Path, index: IndexDefinition, window: FrozenWindow, *, current_only=False) -> tuple[str, ...]:
+    """只复用新策略的已核准日期。常规更新只读当前头和日期索引。"""
+    from ..overview_policy import PRICE_POLICY
+    from .history import earlier
+    from .ranges import Ranges
+    if not window.years:
+        return published_dates(parent, index)
+    with Database(parent).read() as connection:
+        current = Publications(connection).head('price-v2', index.index_id)
+        reader = Ranges(connection)
+        if not current or reader.header(current[0], 'price-v2', index.index_id)['source_policy_version'] != PRICE_POLICY:
+            return ()
+        dates = published_dates(parent, index)
+        if current_only or not dates or dates[0] <= window.start:
+            return dates
+        segments = earlier(connection, 'price-v2', index.index_id, PRICE_POLICY, window.start, dates[0])
+        extra = [on for pid, start, stop in reversed(segments)
+                 for on in reader.dates(pid, 'price', index.index_id) if start <= on < stop]
+        return (*extra, *dates)
+
+
+def update_inputs(parent: Path, index: IndexDefinition, window: FrozenWindow, current: dict | None):
+    """在内存拼接已核准的原始行、证据和回执。只保留真实发布标识，不合成一份旧快照。"""
+    from ..overview_policy import PRICE_POLICY
+    from .history import earlier
+    if not current or not window.years:
+        return current, []
+    if current['source_policy_version'] != PRICE_POLICY:
+        return None, []
+    first = current['calendar_dates'][0]
+    if first <= window.start:
+        return current, []
+    with Database(parent).read() as connection:
+        spans = earlier(connection, 'price-v2', index.index_id, PRICE_POLICY, window.start, first)
+        if not spans:
+            return current, []
+        bars, evidence, receipts = [], [], []
+        for pid, start, stop in reversed(spans):
+            previous = _snapshot(connection, index, pid)
+            bars.extend(r for r in previous['bars'] if start <= r['trade_date'] < stop)
+            for ref in previous['evidence']:
+                rows = [r for r in ref['rows'] if start <= r['trade_date'] < stop]
+                if rows:
+                    evidence.append({**ref, 'rows': rows})
+            receipts.extend(previous['retrieval']['sources'])
+    bars.extend(current['bars'])
+    return dict(source_policy_version=PRICE_POLICY, window=current['window'], bars=bars,
+                calendar_dates=[r['trade_date'] for r in bars], evidence=evidence + current['evidence'],
+                retrieval={'sources': receipts + current['retrieval']['sources']}), spans
 
 
 def current_update_basis(parent: Path, index: IndexDefinition) -> tuple[str | None, dict | None, str | None]:
@@ -197,31 +314,35 @@ def publish(parent: Path, index: IndexDefinition, window: FrozenWindow, manifest
             incremental: bool = False, record: bool = False) -> UpdateState:
     """原规则验证后单事务追加变化行、观察与提交任务；旧版本不复制或覆盖。"""
     _validate_state(state, index)
-    base = read_snapshot_locked(parent, index) if incremental else None
-    if incremental and (base['snapshot_id'] if base else None) != state['previous_snapshot_id']:
+    previous = read_snapshot_locked(parent, index) if incremental else None
+    if incremental and (previous['snapshot_id'] if previous else None) != state['previous_snapshot_id']:
         raise SnapshotError('stale_window')
+    base, spans = update_inputs(parent, index, window, previous)
     checked = extend_manifest(index, window, base, originals) if incremental else build_manifest(index, window, originals)
     if checked != manifest or state['target_start'] != window.start or state['target_end'] != window.end:
         raise SnapshotError('publish_identity_mismatch')
     snapshot_id = digest(canonical(manifest))
-    previous = committed_job_locked(parent, index, state['job_id'])
-    if previous:
-        if previous['snapshot_id'] != snapshot_id:
+    committed = committed_job_locked(parent, index, state['job_id'])
+    if committed:
+        if committed['snapshot_id'] != snapshot_id:
             raise SnapshotError('job_content_conflict')
-        return previous
+        return committed
     database = Database(parent)
     for original in originals:
         with database.transaction():
             Originals(database).put(original.content)
     if checkpoint:
         checkpoint('objects_written')
-    receipt = _receipt(index, snapshot_id, originals)
+    receipt = (_receipt(index, snapshot_id, originals) if originals else
+               {"index_id": index.index_id, "snapshot_id": snapshot_id, "sources": []})
     retained = {}
-    if base:
-        retained = {s['object_id']: s for s in base['retrieval']['sources']}
+    if base or window.years:
+        retained = {s['object_id']: s for s in base['retrieval']['sources']} if base else {}
         all_sources = {**retained, **{s['object_id']: s for s in receipt['sources']}}
         receipt['sources'] = [all_sources[s['object_id']] for s in manifest['evidence']]
         receipt['observed_at'] = max((s['completed_at'] for s in receipt['sources']), key=_instant)
+        for fresh in originals:
+            retained.pop(digest(fresh.content), None)
     observation_id = digest(canonical(receipt))
     completed = {**state, 'stage': 'completed', 'snapshot_id': snapshot_id, 'observation_id': observation_id,
                  'finished_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'), 'last_success_at': receipt['observed_at']}
@@ -231,7 +352,9 @@ def publish(parent: Path, index: IndexDefinition, window: FrozenWindow, manifest
             checkpoint('candidate_started')
         publications, docs = Publications(connection), Documents(connection)
         current = publications.head('price-v2', index.index_id)
-        old_rows = publications.rows(base['snapshot_id']) if base else {}
+        old_rows = publications.rows(previous['snapshot_id']) if base else {}
+        for pid, start, stop in spans:
+            old_rows.update((k, v) for k, v in publications.rows(pid, start=start, end=stop).items() if k[2] < stop)
         _, rows = Snapshots(connection).price(manifest, retained_rows=old_rows, retained_objects=frozenset(retained))
         proof = ValidationProof('index-publish-sql-v1', snapshot_id, now(), {'observation': observation_id})
         publications.add(snapshot_id, domain='price-v2', subject=index.index_id, rows=rows, proof=proof,
@@ -247,10 +370,14 @@ def publish(parent: Path, index: IndexDefinition, window: FrozenWindow, manifest
             key = ('price', index.index_id, bar['trade_date'], '')
             if key not in old_rows:
                 provenance(connection, 'price', rows[key], source_ids, bar['evidence_refs'])
-        old = base or (docs.get(current[0]) if current else None)
+        old = previous or (docs.get(current[0]) if current else None)
         old_receipt = docs.get(current[1]) if current else None
+        # 缩短年限只选取当前窗口的子集。被移出窗口的较早交易日可能恰好是最近补到的，
+        # 保留真实的观察时间，不把此次本地裁剪伪装成新的外部观察。
+        subset = (window.years and base and not originals
+                  and set(window.dates).issubset(base['calendar_dates']))
         if current is None or (window.end >= old['window']['end'] and window.anchor_date >= old['window']['anchor_date']
-                               and _instant(receipt['observed_at']) >= _instant(old_receipt['observed_at'])):
+                               and (subset or _instant(receipt['observed_at']) >= _instant(old_receipt['observed_at']))):
             publications.select(snapshot_id, domain='price-v2', subject=index.index_id, observation=observation_id,
                                 expected=current[0] if current else None)
         elif incremental:

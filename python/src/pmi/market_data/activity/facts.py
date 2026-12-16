@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
 from .model import ActivityError, BINDING, Fact, INDEX_IDS, MARKET, MARKETS, Original, Rule, Snapshot, VERSION, number, source_number, rule, identifier
-from .sources import parse_index
+from .sources import parse_index, raw_dates
+from ..overview_policy import PRICE_POLICY, ACTIVITY_POLICY
+from ..history_config import HISTORY_LIMIT
 from pmi.market_data.index_history_calendar import from_manifest_window
 from pmi.market_data.index_catalog import get_index
 from pmi.market_data.index_series_contract import original_range
@@ -28,7 +30,8 @@ def fact(series: str, kind: str, raw: str | None, original: Original, locator: s
         quantum = Decimal('1' if kind == 'volume' else policy.amount_quantum)
         if value % quantum:
             raise ActivityError('source_precision_mismatch')
-        normalized = value * (Decimal(10)**8 if kind == 'amount' and policy.amount_unit == '亿元' else 1)
+        scale = 100 if kind == 'volume' and policy.volume_unit == '手' else 1
+        normalized = value * (Decimal(10)**8 if kind == 'amount' and policy.amount_unit == '亿元' else scale)
         result = missing(series, kind, 'source_missing', policy=policy)
         result.update(value=format(normalized, '.0f' if kind == 'volume' else '.2f'), reason=None,
                       raw_value=raw, object_id=original.object_id, locator=locator)
@@ -39,22 +42,33 @@ def index_manifest(series: str, price: dict, original: Original | list[Original]
     """按日绑定该根 K 线的真实原件，支持老整段和逐段补齐的价格版本。"""
     if series not in INDEX_IDS or price['instrument']['id'] != series:
         raise ActivityError('price_binding_unverifiable')
+    dayk = price.get("source_policy_version") == PRICE_POLICY
+    if dayk != (policy_version == ACTIVITY_POLICY):
+        raise ActivityError("price_binding_unverifiable")
     policy = rule(series) if policy_version is None else rule(series, policy_version)
     window = from_manifest_window(price)
     identifier(price['snapshot_id'])
     index = get_index(series)
     originals = [original] if isinstance(original, Original) else original
-    primary = [s for s in price['evidence'] if s['source'] == index.provider]
+    if dayk:
+        from .dayk import bound_rows
+        primary, parsed = bound_rows(index, window, price, originals)
+    else:
+        primary = [s for s in price['evidence'] if s['source'] == index.provider]
+        parsed = {}
     prices = {r['trade_date']: (r, s['object_id']) for s in primary for r in s['rows']}
-    parsed = {}
-    for item in originals:
+    for item in () if dayk else originals:
         dates = window.dates
         if len(primary) > 1 and index.provider == 'csindex':
             dates = original_range(index, index.provider, item.url).dates
+        if index.provider == 'cnindex':
+            dates = raw_dates(item.url)
+            if dates[-1] > window.end or dates[-1] < window.start:
+                raise ActivityError('source_date_mismatch')
         for row in parse_index(series, item, list(dates)):
             day = row['trade_date']
             if window.start <= day <= window.end:
-                if day in parsed or (len(originals) > 1 and item.object_id != prices[day][1]):
+                if day in parsed or (index.provider == 'csindex' and len(originals) > 1 and item.object_id != prices[day][1]):
                     raise ActivityError('price_binding_unverifiable')
                 parsed[day] = row, item
     rows, comparisons = [], []
@@ -63,13 +77,14 @@ def index_manifest(series: str, price: dict, original: Original | list[Original]
         if raw is not None and any(raw[k] is not None for k in ('volume', 'amount')):
             price_row, price_object = prices[day]
             try:
-                same = all(number(raw['ohlc'][k]) == number(price_row['raw_values'][k]) for k in ('open', 'high', 'low', 'close'))
+                same = dayk and item.source == 'eastmoney' or all(
+                    number(raw['ohlc'][k]) == number(price_row['raw_values'][k]) for k in ('open', 'high', 'low', 'close'))
             except (KeyError, TypeError, ActivityError) as error:
                 raise ActivityError('price_binding_unverifiable') from error
             if not same:
                 raise ActivityError('price_values_mismatch')
             comparison = {'trade_date': day, 'price_locator': price_row['locator'], 'activity_locator': raw['locator']}
-            if len(primary) > 1:
+            if dayk or len(primary) > 1:
                 comparison.update(price_object_id=price_object, activity_object_id=item.object_id)
             comparisons.append(comparison)
         rows.append({'trade_date': day, **{kind: fact(series, kind, raw[kind], item, raw['locator'], policy=policy) if raw else
@@ -83,7 +98,7 @@ def index_manifest(series: str, price: dict, original: Original | list[Original]
             'source_revision_relation': 'unknown', 'source_revision_id': None,
             'binding': {'version': BINDING, 'price_object_id': last_price, 'activity_object_id': last_activity,
                         'relation': 'same_source_object' if last_price == last_activity else 'different_source_objects',
-                        'comparison': 'exact_available_values_match', 'rows': comparisons},
+                        'comparison': 'instrument_and_date' if dayk else 'exact_available_values_match', 'rows': comparisons},
             'sources': [{'source': item.source, 'object_id': item.object_id, 'url': item.url} for item in originals], 'rows': rows}
 
 
@@ -93,7 +108,7 @@ def market_manifest(anchor: str, window: dict, calendar_version: str, calendars:
     if set(calendars) != set(MARKETS) or set(components) != set(MARKETS):
         raise ActivityError('calendar_unknown')
     dates = sorted(set(day for values in calendars.values() if values is not None for day in values))
-    if not dates or len(dates) > 1100 or dates[0] < window['start'] or dates[-1] > window['end']:
+    if not dates or len(dates) > HISTORY_LIMIT or dates[0] < window['start'] or dates[-1] > window['end']:
         raise ActivityError('calendar_unknown')
     rows = []
     for day in dates:

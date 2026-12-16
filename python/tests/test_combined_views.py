@@ -87,8 +87,8 @@ class CombinedViews(unittest.TestCase):
             self.assertEqual(http_contract.response_value('StoredPriceOverview', value), before)
             self.assertEqual(normalize.call_count, 0)
         self.assertEqual(value, before)
-        # 原Schema的JSON整数允许5.0；严格DTO失败后沿用原规范化，不放宽布尔。
-        value['storage_decimals'] = 2.0
+        # JSON 整数允许等值浮点数。沿用每个来源的实际精度，仍拒绝布尔值。
+        value['storage_decimals'] = float(before['storage_decimals'])
         result = http_contract.response_value('StoredPriceOverview', value)
         self.assertIs(type(result['storage_decimals']), int)
         self.assertEqual(result, before)

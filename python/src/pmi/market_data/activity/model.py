@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from functools import cached_property
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +11,8 @@ import re
 from typing import TypedDict
 
 from ..index_catalog import OVERVIEW_IDS as INDEX_IDS
+from ..history_config import HISTORY_LIMIT, history_years
+from ..overview_policy import ACTIVITY_POLICY
 
 MARKET = 'cn-a-turnover'
 TWO_MARKET = 'cn-a-turnover-sse-szse'
@@ -112,6 +115,10 @@ def rule(series: str, version: str | None = None) -> Rule:
     v2依据已确认B/S1来源证据及2026-10-31单源决定，仅放行已适配指数。
     G4独立校核缺口仍存在；启写权限和网络预算不能由准入推导。
     """
+    if version == ACTIVITY_POLICY and series in INDEX_IDS:
+        source = 'sse' if series.startswith('sse:') else 'szse'
+        scope = 'SSE-dayk' if source == 'sse' else 'SZSE-dayk;earlier-Eastmoney-dayk'
+        return Rule(source, '元', '0.01', '手', scope, ('G4',), True, version)
     if version not in (None, 'activity-source-policy-v1', 'activity-source-policy-v2', TWO_POLICY, THREE_POLICY):
         raise ActivityError('source_policy_version_unknown')
     if series == 'bse-a-json':
@@ -185,18 +192,19 @@ class Options:
         if not re.fullmatch('[a-z0-9-]{1,64}', self.budget_cycle):
             raise ValueError('量额预算周期无效')
 
-    def policy(self) -> dict:
+    def policy(self, *, dayk: bool = False) -> dict:
         """全部来源与网络限制进入连接身份；已消耗预算由持久账本执行。"""
         sources = [*INDEX_IDS, *MARKETS, *THREE_SOURCE_KEYS]
-        return {'version': VERSION, 'binding_version': BINDING, 'window_years': 3,
-                'sources': [{'series': s, **rule(s).__dict__, 'gaps': list(rule(s).gaps)} for s in sources],
+        policies = [(s, rule(s, ACTIVITY_POLICY if dayk and s in INDEX_IDS else None)) for s in sources]
+        return {'version': VERSION, 'binding_version': BINDING, 'window_years': history_years(),
+                'sources': [{'series': s, **r.__dict__, 'gaps': list(r.gaps)} for s, r in policies],
                 'network': {'max_attempts': self.max_attempts, 'max_bytes': self.max_bytes,
                             'max_response_bytes': MAX_BYTES, 'timeout_seconds': 15, 'deadline_seconds': 60,
                             'minimum_interval_seconds': 1, 'redirects': False, 'retries': 0,
                             'max_operation_requests': 2200, 'budget_cycle': self.budget_cycle,
                             'ledger_version': 'source-bounded-reservation-v2',
                             'ledger_scope': digest(str(self.budget_ledger)) if self.budget_ledger else None},
-                'parser': {'version': 'activity-parser-v1', 'max_rows': 1100, 'xlsx_members': 32,
+                'parser': {'version': 'activity-parser-v1', 'max_rows': HISTORY_LIMIT, 'xlsx_members': 32,
                            'xlsx_expanded_bytes': 4 * MAX_BYTES, 'xlsx_cells': 20000}}
 
 
@@ -226,7 +234,7 @@ class Original:
     started_at: str
     completed_at: str
 
-    @property
+    @cached_property
     def object_id(self) -> str:
         return hashlib.sha256(self.content).hexdigest()
 

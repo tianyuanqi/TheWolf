@@ -1,7 +1,7 @@
 """显式初始化、纯读连接及跨进程单写者；仅使用Python标准库。"""
 from __future__ import annotations
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -211,7 +211,7 @@ class Database:
         info = location(self.path)
         self._identity = (info.st_dev, info.st_ino)
 
-    def _connect(self, write: bool) -> sqlite3.Connection:
+    def _connect(self, write: bool, *, shared_observer: bool = False) -> sqlite3.Connection:
         self.check()
         if not self.path.is_file():
             raise StorageError('storage_not_initialized')
@@ -226,8 +226,11 @@ class Database:
                 # 看到 journal 后写者可能刚好已提交并释放租约。持共享锁复核残留文件。
                 if self._unowned_journal(sidecar):
                     raise StorageError('storage_recovery_required')
+        if shared_observer and write:
+            raise ValueError("只允许空闲只读观察连接跨线程")
         connection = sqlite3.connect(self.path.as_uri() + ('?mode=rw' if write else '?mode=ro'),
-                                     uri=True, isolation_level=None, timeout=WRITE_WAIT_SECONDS if write else 5)
+                                     uri=True, isolation_level=None, timeout=WRITE_WAIT_SECONDS if write else 5,
+                                     check_same_thread=not shared_observer)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute('PRAGMA foreign_keys=ON')
@@ -264,19 +267,21 @@ class Database:
             os.close(descriptor)
 
     @contextmanager
-    def watch_changes(self) -> Iterator[Callable[[], bool]]:
+    def watch_changes(self, *, shared: bool = False) -> Iterator[Callable[[], bool]]:
         """在同一空闲只读连接比较两次 data_version，不跨计算持有读事务。
 
         调用方需先固定最终读快照或取得写事务，再检查期间是否有其他连接提交。
         """
-        observer = self._connect(False)
+        # 只有跨请求缓存使用 shared。调用方串行访问该连接，不共享业务事务。
+        observer = self._connect(False, shared_observer=shared)
         try:
             def version() -> int:
                 return observer.execute('PRAGMA data_version').fetchone()[0]
             before = version()
+            stamp = self.path.stat().st_ctime_ns
             def unchanged() -> bool:
                 self.check()
-                return before == version()
+                return before == version() and (not shared or stamp == self.path.stat().st_ctime_ns)
             yield unchanged
         finally:
             observer.close()
@@ -299,9 +304,10 @@ class Database:
             return
         connection = None
         try:
-            connection = self._connect(False)
-            connection.execute('BEGIN')
+            # 连接初始化也读取 SQLite 页。先排队，避免在已等候提交的写者前抢读。
             with self._access.reading(purpose):
+                connection = self._connect(False)
+                connection.execute('BEGIN')
                 _LOCAL.reads[key] = connection
                 try:
                     yield connection
@@ -406,7 +412,10 @@ class Database:
         if active is None:
             from .tasks import Task
             if Task.current(self.root) is not None:
-                with self.writer(), self.transaction(commit_deadline=commit_deadline, stop=stop) as connection:
+                # 批次已持文件锁。其他线程检查能否写最近浏览时也会短暂占用进程锁，
+                # 不能因此丢掉已取得的原件或最终回执。只在开始事务前等，不重放提交。
+                wait = WRITE_WAIT_SECONDS if commit_deadline is None else max(0, commit_deadline - monotonic())
+                with self.writer(wait_seconds=wait), self.transaction(commit_deadline=commit_deadline, stop=stop) as connection:
                     yield connection
                 return
             raise StorageError('storage_writer_required')
@@ -420,8 +429,9 @@ class Database:
                 self.check()
                 connection.execute('RELEASE ' + name)
             else:
-                turn = self._access.commit_turn(commit_deadline, stop) if commit_deadline is not None else nullcontext()
-                with turn:
+                # 总览的入库和传输记账也须等现有读事务释放，避免 SQLite 先拦住盘点的版本复核。
+                deadline = monotonic() + WRITE_WAIT_SECONDS if commit_deadline is None else commit_deadline
+                with self._access.commit_turn(deadline, stop):
                     self.check()
                     try:
                         _commit(connection)

@@ -30,8 +30,9 @@ class Raw(io.BytesIO):
         return super().read(size)
 
 
-class Response:
+class Response(requests.Response):
     def __init__(self, content=b"synthetic", status=200, headers=None):
+        super().__init__()
         self.status_code = status
         self.headers = headers or {}
         self.raw = Raw(content)
@@ -131,6 +132,39 @@ class FetchTests(unittest.TestCase):
         with self.assertRaises(StorageError): self.reserve()
         self.assertEqual(target.read_bytes(),before)
 
+    def test_failure_receipt_is_redacted_and_only_transient_errors_are_eligible_for_retry(self):
+        from types import SimpleNamespace
+        from pmi.market_data.overview_transport import retry_after, retry_delay
+
+        manual, automatic = SimpleNamespace(manual_overview=True), SimpleNamespace(manual_overview=False)
+        for error, code, delay in (
+            (requests.ConnectionError("private"), "source_disconnected", .5),
+            (requests.exceptions.ProxyError("private"), "source_disconnected", .5),
+            (requests.exceptions.ChunkedEncodingError("private"), "source_disconnected", .5),
+            (requests.ReadTimeout("private"), "source_timeout", .5),
+            (requests.exceptions.SSLError("private"), "source_tls_error", None),
+            (OSError("private"), "source_local_failure", None),
+            (SnapshotError("private"), "source_local_failure", None),
+        ):
+            with self.subTest(error=type(error)):
+                detail = fetch._failure(error)
+                self.assertEqual(detail, {"code": code, "status": None, "retry_after": None})
+                self.assertEqual(retry_delay(manual, 1, code), delay)
+                self.assertIsNone(retry_delay(automatic, 1, code))
+                self.assertIsNone(retry_delay(manual, 4, code))
+        with patch("pmi.market_data.overview_transport.time", return_value=1.1):
+            self.assertEqual(retry_after({"Retry-After": "Thu, 01 Jan 1970 00:00:03 GMT"}), 2)
+        for status, wait, delay in ((429, "4", 4), (429, "private", None), (503, "180", None),
+                                    (502, "", .5), (301, "", None), (403, "2", None)):
+            response = Response(status=status, headers={"Retry-After": wait})
+            with (patch.object(requests, "get", return_value=response),
+                  self.assertRaisesRegex(SnapshotError, "source_http_rejected") as raised):
+                fetch.fetch_once("https://example.invalid/private", self.root)
+            detail = fetch._failure(raised.exception)
+            self.assertEqual(detail["status"], status)
+            self.assertNotIn("private", repr(detail))
+            self.assertEqual(retry_delay(manual, 1, detail["code"], status, detail["retry_after"]), delay)
+
     def test_request_parameters_and_body_receipt(self):
         output = self.root / "output"
         output.mkdir()
@@ -139,7 +173,7 @@ class FetchTests(unittest.TestCase):
             fetch.fetch_once("https://www.csindex.com.cn/controlled", output)
         options = request.call_args.kwargs
         self.assertFalse(options["allow_redirects"])
-        self.assertEqual(options["timeout"], (5, 15))
+        self.assertEqual(options["timeout"], (7, 24))
         self.assertEqual(options["headers"]["Accept-Encoding"], "identity")
         self.assertNotIn("verify", options)
         self.assertNotIn("proxies", options)

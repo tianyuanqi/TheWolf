@@ -1,7 +1,9 @@
 """内容寻址原件池；只有证据、发布验证和完整性检查读取原字节。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
+from itertools import islice
 import os
 from pathlib import Path
 import stat
@@ -10,6 +12,17 @@ from uuid import uuid4
 from .database import Database, StorageError, fsync_directory, identifier, location
 
 MAX_BYTES = 64 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredOriginal:
+    """固定本次 SQL 读点的登记。原件字节按需读取，再逐份核验。"""
+    database: Database
+    object_id: str
+    length: int
+
+    def read(self, *, limit: int = MAX_BYTES) -> bytes:
+        return Originals(self.database)._verified_bytes(self.object_id, self.length, limit)
 
 
 class Originals:
@@ -42,22 +55,47 @@ class Originals:
         self.database.check()
         return raw
 
+    def registered(self, object_ids) -> dict[str, RegisteredOriginal]:
+        """只预读登记，未登记的对象不返回。文件 I/O 和解析在读事务外进行。"""
+        keys = dict.fromkeys(object_ids)
+        if not keys:
+            return {}
+        result = {}
+        with self.database.read(purpose="original_index") as connection:
+            pending = iter(keys)
+            while group := tuple(islice(pending, 400)):
+                marks = ",".join("?" for _ in group)
+                sql = f"SELECT id,byte_length FROM original_object WHERE id IN ({marks})"
+                for key, length in connection.execute(sql, group):
+                    result[key] = RegisteredOriginal(self.database, key, length)
+        return result
+
+    def get_many(self, object_ids, *, limit: int = MAX_BYTES) -> dict[str, bytes]:
+        """成批取得登记，不跨调用缓存字节。与单件读取一样逐件核对文件和 SHA。"""
+        keys = dict.fromkeys(identifier(ref) for ref in object_ids)
+        records = self.registered(keys)
+        if len(records) != len(keys):
+            raise StorageError('storage_original_not_found')
+        return {key: records[key].read(limit=limit) for key in keys}
+
     def get(self, object_id: str, *, limit: int = MAX_BYTES) -> bytes:
-        """调用者先核对固定版本成员；本层验证登记长度、定位和SHA。"""
+        """调用者先核对固定版本成员；本层验证登记长度、定位和 SHA。"""
+        reference = self.registered([identifier(object_id)]).get(object_id)
+        if reference is None:
+            raise StorageError('storage_original_not_found')
+        return self._verified_bytes(object_id, reference.length, limit)
+
+    def _verified_bytes(self, object_id: str, length: int, limit: int) -> bytes:
         identifier(object_id)
-        with self.database.read() as connection:
-            row = connection.execute('SELECT byte_length FROM original_object WHERE id=?', (object_id,)).fetchone()
-            if row is None:
-                raise StorageError('storage_original_not_found')
-            if row[0] > limit:
-                raise StorageError('storage_original_too_large')
+        if length > limit:
+            raise StorageError('storage_original_too_large')
         root = self.database.root / 'objects'
         expected = location(root, directory=True)
         try:
             raw = self._bytes(root / object_id, limit)
         except FileNotFoundError as error:
             raise StorageError('storage_original_missing') from error
-        if len(raw) != row[0] or hashlib.sha256(raw).hexdigest() != object_id:
+        if len(raw) != length or hashlib.sha256(raw).hexdigest() != object_id:
             raise StorageError('storage_original_corrupt')
         try:
             current = location(root, directory=True)

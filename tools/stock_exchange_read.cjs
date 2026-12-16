@@ -2,6 +2,23 @@
 const { launchChrome } = require('./stock_browser_runtime.cjs');
 const {beforeSend, httpFailure, fail} = require('./stock_browser_meter.cjs');
 
+/** 北交所首单使用图表默认区间。补缺只允许严格的起止交易日期格式和固定日 K 参数。 */
+function isBeijingDayK(url) {
+  const params = url.searchParams;
+  if (url.origin !== 'https://www.bse.cn' || !/^\/companyEchartsController\/getKLine\/list\/\d{6}\.do$/.test(url.pathname) ||
+      params.size !== 5 || params.get('type') !== 'dayKline' || params.get('xxfcbj') !== '2' ||
+      params.get('callback') !== 'wolfBars') return false;
+  const begin = params.get('begin'), end = params.get('end');
+  if (begin === '0' && end === '-1') return true;
+  const validDay = value => {
+    if (!/^20\d{6}$/.test(value)) return false;
+    const iso = value.slice(0,4) + '-' + value.slice(4,6) + '-' + value.slice(6);
+    const day = new Date(iso);
+    return Number.isFinite(day.getTime()) && day.toISOString().slice(0,10) === iso;
+  };
+  return validDay(begin) && validDay(end) && begin <= end;
+}
+
 async function readShanghai(page, address, limit) {
   const client = await page.context().newCDPSession(page);
   await client.send('Fetch.enable', {patterns: [
@@ -62,9 +79,7 @@ async function readReport(address, limit) {
   const allowed = ['/disclosureInfoController/companyAnnouncement.do', '/service/code_mapping.html'];
   const sse = url.origin === 'https://static.sse.com.cn' && !url.search &&
     /^\/disclosure\/listedinfo\/announcement\/[\w./-]+\.pdf$/i.test(url.pathname);
-  const bars = /^\/companyEchartsController\/getKLine\/list\/\d{6}\.do$/.test(url.pathname) &&
-    url.searchParams.size === 5 && ['begin','end','type','xxfcbj','callback'].every((key,i)=>
-      url.searchParams.get(key) === ['0','-1','dayKline','2','wolfBars'][i]);
+  const bars = isBeijingDayK(url);
   const capital = url.origin === origin && url.pathname === '/nqxxController/nqxxInfo.do' &&
     url.searchParams.size === 3 && /^\d{6}$/.test(url.searchParams.get('xxzqdm')) &&
     url.searchParams.get('xxfcbj[]') === '2' && url.searchParams.get('callback') === 'wolfInfo';
@@ -118,6 +133,8 @@ async function readReport(address, limit) {
     return Buffer.from(data.content, 'base64');
   } finally { await browser.close(); }
 }
+
+module.exports = {isBeijingDayK};
 
 if (require.main === module) {
   readReport(process.argv[2], Number(process.argv[3]))

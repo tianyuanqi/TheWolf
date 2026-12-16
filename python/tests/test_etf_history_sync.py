@@ -267,9 +267,9 @@ class HistorySyncTest(TestCase):
 
     def test_calendar_targets_and_late_disclosure_keys(self):
         at = datetime(2026,12,7,8,tzinfo=SHANGHAI)
-        self.assertEqual(window(at,None),("2016-12-04","2026-12-04"))
+        self.assertEqual(window(at,None),("2023-12-04","2026-12-04"))
         self.assertEqual(window(at.replace(hour=18),"2026-09-01"),("2026-09-01","2026-12-07"))
-        self.assertEqual(window(at,None,"2016-01-10")[0],"2016-01-10")
+        self.assertEqual(window(at,None,"2016-01-10")[0],"2023-12-04")
         self.assertEqual(trading_dates("2019-04-30","2019-05-06"),("2019-04-30","2019-05-06"))
         self.assertEqual(trading_dates("2020-01-23","2020-02-03"),("2020-01-23","2020-02-03"))
         # 周日披露的净值未被交易日历排除。旧快照中的一天丢失时仍须回查整段。
@@ -296,7 +296,7 @@ class HistorySyncTest(TestCase):
         stats = fact("daily","2026-12-03","2026-12-03",URL,{"close":"9","volume":"888","amount":"999","shares":"70"})
         def kline(close, observed):
             raw=json.dumps(dict(code=code,begin=0,end=1,total=1,kline=[[20261203,2,3,1,close,30,66]])).encode()
-            return daily.sh_prices(lambda _:raw,FUND,"2026-12-03",observed)
+            return daily.sh_prices(lambda _:raw,FUND,"2026-12-03",observed, ["2026-12-03"])
         initial, updated = kline(2,"2026-12-04"), kline(2.1,"2026-12-05")
         with self.store.transaction() as c:
             append_facts(c,SID,[stats],"2026-12-05")
@@ -336,7 +336,7 @@ class HistorySyncTest(TestCase):
             kline=[[20261201,2,3,1,2,10,20],[20261203,2,3,1,2,10,20]])).encode()
         first_download = Mock(side_effect=[partial, raw])
         batches = list(daily.sync(self.store,FUND,job,[],Event(),first_download,first,first,{"price"}))
-        self.assertEqual([call.args[0] for call in first_download.call_args_list], [daily.kline_url(FUND["code"]), url])
+        self.assertEqual([call.args[0] for call in first_download.call_args_list], [daily.price_url(SID, daily.date.fromisoformat(first), daily.date.fromisoformat(last)), url])
         self.assertEqual([r["date"] for batch,_ in batches for r in batch], [first, last, hole])
 
     def test_shanghai_manual_prices_continue_at_untouched_dates_after_an_outage(self):
@@ -439,7 +439,7 @@ class HistorySyncTest(TestCase):
         wait()
         self.assertIn(hole,returned)
         self.assertIn("2026-10-13",returned)
-        self.assertEqual(checked[0]["start"],"2016-12-04")
+        self.assertEqual(checked[0]["start"],"2023-12-04")
         moment += timedelta(days=1)
         etf.run_due(moment)
         wait()

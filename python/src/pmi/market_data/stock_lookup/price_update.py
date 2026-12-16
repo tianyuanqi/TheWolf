@@ -1,11 +1,14 @@
 """个股页与盘后任务共用的日 K 校验和发布。"""
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 import sqlite3
 from uuid import uuid4
 
+from pmi.market_data.history_config import history_years
 from pmi.market_data.close_results import UpdateResult, record_update, update_result
 from pmi.market_data.storage.database import CommitUncertain, digest
 from pmi.market_data.storage.documents import Documents
@@ -15,7 +18,8 @@ from .market_sources import MarketDownload, Material
 from .peer_quotes import latest_closed
 from .price_segments import PriceGap
 from .repository import DOMAIN, StockRepository
-from .sources import SHANGHAI, SourceRequests, StockError, day, decode, exchange_sessions, invalid, price_start, verify_material
+from .sources import (SHANGHAI, SourceRequests, StockError, day, decode, exchange_sessions, invalid,
+                      price_start, validate_price_row, verify_material)
 from .szse import DAY_K_BASIS, REPORT_BASIS
 
 PRICE_BASES = {"SH": "sse_day_k", "SZ": REPORT_BASIS, "BJ": "bse_day_k"}
@@ -44,52 +48,109 @@ def price_segment_prefix(sid: str) -> str:
     return f"price-segment:{sid}:{PRICE_BASES[sid[-2:]]}:"
 
 
-def saved_price_segments(conn, sid):
-    """只读当前证券、当前交易所口径已提交的分段。"""
+def saved_price_segments(conn, sid, *, through="", missing=()):
+    """已有汇总时只解码可能补缺或新增的分段，避免每次打开都重读逐日回执。"""
     prefix = price_segment_prefix(sid)
-    refs = [r[0] for r in conn.execute("SELECT revision FROM state WHERE domain_id=? AND key GLOB ?",
-                                        (DOMAIN, prefix + "*"))]
+    refs = []
+    after = "" if missing else through
+    for key, revision in conn.execute("""SELECT key,revision FROM state
+            WHERE domain_id=? AND key GLOB ? AND substr(key,-10)>?""", (DOMAIN, prefix + "*", after)):
+        first, last = key[len(prefix):].split(":")
+        if last <= through:
+            pos = bisect_left(missing, first)
+            if pos == len(missing) or missing[pos] > last:
+                continue
+        refs.append(revision)
     return Documents(conn).get_many(refs).values()
 
 
-def read_price_progress(store, conn, ids, price_id, quote, job):
+def current_price_data(data, sid):
+    return (data.get("stock_id") == sid and data.get("kind") == "prices" and data.get("price_type") == "不复权"
+            and data.get("currency") == "CNY" and data.get("volume_unit") == "股" and data.get("amount_unit") == "元"
+            and data.get("turnover_basis") == PRICE_BASES[sid[-2:]])
+
+
+def checked_target(progress, ids, order_day):
+    """当前页独立使用已提交的目标日成交。历史缺日不能充当前收或推迟当日市值。"""
+    if not progress:
+        return None
+    data, target = progress["data"], progress.get("target")
+    rows, sid = data.get("rows"), data.get("stock_id")
+    if (not target or target < (order_day or "") or sid not in ids or not current_price_data(data, sid)
+            or not rows or rows[-1]["date"] != target or target in progress["missing"]
+            or any(r["date"] >= target for r in rows[:-1])
+            or any(r["date"] == target and r.get("evidence") for r in data.get("suspensions", ()))):
+        return None
+    try:
+        validate_price_row(rows[-1])
+        stamp = day(target)
+        if Decimal(rows[-1]["volume"]) > 0 and exchange_sessions(sid[-2:], stamp, stamp) == [target]:
+            return target
+    except (KeyError, StockError):
+        pass
+    return None
+
+
+def read_price_progress(store, conn, ids, price_id, quote, job, *, historical=False):
+    sid = ids[0]
+    quote = quote or {}
     if quote:
         progress = store.read(conn, "price-gap:" + price_id)
-        return progress if progress and progress.get("base") == quote.get("version") else None
-    _, progress = store.stock_material(conn, ids, "price-gap:")
-    if progress and progress.get("base") is not None:
+    else:
+        _, progress = store.stock_material(conn, ids, "price-gap:")
+    if progress and progress.get("base") != quote.get("version"):
         progress = None
-    # 首单可在已提交分段与发布缺项摘要之间中断。页面可从这些分段恢复同口径原值。
-    segments = [segment for sid in reversed(ids) for segment in saved_price_segments(conn, sid)]
+    target = max(job.get("price_day") or "", (progress or {}).get("target") or "")
+    if historical or quote and (price_id != sid or quote_basis(quote) != PRICE_BASES[sid[-2:]]):
+        return progress
+    # 整段发布之前只在读事务内合并。旧版仍可独立回看，且不会写回行情版本。
+    prior = (progress or quote).get("data", {})
+    through = (progress or quote).get("target") or quote.get("through", "")
+    missing = sorted((progress or {}).get("missing", ()))
+    segments = [segment for candidate in reversed(ids)
+                for segment in saved_price_segments(conn, candidate, through=through, missing=missing)]
     if not segments:
         return progress
-    sid = ids[0]
-    prior = (progress or {}).get("data", {})
+    # 控制台、盘后任务不改个股订单。旧格式没有 target，最多承认该段实际保存的末日。
+    target = max(target, max(s.get("target") or s["rows"][-1]["date"] for s in segments))
+    if quote and target <= quote.get("through", ""):
+        return progress
     basis = PRICE_BASES[sid[-2:]]
-    rows = {r["date"]: r for r in prior.get("rows", ())} if prior.get("turnover_basis") == basis else {}
+    if prior and not current_price_data(dict(prior, turnover_basis=prior.get("turnover_basis") or quote_basis(quote)), sid):
+        return progress
+    rows = {r["date"]: r for r in prior.get("rows", ())}
     original = rows.copy()
-    target = job.get("price_day") or (progress or {}).get("target")
-    listed, suspended = None, set()
+    history = {k: prior[k] for k in ("listed_on", "listing_evidence") if k in prior}
+    suspended = {r["date"]: r for r in prior.get("suspensions", ()) if r.get("evidence")}
     for segment in sorted(segments, key=lambda item: item.get("saved_at") or ""):
-        history = segment.get("history", {})
-        listed = history.get("listed_on") or listed
-        suspended.update(r["date"] for r in history.get("suspensions", ()) if r.get("evidence"))
-        rows.update((r["date"], r) for r in segment["rows"] if not target or r["date"] <= target)
+        facts = segment.get("history", {})
+        if facts.get("listed_on") and facts.get("listing_evidence"):
+            history.update(listed_on=facts["listed_on"], listing_evidence=facts["listing_evidence"])
+        suspended.update((r["date"], r) for r in facts.get("suspensions", ()) if r.get("evidence"))
+        for row in segment["rows"]:
+            on = row["date"]
+            if not target or on <= target:
+                if on in rows and rows[on] != row:
+                    return progress
+                rows[on] = row
     if not rows or progress and rows == original and target == progress.get("target"):
         return progress
-    first = min(segment["first"] for segment in segments)
-    start = max(first, listed or first)
-    target = target or max(rows)
+    if quote and target not in rows:
+        return progress
+    first = min([prior.get("coverage_start") or min(rows), *missing, *(s["first"] for s in segments)])
+    start = max(first, history.get("listed_on") or first, price_start(day(target)).isoformat())
     sessions = exchange_sessions(sid[-2:], day(start), day(target))
     ordered = [rows[d] for d in sorted(rows) if start <= d <= target and d not in suspended]
     if not ordered or sessions is None:
         return progress
-    missing = sorted(set(sessions) - rows.keys() - suspended)
+    missing = sorted(set(sessions) - rows.keys() - suspended.keys())
     source = next((p["source"] for p in job.get("materials", ()) if p["kind"] == "prices" and p.get("source")), "")
     note = f"已核实 {len(ordered)} 天，待补 {len(missing)} 天" if missing else "各日分段已保存，整段行情待发布"
     data = dict(stock_id=sid, kind="prices", price_type="不复权", currency="CNY", turnover_basis=basis,
-                volume_unit="股", amount_unit="元", rows=ordered, coverage_start=ordered[0]["date"], coverage_end=ordered[-1]["date"])
-    return dict(data=data, base=None, source=source or (progress or {}).get("source", ""), note=note, missing=missing, target=target)
+                volume_unit="股", amount_unit="元", rows=ordered, coverage_start=ordered[0]["date"], coverage_end=ordered[-1]["date"],
+                suspensions=list(suspended.values()), **history)
+    return dict(data=data, base=quote.get("version"), source=source or (progress or quote).get("source", ""),
+                note=note, missing=missing, target=target)
 
 
 def price_fill_dates(store, conn, sid, now, scope):
@@ -107,12 +168,15 @@ def price_fill_dates(store, conn, sid, now, scope):
     first = history_first
     if scope == "daily":
         # 单股切换口径后从旧缓存的下一日起积累。已到目标日时也可核对目标日。
-        saved = set(known_rows)
+        latest = max(known_rows, default=None)
         prefix = f"price-segment:{sid}:{basis}:"
-        for (key,) in conn.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ?", (DOMAIN, prefix + "*")):
-            if not saved or key.rsplit(":", 1)[-1] > max(saved):
-                saved.update(r["date"] for r in store.read(conn, key)["rows"] if r["date"] <= str(target))
-        previous = day(max(saved)) if saved else None
+        for (key,) in conn.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ? ORDER BY key DESC",
+                                   (DOMAIN, prefix + "*")):
+            if latest is None or key.rsplit(":", 1)[-1] > latest:
+                for row in store.read(conn, key)["rows"]:
+                    if row["date"] <= str(target) and (latest is None or row["date"] > latest):
+                        latest = row["date"]
+        previous = day(latest) if latest else None
         first = min(previous + timedelta(days=1), target) if previous else target
         first = max(first, history_first)
     observed = known_rows if quote_basis(quote) == basis else set()
@@ -126,12 +190,14 @@ def price_fill_dates(store, conn, sid, now, scope):
             if any(start <= on <= end for on in unresolved):
                 segment = store.read(conn, key)
                 unresolved.difference_update(row["date"] for row in segment["rows"])
+                if not unresolved:
+                    break
     return str(first), str(target), tuple(sorted(on for on in unresolved if on >= str(first))), len(unresolved)
 
 
 
 def history_gaps(sid: str, data: dict, target: str, extra=()) -> list[str] | None:
-    """只用现行同口径事实及有依据的上市、停牌记录核对三年缺日。"""
+    """只用现行同口径事实及有依据的上市、停牌记录核对窗口内缺日。"""
     first = price_start(day(target))
     if data.get("listed_on") and data.get("listing_evidence"):
         first = max(first, day(data["listed_on"]))
@@ -144,13 +210,13 @@ def history_gaps(sid: str, data: dict, target: str, extra=()) -> list[str] | Non
 
 
 def publication_note(quote: dict, progress: dict | None) -> str:
-    """已保存分段与已发布图表分列，未发布的价格不能推导市值。"""
+    """区分交易日核实与整段发布，不对独立校验的股本及估值作推断。"""
     bars = quote.get("data", {}).get("rows", ())
     published = bars[-1]["date"] if bars else None
     saved = (progress or {}).get("data", {}).get("rows", ())
     if saved and (not published or saved[-1]["date"] > published):
-        state = f"图表及估值使用 {published} 已发布行情" if published else "图表仅展示已核实分段，市值和倍数待发布"
-        return f"最新保存 {saved[-1]['date']}，整段待发布。{state}"
+        state = f"，原版截至 {published}" if published else ""
+        return f"最新保存 {saved[-1]['date']}，整段待发布{state}"
     return f"图表及估值使用 {published} 已发布行情" if published else ""
 
 
@@ -171,14 +237,14 @@ def price_status(quote, progress, target, *, job=None):
         rows = quote["data"]["rows"]
         data = quote["data"]
         gaps = history_gaps(data["stock_id"], data, quote["through"]) if data.get("stock_id") else None
-        note = ("历史覆盖待核" if gaps is None else f"近三年待补 {len(gaps)} 个交易日" if gaps else None)
+        note = ("历史覆盖待核" if gaps is None else f"近 {history_years()} 年待补 {len(gaps)} 个交易日" if gaps else None)
         return dict(state="ready", coverage="partial" if note else "complete", count=len(rows), object_id=quote["version"],
                     values=quote["values"], note=note, period=f"{rows[0]['date']} 至 {rows[-1]['date']}（含成交量、成交额）")
     if quote.get("data", {}).get("turnover_basis") == DAY_K_BASIS:
         rows = quote["data"]["rows"]
         if rows:
             return dict(state="failed", coverage="partial", count=len(rows), period=f"{rows[0]['date']} 至 {rows[-1]['date']}",
-                        note="本地保留深交所旧日 K，三年股票报表待补")
+                        note="本地保留深交所旧日 K，股票报表待补")
     return {}
 
 
@@ -194,9 +260,7 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
     data = old.get("data", {}) if old else {}
     basis = quote_basis(old or {})
     trusted_basis = PRICE_BASES[sid[-2:]]
-    same_source = (data.get("stock_id") == sid and data.get("kind") == "prices" and data.get("price_type") == "不复权"
-                   and data.get("currency") == "CNY" and data.get("volume_unit") == "股" and data.get("amount_unit") == "元"
-                   and basis == trusted_basis)
+    same_source = current_price_data(dict(data, turnover_basis=basis), sid)
     if same_source:
         if previous != digest(data):
             raise invalid("本地行情与已保存的版本对不上")
@@ -209,18 +273,19 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
     prefix = f"price-segment:{sid}:{trusted_basis}:"
     with store.db.read() as conn:
         existing_dates = {row["date"] for row in data.get("rows", ())} if same_source else set()
+        earliest = min(existing_dates, default=None)
+        latest = max(existing_dates, default=None)
         for (key,) in conn.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ? ORDER BY key",
                                    (DOMAIN, prefix + "*")):
             start, end = key[len(prefix):].split(":")
-            if same_source and start >= min(existing_dates, default=start) and end <= max(existing_dates, default=end) and existing_dates:
+            if existing_dates and earliest <= start and end <= latest:
                 continue
             segment_dates.update(row["date"] for row in store.read(conn, key)["rows"])
     try:
         material = market.read("prices")
     except PriceGap as gap:
         def save_gap(conn, job, part):
-            current = store.read(conn, "api-prices:" + sid) or {}
-            if current.get("version") != previous:
+            if store.published_price_version(conn, sid) != previous:
                 raise invalid("本股行情已更新，请重新检查缺日")
             store.write(conn, "price-gap:" + sid, dict(gap.preview, base=previous))
         market.inputs.change("prices", save_gap)
@@ -252,8 +317,7 @@ def prepare_prices(store: StockRepository, market: MarketDownload, plan: dict) -
 
 
 def publish_prices(store: StockRepository, conn: sqlite3.Connection, sid: str, update: PriceUpdate) -> None:
-    current = store.read(conn, "api-prices:" + sid) or {}
-    if current.get("version") != update.previous:
+    if store.published_price_version(conn, sid) != update.previous:
         raise invalid("这只股票的本地行情刚刚更新过，请重新检查缺日")
     if update.material is None:
         return

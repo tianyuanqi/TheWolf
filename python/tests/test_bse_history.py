@@ -96,7 +96,7 @@ class HistoryPacingTests(unittest.TestCase):
         with patch.object(fetch,'fetch',side_effect=AssertionError('不得重取')):
             self.assertEqual(h.collect(bse_batch_pacing=True)['requests'],0)
 
-    def test_normal_fetch_delay_unchanged_and_history_parameter_scoped(self):
+    def test_no_daily_pre_wait_and_history_parameter_scoped(self):
         from io import BytesIO
         from email.message import Message
         class Response(BytesIO):
@@ -109,7 +109,7 @@ class HistoryPacingTests(unittest.TestCase):
             def open(self,*a,**kw):return Response(item)
         with patch.object(fetch,'build_opener',return_value=Opener()),patch.object(self.rt.cancel,'wait',return_value=False) as wait:
             fetch.fetch('bse-a-json',[WINDOW.end],self.rt.options,self.rt.cancel)
-            self.assertEqual(wait.call_args_list[-1].args,(60,))
+            self.assertEqual(wait.call_args_list[-1].args,(0,))
             fetch.fetch('bse-a-json',[WINDOW.end],self.rt.options,self.rt.cancel,history_batch_paced=True)
             self.assertEqual(wait.call_args_list[-1].args,(0,))
             for key,kwargs in [('sse-a-json',{}),('bse-a-json',{'lease':object()})]:

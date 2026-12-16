@@ -2,15 +2,18 @@
 
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 import json
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from .. import run_log
+from ..index_history_calendar import TradingRange, missing_ranges
 from ..storage.database import StorageError, now
-from ..szse_archive import (ARCHIVE, CURRENT, HISTORY, ArchiveRoute, ReportRouteMismatch,
+from ..szse_archive import (ARCHIVE, CURRENT, HISTORY, INITIAL_ROUTE, ArchiveRoute, ReportRouteMismatch,
                             boundary_date, declared_boundary)
 from .price_segments import PriceWindow
-from .sources import SHANGHAI, StockError, day, decode, invalid, validate_price_row
+from .sources import SHANGHAI, StockError, day, decode, invalid, report_connection, validate_price_row
 from .sse_reports import INDEX_LIMIT, RejectedPage, SseReports, filings_for_title
 
 HOST = "www.szse.cn"
@@ -28,7 +31,7 @@ def announcement_pdf_url(path):
 
 
 class SzseReports(SseReports):
-    page_size = 100
+    page_size = 50
 
     @staticmethod
     def index_url(sid, begin, end, page):
@@ -41,9 +44,21 @@ class SzseReports(SseReports):
                     channelCode=["listedNotice_disc"], pageSize=self.page_size, pageNum=int(fields["page"][0]))
         return self.inputs.fetch(kind, ANNOUNCEMENTS, INDEX_LIMIT, json_body=body)
 
+    def cached_pagination(self, first_page):
+        # 本地已核实的完整目录按整批回读。旧页长只适用于旧回执，不混入新请求。
+        data = decode(first_page)
+        rows = data.get("data")
+        if data.get("pageSize") == 100 or isinstance(rows, list) and len(rows) > self.page_size:
+            return 100, partial(self.index_page, size=100)
+        return super().cached_pagination(first_page)
+
+    def split_locator(self, begin, end):
+        # 旧版每页请求 100 条时产生的拆段线索不能使新版继续递归拆分。
+        return self.index_url(self.sid, begin, end, 1) + f"&pageSize={self.page_size}"
+
     def _window(self, kind, begin, end, cached_pages=None, *, depth=0):
         """总数可读但列表被截短时按不重叠日期拆段，合计回到原总数才使用。"""
-        locator = self.index_url(self.sid, begin, end, 1)
+        locator = self.split_locator(begin, end)
         saved_total = self.inputs.split_total(locator) if cached_pages is None else None
         total = None if self.review_periods and end >= min(self.review_periods) else saved_total
         if total is None:
@@ -76,15 +91,16 @@ class SzseReports(SseReports):
         return reports
 
     @classmethod
-    def index_page(cls, raw, page):
+    def index_page(cls, raw, page, *, size=None):
+        size = cls.page_size if size is None else size
         data = decode(raw)
         if any(key in data and (type(data[key]) is not int or data[key] != expected)
-               for key, expected in (("pageNum", page), ("pageSize", cls.page_size))):
+               for key, expected in (("pageNum", page), ("pageSize", size))):
             raise invalid("深交所返回页号或页长与查询不符")
         rows, total = data.get("data"), data.get("announceCount")
-        remaining = total - (page - 1) * cls.page_size if type(total) is int else -1
+        remaining = total - (page - 1) * size if type(total) is int else -1
         if (not isinstance(rows, list) or remaining < 0 or page > 1 and remaining == 0
-                or len(rows) != min(remaining, cls.page_size)):
+                or len(rows) != min(remaining, size)):
             raise invalid("深交所公告总数和本页行数无法核对")
         return total, rows
 
@@ -128,6 +144,11 @@ def report_table(raw, sid, catalog, begin, end):
     meta, rows = table["metadata"], table.get("data")
     if table.get("error") or meta.get("catalogid") != catalog:
         declared_boundary(meta, catalog, "tab1", sid[:6], str(begin), str(end), rejected=True)
+        if table.get("error") and catalog == meta.get("catalogid") == CURRENT:
+            echo = {item["name"]: item.get("defaultValue") for item in meta.get("conditions") or []}
+            if (echo.get("txtDMorJC") == sid[:6] and echo.get("txtBeginDate") == str(begin)
+                    and echo.get("txtEndDate") == str(end)):
+                raise StockError("szse_range_rejected", "深交所现行股票表未接受该日期区间")
     if (table.get("error") or meta.get("catalogid") != catalog or not isinstance(rows, list)
             or meta.get("recordcount") != len(rows) or meta.get("pageno") != 1
             or meta.get("pagecount") not in ((1,) if rows else (0, 1))):
@@ -241,23 +262,33 @@ def read_szse_prices(inputs, sid, last, material, previous=None):
             window.accept([r for r in picked if r['date'] not in disputed], wanted, url, raw, 'application/json', cached=True)
 
     failures = {ARCHIVE: 0, CURRENT: 0}
-    deferred = []
+    attempted = {ARCHIVE: set(), CURRENT: set()}
+    rejected = set()
+    failed_windows = []
     probed = set()
+    confirmed = False
 
     def read(catalog, dates):
+        nonlocal confirmed
+        attempted[catalog].update(dates)
         begin, end = day(dates[0]), day(dates[-1])
         url = url_for(catalog, begin, end)
         attempt = dict(source=catalog, first=dates[0], last=dates[-1])
         stage = "request"
         try:
-            raw = inputs.fetch('prices', url, INDEX_LIMIT)
+            raw = window.fetch_prices(url, INDEX_LIMIT, dates,
+                                      lambda data: not report_table(data, sid, catalog, begin, end)[0])
             observed = now()
             stage = "parse"
             rows, boundary = report_prices(raw, sid, catalog, begin, end)
             valid = window.accept(rows, dates, url, raw, 'application/json',
                                   archive_evidence=(boundary, observed) if boundary is not None else None)
             if valid and boundary is not None:
+                if not confirmed or route.cutoff != boundary:
+                    run_log.event("szse.boundary", asset=sid, kind="prices", reported=str(boundary),
+                                  first=dates[0], last=dates[-1])
                 route.cutoff = boundary
+                confirmed = True
         except ReportRouteMismatch as exc:
             window.failed_ranges.append(dict(attempt, code="szse_archive_route", stage="parse", reason=str(exc)))
             mismatch = True
@@ -272,6 +303,8 @@ def read_szse_prices(inputs, sid, last, material, previous=None):
             if isinstance(exc, StockError) and code == "stock_input_invalid" and exc.upstream_status is not None:
                 stage = "parse"
             window.failed_ranges.append(dict(attempt, code=code, stage=stage, reason=reason))
+            if code == "szse_range_rejected":
+                rejected.update(dates)
             # 额度、权限、任务变更继续停止整单的行情请求。
             if isinstance(exc, StockError) and (stage == "request" and code != "stock_material_unavailable"
                                                 or exc.stops_source):
@@ -284,19 +317,43 @@ def read_szse_prices(inputs, sid, last, material, previous=None):
             window.failed_ranges.append(dict(attempt, code="stock_input_invalid", stage="parse", reason=window.invalid_row))
             mismatch = False
         failures[catalog] += 1
+        issue = window.failed_ranges[-1]
+        if catalog == CURRENT and len(dates) > 1 and issue["stage"] == "parse":
+            failed_windows.append(dates)
+        run_log.event("segment.failed", asset=sid, kind="prices", stage=issue["stage"], code=issue["code"],
+                      first=dates[0], last=dates[-1])
         if failures[catalog] == 3:
             window.failed_ranges[-1]["paused"] = True
         return (dates if mismatch else ()), mismatch
 
-    def fetch(span, *, resuming=False):
+    def ordered(gaps):
+        """先核最新收盘。新表未给分界时，提前读取本来就缺的最近一份归档日报。"""
         nonlocal route
-        if route is None:
-            route = ArchiveRoute(inputs.archive_cutoff())
+        if not gaps:
+            return
+        route = ArchiveRoute(inputs.archive_cutoff())
+        catalog, newest = next(route.groups(gaps[-1].dates))
+        if catalog == ARCHIVE:
+            yield from reversed(gaps)
+            return
+        yield TradingRange(newest)
+        if not confirmed:
+            archived = next((on for span in reversed(gaps) for on in reversed(span.dates)
+                             if route.catalog(on) == ARCHIVE), None)
+            if archived:
+                yield TradingRange((archived,))
+        yield from reversed(window.gaps(defer=attempted[ARCHIVE] | attempted[CURRENT]))
+
+    def fetch(span, *, resuming=False):
         for catalog, dates in route.groups(span.dates):
+            # 上一组的原件可能又推进了分界。错误与重试按具体报表和交易日去重。
+            if attempted[catalog].intersection(dates):
+                for remainder in reversed(missing_ranges(TradingRange(dates), attempted[catalog])):
+                    fetch(remainder, resuming=resuming)
+                continue
             # 与 ETF 的分段读取一致，连续三段失败暂停该报表，另一报表独立补缺。
             if failures[catalog] >= 3:
                 if not resuming:
-                    deferred.append(dates)
                     continue
                 if catalog in probed:
                     continue
@@ -305,13 +362,31 @@ def read_szse_prices(inputs, sid, last, material, previous=None):
             for other, pending in route.alternate(catalog, dates, missing, mismatch=mismatch):
                 if failures[other] >= 3:
                     break
-                read(other, pending)
+                for remainder in missing_ranges(TradingRange(pending), attempted[other]):
+                    read(other, remainder.dates)
 
     def resume():
-        from ..index_history_calendar import TradingRange
-        for dates in deferred:
-            pending = tuple(on for on in dates if on not in window.rows)
-            if pending:
-                fetch(TradingRange(pending), resuming=True)
+        if route is None:
+            return
+        # 只缺分界附近的一周时，范围内可能没有旧表日报可供提前核对。
+        # 只对回显本股、原起止日并明确报错的区间试查一日。空表、错码及坏行不会触发。
+        if not confirmed and not route.probed and not attempted[ARCHIVE] and rejected:
+            on = min(rejected)
+            if timedelta(0) < day(on) - (route.cutoff or INITIAL_ROUTE) <= timedelta(days=35):
+                route.probed = True
+                read(ARCHIVE, (on,))
+        if confirmed:
+            # 整段因跨界被拒时，分界后的子区间还没有单独查过。只重排这一段，不重发原请求。
+            for dates in failed_windows:
+                if dates[0] <= str(route.cutoff) < dates[-1]:
+                    attempted[CURRENT].difference_update(on for on in dates if on > str(route.cutoff))
+        # 仅略过已向当前正确报表请求的日期。旧路由上曾经失败和被暂缓的日期均可在本单补齐。
+        skip = {on for on in window.allowed if on in attempted[route.catalog(on)]}
+        for span in reversed(window.gaps(defer=skip)):
+            fetch(span, resuming=True)
+        pending = window.allowed - window.rows.keys()
+        window.failed_ranges[:] = [issue for issue in window.failed_ranges
+                                   if any(issue["first"] <= on <= issue["last"] for on in pending)]
 
-    return window.collect(fetch, recover=recover_reports, order_gaps=reversed, resume=resume)
+    with report_connection(HISTORY):
+        return window.collect(fetch, recover=recover_reports, order_gaps=ordered, resume=resume)

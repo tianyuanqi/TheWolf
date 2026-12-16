@@ -10,9 +10,9 @@ from decimal import Decimal, ROUND_HALF_UP, localcontext
 from pmi.market_data import SnapshotError
 from pmi.market_data.index_catalog import INDICES, get_index, public_index, resolve_index, search_indices
 from pmi.market_data.index_history_calendar import (FrozenWindow, _natural_start, complete_window,
-                                                   from_manifest_window, validate_window)
+                                                   from_manifest_window, trading_range, validate_window)
 from pmi.market_data.index_series_contract import (FIELDS, Original, SourceMismatch, SourceNotReady,
-                                                  build_manifest, canonical, digest, parse_evidence,
+                                                  awaiting_dates, build_manifest, canonical, digest, parse_evidence,
                                                   rebuild_manifest, source_url, summarize, utc)
 
 NOW = datetime(2026, 10, 28, 1, tzinfo=timezone.utc)
@@ -256,6 +256,26 @@ class SeriesContractTests(unittest.TestCase):
             body["total"] -= 1
         with self.assertRaises(SourceNotReady):
             build_manifest(index, WINDOW, changed(originals(index), 0, truncate))
+
+    def test_cnindex_empty_and_last_session_missing_but_not_malformed_or_wrong_day(self):
+        for index in (item for item in INDICES if item.provider == 'cnindex'):
+            with self.subTest(index=index.index_id):
+                span = trading_range('2026-12-11', '2026-12-14')
+                pair = originals(index, span)
+
+                def response(days):
+                    def keep(body):
+                        body['total'] = len(days)
+                        body['data']['data'] = [[day, *body['data']['data'][0][1:]] for day in days]
+                    return changed(pair, 0, keep)[0]
+
+                self.assertEqual(awaiting_dates(index, span, response([])), span.dates)
+                self.assertEqual(awaiting_dates(index, span, response([span.start])), (span.end,))
+                self.assertFalse(awaiting_dates(index, span, pair[0]))
+                for days in ([span.end], [span.start, span.start], ['2026-12-10'], list(span.dates)):
+                    self.assertFalse(awaiting_dates(index, span, response(days)))
+                wrong = changed(pair, 0, lambda body: body['data'].update(indexCode='invalid', data=[]))[0]
+                self.assertFalse(awaiting_dates(index, span, wrong))
 
     def test_duplicate_json_members_any_depth_reject(self):
         items = originals()

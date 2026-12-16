@@ -143,7 +143,7 @@ class ServiceConfig:
                        "write_series": sorted(self.activity_options.write_series), "startup_series": sorted(self.activity_options.startup_series),
                        "blocked_series": [{"series_id": s, "evidence_id": e, "reason": "source_withdrawn"}
                                           for s, e in sorted(self.activity_options.blocked_series)],
-                       "policy": self.activity_options.policy(), "storage": self.market_data.storage_identity, "backend_authority": self.authority,
+                       "policy": self.activity_options.policy(dayk=True), "storage": self.market_data.storage_identity, "backend_authority": self.authority,
                        "allowed_origins": list(self.allowed_origins), "contract_major": 4})
 
     def public_activity_descriptor(self) -> dict:
@@ -160,7 +160,7 @@ class ServiceConfig:
             "write_series": sorted(self.activity_options.write_series), "startup_series": sorted(self.activity_options.startup_series),
             "blocked_series": [{"series_id": s, "evidence_id": e, "reason": "source_withdrawn"}
                                for s, e in sorted(self.activity_options.blocked_series)],
-            "policy": self.activity_options.policy()}
+            "policy": self.activity_options.policy(dayk=True)}
 
     @property
     def etf_config_id(self) -> str:

@@ -1,5 +1,6 @@
 """按上交所公开定期报告查询页的证券、日期和分页协议定位报告全文。"""
 
+from pmi.market_data.history_config import history_years
 from datetime import date
 import json
 import re
@@ -212,6 +213,9 @@ class SseReports:
     def fetch_index(self, kind, locator):
         return self.inputs.fetch(kind, locator, INDEX_LIMIT)
 
+    def cached_pagination(self, first_page):
+        return self.page_size, self.index_page
+
     def _window(self, kind: str, begin: str, end: str, cached_pages=None, *, allow_empty=False) -> list[dict]:
         locator = self.index_url(self.sid, begin, end, 1)
         refs = cached_pages if cached_pages is not None else self.inputs.stored(locator)
@@ -221,7 +225,8 @@ class SseReports:
         if cached_pages is None and (refresh_current or self.review_periods and end >= min(self.review_periods)):
             refs = None
         page, total, files, reports, seen = 1, None, [], [], set()
-        while total is None or (page - 1) * self.page_size < total:
+        size, parse = self.page_size, self.index_page
+        while total is None or (page - 1) * size < total:
             url = self.index_url(self.sid, begin, end, page)
             if refs is None:
                 try:
@@ -243,7 +248,9 @@ class SseReports:
             else:
                 raw = self.inputs.originals.get(refs[page - 1]["object_id"], limit=INDEX_LIMIT)
             try:
-                count, rows = self.index_page(raw, page)
+                if refs is not None and page == 1:
+                    size, parse = self.cached_pagination(raw)
+                count, rows = parse(raw, page)
                 if total is not None and total != count:
                     raise invalid("查询期间公告总数发生变化，请重新核对")
                 total = count
@@ -252,10 +259,10 @@ class SseReports:
                     if key in seen:
                         raise invalid("交易所返回重复公告行，无法确认分页完整")
                     seen.add(key)
-                    reports.extend(f for f in filings if f["period_end"][:4] >= str(self.cutoff.year - 5))
+                    reports.extend(f for f in filings if f["period_end"][:4] >= str(self.cutoff.year - history_years()))
             except (StockError, KeyError, ValueError, TypeError, AttributeError) as exc:
                 reason = exc.message if isinstance(exc, StockError) else "交易所公告行结构无法核对"
-                details = dict(page_counts(raw, page, self.page_size), begin=begin, end=end, reason=reason,
+                details = dict(page_counts(raw, page, size), begin=begin, end=end, reason=reason,
                                previous_total=total)
                 self.inputs.failed_page(kind, url, raw, details)
                 raise RejectedPage(reason, details) from exc
@@ -299,24 +306,25 @@ class SseReports:
         if self.catalog is None:
             year = self.cutoff.year
             since = material.spec.get("index_since")
+            first = max(f"{year - history_years()}-01-01", self.inputs.plan.get("listed_on") or "")
             try:
-                all_reports = self._window(kind, since or f"{year-2}-01-01", str(self.cutoff))
+                all_reports = self._window(kind, max(first, since or f"{year-2}-01-01"), str(self.cutoff))
             except StockError as exc:
                 self.errors["index"] = exc
                 raise
-            if not since:
+            if not since and first <= self.history_end:
                 try:
-                    all_reports += self._window(kind, f"{year-5}-01-01", self.history_end)
+                    all_reports += self._window(kind, first, self.history_end)
                 except StockError as exc:
-                    self.history_issue = f"{year-5}-01-01 至 {self.history_end} 公告未核全，{exc.message}"
+                    self.history_issue = f"{first} 至 {self.history_end} 公告未核全，{exc.message}"
             self.editions = all_reports
             self.catalog = latest_editions(all_reports)
             if not self.history_issue and not self.inputs.plan.get("local_report_kind") and not self.inputs.plan.get("structured"):
                 known = {r["period_end"] for r in self.catalog}
-                missing = [f"{y}-12-31" for y in range(year - 5, year) if f"{y}-12-31" not in known]
+                missing = [f"{y}-12-31" for y in range(int(first[:4]), year) if f"{y}-12-31" not in known]
                 # 某报告期末以后的公告段才可能包含缺失的报告。缺整类中报时两个区段均需再核。
                 if not any(r["kind"] == "interim" for r in self.catalog):
-                    missing.append(f"{year-5}-01-01")
+                    missing.append(first)
                 if missing:
                     for end, locator in self.windows.items():
                         if end >= min(missing):

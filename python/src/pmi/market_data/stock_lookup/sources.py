@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from calendar import monthrange
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -11,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
-from http.client import IncompleteRead, RemoteDisconnected
+from http.client import HTTPException, HTTPSConnection, IncompleteRead, RemoteDisconnected
 import errno
 import hashlib
 import json
@@ -27,16 +26,18 @@ import re
 import unicodedata
 from urllib.error import URLError, HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener, HTTPRedirectHandler
+from urllib.request import Request, build_opener, HTTPRedirectHandler, HTTPSHandler
 from zoneinfo import ZoneInfo
 
+from pmi.market_data.history_config import history_start, history_years
+from pmi.market_data import _code_root, run_log
 from pmi.market_data.storage.database import location
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 KINDS = ("prices", "finance", "annual", "interim")
 STOCK_ID = re.compile(r"[0-9]{6}\.(SH|SZ|BJ)")
 MAX_FILE = 32 * 1024 * 1024
-TRANSFER_TIMEOUT_SECONDS = 50
+TRANSFER_TIMEOUT_SECONDS = 90
 RETIRED_SZSE_CHART_PATH = "/api/market/ssjjhq/getHistoryData"
 
 
@@ -80,16 +81,22 @@ def network_error(exc, code="stock_material_unavailable", label="来源"):
 
 
 @dataclass
-class _HostConnection:
-    lock: Lock = field(default_factory=Lock)
+class _Connection:
     failures: int = 0
     retry_at: float = 0
 
 
+@dataclass
+class _HostConnection:
+    lock: Lock = field(default_factory=Lock)
+    channels: dict[str, _Connection] = field(default_factory=lambda: defaultdict(_Connection))
+
+
 class SourceRequests:
     """同一任务只有一层重试。较长的来源限流直接暂缓，保留给下一次获准的更新。"""
+    CAPITAL_LIMIT = 5
     CONNECTION_LIMIT = 5
-    CONNECTION_COOLDOWN = 60
+    CONNECTION_COOLDOWN = 8
     _connections = defaultdict(_HostConnection)
     _cooldowns = {}
     _lock = Lock()
@@ -99,7 +106,7 @@ class SourceRequests:
     @contextmanager
     def order():
         """一笔控制台或个股订单可创建多个读取器，共用本单的暂停和探测记录。"""
-        token = SourceRequests._order.set(SourceRequests._order.get() or ({}, set()))
+        token = SourceRequests._order.set(SourceRequests._order.get() or ({}, set(), {}))
         try:
             yield
         finally:
@@ -108,8 +115,13 @@ class SourceRequests:
     def __init__(self, stop=None, *, store=None, check_writes=None):
         self.stop, self.store, self.check_writes = stop, store, check_writes
         self.loaded_hosts = set()
-        self.paused, self.probed = self._order.get() or ({}, set())
+        self.paused, self.probed, self.capital_sends = self._order.get() or ({}, set(), {})
         self.exhausted = {}
+
+    @classmethod
+    def capital_remaining(cls, sid):
+        order = cls._order.get()
+        return cls.CAPITAL_LIMIT - (order[2].get(sid, 0) if order else 0)
 
     def wait(self, delay):
         if self.stop is None:
@@ -144,9 +156,9 @@ class SourceRequests:
         if self.stop is not None and self.stop.is_set():
             raise InterruptedError("下载已取消")
 
-    def _attempt(self, host, connection, send, reserve):
+    def _attempt(self, host, lock, connection, channel_key, send, reserve):
         # 一个主机同一时间只准入一次发送。不同主机独立，等待退避时释放主机锁。
-        while not connection.lock.acquire(timeout=0.2):
+        while not lock.acquire(timeout=0.2):
             self._check_stop()
         try:
             self._check_stop()
@@ -162,7 +174,7 @@ class SourceRequests:
                     raise StockError("stock_source_paused", "来源延长了等待时间，本轮暂缓访问",
                                      retry_after=extended - time())
             probe = connection.retry_at != 0
-            if probe and (monotonic() < connection.retry_at or host in self.probed):
+            if probe and (monotonic() < connection.retry_at or channel_key in self.probed):
                 raise StockError("stock_connection_paused", "来源连接暂缓，未发送，剩余范围待补")
             if reserve:
                 reserve()
@@ -174,14 +186,14 @@ class SourceRequests:
                 error = exc if isinstance(exc, StockError) else network_error(exc)
                 failed_on_wire = error.connection_failure or error.upstream_status is not None
                 if probe and failed_on_wire:
-                    self.probed.add(host)
+                    self.probed.add(channel_key)
                 if error.retry_after or error.upstream_status == 429 and error.retry_after is None:
                     self.retry_deadline(host, error.retry_after or 60)
                 if error.connection_failure:
                     connection.failures += 1
                     if connection.failures >= self.CONNECTION_LIMIT:
                         connection.retry_at = monotonic() + self.CONNECTION_COOLDOWN
-                        error = StockError("stock_connection_paused", error.message + "。来源连续断连，暂缓 60 秒")
+                        error = StockError("stock_connection_paused", error.message + "。来源连续断连，本轮暂缓该接口")
                 elif error.upstream_status is not None:
                     connection.failures = 0
                     connection.retry_at = 0
@@ -190,33 +202,57 @@ class SourceRequests:
                     if not error.stops_source:
                         error = StockError("stock_source_paused", error.message + "。恢复探测未成功，本轮暂缓该来源",
                                            upstream_status=error.upstream_status, retry_after=error.retry_after)
-                    self.paused[host] = error
+                    self.paused[channel_key] = error
                 raise error from None
             if probe:
-                self.probed.add(host)
+                self.probed.add(channel_key)
             connection.failures = 0
             connection.retry_at = 0
             return result
         finally:
-            connection.lock.release()
+            lock.release()
 
-    def run(self, host, send, *, reserve=None, attempts=5, key=None):
+    def run(self, host, send, *, reserve=None, attempts=5, key=None, channel="default", pending=None):
         attempts = min(attempts, 5)
         scope = (str(self.store.db.root) if self.store else None, host)
+        channel_key = host, channel
+        # 连接故障只暂停对应接口。发送互斥及服务器明确的 Retry-After 仍对整站生效。
         with self._lock:
-            connection = self._connections[scope]
+            site = self._connections[scope]
+            connection = site.channels[channel]
         for attempt in range(attempts):
             self._check_stop()
             if host in self.paused:
                 raise self.paused[host]
+            if channel_key in self.paused:
+                raise self.paused[channel_key]
             if key is not None and key in self.exhausted:
                 raise self.exhausted[key]
+            # 前一单触发的断连冷却只需等一次。休眠期间不占来源锁，醒后仍在锁内复核并限一次探测。
+            remaining = connection.retry_at - monotonic() if connection.retry_at else 0
+            if remaining > 0 and channel_key not in self.probed and self.stop is not None:
+                run_log.event("source.cooldown", host=host, wait_ms=round(remaining * 1000))
+                self.wait(remaining)
+            started = monotonic()
             try:
-                return self._attempt(host, connection, send, reserve)
+                response = self._attempt(host, site.lock, connection, channel_key, send, reserve)
+                run_log.event("source.received", host=host, attempt=attempt+1,
+                              bytes=len(response) if isinstance(response, bytes) else None,
+                              elapsed_ms=round((monotonic()-started)*1000))
+                if pending is None or not pending(response):
+                    return response
+                # 当日空表与网络重试共用同一发送预算。最后一次仍为空时交回业务层记录缺日。
+                run_log.event("source.pending", host=host, attempt=attempt+1, code="not_published")
+                if attempt + 1 == attempts:
+                    return response
+                wait = 0.5 * 2**attempt
             except StockError as error:
+                run_log.event("source.failed", host=host, attempt=attempt+1, error=error,
+                              elapsed_ms=round((monotonic()-started)*1000))
                 if host in self.paused or error.code in ("stock_connection_paused", "stock_source_paused"):
                     raise
-                wait = max(0.5 * 2**attempt, error.retry_after or 0)
+                interval = 0.5 * 2**attempt
+                wait = max(interval, error.retry_after or 0)
                 if (error.upstream_status == 429 and (not error.transient or attempt + 1 == attempts)
                         or error.retry_after is not None and (wait > 30 or attempt + 1 == attempts)):
                     self.paused[host] = error
@@ -226,6 +262,7 @@ class SourceRequests:
                         self.exhausted[key] = StockError(error.code, error.message, error.status,
                                                          upstream_status=error.upstream_status)
                     raise
+            run_log.event("source.retry", host=host, attempt=attempt+2, wait_ms=round(wait*1000))
             self.wait(wait)
 
 
@@ -277,16 +314,13 @@ def day(value: str) -> date:
 
 
 def price_start(as_of: date) -> date:
-    from datetime import timedelta
-
-    year = as_of.year - 3
-    return as_of.replace(year=year, day=min(as_of.day, monthrange(year, as_of.month)[1])) + timedelta(
-        days=1
-    )
+    # 保持股票按目标收盘日向前的开闭区间 (D−N年, D]。
+    return history_start(as_of) + timedelta(days=1)
 
 
 def exchange_sessions(market: str, first: date, last: date) -> list[str] | None:
-    from pmi.market_data.index_history_calendar import CALENDAR_VERSION, period_calendar
+    from pmi.market_data.index_history_calendar import period_calendar
+    from pmi.market_data.overview_policy import HISTORY_CALENDAR
     if market == "BJ":
         from pmi.market_data.activity.three_market import bse_dates
         from pmi.market_data.activity.model import ActivityError
@@ -298,7 +332,7 @@ def exchange_sessions(market: str, first: date, last: date) -> list[str] | None:
     cursor = first
     while cursor <= last:
         end = min(last, cursor + timedelta(days=30))
-        group = period_calendar(cursor, end, CALENDAR_VERSION)
+        group = period_calendar(cursor, end, HISTORY_CALENDAR)
         if group is None:
             return None
         sessions.extend(group)
@@ -323,6 +357,61 @@ def identity(record: dict) -> dict:
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+class _ReportHTTPS(HTTPSHandler):
+    """同一批次只保留一条直连。代理仍用标准处理器，所有重试都由 SourceRequests 计数。"""
+
+    connection = None
+
+    def https_open(self, req):
+        if (req.host != urlsplit(req.full_url).netloc or req.has_proxy()
+                or req.has_header("Proxy-authorization")):
+            return super().https_open(req)
+        if self.connection is None or self.connection.timeout != req.timeout:
+            self.close()
+            self.connection = HTTPSConnection(req.host, timeout=req.timeout, context=self._context)
+        self.connection.request("GET", req.selector, headers=dict(req.header_items()))
+        response = self.connection.getresponse()
+        response.url, response.msg = req.full_url, response.reason
+        return response
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
+
+
+_report_batch = ContextVar("stock_report_batch", default=None)
+
+
+@contextmanager
+def report_connection(endpoint):
+    """限定在本单指定的报表 GET，股本、公告及其他来源不共享连接。"""
+    handler = _ReportHTTPS()
+    token = _report_batch.set((endpoint, handler, build_opener(_NoRedirect, handler)))
+    try:
+        yield
+    finally:
+        _report_batch.reset(token)
+        handler.close()
+
+
+@contextmanager
+def _open_response(request, timeout):
+    batch = _report_batch.get()
+    if batch and request.get_method() == "GET" and request.full_url.partition("?")[0] == batch[0]:
+        _, handler, opener = batch
+    else:
+        handler, opener = None, build_opener(_NoRedirect)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            yield response
+    except Exception:
+        # 超限、半包、HTTP 错误和取消均不复用原套接字，避免残余字节影响下一日。
+        if handler is not None:
+            handler.close()
+        raise
 
 
 @dataclass(frozen=True)
@@ -501,25 +590,28 @@ class StockSource:
                 if closed > as_of:
                     raise invalid("行情截至日晚于单股任务的资料日期")
                 as_of = closed
-            first = price_start(as_of) if kind == "prices" else date(as_of.year - 5, 1, 1)
+            first = price_start(as_of) if kind == "prices" else date(as_of.year - history_years(), 1, 1)
             if kind == "prices":
                 if "price_from" in plan["parts"][kind]:
                     first = day(plan["parts"][kind]["price_from"])
                 if retained_from is not None:
                     first = min(first, retained_from)
-            ends = {date(year, 12, 31).isoformat() for year in range(as_of.year - 5, as_of.year)}
+            ends = {date(year, 12, 31).isoformat() for year in range(as_of.year - history_years(), as_of.year)}
             if kind == "finance":
                 if index is None:
                     raise invalid("尚缺已核对的正式披露索引")
                 if index[1]:
                     raise invalid("财务所需的正式披露期次未能核全")
+                if spec.get("listed_on") and spec.get("listing_evidence"):
+                    first = max(first, day(spec["listed_on"]))
+                    ends = {on for on in ends if on >= first.isoformat()}
                 expected = {r["period_end"] for r in index[0] if day(r["period_end"]) >= first}
                 gaps = set(spec.get("finance_gaps", {})) if "market" in plan else set()
                 pending = set(spec.get("pending_reports", {})) if "market" in plan else set()
                 verified = set(dates)
                 if (gaps & expected or pending & (verified | gaps) or pending - (expected | ends)
                         or not ends.issubset(verified | gaps | pending) or verified != expected - pending):
-                    raise invalid("财务期间与近五个完整年度及已披露各期不符")
+                    raise invalid("财务期间与配置的完整年度及已披露各期不符")
                 spec["disclosed"] = {r["period_end"]: r["published_at"] for r in index[0]}
             if kind == "prices" and (
                 spec.get("coverage_start") != first.isoformat()
@@ -601,9 +693,16 @@ class StockSource:
         request = Request(url, headers=headers, data=body)
         if self.before_send:
             self.before_send(target.hostname)
+        phase = "connect"
         try:
-            with build_opener(_NoRedirect).open(request, timeout=15) as response:
-                deadline = None if total_timeout_seconds is None else monotonic() + total_timeout_seconds
+            # 交易所查询的首包和空闲读无需等到大文件的超时。总时限从连接之前算起。
+            query = (host == "www.szse.cn" and target.path.startswith("/api/")
+                     or host in ("query.sse.com.cn", "yunhq.sse.com.cn"))
+            idle = 10 if query else 45
+            idle_timeout = min(idle, total_timeout_seconds) if total_timeout_seconds else idle
+            deadline = None if total_timeout_seconds is None else monotonic() + total_timeout_seconds
+            with _open_response(request, idle_timeout) as response:
+                phase = "read"
                 length = getattr(response, "length", None)
                 raw = bytearray()
                 while len(raw) <= limit:
@@ -615,12 +714,17 @@ class StockSource:
                     raw.extend(chunk)
                 if type(length) is int and len(raw) < min(length, limit + 1):
                     raise IncompleteRead(b"", length - len(raw))
-                if not raw or len(raw) > limit:
-                    raise StockError("stock_input_invalid", "来源原件为空或超过允许的大小",
+                if not raw.strip():
+                    raise StockError("stock_material_unavailable", "来源返回空响应", transient=True,
+                                     upstream_status=getattr(response, "status", None))
+                if len(raw) > limit:
+                    raise StockError("stock_input_invalid", "来源原件超过允许的大小",
                                      upstream_status=getattr(response, "status", None))
             return bytes(raw)
-        except (OSError, URLError, IncompleteRead) as exc:
-            raise network_error(exc) from None
+        except (OSError, URLError, HTTPException) as exc:
+            failure = network_error(exc)
+            failure.stage = phase
+            raise failure from None
 
     @staticmethod
     def read_exchange_browser(url: str, limit: int, *, before_send=None) -> bytes:
@@ -629,7 +733,7 @@ class StockSource:
 
     @staticmethod
     def read_browser_document(reader: str, provider: str, url: str, limit: int, *, before_send=None) -> bytes:
-        script = Path(__file__).resolve().parents[5] / "tools" / reader
+        script = _code_root() / "tools" / reader
         args = ["node", str(script), url, str(limit)]
         if before_send:
             args.append("--meter")

@@ -1,6 +1,7 @@
 """保存各交易所直接公布的股数合计，按实际收盘日和原始单位取值。"""
 
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from decimal import Decimal
 import json
 import re
@@ -10,7 +11,7 @@ from pmi.market_data.storage import StorageError
 
 from .exchanges import LIMIT
 from .research_finance import Figure, missing
-from .sources import StockError, decode, invalid, source_number
+from .sources import SHANGHAI, StockError, decode, invalid, source_number
 
 
 METHOD = "exchange-reported-total-v1"
@@ -141,14 +142,29 @@ def shenzhen_url(code: str) -> str:
     return "https://www.szse.cn/api/report/index/stockKeyIndexGeneralization?" + urlencode({"secCode": code})
 
 
+class PublicationPending(StockError):
+    """身份与字段核实后，来源仍停留在早于目标日的快照。不能拿旧值代替。"""
+
+    def __init__(self, actual: str, target: str):
+        super().__init__("stock_input_invalid", f"深交所总股本日期 {actual} 与收盘日 {target} 不一致")
+        self.reported = actual
+
+
+# 仅数据控制台批次等候股本发布。每只股票最多五次实发，网络重试同样占用。
+PUBLICATION_WAITS = (300, 900, 1800, 3600)
+
+
+def may_recheck(target: str, delay: int = 0) -> bool:
+    now = datetime.now(SHANGHAI)
+    return now.hour >= 15 and now.date().isoformat() == target == (now + timedelta(seconds=delay)).date().isoformat()
+
+
 def shenzhen(raw: bytes, code: str, target: str) -> dict:
     """直接读取请求证券当日的总股本（亿股），不使用市值或其他股本反推。"""
     source = decode(raw, parse_float=Decimal)
     if not isinstance(source, dict) or str(source.get("code", "0")) != "0":
         raise invalid("深交所未返回所请求的个股指标")
     actual = str(source.get("lastDate") or "")[:10]
-    if actual != target:
-        raise invalid(f"深交所总股本日期 {actual or '未提供'} 与收盘日 {target} 不一致")
     rows = source.get("data")
     candidates = [row for row in rows if isinstance(row, dict) and "now_zgb" in row] if isinstance(rows, list) else []
     if len(candidates) != 1:
@@ -157,20 +173,41 @@ def shenzhen(raw: bytes, code: str, target: str) -> dict:
     if any(str(obj.get("secCode", code)) != code for obj in (source, row)):
         raise invalid("深交所总股本的证券代码不匹配")
     reported = number(row["now_zgb"])
-    return dict(shares=integer_shares(reported * 100000000),
+    shares = integer_shares(reported * 100000000)
+    if actual != target:
+        try:
+            earlier = datetime.strptime(actual, "%Y-%m-%d").date().isoformat() == actual and actual < target
+        except ValueError:
+            earlier = False
+        if earlier:
+            raise PublicationPending(actual, target)
+        raise invalid(f"深交所总股本日期 {actual or '未提供'} 与收盘日 {target} 不一致")
+    return dict(shares=shares,
                 proof=f"深交所 {target} 个股指标总股本（now_zgb）{reported} 亿股")
 
 
 MARKET_TOTAL = {"SH": (shanghai_url, shanghai), "SZ": (shenzhen_url, shenzhen), "BJ": (beijing_url, beijing)}
 
 
-def read_total_shares(inputs, target: str) -> dict:
+def capital_acquired(record: dict) -> str | None:
+    """只使用实际保存的时间。旧凭据没有时间时保持空值。"""
+    if "acquired" in record:
+        return record["acquired"]
+    return next((ref["retrieved_at"] for ref in record.get("sources", ()) if ref.get("retrieved_at")), None)
+
+
+def read_total_shares(inputs, target: str, *, prior: dict | None = None) -> dict:
     """请求同一证券和交易日的交易所股数，保存计算使用的原始响应。"""
     sid = inputs.plan["stock_id"]
     code, market = sid.split(".")
     url_for, parse = MARKET_TOTAL[market]
     url = url_for(code)
-    raw = inputs.fetch("capital", url, LIMIT)
+    raw = inputs.fetch("capital", url, LIMIT, closing_shares=True)
     total = parse(raw, code, target)
     sources = inputs.save("capital", url, [(url, raw)], "application/json")
-    return dict(stock_id=sid, date=target, sources=sources, method=METHOD, **total)
+    result = dict(stock_id=sid, date=target, sources=sources, method=METHOD, **total)
+    # 同日主动重新核对，凭据仍按本次取得时间保存。股数未变时保留首次实际补入时间。
+    if (prior and checked_capital(prior, sid, target) and prior["method"] == METHOD
+            and prior.get("shares") == total["shares"]):
+        result["acquired"] = capital_acquired(prior)
+    return result

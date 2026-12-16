@@ -11,13 +11,15 @@ import time
 from typing import Callable
 import uuid
 
-from pmi.market_data import SnapshotError
+from pmi.market_data import SnapshotError, work
 from pmi.market_data.index_activity import activity
+from pmi.market_data.overview_klines import price_plan
 from pmi.market_data.index_catalog import IndexDefinition
 from pmi.market_data.index_history_calendar import FrozenWindow, missing_ranges, validate_window
-from pmi.market_data.index_series_contract import Original, SeriesManifest, SourceMismatch, SourceNotReady, build_manifest, canonical, digest, extend_manifest
+from pmi.market_data.index_series_contract import (Original, SeriesManifest, SourceMismatch, SourceNotReady,
+                                                   build_manifest, canonical, digest, extend_manifest, source_url)
 from pmi.market_data.close_results import record_update, update_result
-from pmi.market_data.index_series_fetch import FetchInterrupted, NetworkBudget, fetch_bounded
+from pmi.market_data.index_series_fetch import FetchInterrupted, NetworkBudget, PriceDatesPending, fetch_bounded
 from pmi.market_data.storage import index_store as store
 from pmi.market_data.storage.database import CommitUncertain, Database
 from pmi.market_data.storage.tasks import Task
@@ -104,6 +106,9 @@ def classify_change(previous: dict | None, manifest: dict) -> tuple[str, list[st
 
 
 def failure_reason(error: Exception) -> str:
+    if isinstance(error, PriceDatesPending):
+        name = {"sse": "上交所", "szse": "深交所", "cnindex": "国证", "csindex": "中证"}.get(error.source, "来源")
+        return f"{name}尚未返回 {error.missing[0]} 的行情。"
     if isinstance(error, SourceMismatch):
         first = error.details[0]
         return f"{first['date']} 的两处来源价格对不上。"
@@ -112,12 +117,23 @@ def failure_reason(error: Exception) -> str:
     if isinstance(error, CommitUncertain):
         return "本地库暂时无法确认这次保存的结果。"
     code = str(error)
+    if code == "manual_date_outside_grant":
+        return "存在授权日期之前的缺口，已停止取数。"
     if code == "calendar_uncovered":
         return "本地交易日历还没有覆盖这段日期。"
     if code in {"network_budget_exhausted", "periodic_daily_exhausted", "periodic_monthly_exhausted", "periodic_batch_too_large"}:
         return "本次取数所需的额度不足。"
     if code in {"storage_writer_busy", "periodic_busy", "stale_window"}:
         return "工作库正在被其他更新使用或已有更新的行情。"
+    if code in {"source_timeout", "source_deadline_exceeded"}:
+        return "行情来源连接或读取超时。"
+    if code in {"source_network_error", "source_disconnected", "source_incomplete_body"}:
+        return "行情来源连接中断，回复不完整。"
+    if code in {"source_not_ready", "source_empty_body", "close_not_ready"}:
+        return "行情来源尚未返回所需日期的数据。"
+    if code == "source_http_rejected":
+        status = vars(error).get("upstream_status")
+        return f"行情来源返回 HTTP {status}。" if status else "行情来源拒绝了请求。"
     if code.startswith("source_"):
         return "未能完整取得行情来源的回复。"
     if isinstance(error, OSError):
@@ -131,17 +147,24 @@ def failure_reason(error: Exception) -> str:
 
 def candidate(parent: Path, index: IndexDefinition, window: FrozenWindow, previous: dict | None, state: dict, *,
               incremental: bool, fetch: Callable[..., Original], budget: NetworkBudget, stop: threading.Event,
-              guard: Callable[[], None], stage: Callable[[str], None] | None) -> tuple[SeriesManifest, tuple[Original, ...]]:
-    """共用原取数和校验，只向两个登记来源各请求一次连续缺口。"""
+              guard: Callable[[], None], stage: Callable[[str], None] | None,
+              retained: dict[str, Original] | None = None) -> tuple[SeriesManifest, tuple[Original, ...]]:
+    """按连续缺口取数。新行情只依赖官方来源，历史重放遵循发布时的策略。"""
     if previous and (window.end < previous["window"]["end"] or window.anchor_date < previous["window"]["anchor_date"]):
         raise SnapshotError("stale_window")
-    spans = missing_ranges(window, previous["calendar_dates"]) if incremental and previous else [window]
-    if not spans:
+    if incremental:
+        previous, _ = store.update_inputs(parent, index, window, previous)
+    plan = price_plan(index, window, previous["calendar_dates"] if incremental and previous else ())
+    if not plan and (not window.years or not previous):
         raise SnapshotError("incomplete_source_calendar")
     downloaded: list[Original] = []
-    for span in spans:
-        for source in index.sources:
+    available = dict(retained or {})
+    for span, sources in plan:
+        for source in sources:
             guard()
+            if (saved := available.get(source_url(index, source, span))) is not None:
+                downloaded.append(saved)
+                continue
             if stage:
                 stage("fetching_" + source)
             try:
@@ -153,13 +176,14 @@ def candidate(parent: Path, index: IndexDefinition, window: FrozenWindow, previo
             store.record_original(parent, index, {"index_id": index.index_id, "job_id": state["job_id"], "source": source,
                 "url": item.url, "object_id": object_id, "started_at": item.started_at,
                 "completed_at": item.completed_at, "published_at": None})
+            available[item.url] = item
             downloaded.append(item)
     if stage:
         stage("validating")
     originals = tuple(downloaded)
     manifest = extend_manifest(index, window, previous, originals) if incremental else build_manifest(index, window, originals)
     if incremental:
-        result, added, revised = "business_changed", [day for span in spans for day in span.dates], []
+        result, added, revised = "business_changed", [day for span, _ in plan for day in span.dates], []
     else:
         result, added, revised = classify_change(previous, manifest)
     state.update(stage="publishing", result=result, added_dates=added, revised_dates=revised,
@@ -194,7 +218,7 @@ def perform_update(parent: Path, index: IndexDefinition, window: FrozenWindow, s
 
     try:
         check()
-        if incremental and not missing_ranges(window, store.published_dates(parent, index)):
+        if incremental and store.covered_dates(parent, index, window, current_only=True) == window.dates:
             completed = store.finish_covered(parent, index, state)
             notices.send(completed)
             return completed
@@ -287,7 +311,7 @@ def start_update(parent: Path, index: IndexDefinition, window: FrozenWindow, *, 
                     guard()
                 store.recover_locked(parent, index, guard=guard)
                 previous_id, previous_window, last_success = store.current_update_basis(parent, index)
-                if only_missing and previous_id and not missing_ranges(window, store.published_dates(parent, index)):
+                if only_missing and previous_id and store.covered_dates(parent, index, window, current_only=True) == window.dates:
                     lock.close()
                     return {"index_id": index.index_id, "stage": "completed", "result": "already_covered"}
                 if previous_window and (window.end < previous_window["end"] or window.anchor_date < previous_window["anchor_date"]):
@@ -309,6 +333,7 @@ def start_update(parent: Path, index: IndexDefinition, window: FrozenWindow, *, 
                         notices.unknown()
                         raise
 
+                @work.active()
                 def worker() -> None:
                     try:
                         with task.use():

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from urllib.parse import urlsplit
 
+from pmi.market_data import run_log
 from pmi.market_data.storage import StorageError
 from pmi.market_data.storage.database import canonical, digest
 from pmi.market_data.storage.documents import Documents
@@ -129,12 +130,15 @@ class PeerDownload:
         requests = SourceRequests(self.service.stop_event, store=self.store, check_writes=self.service.check_writes)
         def fetch(url):
             self.service.source.check_url(url)
+            host = urlsplit(url).hostname
             def reserve():
                 if self.service.stop_event.is_set():
                     raise InterruptedError("下载已取消")
                 change(lambda c, job: job.update(requests=job.get("requests", 0) + 1))
-            raw = requests.run(urlsplit(url).hostname, lambda: self.service.source.read_browser_document(
-                "stock_f10_read.cjs", "同花顺 F10", url, 8 * 1024 * 1024, before_send=reserve))
+                run_log.event("source.send", host=host)
+            with run_log.fields(asset=stock["id"], request=token, kind="peers"):
+                raw = requests.run(host, lambda: self.service.source.read_browser_document(
+                    "stock_f10_read.cjs", "同花顺 F10", url, 8 * 1024 * 1024, before_send=reserve))
             return raw, dict(url=url, object_id=sha256(raw).hexdigest(), retrieved_at=clock().isoformat())
 
         def source(url):

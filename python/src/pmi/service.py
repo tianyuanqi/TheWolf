@@ -35,6 +35,7 @@ def main() -> None:
     parser.add_argument("--etf-refresh-revision")
     for key in ('daily-requests', 'daily-bytes', 'monthly-requests', 'monthly-bytes'):
         parser.add_argument('--periodic-'+key, type=int)
+    parser.add_argument("--periodic-manual")
     parser.add_argument("--stock-source-root", type=Path)
     parser.add_argument("--stock-daily-at")
     parser.add_argument("--stock-catalog-daily-root", type=Path)
@@ -42,6 +43,7 @@ def main() -> None:
     parser.add_argument("--managed-run-id")
     parser.add_argument("--managed-control-fd", type=int)
     parser.add_argument("--managed-watch-fd", type=int)
+    parser.add_argument("--log-dir", type=Path)
     args = parser.parse_args()
     managed = (args.managed_run_id, args.managed_control_fd, args.managed_watch_fd)
     if any(x is not None for x in managed) and (any(x is None for x in managed) or args.action != "serve"):
@@ -53,13 +55,14 @@ def main() -> None:
                            args.activity_budget_ledger, tuple(args.activity_startup_series)) if args.activity_root else None
         if activity is None and (args.activity_startup_series or args.activity_write_series or args.activity_block or args.activity_budget_ledger or args.activity_max_attempts or args.activity_max_bytes):
             raise ValueError("量额选项须显式量额根")
-        from pmi.market_data.periodic_budget import PeriodicOptions
+        from pmi.market_data.periodic_budget import ManualGrant, PeriodicOptions
         limits = {key: getattr(args, 'periodic_'+key) for key in ('daily_requests', 'daily_bytes', 'monthly_requests', 'monthly_bytes')}
         periodic = None
-        if any(item is not None for item in limits.values()):
+        if args.periodic_manual is not None or any(item is not None for item in limits.values()):
             if any(item is None for item in limits.values()):
                 raise ValueError('周期额度四项必须完整指定')
-            periodic = PeriodicOptions(**limits)
+            periodic = PeriodicOptions(**limits, manual=ManualGrant.parse(json.loads(args.periodic_manual))
+                                       if args.periodic_manual is not None else None)
         etf = None
         if any((args.etf_root, args.etf_configuration, args.etf_evidence, args.etf_grant, args.etf_refresh_revision)) or args.etf_write == "true":
             if any(x is None for x in (args.etf_root, args.etf_configuration, args.etf_evidence)):
@@ -89,14 +92,47 @@ def main() -> None:
             descriptor = config.public_etf_descriptor()
         print(json.dumps(descriptor, ensure_ascii=False, sort_keys=True))
         return
+    serve_local(config, args.log_dir, managed)
+
+
+def serve_local(config: ServiceConfig, log_dir: Path | None, managed=(None, None, None)) -> None:
+    """两个启动方式使用相同的应用装配、日志和关闭流程。"""
+    from pmi.market_data import run_log
+    from pmi.runtime_sources import pinned_sources
+    if log_dir is not None:
+        run_log.configure(log_dir)
+    run_log.event("service.start", port=config.port)
+    try:
+        with pinned_sources():
+            _serve(config, managed)
+    except Exception as exc:
+        run_log.event("service.failed", error=exc)
+        raise
+    finally:
+        run_log.event("service.stop")
+
+
+def _serve(config: ServiceConfig, managed: tuple) -> None:
     from pmi.api import create_app
-    if args.managed_run_id:
+    from pmi.hot_reload import HotReload
+    app = create_app(config)
+    app.add_middleware(HotReload, config=config)
+    if managed[0]:
         from pmi.managed_service import serve
-        serve(create_app(config), config, *managed)
+        serve(app, config, *managed)
         return
     import uvicorn
-    uvicorn.run(create_app(config), host="127.0.0.1", port=config.port, workers=1,
-                reload=False, proxy_headers=False, server_header=False, access_log=False)
+
+    class LocalServer(uvicorn.Server):
+        def handle_exit(self, sig, frame):
+            # 在 npm 和集成终端里同一次停止会送达父子进程。重复信号也要走完后台任务的关闭流程。
+            self.should_exit = True
+
+    server = LocalServer(uvicorn.Config(app, host="127.0.0.1", port=config.port, workers=1,
+                                       reload=False, proxy_headers=False, server_header=False, access_log=False))
+    server.run()
+    if not server.started:
+        raise RuntimeError("本机服务未能启动")
 
 
 if __name__ == "__main__":

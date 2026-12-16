@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+from pmi.market_data import run_log, work
 import logging
 import threading
 
@@ -33,6 +34,7 @@ class UpdateService:
         self._mutex = threading.Lock()
         self._rows: dict[str, Association] = {}
         self._series_active: dict[str, dict] = {}
+        self._overview_thread: threading.Thread | None = None
         self._startup_stop = threading.Event()
         self._startup_thread: threading.Thread | None = None
         self.startup_results: list[dict] = []
@@ -181,9 +183,69 @@ class UpdateService:
         self.config.check_location()
         return self.normalize_series(index_id, current)
 
+    def overview_run(self, request_id: str, *, start: bool) -> dict:
+        identity = dict(instance_id=self.boundary.instance, config_id=self.config.index_config_id, request_id=request_id)
+        if start:
+            self.config.check_write_paths()
+        with self._mutex:
+            row = self._rows.get(request_id)
+            if not start:
+                if row and row.identity == identity:
+                    return deepcopy(row.value)
+                return {**identity, "state": "unknown", "stage": "未找到本次更新记录", "results": []}
+            if row:
+                if row.identity != identity:
+                    raise Rejected(409, "request_id_conflict", "请求标识已用于其他操作")
+                return deepcopy(row.receipt[1])
+            if self._overview_thread and self._overview_thread.is_alive():
+                raise Rejected(409, "request_id_conflict", "已有总览更新正在进行")
+            if len(self._rows) >= self.capacity:
+                raise Rejected(503, "operation_capacity_exceeded", "本实例关联容量已满")
+            initial = {**identity, "state": "running", "stage": "正在检查本地数据", "results": []}
+            row = Association(identity, receipt=(202, initial), value=deepcopy(initial))
+            self._rows[request_id] = row
+            thread = threading.Thread(target=self._overview_worker, args=(row,), name="overview-manual", daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:
+                del self._rows[request_id]
+                raise
+            self._overview_thread = thread
+            return deepcopy(initial)
+
+    @work.active()
+    def _overview_worker(self, row: Association) -> None:
+        with run_log.operation("overview", request=row.identity["request_id"]) as outcome:
+            self._update_overview(row)
+            outcome["state"] = row.value["state"]
+
+    def _update_overview(self, row: Association) -> None:
+        def progress(name, state=None, message=None, dates=None):
+            with self._mutex:
+                if state is None:
+                    row.value["stage"] = name
+                else:
+                    run_log.event("validation.result", state=state, count=len(dates or ()),
+                                  first=dates[0] if dates else None, last=dates[-1] if dates else None)
+                    row.value["results"].append(dict(name=name, state=state, message=message, updated_dates=dates))
+
+        try:
+            self.config.market_data.update_overview(self.config.activity_config_id, self.boundary.instance, progress)
+        except Exception as error:
+            run_log.event("overview.failed", error=error)
+            _LOGGER.warning("总览更新停止 error_type=%s", type(error).__name__)
+            with self._mutex:
+                row.value.update(state="failed", stage=row.value["stage"] + "时中断，请重新读取本地数据核对。")
+        else:
+            with self._mutex:
+                failed = any(item["state"] == "failed" for item in row.value["results"])
+                row.value.update(state="failed" if failed else "completed", stage="部分数据未更新" if failed else "总览核对完成")
+
     def start_startup(self) -> None:
         """serve生命周期显式启动一次串行补齐；构造、describe和GET不调用。"""
         if self.config.periodic_options is not None:
+            if self.config.periodic_options.manual:
+                return
             if self._startup_thread is None:
                 from pmi.periodic_scheduler import Scheduler
                 scheduler = Scheduler(lambda: self.config.market_data.periodic_check(
@@ -195,6 +257,7 @@ class UpdateService:
         if (not self.config.startup_index_ids and not activity_startup) or self._startup_thread is not None:
             return
 
+        @work.active()
         def prepare() -> None:
             for index_id in self.config.startup_index_ids:
                 if self._startup_stop.is_set():
@@ -226,6 +289,9 @@ class UpdateService:
         """停止后续启动项并有界回收本实例新指数worker；不修改业务结果。"""
         self._startup_stop.set()
         closed = self.config.market_data.close_updates(50)
+        if self._overview_thread is not None:
+            self._overview_thread.join(2)
+            closed = closed and not self._overview_thread.is_alive()
         if self._startup_thread is not None:
             self._startup_thread.join(2)
         return closed and (self._startup_thread is None or not self._startup_thread.is_alive())

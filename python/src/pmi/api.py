@@ -1,6 +1,7 @@
 """独立浏览器HTTP装配；全部入口先执行目标协议边界，不初始化业务数据。"""
 from __future__ import annotations
 
+from pmi.market_data import run_log
 import json
 import logging
 import uuid
@@ -17,9 +18,19 @@ from pmi.update_service import UpdateService
 
 _LOGGER = logging.getLogger(__name__)
 def _dispatch(boundary: Boundary, operation: str, paths: dict, query: dict, updates: UpdateService) -> Response:
+    from time import monotonic
+    started = monotonic()
     response = _dispatch_value(boundary, operation, paths, query, updates)
     if response.media_type == "application/json":
-        boundary.response(operation, response.status_code, json.loads(response.body))
+        try:
+            boundary.response(operation, response.status_code, json.loads(response.body))
+        except Exception as exc:
+            run_log.event("response.invalid", operation=operation, error=exc)
+            raise
+    elapsed = round((monotonic() - started) * 1000)
+    if response.status_code >= 400 or elapsed >= 1500 or operation.startswith("start"):
+        run_log.event("response.checked", operation=operation, asset=paths.get("stock_id"),
+                      request=paths.get("request_id"), status=response.status_code, elapsed_ms=elapsed)
     return response
 
 
@@ -52,6 +63,10 @@ def _dispatch_series(boundary: Boundary, operation: str, paths: dict, query: dic
         descriptor = boundary.config.public_index_descriptor()
         descriptor.pop("endpoint")
         return JSONResponse(response_value("IndexSeriesReady", {"status": "ready", "instance_id": boundary.instance, **descriptor}))
+    if operation in {"overviewRun", "startOverviewRun"}:
+        start = operation == "startOverviewRun"
+        value = updates.overview_run((paths if start else query)["request_id"], start=start)
+        return JSONResponse(response_value("OverviewRun", value), status_code=202 if start else 200)
     if operation == "indexSeriesOperationResult":
         return JSONResponse(response_value("IndexSeriesOperationResult", updates.lookup({**query, "request_id": paths["request_id"]})))
     if operation == "startIndexSeries":
@@ -63,7 +78,7 @@ def _dispatch_series(boundary: Boundary, operation: str, paths: dict, query: dic
         boundary.config.check_location()
         data = boundary.config.market_data
         if operation == "marketVersions":
-            component, value = "MarketVersions", data.market_versions()
+            component, value = "MarketVersions", data.market_versions(etf_daily=query.get("etf_daily") == "1")
         elif operation == "storageStatus":
             component, value = "StorageStatus", data.storage_status()
         elif operation == "overviewUpdateStatus":
@@ -170,12 +185,13 @@ def _dispatch_etf(boundary: Boundary, operation: str, paths: dict, query: dict) 
             component, value = "EtfCurrent", data.etf_flow("current", boundary.instance)
         elif operation == "etfFlowView":
             component, value = "EtfView", data.etf_flow("view", paths["snapshot_id"], mode=query["mode"],
-                period=int(query["period"]), end=query.get("end"), group=query.get("group"))
+                period=int(query["period"]), end=query.get("end"), group=query.get("group"),
+                daily_revision=query.get("daily_revision"))
         elif operation == "etfFlowEvidence":
             component, value = "EtfEvidence", data.etf_flow("evidence", paths["snapshot_id"], paths["object_id"])
         elif operation == "etfFlowHolderReport":
             component, value = "EtfHolderReport", data.etf_flow("holder_report", paths["snapshot_id"],
-                paths["member_id"], paths["report_id"], query['end'])
+                paths["member_id"], paths["report_id"], query['end'], daily_revision=query.get("daily_revision"))
         elif operation == "etfFlowOperation":
             component, value = "EtfOperation", data.etf_flow("operation", paths["request_id"], boundary.instance)
         elif operation == "startEtfFlow":
@@ -200,7 +216,7 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
         status = 200
         mixed = query.get("include_etf") == "1"
         if operation == "dataConsole":
-            value = stock.snapshot()
+            value = stock.snapshot(quick=query.get("quick") == "1")
         elif operation == "dataConsolePreview":
             value = stock.preview(query.get("asset"), query["kinds"].split(","), query.get("price_scope", "daily"))
             if not paths.get("console_scope"):
@@ -209,8 +225,12 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
             status, value = 202, stock.update(paths["request_id"], paths["stock_body"])
         elif operation == "stockCatalog":
             value = stock.catalog(query.get("query", ""), int(query.get("offset", "0")), include_etf=mixed)
+        elif operation == "stockQuotes":
+            boundary.config.check_write_paths()
+            value = stock.quotes(query["ids"].split(","), quick=query.get("quick") == "1")
         elif operation == "stockEtfQuery":
             value = stock.read_etf(paths["stock_id"], manager_coverage=paths["etf_manager"],
+                              quick=paths["etf_price_note"] and query.get("quick") == "1",
                               estimates=paths["etf_estimates"], dated_metrics=paths["etf_dated"], availability=paths["etf_availability"], report_sources=paths["etf_reports"], as_of=query.get("as_of"),
                               report=query.get("report"), window=int(query.get("days", "60")),
                               nav_page=int(query["nav_page"]) if "nav_page" in query else None)
@@ -306,10 +326,12 @@ def _dispatch_stock(boundary: Boundary, operation: str, paths: dict, query: dict
         varies = any(key in paths for key in ("filing_coverage", "quarter_series", "etf_history", "console_scope"))
         return JSONResponse(value, status_code=status, headers={"Vary":"Accept"} if varies else None)
     except StockError as error:
+        run_log.event("stock.rejected", operation=operation, asset=paths.get("stock_id"), error=error)
         if operation == "startStockDownload":
             _LOGGER.info("个股订单 %s %s：%s", paths["stock_id"], paths["request_id"], error.code)
         return JSONResponse({"detail": {"code": error.code, "message": error.message}}, status_code=error.status)
     except StockReadErrors as error:
+        run_log.event("stock.read_failed", operation=operation, asset=paths.get("stock_id"), error=error)
         message = "本地资料库暂不可用，请重试读取当前状态"
         if isinstance(error, StorageError):
             if str(error) == "storage_writer_busy":
@@ -333,6 +355,7 @@ def create_app(config: ServiceConfig) -> FastAPI:
     boundary = Boundary(config, str(uuid.uuid4()))
     app.state.config = config
     app.state.boundary = boundary
+    run_log.event("service.configured", instance=boundary.instance, port=config.port)
     updates = UpdateService(boundary)
     app.state.updates = updates
     app.add_event_handler("startup", config.market_data.start_maintenance)
@@ -375,12 +398,14 @@ def create_app(config: ServiceConfig) -> FastAPI:
                 request.state.invocation = (operation, paths, query)
                 response = await call_next(request)
         except Rejected as error:
+            run_log.event("api.rejected", operation=operation, error=error, status=error.status)
             value = {"detail": {"code": error.code, "message": error.message}}
             response = JSONResponse(response_value("BoundaryError" + str(error.status), value), status_code=error.status)
             if error.allow:
                 response.headers["Allow"] = error.allow
         except Exception as error:
             # 边界不返回原异常/路径；异常类型保留供本机诊断，不能伪装成功。
+            run_log.event("api.exception", operation=operation, error=error)
             _LOGGER.error("本地API内部失败：%s", type(error).__name__)
             response = Response("Internal Server Error", status_code=500, media_type="text/plain")
             bound = ready = False

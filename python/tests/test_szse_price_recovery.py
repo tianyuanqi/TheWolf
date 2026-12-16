@@ -18,8 +18,8 @@ from pmi.market_data.stock_lookup.exchange_inputs import ExchangeInputs
 from pmi.market_data.stock_lookup.market_sources import Material
 from pmi.market_data.stock_lookup.price_segments import PriceGap
 from pmi.market_data.stock_lookup.repository import StockRepository
-from pmi.market_data.stock_lookup.sources import SourceRequests, StockError, StockSource, day
-from pmi.market_data.stock_lookup.szse import ARCHIVE, CURRENT, HISTORY, read_szse_prices
+from pmi.market_data.stock_lookup.sources import SourceRequests, StockError, StockSource, day, exchange_sessions
+from pmi.market_data.stock_lookup.szse import ARCHIVE, CURRENT, HISTORY, SzseReports, read_szse_prices
 from pmi.market_data.storage.database import canonical
 from pmi.market_data.storage.originals import Originals
 from sqlite_fixture import initialize
@@ -64,6 +64,155 @@ class ShenzhenRecoveryTests(TestCase):
     def etf(self, reserve):
         job = dict(start="2025-10-27", end="2026-12-10", clicked="2026-12-10", reserve=reserve)
         return list(OfficialSources().collect(self.store, self.fund, job, [], self.stop))
+
+    def _moved_boundary(self, *, late):
+        first, last, cutoff = "2025-10-30", "2025-12-05", "2025-11-28"
+        requests, refused = [], []
+        def send(req, **kwargs):
+            q = parse_qs(urlsplit(req.full_url).query)
+            catalog, start = q["CATALOGID"][0], q["txtBeginDate"][0]
+            requests.append((catalog, start))
+            boundary = cutoff if catalog == ARCHIVE and (not late or start != "2025-10-31") else None
+            table, = stock_table(req.full_url, boundary)
+            if catalog == CURRENT and start <= cutoff:
+                refused.extend(r["jyrq"] for r in table["data"])
+                table["error"] = "合成报表拒绝该日期"
+                table["data"] = []
+            return BytesIO(canonical([table]))
+        self.transport.side_effect = send
+        rows = json.loads(self.prices(self.inputs(self.sid), first, last))["rows"]
+        self.assertEqual([row["date"] for row in rows], exchange_sessions("SZ", day(first), day(last)))
+        self.assertEqual(requests[:2], [(CURRENT, "2025-12-01"), (ARCHIVE, "2025-10-31")])
+        self.assertCountEqual([on for src, on in requests if src == ARCHIVE],
+                              exchange_sessions("SZ", day(first), day(cutoff)))
+        self.assertEqual(len(refused), 15 if late else 0)
+        self.assertEqual(self.meter["requests"], len(requests))
+        self.assertEqual(szse_archive.saved_boundary(self.store, "tab1"), day(cutoff))
+        self.prices(self.inputs(self.sid), first, last)
+        self.assertEqual(len(requests), 26 if late else 23)
+
+    def test_requested_archive_day_identifies_new_boundary_before_rejected_weeks(self):
+        self._moved_boundary(late=False)
+
+    def test_late_boundary_recovers_three_rejected_weeks_and_paused_week_in_same_order(self):
+        self._moved_boundary(late=True)
+
+    def test_routing_never_fetches_a_probe_outside_selected_dates(self):
+        first, last = "2025-10-30", "2025-12-05"
+        allowed = ["2025-12-01", "2025-12-05"]
+        material = Material(b"", dict(price_from=first, allowed_dates=allowed))
+        self.transport.side_effect = lambda req, **kwargs: BytesIO(canonical(stock_table(req.full_url, None)))
+        with self.assertRaises(PriceGap) as result:
+            read_szse_prices(self.inputs(self.sid), self.sid, day(last), material)
+        self.assertEqual([row["date"] for row in result.exception.preview["data"]["rows"]], allowed)
+        queries = [parse_qs(urlsplit(call.args[0].full_url).query) for call in self.transport.call_args_list]
+        self.assertEqual([q["txtBeginDate"][0] for q in queries], allowed[::-1])
+        self.assertTrue(all(q["CATALOGID"] == [CURRENT] for q in queries))
+
+    def test_only_rejected_week_without_older_gaps_uses_one_allowed_day_to_confirm_boundary(self):
+        first, last = "2025-11-10", "2025-11-14"
+        def response(req, **kwargs):
+            table, = stock_table(req.full_url, None)
+            if table["metadata"]["catalogid"] == CURRENT:
+                table.update(error="已拒绝", data=[])
+                if wrong_stock:
+                    table["metadata"]["conditions"][0]["defaultValue"] = "000000"
+            else:
+                table, = stock_table(req.full_url, "2025-11-28")
+            return BytesIO(canonical([table]))
+        self.transport.side_effect = response
+        wrong_stock = True
+        with self.assertRaises(PriceGap):
+            self.prices(self.inputs(self.sid), first, last)
+        self.transport.assert_called_once()
+        self.transport.reset_mock()
+        wrong_stock = False
+        result = self.prices(self.inputs(self.sid), first, last)
+        self.assertEqual(len(json.loads(result)["rows"]), 5)
+        self.assertEqual(self.transport.call_count, 6)
+        self.assertEqual(szse_archive.saved_boundary(self.store, "tab1"), day("2025-11-28"))
+
+    def test_crossing_week_rechecks_only_the_narrower_current_suffix(self):
+        first, last, cutoff = "2025-11-10", "2025-11-14", "2025-11-12"
+        seen = []
+        def response(req, **kwargs):
+            q = parse_qs(urlsplit(req.full_url).query)
+            catalog, start = q["CATALOGID"][0], q["txtBeginDate"][0]
+            end = q.get("txtEndDate", [start])[0]
+            seen.append((catalog, start, end))
+            table, = stock_table(req.full_url, cutoff if catalog == ARCHIVE else None)
+            if catalog == CURRENT and start <= cutoff:
+                table.update(error="已拒绝跨界查询", data=[])
+            return BytesIO(canonical([table]))
+        self.transport.side_effect = response
+        result = self.prices(self.inputs(self.sid), first, last)
+        self.assertEqual([r["date"] for r in json.loads(result)["rows"]],
+                         exchange_sessions("SZ", day(first), day(last)))
+        self.assertEqual([v for v in seen if v[0] == CURRENT],
+                         [(CURRENT, first, last), (CURRENT, "2025-11-13", last)])
+        self.assertCountEqual([start for cat, start, end in seen if cat == ARCHIVE],
+                              exchange_sessions("SZ", day(first), day(cutoff)))
+        self.assertEqual(len(seen), 5)
+
+    def test_fifty_row_pages_are_complete_and_skip_the_obsolete_split_decision(self):
+        inputs = self.inputs(self.sid)
+        first, last = "2025-01-01", "2026-11-30"
+        reader = SzseReports(self.sid, day(inputs.plan["as_of"]), inputs)
+        locator = reader.index_url(self.sid, first, last, 1)
+        inputs.remember_split("finance", locator, 439)
+        seen = []
+        def send(req, **kwargs):
+            body = json.loads(req.data)
+            page, size = body["pageNum"], body["pageSize"]
+            self.assertEqual(body["seDate"], [first, last])
+            self.assertEqual(size, 50)
+            seen.append(page)
+            rows = [dict(secCode=[self.sid[:6]], secName=["合成公司"], annId=n, publishTime=last,
+                         title="合成公司2026年半年度报告" if n == 438 else "一般公告",
+                         attachPath=f"/disc/disk03/finalpage/{last}/s{n}.pdf")
+                    for n in range((page-1)*size, min(439, page*size))]
+            return BytesIO(canonical(dict(announceCount=439, data=rows, pageSize=size, pageNum=page)))
+        self.transport.side_effect = send
+        for _ in range(2):
+            row, = reader._window("finance", first, last)
+            self.assertTrue(row["evidence"].endswith("s438.pdf"))
+            self.assertEqual(reader.window_counts[first, last], 439)
+            self.assertEqual(seen, list(range(1, 10)))
+        self.assertEqual(len(inputs.stored(locator)), 9)
+        self.assertNotIn("report_page_failures", self.meter)
+
+    def test_legacy_announcement_pages_only_use_old_size_for_one_complete_cached_batch(self):
+        inputs = self.inputs(self.sid)
+        reader = SzseReports(self.sid, day(inputs.plan["as_of"]), inputs)
+        first, last = "2026-01-01", "2026-11-30"
+        urls = [reader.index_url(self.sid, first, last, n) for n in (1, 2)]
+        rows = [dict(secCode=[self.sid[:6]], secName=["合成公司"], annId=i, publishTime=last,
+                     title="合成公司2025年年度报告" if i == 100 else "公告",
+                     attachPath=f"/disc/disk03/finalpage/{last}/s{i}.pdf") for i in range(101)]
+        files = [(url, canonical(dict(announceCount=101, data=rows[n*100:(n+1)*100])))
+                 for n, url in enumerate(urls)]
+        inputs.save("finance", urls[0], files, "application/json")
+        self.assertEqual(len(reader._window("finance", first, last)), 1)
+        self.transport.assert_not_called()
+        with self.assertRaises(StockError):
+            reader.index_page(files[0][1], 1)
+
+    def test_duplicate_or_changed_count_between_pages_cannot_publish(self):
+        inputs = self.inputs(self.sid)
+        first, last = "2026-01-01", "2026-11-30"
+        reader = SzseReports(self.sid, day(inputs.plan["as_of"]), inputs)
+        rows = [dict(secCode=[self.sid[:6]], secName=["合成公司"], annId=i, publishTime=last,
+                     title="一般公告") for i in range(52)]
+        for count, tail, reason in [(51, rows[:1], "重复公告"), (52, rows[50:], "总数发生变化")]:
+            self.transport.side_effect = [BytesIO(canonical(dict(announceCount=51, data=rows[:50]))),
+                                          BytesIO(canonical(dict(announceCount=count, data=tail)))]
+            with self.assertRaisesRegex(StockError, reason):
+                reader._window("finance", first, last)
+            self.assertIsNone(inputs.stored(reader.index_url(self.sid, first, last, 1)))
+        for page, size in ((2, 50), (1, 100), (True, 50)):
+            raw = canonical(dict(announceCount=50, data=rows[:50], pageNum=page, pageSize=size))
+            with self.assertRaisesRegex(StockError, "页号或页长"):
+                reader.index_page(raw, 1)
 
     def test_disconnect_bounds_stock_and_other_orders_then_a_single_recovery_probe(self):
         stock = self.inputs(self.sid)
@@ -160,6 +309,28 @@ class ShenzhenRecoveryTests(TestCase):
             stock.fetch("prices", HISTORY, 10000)
         self.transport.assert_not_called()
         self.assertEqual(self.meter["requests"], 0)
+
+    def test_disclosure_failure_does_not_pause_prices_or_capital(self):
+        from pmi.market_data.stock_lookup.szse import ANNOUNCEMENTS
+        with SourceRequests.order(), patch.object(SourceRequests, "wait") as wait:
+            self.transport.side_effect = [TimeoutError() for _ in range(5)] + [BytesIO(b"price"), BytesIO(b"capital")]
+            with self.assertRaisesRegex(StockError, "连续断连"):
+                self.inputs(self.sid).fetch("finance", ANNOUNCEMENTS, 10000, json_body={})
+            self.assertEqual(self.inputs(self.sid).fetch("prices", HISTORY, 1000), b"price")
+            self.assertEqual(self.inputs(self.sid).fetch("capital", HISTORY, 1000, closing_shares=True), b"capital")
+        self.assertEqual(self.meter["requests"], 7)
+        self.assertEqual([a.args[0] for a in wait.call_args_list], [.5, 1, 2, 4])
+        self.assertEqual([c.kwargs["timeout"] for c in self.transport.call_args_list], [10]*7)
+
+    def test_server_retry_after_still_applies_to_other_channels(self):
+        from pmi.market_data.stock_lookup.szse import ANNOUNCEMENTS
+        with SourceRequests.order():
+            self.transport.side_effect = HTTPError("", 429, "", {"Retry-After":"120"}, None)
+            with self.assertRaises(StockError):
+                self.inputs(self.sid).fetch("finance", ANNOUNCEMENTS, 10000, json_body={})
+            with self.assertRaises(StockError):
+                self.inputs(self.sid).fetch("prices", HISTORY, 1000)
+        self.assertEqual((self.transport.call_count, self.meter["requests"]), (1, 1))
 
     def test_legacy_stock_boundary_and_changed_fund_boundary_have_separate_evidence(self):
         inputs = self.inputs(self.sid)

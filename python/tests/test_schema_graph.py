@@ -8,6 +8,9 @@ from pmi.http_contract.schema_graph import validator
 class SchemaGraphTests(unittest.TestCase):
     def test_supported_keywords_match_original_engine(self):
         definitions = {
+            'numeric': {'type': 'number'},
+            'optional_amount': {'type': ['integer', 'null']},
+            'optional_label': {'type': ['string', 'null']},
             'number': {'type': 'number', 'minimum': 0},
             'integer': {'type': 'integer', 'enum': [0, 1, 2]},
             'string': {'type': 'string', 'minLength': 1, 'maxLength': 3, 'pattern': '^a'},
@@ -38,6 +41,16 @@ class SchemaGraphTests(unittest.TestCase):
                 slow = Draft202012Validator({**schemas, '$ref': '#/$defs/' + name})
                 self.assertEqual(fast.is_valid(value), slow.is_valid(value))
 
+    def test_large_page_components_have_native_paths(self):
+        from pmi.http_contract import _validator
+        for name in ("DataConsoleSnapshot", "DataConsolePreview", "StockCatalog", "StockResearch",
+                     "StockDetail", "EtfView", "EtfQueryView"):
+            with self.subTest(component=name):
+                compiled = _validator(name)
+                self.assertNotIsInstance(compiled, Draft202012Validator)
+                self.assertFalse(compiled.is_valid({}))
+                self.assertFalse(compiled.is_valid(None))
+
     def test_native_path_and_failure_fallback_keep_original_acceptance(self):
         schemas = {'$defs': {'root': {'type': 'integer', 'enum': [0, 1, 2]}}}
         fast = validator(schemas, 'root')
@@ -48,7 +61,7 @@ class SchemaGraphTests(unittest.TestCase):
         self.assertFalse(fast.is_valid('1'))
 
     def test_unsupported_assertions_fallback_not_silently_pass(self):
-        for rule in [{'not': {'type': 'null'}}, {'type': 'array', 'uniqueItems': True},
+        for rule in [{'type': ['string', 'null'], 'minLength': 3}, {'type': ['integer', 'boolean']}, {'not': {'type': 'null'}}, {'type': 'array', 'uniqueItems': True},
                      {'type': 'number', 'maximum': 2}, {'$ref': '#/$defs/value', 'type': 'string'}]:
             schemas = {'$defs': {'root': rule, 'value': {'type': 'number'}}}
             result = validator(schemas, 'root')

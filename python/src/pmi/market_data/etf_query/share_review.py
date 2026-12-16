@@ -13,6 +13,8 @@ from pdfminer.psexceptions import PSException
 from pdfplumber.utils.exceptions import PdfminerException
 
 from ..stock_lookup.sources import StockError
+from ..storage.database import Database
+from ..storage.originals import Originals, RegisteredOriginal
 from .reports import report_period
 
 CN_DATE = r"(20\d{2})年(\d{1,2})月(\d{1,2})日"
@@ -145,18 +147,64 @@ def _classify(title):
     return "unknown"
 
 
+@lru_cache(maxsize=256)
+def _notice_rows(sid: str, original: RegisteredOriginal) -> frozenset[tuple[str, str, str]]:
+    """按原件指纹缓存核过身份的公告行，不把跨月原件当成某月完整分页。"""
+    from .official import stored_notice_entries
+
+    rows = stored_notice_entries(sid, original.read())
+    if len({url for _, _, url in rows}) != len(rows):
+        raise ValueError("公告链接重复")
+    return frozenset(rows)
+
+
+@lru_cache(maxsize=128)
+def _dividend_date(sid: str, public: str, title: str, url: str, original: RegisteredOriginal) -> str:
+    """用已存公告正文复核分红身份和除息日，不发起请求。"""
+    event = read_event(lambda _: original.read(), sid, public, title, url)[0]
+    if event["data"]["type"] != "dividend":
+        raise ValueError("分红公告与已存事件不符")
+    return event["date"]
+
+
+def verify_notice_rows(database: Database, sid: str, notices: list[tuple[dict, str]],
+                       dividends: list[tuple[dict, str]]) -> None:
+    """只在内存标识能排除折算的行。旧指纹本身不证明证券身份。"""
+    payouts = {(r["public"], r["source"]): (r["date"], doc) for r, doc in dividends}
+    originals = Originals(database).registered(doc for _, doc in notices + dividends)
+    for fact, doc in notices:
+        public, url, title = fact["public"], fact["source"], fact["data"]["title"]
+        try:
+            if (public, title, url) not in _notice_rows(sid, originals[doc]):
+                continue
+            name = _title(title)
+            if _classify(name) == "other":
+                fact["ordinary_notice"] = True
+            elif CASH.search(name) and not SPLIT.search(name) and (public, url) in payouts:
+                effective, document = payouts[public, url]
+                fact["ordinary_notice"] = effective == _dividend_date(sid, public, title, url, originals[document])
+        except (StockError, ValueError, KeyError, IndexError, TypeError, AttributeError, OSError,
+                PSException, PdfminerException):
+            continue
+
+
+def ordinary_period(first: str, last: str, urls: list[str], notices: dict, verified: set) -> bool:
+    """完整回执和原件逐条相符才能排除折算。明确返回零条的区间同样有效。"""
+    rows = [key for key in notices if first <= key[0] <= last]
+    return (len(rows) == len(urls) == len(set(urls))
+            and {url for _, url, _ in rows} == set(urls) and verified.issuperset(rows))
+
+
 @lru_cache(maxsize=512)
-def _saved_titles(database, sid, first, last, originals):
-    from ..storage.originals import Originals
+def _saved_titles(sid, first, last, originals):
     from .official import complete_notice_pages
 
-    source = Originals(database)
     documents = iter(originals)
     def read_page(*_):
         doc = next(documents, None)
         if not doc:
             raise ValueError("缺公告索引原件")
-        return source.get(doc)
+        return doc.read()
     pages = complete_notice_pages(read_page, sid, first, last)
     if len(pages) != len(originals):
         raise ValueError("公告页数与原件不符")
@@ -217,6 +265,14 @@ def review_saved_indexes(database, sid, records):
                 pages[first] = entries
                 break
 
+    if not any(1 in entries and entries[1][0]["status"] == "unresolved" for entries in pages.values()):
+        return
+
+    # 一次核对该基金的索引登记。拆分可能在后续月份才有结果，仍须逐页核对绑定原件。
+    registered = Originals(database).registered(
+        doc for entries in pages.values() for _, doc in entries.values() if isinstance(doc, str)
+    )
+
     def index_at(first):
         entries = pages.get(first)
         if not entries or 1 not in entries:
@@ -224,9 +280,9 @@ def review_saved_indexes(database, sid, records):
         data = entries[1][0]
         if data["status"] not in ("unresolved", "checked") or set(entries) != set(range(1, data["pages"] + 1)):
             return None
-        originals = tuple(entries[i][1] for i in sorted(entries))
         try:
-            notices = _saved_titles(database, sid, first, data["end"], originals)
+            originals = tuple(registered[entries[i][1]] for i in sorted(entries))
+            notices = _saved_titles(sid, first, data["end"], originals)
         except (StockError, KeyError, ValueError, TypeError, OSError):
             return None
         if len(notices) == data.get("total"):
@@ -436,7 +492,8 @@ def event_ranges(reviews, notices, dated_sources, cutoff, payout_limits):
     return [*ranges, *(dict(r, basis="notice", status="risk") for r in risks)]
 
 
-def conversion(on, item, events, ranges, previous_day=None, *, estimates=False, anomaly=False):
+def conversion(on, item, events, ranges, previous_day=None, *, estimates=False, anomaly=False,
+               applicable=None, exceptions=None):
     """只在相邻份额之间应用实际事件。未核实的普通日可按一估算，疑似折算仍留空。"""
     from .performance import number
     by_day = {}
@@ -446,8 +503,10 @@ def conversion(on, item, events, ranges, previous_day=None, *, estimates=False, 
             planned.add(e.get("effective", on))
         if e.get("type") == "split":
             by_day.setdefault(e.get("effective", on), set()).add(number(e.get("factor"), positive=True))
+    if exceptions is None:
+        exceptions = ranges
     if estimates:
-        planned.difference_update(r["start"] for r in ranges if r.get("cancelled_plan"))
+        planned.difference_update(r["start"] for r in exceptions if r.get("cancelled_plan"))
     if planned - by_day.keys():
         return None, "uncertain", "份额拆分安排尚缺生效日的结果公告"
     multiplier = Decimal(1)
@@ -465,15 +524,16 @@ def conversion(on, item, events, ranges, previous_day=None, *, estimates=False, 
         return multiplier, "verified", ""
     if legacy is not None and legacy != 1:
         return legacy, "verified", ""
-    applicable = [r for r in ranges if r["start"] <= on <= r["end"]]
+    if applicable is None:
+        applicable = [r for r in ranges if r["start"] <= on <= r["end"]]
     if any(r["status"] == "checked" and r["basis"] == "report" for r in applicable) and not estimates:
         return Decimal(1), "verified", ""
     first = (date.fromisoformat(previous_day) + timedelta(days=1)).isoformat() if previous_day else on
-    pending = next((r for r in ranges if r.get("pending_from", "9999") <= on
+    pending = next((r for r in exceptions if r.get("pending_from", "9999") <= on
                     and first <= r.get("pending_until", "9999")), None)
     if pending:
         return None, "uncertain", "份额折算公告待核：" + pending.get("detail", "缺生效日期或比例")
-    if estimates and any(r.get("risk") == "split" and r["start"] <= on and first <= r["end"] for r in ranges):
+    if estimates and any(r.get("risk") == "split" and r["start"] <= on and first <= r["end"] for r in exceptions):
         return None, "uncertain", "份额事件的生效日或转换比例待核"
     if estimates and any(r.get("split_change") and not r.get("located") for r in applicable):
         return None, "uncertain", "报告期内发生份额变动，折算生效日待核"
@@ -489,6 +549,10 @@ def conversion(on, item, events, ranges, previous_day=None, *, estimates=False, 
         if any(r["status"] == "unresolved" and not (r.get("unclassified_dates") or r.get("pending_from") or r.get("located"))
                for r in applicable):
             return None, "uncertain", "份额折算事项的日期或比例待核"
+        # 普通份额的独立证据只补缺口。事件、异常跳变、未决事项和不完整分页优先。
+        if (any(r["status"] == "ordinary" for r in applicable)
+                and not any(r["status"] in ("partial", "unresolved", "failed") for r in applicable)):
+            return Decimal(1), "verified", ""
         return Decimal(1), "estimated", ""
     if applicable:
         reason = {"failed":"公告请求失败或分页校验失败", "partial":"公告分页不完整", "unresolved":"公告内容待核"}

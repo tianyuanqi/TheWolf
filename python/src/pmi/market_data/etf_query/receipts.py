@@ -70,28 +70,33 @@ def _params(sql, params, page=None, *, page_size=PAGE):
     return SSE + "?" + urlencode(p)
 
 
+def sse_page(doc: dict, sql: str, page: int, page_size: int, total: int | None = None) -> tuple[int, list]:
+    """新请求和本地原件共用页号、总数和实收行数校验。"""
+    meta = doc.get("pageHelp", {})
+    current = int(meta["total"])
+    rows = doc.get("result")
+    if (
+        doc.get("sqlId") != sql
+        or doc.get("actionErrors")
+        or doc.get("fieldErrors")
+        or int(meta["pageNo"]) != page
+        or int(meta["pageSize"]) != page_size
+        or not isinstance(rows, list)
+        or len(rows) != min(page_size, max(0, current - (page - 1) * page_size))
+        or total not in (None, current)
+        or not 0 <= current <= 100000
+    ):
+        raise ValueError("上交所分页、总数或证券资料不一致")
+    return current, rows
+
+
 def _sse_list(get, sql, params, *, page_size=PAGE):
     page = 1
     total = None
     while True:
         url = _params(sql, params, page, page_size=page_size)
         raw = get(url)
-        doc = json.loads(raw)
-        meta = doc.get("pageHelp", {})
-        current = int(meta["total"])
-        rows = doc.get("result")
-        if (
-            doc.get("sqlId") != sql
-            or doc.get("actionErrors")
-            or doc.get("fieldErrors")
-            or int(meta["pageNo"]) != page
-            or int(meta["pageSize"]) != page_size
-            or not isinstance(rows, list)
-            or len(rows) != min(page_size, max(0, current - (page - 1) * page_size))
-            or total not in (None, current)
-            or not 0 <= current <= 100000
-        ):
-            raise ValueError("上交所分页、总数或证券资料不一致")
+        current, rows = sse_page(json.loads(raw), sql, page, page_size, total)
         yield url, raw, rows
         total = current
         if page * page_size >= current:

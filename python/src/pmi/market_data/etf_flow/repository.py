@@ -103,10 +103,10 @@ class Repository:
         return proof
 
     def load(self, identifier: str, *, verify: bool | None = None,
-             window: tuple[str | None, int, str | None, str] | None = None) -> Loaded:
+             window: tuple[str | None, int, str | None, str] | None = None, metadata_only: bool = False) -> Loaded:
         """装配固定SQL版本；发布/维护verify重放来源，普通读取依赖已验证凭据。"""
         verify = self.verify_reads if verify is None else verify
-        if window is not None and verify:
+        if (window is not None or metadata_only) and verify:
             raise FlowError('etf_incomplete_calculation_inputs')
         if not verify:
             self.store.require_published(identifier)
@@ -131,7 +131,7 @@ class Repository:
         if instant(evidence.confirmed_at) > instant(manifest["selection_at"]):
             raise FlowError("etf_future_evidence")
         if window is None:
-            inputs = self._dataset(manifest["dataset_ref"])
+            inputs = () if metadata_only else self._dataset(manifest["dataset_ref"])
             admissions = tuple(self._admission(ref) if verify else Admission.parse(self.store.get_json(ref))
                                for ref in manifest["admission_refs"])
             calc = Calculator(config, inputs, evidence.adjustments, admissions, selection_at=manifest["selection_at"], end=manifest["end"])
@@ -277,7 +277,7 @@ class Repository:
         dates = [on for on in loaded.calculator.calendar if on < boundary and on <= end]
         while dates:
             block = dates[-60:]
-            calc = self.window_calculator(loaded.config, loaded.evidence, loaded.manifest['admission_refs'],
+            calc = loaded.calculator if loaded.calculator.shared else self.window_calculator(loaded.config, loaded.evidence, loaded.manifest['admission_refs'],
                 loaded.manifest['dataset_ref'], selection_at=loaded.manifest['selection_at'],
                 end=loaded.manifest['end'], view_end=block[-1], period=len(block), group=group)
             for on in reversed(block):
@@ -321,11 +321,11 @@ class Repository:
         return {"snapshot_id": snapshot, "object_id": source_id, "bytes": len(raw),
                 "references": [asdict(s) for s in sources]}
 
-    def holder_report(self, snapshot: str, member: str, report_id: str, on: str) -> dict[str, Any]:
+    def holder_report(self, snapshot: str, member: str, report_id: str, on: str, *, daily_end: str | None = None) -> dict[str, Any]:
         """只读固定发布的可见报告；不读取日度数值、原件或替换请求的报告。"""
         self.store.require_published(object_id(snapshot))
         manifest = exact(self.store.get_json(snapshot), SNAPSHOT_FIELDS)
-        if manifest['format'] not in {'etf-flow-snapshot-v1', 'etf-flow-snapshot-v2'} or day(on) > manifest['end']:
+        if manifest['format'] not in {'etf-flow-snapshot-v1', 'etf-flow-snapshot-v2'} or day(on) > (daily_end or manifest['end']):
             raise FlowError('etf_invalid_evaluation_date', 422)
         if preceding_window(on, 1)[-1] != on:
             raise FlowError('etf_invalid_evaluation_date', 422)

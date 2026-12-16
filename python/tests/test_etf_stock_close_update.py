@@ -80,6 +80,16 @@ class CloseDataTests(unittest.TestCase):
         self.assertEqual([r.start for r in requests], exchange_sessions("SH", day("2023-11-25"), day("2026-11-25")))
         self.assertTrue(all(r.kind == "shares" and r.start == r.end for r in requests))
 
+    def test_fund_plan_follows_config_until_verified_listing(self):
+        runtime, _ = self.etf("2018-04-03")
+        for years in (3, 5, 10, 3):
+            with self.subTest(years=years), patch("pmi.market_data.history_config.HISTORY_YEARS", years):
+                plan = runtime.plan(shares_only=True)
+                first = max("2018-04-03", f"{2026-years}-11-25")
+                self.assertEqual([r.start for r in plan.requests],
+                                 exchange_sessions("SH", day(first), self.clock.date()))
+                self.assertTrue(all(r.kind == "shares" and r.start == r.end for r in plan.requests))
+
     def test_listing_from_local_report_and_unverified_listing(self):
         """从本地基金报告认出上市日；缺少可信上市资料时，零请求并记录原因。"""
         from types import SimpleNamespace
@@ -174,6 +184,39 @@ class CloseDataTests(unittest.TestCase):
             app.start(sid, "close-change", app._plan_id(early))
             self.assertEqual(submit.call_args.args[-1]["price_day"], "2026-11-25")
 
+    def test_publishing_price_rechecks_version_without_decoding_the_old_history(self):
+        from pmi.market_data.stock_lookup.price_update import PriceUpdate
+        store, sid = self.stock_app().store, "601232.SH"
+        key = "api-prices:" + sid
+        with store.transaction() as c:
+            store.write(c, key, {"data": {"rows": [{"date": "2026-11-24"}]}})
+            self.assertIsNone(store.published_price_version(c, sid))
+            store.write(c, key, {"version": "old", "data": {"rows": [{"date": "2026-11-24"}]}})
+            update = PriceUpdate({}, "old", (), None)
+            with patch.object(store, "read", side_effect=AssertionError("不应解码旧行情")):
+                publish_prices(store, c, sid, update)
+                store.write(c, key, {"version": "changed"})
+                with self.assertRaisesRegex(StockError, "刚刚更新"):
+                    publish_prices(store, c, sid, update)
+            self.assertEqual(store.read(c, key), {"version": "changed"})
+
+    def test_shanghai_same_day_uses_one_retry_budget_for_an_empty_table_and_timeout(self):
+        from pmi.market_data.stock_lookup.sources import SourceRequests
+        app, sid, target = self.stock_app(), "601232.SH", "2026-11-25"
+        document = self.root / "listing.json"
+        document.write_text('{"synthetic_listing":"2026-11-25"}')
+        listing = (day(target), "https://www.sse.com.cn/test/listing", document)
+        empty = dict(code=sid[:6], begin=0, end=0, total=0, kline=[])
+        rows = [[20261125, 10, 11, 9, 10, 200, 2000]]
+        full = dict(code=sid[:6], begin=0, end=1, total=1, kline=rows)
+        with (patch.object(StockSource, "read_url", side_effect=[canonical(empty), TimeoutError(), canonical(full)]) as request,
+              patch("pmi.market_data.stock_lookup.listing.listing_for", return_value=listing),
+              patch.object(SourceRequests, "wait") as wait):
+            result = app.prepare_daily_price(sid, self.clock, window=(target, target), allowed_dates=[target])
+        self.assertEqual(result.quote["through"], target)
+        self.assertEqual(request.call_args_list, [request.call_args] * 3)
+        self.assertEqual([c.args[0] for c in wait.call_args_list], [.5, 1.])
+
     def test_shanghai_saved_stock(self):
         """沪市新股首次从上市日取，整批盘后更新只请求次日，失败时原图不动。"""
         app = self.stock_app()
@@ -261,6 +304,19 @@ class CloseDataTests(unittest.TestCase):
             ref = app.store.write(conn, "api-prices:" + sid, quote)
             conn.execute("INSERT OR IGNORE INTO document_original VALUES (?,?)", (ref, version))
         return quote
+
+    def test_console_plans_configured_history_only_after_listing_and_skips_cached_sessions(self):
+        app = self.stock_app()
+        sid, listed = "001234.SZ", "2019-03-01"
+        cached = ["2024-02-01", "2026-11-25"]
+        self.old_prices(app, sid, REPORT_BASIS, cached, listed, "深交所官网个股日行情")
+        for years in (3, 5, 10, 3):
+            with self.subTest(years=years), patch("pmi.market_data.history_config.HISTORY_YEARS", years), app.store.db.read() as c:
+                start = max(listed, f"{2026-years}-11-26")
+                expected = tuple(d for d in exchange_sessions("SZ", day(start), self.clock.date()) if d not in cached)
+                history = price_fill_dates(app.store, c, sid, self.clock, "history")
+                self.assertEqual(history, (start, "2026-11-25", expected, len(expected)))
+                self.assertEqual(price_fill_dates(app.store, c, sid, self.clock, "daily")[2], ())
 
     def test_console_recent_window_starts_after_legacy_rows_and_reports_reused_days(self):
         app = self.stock_app()
@@ -385,6 +441,84 @@ class CloseDataTests(unittest.TestCase):
         reason = app.details(sid)["reason"]
         self.assertIn(target,reason)
         self.assertIn("2026-11-25",reason)
+
+    def test_checked_new_day_while_gap_remains_preserves_original_chart_for_replay(self):
+        from pmi.market_data.stock_lookup.exchange_capital import METHOD
+        app = self.stock_app()
+        sid, published, missing, target = "001234.SZ", "2026-11-23", "2026-11-24", "2026-11-25"
+        old = self.old_prices(app, sid, REPORT_BASIS, [published], published, "深交所官网个股日行情")
+        old.update(calendar_checked=True, values=[])
+        with app.store.transaction() as c:
+            app.store.write(c, "api-prices:" + sid, old)
+            app.store.write(c, "api-job:" + sid, dict(as_of=published, price_day=published, materials=[]))
+            for on in [published, target]:
+                app.store.write(c, f"api-total-shares:{sid}:{on}", dict(stock_id=sid, date=on, shares=100000,
+                    sources=[dict(object_id="合成回执")], method=METHOD, proof="合成股本"))
+        def read_during_save(bar):
+            view = app.research(sid)
+            self.assertEqual(view["valuation"]["date"], target)
+            self.assertEqual(view["valuation"]["cap"], "920000.00")
+            self.assertEqual(app.quotes([sid], quick=True)["items"][0]["date"], target)
+            with app.store.db.read() as c:
+                self.assertEqual(app.store.read(c, "api-job:" + sid)["price_day"], published)
+                self.assertIsNone(app.store.read(c, "price-gap:" + sid))
+        with patch.object(StockSource, "read_url", return_value=canonical(quote_table(sid[:6],target,target))):
+            with self.assertRaisesRegex(StockError, missing):
+                app.prepare_daily_price(sid, self.clock, window=(target,target), allowed_dates=[target],
+                                        on_target=read_during_save)
+        current = app.research(sid)
+        self.assertEqual([r["end"] for r in current["prices"]["daily"]], [published, target])
+        self.assertIsNone(current["prices"]["daily"][-1]["change"])
+        self.assertEqual(current["valuation"]["cap"], "920000.00")
+        self.assertIsNone(current["prices"]["version"])
+        past = app.research(sid, as_of=target)
+        self.assertEqual(past["prices"]["version"], old["version"])
+        self.assertEqual((past["valuation"]["date"], past["valuation"]["cap"]), (published, "1000000"))
+        with app.store.db.read() as c:
+            self.assertEqual(app.store.read(c, "api-prices:" + sid), old)
+            self.assertEqual(app.store.read(c, "price-gap:" + sid)["missing"], [missing])
+        # 模拟未能写下缺日摘要就退出，且此前没有单股订单。
+        with app.store.transaction() as c:
+            c.execute("DELETE FROM state WHERE domain_id=? AND key IN (?,?)",
+                      ("stock-lookup-v1", "price-gap:" + sid, "api-job:" + sid))
+        reopened = StructuredStockLookup(app.store.db, app.source, catalog_root=app.catalog_root)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.research(sid)["valuation"]["cap"], "920000.00")
+        self.assertEqual(reopened.quotes([sid], quick=True)["items"][0]["date"], target)
+        self.assertEqual(reopened.research(sid, as_of=target)["valuation"]["date"], published)
+
+    def test_console_interruption_after_share_commit_keeps_target_across_restart(self):
+        app = self.stock_app()
+        app.source = StockSource(app.source.root, hosts=(*app.source.hosts, "disc.static.szse.cn"))
+        sid, old_day, target = "001234.SZ", "2026-11-16", "2026-11-25"
+        old = self.old_prices(app, sid, REPORT_BASIS, [old_day], old_day, "深交所官网个股日行情")
+        old.update(calendar_checked=True, values=[])
+        with app.store.transaction() as c:
+            app.store.write(c, "api-prices:" + sid, old)
+        days = exchange_sessions("SZ", day("2026-11-17"), day(target))
+        item = dict(run="isolated", asset=sid, kind="price",
+                    price_window=dict(first=days[0], last=target, missing=days))
+        def fetch(url, limit):
+            q = parse_qs(urlsplit(url).query)
+            if q.get("secCode") == [sid[:6]]:
+                return canonical(dict(lastDate=target, data=[dict(now_zgb="2.00")]))
+            if q["txtEndDate"][0] != target:
+                raise InterruptedError("隔离中止")
+            return canonical(quote_table(sid[:6], q["txtBeginDate"][0], target))
+        with patch.object(StockSource, "read_url", side_effect=fetch):
+            with self.assertRaises(InterruptedError):
+                app.console._update_stock_price(item, self.clock)
+        self.assertEqual(item["capital_saved"], target)
+        reopened = StructuredStockLookup(app.store.db, app.source, catalog_root=app.catalog_root)
+        self.addCleanup(reopened.close)
+        with reopened.store.db.read() as c:
+            self.assertIsNone(reopened.store.read(c, "price-gap:" + sid))
+            self.assertIsNone(reopened.store.read(c, "api-job:" + sid))
+            self.assertEqual(reopened.store.read(c, "api-prices:" + sid), old)
+        current = reopened.research(sid)["valuation"]
+        self.assertEqual((current["date"], current["cap"]), (target, "1840000000.00"))
+        self.assertEqual(reopened.quotes([sid], quick=True)["items"][0]["date"], target)
+        self.assertEqual(reopened.research(sid, as_of=target)["valuation"]["date"], old_day)
 
     def test_daily_never_contacts_older_gap(self):
         app = self.stock_app()
@@ -608,13 +742,14 @@ class CloseDataTests(unittest.TestCase):
         self.assertEqual(windows, [(listed, "2026-11-25"), ("2026-11-26", "2026-11-26"), ("2026-11-24", "2026-11-24")])
 
     def test_beijing_first_download_and_following_gaps(self):
-        """北市首次核对换码、上市日并截取日 K；以后缺日逐项列出，整段请求为零。"""
+        """北市首单核对换码，续补带日期。旧响应不能冒充新收盘，已经保存的日子不覆盖。"""
         app = self.stock_app()
         sid, old = "920234.BJ", "830234"
         mapping = "<table><tr><th>序号</th><th>证券简称</th><th>上市日期</th><th>旧代码</th><th>新代码</th></tr>" \
                   "<tr><td>1</td><td>北地研究</td><td>2026/11/24</td><td>830234</td><td>920234</td></tr></table>"
         calls = []
         mismatch = True
+        dates = ["20261123", "20261124", "20261125"]
         def fetch(url, limit, *, before_send=None):
             if before_send:
                 before_send()
@@ -623,7 +758,9 @@ class CloseDataTests(unittest.TestCase):
                 return mapping.encode()
             self.assertIn("/920234.do", url)
             rows = [dict(jsrq=d, zqdm=old if d < "20261125" else sid[:6], jrkp=10, drzd=11, drzx=9, jrsp=10, cjl=233, cjje=2330)
-                    for d in ("20261123", "20261124", "20261125")]
+                    for d in dates]
+            if "20261127" in dates:
+                rows[1]["jrsp"] = 11  # 随整段返回的历史变化不能改写已发布行情
             return b"wolfBars(" + canonical(dict(status=0, code="999999" if mismatch else sid[:6], data=rows)) + b");"
         with patch.object(StockSource, "read_exchange_browser", side_effect=fetch), patch.object(
                 StockSource, "read_url", side_effect=AssertionError("不应访问其他来源")):
@@ -645,8 +782,61 @@ class CloseDataTests(unittest.TestCase):
             with app.store.db.read() as c:
                 self.assertEqual(app.store.read(c, "price-gap:" + sid)["missing"], ["2026-11-26", "2026-11-27"])
                 self.assertEqual(app.store.read(c, "api-prices:" + sid), first.quote)
+            self.assertIn("begin=20261126&end=20261127", calls[-1])
+            with app.store.transaction() as c:
+                job = dict(as_of="2026-11-27", price_day="2026-11-27", request_id="old", lease=0,
+                           materials=[dict(kind="prices", state="failed", coverage="partial", note="旧收盘尚未核实")])
+                app.store.write(c, "api-job:" + sid, job)
+            dates.extend(["20261126", "20261127", "20261130"])
+            self.assertEqual(update_stock_daily(app, self.clock), update_result(["2026-11-26", "2026-11-27"]))
+            self.assertEqual(update_stock_daily(app, self.clock), update_result())
+            with app.store.db.read() as c:
+                latest = app.store.read(c, "api-prices:" + sid)
+                self.assertIsNone(app.store.read(c, "price-gap:" + sid))
+                segment = app.store.read(c, "price-segment:" + sid + ":bse_day_k:2026-11-26:2026-11-27")
+            self.assertEqual(latest["data"]["rows"][:2], first.quote["data"]["rows"])
+            self.assertEqual([r["date"] for r in segment["rows"]], ["2026-11-26", "2026-11-27"])
+            self.assertEqual(latest["data"]["rows"][2:], segment["rows"])
+            self.assertEqual(app.research(sid)["prices"]["daily"][-1]["end"], "2026-11-27")
+            detail = app.details(sid)
+            self.assertIn("2026-11-27 已入库", detail["reason"])
+            self.assertEqual(detail["materials"][0]["coverage"], "complete")
+            self.assertNotIn("旧收盘尚未核实", str(detail))
+            with app.store.db.read() as c:
+                self.assertEqual(app.store.read(c, "api-job:" + sid), job)
         self.assertEqual(calls.count(MAPPING), 1)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(sum("begin=0&end=-1" in url for url in calls), 2)
+        self.assertEqual(sum("begin=20261126&end=20261127" in url for url in calls), 2)
+        self.assertEqual(len(calls), 5)
+
+    def test_beijing_daily_only_then_replay_omitted_history(self):
+        """单日预览只保存允许的日期，随后补历史须可重放随单返回的原件。"""
+        app = self.stock_app()
+        sid, first, target = "920234.BJ", "2026-11-23", "2026-11-25"
+        old = self.old_prices(app, sid, "bse_day_k", [first], first, "北交所官网个股日 K")
+        rows = [dict(jsrq=d, jrkp=10, drzd=11, drzx=9, jrsp=11, cjl=100, cjje=1050)
+                for d in ("20261123", "20261124", "20261125")]
+        raw = b"wolfBars(" + canonical(dict(status=0, data=rows)) + b")"
+        def fetch(url, limit, *, before_send):
+            self.assertIn("begin=20261125&end=20261125", url)
+            before_send()
+            return raw
+        with patch.object(StockSource, "read_exchange_browser", side_effect=fetch) as request:
+            with self.assertRaisesRegex(StockError, "待补 1 天（2026-11-24）"):
+                app.prepare_daily_price(sid, self.clock, window=(target, target), allowed_dates=[target])
+            request.assert_called_once()
+        with app.store.db.read() as c:
+            gap = app.store.read(c, "price-gap:" + sid)
+            self.assertEqual([r["date"] for r in gap["data"]["rows"]], [first, target])
+            self.assertEqual(app.store.read(c, "api-prices:" + sid), old)
+        self.assertEqual(app.research(sid)["prices"]["daily"][-1]["close"], "11")
+        with patch.object(StockSource, "read_exchange_browser", side_effect=AssertionError("已有同股原件")):
+            update = app.prepare_daily_price(sid, self.clock)
+            self.assertEqual(update.days, ("2026-11-24", target))
+            self.assertEqual(update.quote["data"]["rows"][0], old["data"]["rows"][0])
+            with app.store.transaction() as c:
+                publish_prices(app.store, c, sid, update)
+            self.assertEqual(app.prepare_daily_price(sid, self.clock).days, ())
 
     def test_beijing_legacy_uses_earlier_official_mapping(self):
         """老版北市行情没有保存上市日期，先从旧订单的官方对照表找回，再判断缺日。"""
@@ -667,7 +857,10 @@ class CloseDataTests(unittest.TestCase):
                 data = app.store.read(c, "api-prices:" + sid)["data"]
             self.assertEqual((data["listed_on"], data["previous_code"]), (on, "830234"))
             self.clock += timedelta(days=1)
+        with patch.object(StockSource, "read_exchange_browser", return_value=b'wolfBars({"status":0,"data":[]})') as fetch:
             self.assertIn("待补 1 天（2026-11-26）", update_stock_daily(app, self.clock)["failure_reason"])
+            fetch.assert_called_once()
+            self.assertIn("begin=20261126&end=20261126", fetch.call_args.args[0])
 
     def test_sequence(self):
         """指数、ETF、个股依次各跑一次，ETF 失败后个股照常运行。"""

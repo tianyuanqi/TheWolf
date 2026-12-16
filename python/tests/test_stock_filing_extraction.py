@@ -383,6 +383,8 @@ class FilingWorkflowTests(TestCase):
     sid = "001234.SZ"
 
     def setUp(self):
+        # 这组固定原件覆盖 2021 至 2025 五个完整财年。
+        self.enterContext(patch("pmi.market_data.history_config.HISTORY_YEARS", 5))
         temp = TemporaryDirectory(dir="/private/tmp")
         self.addCleanup(temp.cleanup)
         self.app = seed(Path(temp.name))
@@ -554,6 +556,7 @@ class PaginationTests(TestCase):
         self.assertEqual([failure[k] for k in ("declared","expected","received","page")],[2,2,0,1])
         self.assertEqual(Originals(app.store.db).get(failure["object_id"]), bad)
         # 日期不变也不能以少收的两段当作完整目录。
+        locator=reader.split_locator(begin, end)
         inputs.remember_split("finance",locator,3)
         with self.assertRaisesRegex(StockError,"合计"):
             SzseReports(sid,CUTOFF,inputs)._window("finance",begin,end)

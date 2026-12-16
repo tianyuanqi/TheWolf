@@ -9,6 +9,7 @@ from typing import Any, Iterator
 
 from pmi.market_data.read_only import read_bytes
 from pmi.market_data.etf_flow.model import FlowError, canonical, digest, object_id
+from . import state
 from .database import CommitUncertain, Database, StorageError, fsync_directory, location as storage_location, now
 from .documents import Documents
 from .facts import Facts
@@ -19,6 +20,16 @@ from .publications import Publications, ValidationProof
 from .tasks import task_writer
 
 MAX_OBJECT_BYTES = 64 * 1024 * 1024
+
+
+def pool_reference(connection) -> tuple[str | None, bool]:
+    """名单可以独立于当前行情保留。归档版本只为名单、规则及准入作证。"""
+    row = connection.execute("SELECT publication_id FROM current_publication WHERE domain_id='etf' "
+                             "AND subject='etf-flow' AND binding=''").fetchone()
+    if row:
+        return row[0], False
+    snapshot = state.read(connection, 'etf', 'pool-metadata')
+    return (object_id(snapshot), True) if snapshot is not None else (None, False)
 
 
 def location(path: Path, *, directory: bool = True) -> Path:

@@ -6,6 +6,7 @@ import fcntl
 import os
 from pathlib import Path
 import threading
+from time import monotonic
 from typing import Iterator
 
 from .database import Database, StorageError, location
@@ -34,13 +35,26 @@ class Task:
         return current[0] if current else None
 
     @classmethod
-    def acquire(cls, root: Path, parent: Task | None = None) -> Task:
-        """只复用明确传入或当前线程已获准的批次；无授权者不能借全局对象入写。"""
+    def acquire(cls, root: Path, parent: Task | None = None, *, cancel: threading.Event | None = None) -> Task:
+        """只复用获准的批次。带停止信号的更新可在首次入场前等短写事务结束。"""
         current = parent or cls.current(root)
         if current is not None:
             if current.database.root != root:
                 raise StorageError('storage_task_scope_mismatch')
             return current.retain()
+        deadline = monotonic() + 30
+        while True:
+            try:
+                return cls._acquire_once(root)
+            except StorageError as error:
+                if cancel is None or str(error) != 'storage_writer_busy' or monotonic() >= deadline:
+                    raise
+                # 每次失败已释放描述符。等待期间不占连接，不重放业务操作或出站请求。
+                if cancel.wait(.05):
+                    raise InterruptedError('storage_task_cancelled') from error
+
+    @classmethod
+    def _acquire_once(cls, root: Path) -> Task:
         database = Database(root)
         database.check()
         path = root / '.writer.lock'
@@ -116,8 +130,8 @@ class Task:
 
 
 @contextmanager
-def task_writer(root: Path) -> Iterator[Task]:
-    task = Task.acquire(root)
+def task_writer(root: Path, *, cancel: threading.Event | None = None) -> Iterator[Task]:
+    task = Task.acquire(root, cancel=cancel)
     try:
         with task.use():
             yield task

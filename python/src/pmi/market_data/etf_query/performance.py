@@ -1,7 +1,7 @@
 """在可信本地服务按实际交易日对齐行情，按可核实事件计算基金总收益。"""
 
 from decimal import Decimal, InvalidOperation
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import date, timedelta
 from itertools import groupby
@@ -258,6 +258,14 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
     from .share_review import conversion
 
     rows = []
+    # 公告区间按交易日索引一次。保留原顺序及所有跨日待核记录，避免每天重扫十年公告。
+    by_session = defaultdict(list)
+    exceptions = []
+    for r in reviews:
+        for pos in range(bisect_left(dates, r["start"]), bisect_right(dates, r["end"])):
+            by_session[dates[pos]].append(r)
+        if r.get("risk") or r.get("pending_from") or r.get("cancelled_plan"):
+            exceptions.append(r)
     previous_dates = dict(zip(calendar[1:], calendar))
     price_spans, price_risks = _price_checks(reviews if price_reviews is None else price_reviews)
     price_actions = set()
@@ -309,8 +317,10 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
         anomaly = (nav_ratio is not None and share_ratio is not None and abs(nav_ratio - ONE) >= Decimal("0.25")
                    and (nav_ratio - ONE) * (share_ratio - ONE) < 0 and abs(nav_ratio * share_ratio - ONE) <= Decimal("0.15"))
         all_events = [*split_dates[on], *day_events]
+        applicable = by_session.get(on, ())
         ratio, status, review_issue = conversion(on, item, all_events, reviews, prior_date,
-                                                estimates=estimates, anomaly=anomaly)
+                                                estimates=estimates, anomaly=anomaly,
+                                                applicable=applicable, exceptions=exceptions)
         delta = shares - ratio * prior_shares if raw_delta is not None and ratio is not None else None
         change_issue = raw_issue or review_issue or None
         nav_issue = "缺同日原始单位净值" if nav is None else ("净值币种待核" if not nav_unit else None)
@@ -332,9 +342,8 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
             multiplier = (nav * factor * reinvest[0]) / (prev_nav * reinvest[1])
         extra = {}
         if estimates:
-            coverage = [r for r in reviews if r["basis"] == "notices" and r["status"] in ("checked", "unresolved", "indexed")
-                        and r["start"] <= on <= r["end"]]
-            risks = max((r["start"] for r in reviews if r.get("risk") == "income" and r["start"] <= on
+            coverage = [r for r in applicable if r["basis"] == "notices" and r["status"] in ("checked", "unresolved", "indexed")]
+            risks = max((r["start"] for r in exceptions if r.get("risk") == "income" and r["start"] <= on
                          and (on <= r["end"] or prior_date and prior_date < r["end"])), default="")
             multiplier, estimated, issue = _nav_step(on, item, prior, all_events, ratio, status, review_issue,
                                                        coverage, risks, fixed_nav)
@@ -374,7 +383,8 @@ def daily_rows(dates, daily, events, calendar, reviews, *, estimates=False, fixe
     return rows
 
 
-def _performance_window(rows, daily, estimates):
+def performance_window(rows, daily, estimates):
+    """以窗口首日为基准计算收益与回撤，供页面及更新后的缺项检查共用。"""
     visible = [dict(row) for row in rows]
     performance = dict(fund=None, benchmark=None, difference=None, drawdown=None)
     if not visible:
@@ -445,14 +455,14 @@ def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], wind
     rows = daily_rows(dates, daily, events, calendar, reviews, estimates=estimates, fixed_nav=fixed_nav,
                       price_reviews=price_reviews)
     totals = _flow_totals(rows, calendar, estimates, listed)
-    visible, performance = _performance_window(rows[-window:], daily, estimates)
+    visible, performance = performance_window(rows[-window:], daily, estimates)
     if latest_rows is None or not visible:
         return visible, totals, performance
 
     for label, field in (("quote", "close"), ("shares", "shares"), ("flow", "flow")):
         last = next((r for r in reversed(rows) if r[field] is not None), None)
         if last:
-            snapshot = _performance_window([last], daily, estimates)[0][0]
+            snapshot = performance_window([last], daily, estimates)[0][0]
             latest_rows[label] = dict(snapshot, fund_return=None, benchmark_return=None)
 
     # 保留所选窗口的小计，另列最近足日数的同币种、同份额窗口。
@@ -498,7 +508,7 @@ def calculate(dates: list[str], daily: dict, events: dict[str, list[dict]], wind
                 or bench_inputs and "benchmark" not in periods
                 or fund_inputs and bench_inputs and "difference" not in periods):
             continue
-        _, values = _performance_window(rows[end-window:end], daily, estimates)
+        _, values = performance_window(rows[end-window:end], daily, estimates)
         if not bench_inputs:
             values.update(benchmark=None, difference=None)
         use(values, first["date"], last["date"])

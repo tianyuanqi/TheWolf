@@ -1,4 +1,5 @@
 """按本股的日历找缺口，把每个通过校验的交易所区间留给下次续传。"""
+from pmi.market_data import run_log
 from pmi.market_data.index_history_calendar import TradingRange, missing_ranges
 from pmi.market_data.storage.database import StorageError, canonical
 from .sources import StockError, day, invalid, price_start, validate_price_row
@@ -34,8 +35,8 @@ class PriceWindow:
         self.first = min(start, day(min(self.rows))) if self.rows else start
         if origin is None:
             origin = inputs.saved_price_origin(basis)
-        if origin and not requested:
-            self.first = min(self.first, day(origin['first']))
+        # 分段只证明已取得的交易日。未完成的旧任务不能把新任务扩到配置范围以外。
+        # 上方已发布的连续历史仍保留，扩大年限时再复用命中本次窗口的分段。
         material.retained_from = self.first
         spec = material.spec
         for facts in (previous or {}, origin):
@@ -57,8 +58,8 @@ class PriceWindow:
         wanted = set(self.expected)
         # 留存窗口可早于本单，任何恢复、补段和重试均不得扩大用户选择。
         self.allowed = wanted.intersection(spec.get("allowed_dates", wanted))
-        if requested:
-            self.allowed = {on for on in self.allowed if on >= requested}
+        limit = price_start(end).isoformat()
+        self.allowed = {on for on in self.allowed if on >= max(requested or limit, limit)}
         if self.rows.keys() - wanted:
             raise invalid('已有行情与本次核实的上市日、停牌记录或交易日历不符')
         for part in inputs.price_segments(basis, wanted - self.rows.keys()):
@@ -70,10 +71,25 @@ class PriceWindow:
                     self.rows[on] = row
             material.retained.update(r['object_id'] for r in part['files'])
 
+    def fetch_prices(self, url, limit, dates, is_empty):
+        """仅在手动单日请求当天收盘时复查合法空表，旧日期和整段历史按原规则处理。"""
+        plan = self.inputs.plan
+        if (len(dates) != 1 or dates[0] != plan.get("as_of")
+                or not (plan.get("first_click_at") or "allowed_dates" in self.material.spec)):
+            return self.inputs.fetch("prices", url, limit)
+
+        def pending(raw):
+            try:
+                return is_empty(raw)
+            except (ValueError, StockError, TypeError, KeyError, IndexError):
+                # 交还原解析流程，保留原有的错码、错日和归档分界判定。
+                return False
+        return self.inputs.fetch("prices", url, limit, pending=pending)
+
     def notify_target(self):
-        """最近一日已核实后先核股本，旧段不占用这次请求机会。"""
+        """仍缺旧段先核当日股本。行情已齐时由调用方先发布整段再核股本。"""
         row = self.rows.get(str(self.end))
-        if row and self.on_target:
+        if row and self.on_target and self.all_gaps():
             callback, self.on_target = self.on_target, None
             callback(row)
 
@@ -112,6 +128,8 @@ class PriceWindow:
             self.material.spec['source_url'] = url
             self.rows.update((r['date'], r) for r in rows)
             self.notify_target()
+        run_log.event("segment.checked", asset=self.sid, kind="prices", first=min(requested, default=None), last=max(requested, default=None),
+                      count=len(valid), state="valid" if complete_validation and len(valid)==len(requested) else "partial")
         return complete_validation
 
     def history(self):

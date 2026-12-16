@@ -10,21 +10,41 @@ from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
-from . import index_series_update as series
+from . import index_series_update as series, run_log
 from .close_results import UpdateResult, record_update, update_result
-from .index_catalog import get_index
-from .index_history_calendar import closed_window, missing_ranges
-from .index_series_contract import source_url
-from .index_series_fetch import FetchInterrupted, MAX_RESPONSE_BYTES, NetworkBudget
-from .periodic_budget import Budget
+from .index_catalog import IndexDefinition, get_index
+from .index_history_calendar import overview_window
+from .overview_klines import price_plan
+from .index_series_contract import Original, source_url
+from .index_series_fetch import FetchInterrupted, MAX_RESPONSE_BYTES, NetworkBudget, PriceDatesPending
+from .periodic_budget import Budget, ManualGrant
 from .storage import index_store
 from .storage.database import CommitUncertain, Database, now
 from .storage.tasks import task_writer
 
 
+def _price_plan(root: Path, indices: list[IndexDefinition], plans, grant: ManualGrant | None, *, dayk: bool):
+    """已校验的原件和同一轮的滚动请求只需一份。旧授权仍按原始范围检查。"""
+    retained, urls = {}, {}
+    for index in indices:
+        pairs = plans[index.index_id]
+        if grant:
+            spans = [span for span, _ in pairs]
+            if not dayk and any(span.start < grant.first_day for span in spans):
+                raise ValueError("manual_date_outside_grant")
+            retained.update(index_store.unpublished_pairs(root, index, spans, dayk_plan=pairs if dayk else None))
+        for span, sources in pairs:
+            for source in sources:
+                url = source_url(index, source, span)
+                if url not in retained:
+                    urls[url] = MAX_RESPONSE_BYTES
+    return list(urls.items()), retained
+
+
 def update_index_daily(root: Path, codes: Sequence[str], *, clock: Callable[[], datetime], budget: NetworkBudget,
-                       periodic_budget: Budget | None, stop: Event, guard: Callable[[], None]) -> UpdateResult:
-    """所有获准指数都通过后，在同一事务发布行情和一条模块结果。"""
+                       periodic_budget: Budget | None, stop: Event, guard: Callable[[], None],
+                       history=None) -> UpdateResult:
+    """所有获准指数都通过后在同一事务发布。收盘日迟发时放锁，由手动总览稍后复查。"""
     database = Database(root)
     run_id = uuid4().hex
     indices = [get_index(code) for code in codes]
@@ -35,48 +55,78 @@ def update_index_daily(root: Path, codes: Sequence[str], *, clock: Callable[[], 
             raise FetchInterrupted("update_interrupted")
 
     check()
-    with task_writer(root):
+    grant = periodic_budget.options.manual if periodic_budget is not None else None
+    with task_writer(root, cancel=stop if grant else None):
         lease = None
         current_name = ""
+        asset = None
+        stage = "plan"
         try:
-            window = closed_window(clock())
-            gaps = {i.index_id: missing_ranges(window, index_store.published_dates(root, i)) for i in indices}
+            clicked = clock()
+            window = history or overview_window(clicked)
+            windows = {i.index_id: (overview_window(clicked, i.index_id, years=window.years) if window.years else window)
+                       for i in indices}
+            covered = {i.index_id: index_store.covered_dates(root, i, windows[i.index_id]) for i in indices}
+            plans = {i.index_id: price_plan(i, windows[i.index_id], covered[i.index_id]) for i in indices}
+            retained = {}
             if periodic_budget is not None:
-                plan = []
-                for index in indices:
-                    for gap in gaps[index.index_id]:
-                        plan.extend((source_url(index, source, gap), MAX_RESPONSE_BYTES) for source in index.sources)
-                if plan:
-                    lease = periodic_budget.begin(plan, target="index-daily:" + window.anchor_date, automatic=False)
+                plan, retained = _price_plan(root, indices, plans, grant, dayk=bool(window.years))
+                if plan or retained:
+                    prefix = "manual-overview:index:" if grant else "index-daily:"
+                    lease = periodic_budget.begin(plan, target=prefix + window.anchor_date, automatic=False)
                     budget = replace(budget, lease=lease)
             prepared, days = [], set()
+            pending = None
             for index in indices:
-                current_name = index.name
+                current_name, asset = index.name, index.index_id
+                stage = "prices"
                 check()
-                if not gaps[index.index_id]:
+                window = windows[asset]
+                gaps = [span for span, _ in plans[asset]]
+                if not gaps and (not window.years or index_store.published_dates(root, index) == window.dates):
                     continue
                 saved = index_store.read_snapshot(root, index)
                 state = {**index_store.idle_state(index), "job_id": uuid4().hex, "trigger": "manual", "started_at": now(),
                          "target_start": window.start, "target_end": window.end,
                          "previous_snapshot_id": saved["snapshot_id"] if saved else None}
-                manifest, originals = series.candidate(root, index, window, saved, state, incremental=True,
-                    fetch=series.fetch_bounded, budget=budget, stop=stop, guard=check, stage=None)
-                prepared.append((index, state, manifest, originals))
+                run_log.event("prices.start", asset=asset, count=len(gaps),
+                              first=gaps[0].start if gaps else window.start, last=gaps[-1].end if gaps else window.end)
+                try:
+                    manifest, originals = series.candidate(root, index, window, saved, state, incremental=True,
+                        fetch=series.fetch_bounded, budget=budget, stop=stop, guard=check, stage=None, retained=retained)
+                except PriceDatesPending as exc:
+                    if not exc.defer(budget):
+                        raise
+                    # 其他指数的已取原件可先保留，但本轮不能切换任何一条价格。
+                    pending = exc
+                    run_log.event("prices.pending", asset=asset, last=window.end, error=exc)
+                    continue
+                run_log.event("validation.passed", asset=asset, kind="prices", count=len(state["added_dates"]))
+                prepared.append((index, window, state, manifest, originals))
                 days.update(state["added_dates"])
+            if pending:
+                raise pending
             result = update_result(days)
+            stage = "save"
             with database.transaction() as conn:
-                for index, state, manifest, originals in prepared:
-                    current_name = index.name
+                for index, window, state, manifest, originals in prepared:
+                    current_name, asset = index.name, index.index_id
                     check()
                     completed = index_store.publish(root, index, window, manifest, originals, state, incremental=True)
                     index_store.save_status(root, index, completed)
                 check()
                 record_update(conn, run_id, "index_daily", codes, result)
-        except CommitUncertain:
+            run_log.event("prices.saved", count=len(prepared), saved=len(days))
+        except CommitUncertain as exc:
+            run_log.event("prices.unconfirmed", stage=stage, asset=asset, error=exc)
             if lease:
                 lease.finish("periodic_unresolved_batch")
             raise
         except Exception as exc:
+            if isinstance(exc, PriceDatesPending) and exc.defer(budget):
+                lease.finish("source_not_ready")
+                raise
+            run_log.event("prices.failed", stage=stage, asset=asset, error=exc)
             reason = (current_name + "更新失败，" if current_name else "") + series.failure_reason(exc)
             result = update_result(reason=reason)
             try:

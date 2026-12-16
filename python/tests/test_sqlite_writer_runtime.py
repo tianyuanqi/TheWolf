@@ -25,6 +25,70 @@ from backup_sqlite import backup
 
 
 class WriterRuntimeTests(unittest.TestCase):
+    def test_overview_accounting_allows_concurrent_reader_to_recheck_its_version(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pmi.market_data.storage import state
+
+        with tempfile.TemporaryDirectory(prefix='wolf-accounting-', dir='/private/tmp') as directory:
+            db = Database(Path(directory))
+            db.initialize()
+            initialize(db.root, db.root)
+            staged = threading.Event()
+
+            def save():
+                with db.writer(), db.transaction() as connection:
+                    state.write(connection, "periodic", "sample", {"value": "saved"})
+                    staged.set()
+
+            def read():
+                with db.read() as connection:
+                    return state.read(connection, "periodic", "sample")
+
+            with ThreadPoolExecutor(2) as pool, db.watch_changes(shared=True) as unchanged:
+                with db.read(purpose="console_version"):
+                    self.assertIsNone(read())
+                    pending = pool.submit(save)
+                    self.assertTrue(staged.wait(3))
+                    with db._access.condition:
+                        self.assertTrue(db._access.condition.wait_for(lambda: db._access.committing, timeout=1))
+                    next_read = pool.submit(read)
+                    self.assertTrue(unchanged())
+                    self.assertIsNone(read())
+                pending.result(timeout=3)
+                self.assertEqual(next_read.result(timeout=3), {"value": "saved"})
+                self.assertFalse(unchanged())
+
+    def test_active_lease_can_finish_while_an_unrelated_writer_checks_the_lock(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with tempfile.TemporaryDirectory(prefix='wolf-lease-finish-', dir='/private/tmp') as directory:
+            root = Path(directory)
+            db = Database(root)
+            db.initialize()
+            initialize(root, root)
+            budget = Budget(root, root, PeriodicOptions(), Clock())
+            lease = budget.begin([('sample', 65536)], target='synthetic', automatic=False)
+            receipt = lease.charge('sample', 65536)
+            lease.settle(receipt, 128, True)
+            entered = threading.Event()
+
+            def finish():
+                entered.set()
+                lease.finish()
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                # 模拟另一个写者已获取进程锁，尚在核对文件锁的时刻。
+                with db._mutex:
+                    pending = pool.submit(finish)
+                    self.assertTrue(entered.wait(3))
+                    with self.assertRaises(TimeoutError):
+                        pending.result(timeout=.1)
+                pending.result(timeout=3)
+            data = budget.read()
+            self.assertEqual([r["state"] for r in data["batches"]], ["completed"])
+            self.assertEqual([r["id"] for r in data["attempts"]], [receipt])
+            self.assertIsNone(budget.status()["active"])
+
     def test_background_handoff_reuses_quota_task_and_rejects_unrelated_writer(self):
         with tempfile.TemporaryDirectory(prefix='wolf-sql-handoff-', dir='/private/tmp') as directory:
             root = Path(directory)

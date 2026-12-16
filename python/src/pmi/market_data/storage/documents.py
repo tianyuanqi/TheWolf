@@ -9,6 +9,9 @@ from typing import Any, Callable
 from .database import StorageError, digest, identifier
 
 
+_CHUNK_SIZE = 64
+
+
 @dataclass(frozen=True)
 class Reference:
     """仅受信适配器可生成的已保存节点引用，不接受外部JSON伪造。"""
@@ -73,8 +76,8 @@ class Documents:
             return self.node('dict', children=tuple((key, self.encode(value[key], transform, depth + 1)) for key in sorted(value)))
         if type(value) in (list, tuple):
             chunks = []
-            for start in range(0, len(value), 64):
-                children = tuple((None, self.encode(item, transform, depth + 1)) for item in value[start:start + 64])
+            for start in range(0, len(value), _CHUNK_SIZE):
+                children = tuple((None, self.encode(item, transform, depth + 1)) for item in value[start:start + _CHUNK_SIZE])
                 chunks.append((None, self.node('chunk', children=children)))
             return self.node('list', str(len(value)), tuple(chunks))
         raise StorageError('storage_invalid_document_type')
@@ -118,6 +121,69 @@ class Documents:
             decoded = self._decode_roots(list(roots.values()))
             result.update({key: decoded[node] for key, node in roots.items()})
         return result
+
+    def list_tail(self, root: int, limit: int) -> list[Any]:
+        """从已定位的列表末端按原顺序解码少量节点，末尾跨块也核对存储位置。"""
+        descriptor = self.connection.execute("SELECT atom FROM node WHERE id=? AND kind='list'", (root,)).fetchone()
+        if not descriptor or not 1 <= limit <= _CHUNK_SIZE:
+            raise StorageError("storage_invalid_list")
+        size = int(descriptor[0])
+        positions = self.connection.execute(
+            """SELECT part.position,entry.position,entry.child FROM node_edge part
+               JOIN node block ON block.id=part.child AND block.kind='chunk'
+               JOIN node_edge entry ON entry.parent=part.child
+               WHERE part.parent=? AND part.position>=?
+               ORDER BY part.position DESC,entry.position DESC LIMIT ?""",
+            (root, max(0, size - limit) // _CHUNK_SIZE, limit)).fetchall()
+        if len(positions) != min(size, limit) or any(
+                (part, entry) != divmod(size - 1 - i, _CHUNK_SIZE) for i, (part, entry, _) in enumerate(positions)):
+            raise StorageError("storage_invalid_list")
+        nodes = [child for _, _, child in reversed(positions)]
+        values = self._decode_roots(nodes) if nodes else {}
+        return [values[key] for key in nodes]
+
+    def matching_items(self, root: int, field: str, wanted: set[str]) -> list[dict]:
+        """只解码给定字符串字段命中的列表项。检查分块顺序，保留同一原件的多次观察。"""
+        descriptor = self.connection.execute("SELECT atom FROM node WHERE id=? AND kind='list'", (root,)).fetchone()
+        if descriptor is None:
+            raise StorageError('storage_invalid_list')
+        entries = self.connection.execute('''SELECT part.position,item.position,item.child,attr.atom
+            FROM node_edge part JOIN node block ON block.id=part.child AND block.kind='chunk'
+            JOIN node_edge item ON item.parent=part.child
+            JOIN node obj ON obj.id=item.child AND obj.kind='dict'
+            JOIN node_edge prop ON prop.parent=obj.id AND prop.name=?
+            JOIN node attr ON attr.id=prop.child AND attr.kind='str'
+            WHERE part.parent=? ORDER BY part.position,item.position''', (field, root))
+        selected, count = [], 0
+        for part, position, child, value in entries:
+            if (part, position) != divmod(count, _CHUNK_SIZE):
+                raise StorageError('storage_invalid_list')
+            count += 1
+            if value in wanted:
+                selected.append(child)
+        if count != int(descriptor[0]):
+            raise StorageError('storage_invalid_list')
+        result = []
+        for offset in range(0, len(selected), 400):
+            group = selected[offset:offset + 400]
+            values = self._decode_roots(group)
+            result.extend(values[key] for key in group)
+        return result
+
+    def fields(self, root: int) -> dict[str, int]:
+        """取字典各字段的节点引用，允许范围查询跳过无关的长列表。"""
+        rows = self.connection.execute('''SELECT n.kind,e.name,e.child FROM node n
+            LEFT JOIN node_edge e ON e.parent=n.id WHERE n.id=? ORDER BY e.position''', (root,)).fetchall()
+        if not rows or rows[0][0] != 'dict':
+            raise StorageError('storage_invalid_document')
+        fields = {name: child for _, name, child in rows if child is not None}
+        if None in fields or len(fields) != sum(child is not None for _, _, child in rows):
+            raise StorageError('storage_invalid_document')
+        return fields
+
+    def decode_fields(self, fields: dict[str, int]) -> dict[str, Any]:
+        values = self._decode_roots(list(fields.values())) if fields else {}
+        return {name: values[node] for name, node in fields.items()}
 
     def decode(self, root: int) -> Any:
         return self._decode_roots([root])[root]

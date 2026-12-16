@@ -8,10 +8,13 @@ import threading
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from pmi.market_data import SnapshotError, ReadUnavailable
+from pmi.market_data import SnapshotError, ReadUnavailable, work
 from pmi.market_data.activity.model import ActivityError, TWO_MARKET, MARKET_IDS
 from pmi.market_data.index_catalog import OVERVIEW_IDS, get_index
-from pmi.market_data.index_history_calendar import SHANGHAI, closed_window, complete_window, from_manifest_window, missing_ranges
+from pmi.market_data.index_history_calendar import SHANGHAI, overview_window, from_manifest_window
+from .overview_klines import price_plan
+from .overview_policy import PRICE_POLICY
+from .storage import index_store
 from pmi.market_data.index_series_contract import source_url
 from pmi.market_data.periodic_budget import Budget, BudgetError, Lease, MIB
 
@@ -60,13 +63,14 @@ class Coordinator:
 
     def _price_plan(self, index_id: str, window) -> list[tuple[str, int]]:
         index = get_index(index_id)
-        saved = self.data.read_daily(index_id) if index_id in OVERVIEW_IDS else None
-        spans = missing_ranges(window, saved['snapshot']['calendar_dates']) if saved else [window]
-        return [(source_url(index, source, span), MIB) for span in spans for source in index.sources]
+        dates = index_store.covered_dates(self.data._root, index, window)
+        return list(dict.fromkeys((source_url(index, source, span), MIB)
+                                  for span, sources in price_plan(index, window, dates) for source in sources))
 
     def _covered(self, index_id: str, window) -> bool:
         value = self.data.read_daily(index_id)
-        return bool(value and value['format'] == 'v2' and set(window.dates) <= set(value['snapshot']['calendar_dates']))
+        return bool(value and value['format'] == 'v2' and value['snapshot']['source_policy_version'] == PRICE_POLICY
+                    and window.dates == tuple(value['snapshot']['calendar_dates']))
 
     def _update_price(self, code: str, window, lease: Lease, **kwargs) -> dict:
         """将唯一租约和固定窗口传给原更新器；权限与原件校验仍由原路径执行。"""
@@ -86,8 +90,7 @@ class Coordinator:
     def manual_price(self, code: str, **kwargs) -> dict:
         """手动价格沿用异步job回执，租约直到工作线程结束才释放。"""
         self._check()
-        calendar = closed_window if code in OVERVIEW_IDS else complete_window
-        window = calendar(self.budget.clock())
+        window = overview_window(self.budget.clock(), code, include_close=code in OVERVIEW_IDS)
         lease = self._begin(self._price_plan(code, window), target='price:'+code+':'+window.anchor_date, automatic=False)
         self._set('running')
         try:
@@ -100,6 +103,7 @@ class Coordinator:
         return result
 
     def _watch(self, code: str, lease: Lease) -> None:
+        @work.active()
         def wait() -> None:
             reason = 'periodic_unresolved_batch'
             try:
@@ -135,14 +139,16 @@ class Coordinator:
                 return result
             finally:
                 self._finish(lease, reason)
+        price = None
         if series in MARKET_IDS:
-            window = complete_window(datetime.fromisoformat(parameters['anchor_date']+'T00:00:00+08:00'))
+            window = overview_window(datetime.fromisoformat(parameters['anchor_date']+'T00:00:00+08:00'))
         else:
-            window = from_manifest_window(runtime._price(series, parameters['price_snapshot_id']))
-        live_window = complete_window(self.budget.clock())
+            price = runtime._price(series, parameters['price_snapshot_id'])
+            window = from_manifest_window(price)
+        live_window = overview_window(self.budget.clock(), series, include_close=False)
         if series in MARKET_IDS and window.anchor_date != live_window.anchor_date:
             raise ActivityError('invalid_activity_parameters', 422)
-        plan = runtime.network_plan(series, window, refresh_missing=True)
+        plan = runtime.network_plan(series, window, refresh_missing=True, price=price)
         if plan and not set(window.dates) <= set(live_window.dates):
             raise ActivityError('price_binding_unverifiable')
         lease = self._begin(plan, target='activity:'+series+':'+window.anchor_date, automatic=False)
@@ -155,16 +161,20 @@ class Coordinator:
         finally:
             self._finish(lease, reason)
 
+    @work.active()
     def automatic(self, indices: tuple[str, ...], config_id: str, instance: str) -> bool:
         """启动、07:00及睡眠恢复合并到当天同一目标；无缺日则零来源请求。"""
         lease = None
         reason = None
         try:
             self._check()
-            window = complete_window(self.budget.clock())
+            clicked = self.budget.clock()
+            window = overview_window(clicked, include_close=False)
+            windows = {index: overview_window(clicked, index, years=window.years, include_close=False)
+                       for index in indices}
             runtime = self.data._activity_runtime
-            prices = [index for index in indices if not self._covered(index, window)]
-            plan = [request for index in prices for request in self._price_plan(index, window)]
+            prices = [index for index in indices if not self._covered(index, windows[index])]
+            plan = [request for index in prices for request in self._price_plan(index, windows[index])]
             activities = []
             for series in sorted(runtime.options.startup_series, key=lambda x: x == "cn-a-turnover"):
                 try:
@@ -177,11 +187,13 @@ class Coordinator:
                         if series not in prices and (not view or view['format'] != 'v2'):
                             continue
                         target = view['snapshot']['snapshot_id'] if view else None
-                        activity_window = window if series in prices else from_manifest_window(view['snapshot'])
+                        activity_window = windows[series] if series in prices else from_manifest_window(view['snapshot'])
                     current = runtime.current(series, target) if target else None
-                    if series not in prices and current and not current['missing_dates']:
+                    if (series not in prices and current and not current['missing_dates']
+                            and current['coverage_start'] == activity_window.start and current['coverage_end'] == activity_window.end):
                         continue
-                    requests = runtime.network_plan(series, activity_window)
+                    requests = runtime.network_plan(series, activity_window, price=(
+                        None if series in MARKET_IDS or series in prices else view['snapshot']))
                     if requests and not set(activity_window.dates) <= set(window.dates):
                         reason = 'periodic_update_failed'
                         continue
@@ -199,7 +211,7 @@ class Coordinator:
             for index in prices:
                 self._check()
                 try:
-                    self._update_price(index, window, lease, trigger='startup', only_missing=True)
+                    self._update_price(index, windows[index], lease, trigger='startup', only_missing=True)
                     while not self.data.wait_updates(1):
                         if self.stop.is_set():
                             raise BudgetError('periodic_stopped')
@@ -224,10 +236,11 @@ class Coordinator:
                             raise ActivityError('price_binding_unverifiable')
                         target, key = value['snapshot']['snapshot_id'], 'price_snapshot_id'
                         # 价格失败时不拿旧P消费为新窗预留的请求，不把未知绑定为新值。
-                        if series in prices and not self._covered(series, window):
+                        if series in prices and not self._covered(series, windows[series]):
                             continue
                     current = runtime.current(series, target)
-                    if current and not current['missing_dates']:
+                    if (current and not current['missing_dates'] and (series not in MARKET_IDS or
+                            current['coverage_start'] == window.start and current['coverage_end'] == window.end)):
                         continue
                     result = runtime.start(series, 'periodic-'+uuid4().hex,
                         {key: target, 'expected_activity_id': current['activity_id'] if current else None},

@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from datetime import date
 import sqlite3
 
+from pmi.market_data.activity.model import MARKET_IDS
 from pmi.market_data.index_calculations import PERIODS
 from ..periods import period_bounds
+from ..history_config import HISTORY_LIMIT
 from .database import StorageError, identifier
 from .documents import Documents
 from .publications import Publications
@@ -25,7 +27,7 @@ def validate_request(start: str, end: str, frequency: str, periods: tuple[int, .
     """与库中是否有数据无关的范围语法先验证，错误请求不触碰业务表。"""
     try:
         first, last = date.fromisoformat(start), date.fromisoformat(end)
-        if (first.isoformat() != start or last.isoformat() != end or first > last or (last - first).days >= 1100
+        if (first.isoformat() != start or last.isoformat() != end or first > last or (last - first).days >= HISTORY_LIMIT
                 or frequency not in ('daily', 'weekly', 'monthly') or len(set(periods)) != len(periods)
                 or any(type(period) is not int or period not in PERIODS for period in periods)):
             raise ValueError()
@@ -64,7 +66,7 @@ class Ranges:
         self.connection, self.documents = connection, Documents(connection)
         self.publications = Publications(connection)
 
-    def header(self, publication: str, domain: str, subject: str) -> dict:
+    def header(self, publication: str, domain: str, subject: str, *, for_view: bool = False) -> dict:
         row = self.connection.execute('''SELECT n.kind,e.child FROM publication p JOIN document d ON d.id=p.id
             JOIN validation_receipt v ON v.id=p.validation_id JOIN node n ON n.id=d.root
             JOIN node_edge e ON e.parent=n.id AND e.position=0
@@ -73,6 +75,16 @@ class Ranges:
         expected = {'price-v2': 'price_snapshot', 'activity': 'activity_snapshot'}.get(domain)
         if row is None or row[0] != expected:
             raise StorageError('storage_publication_not_found')
+        if for_view and domain == 'activity':
+            # 图表需要绑定说明，逐行映射和全量来源不参与计算。来源另从指定观察回执取。
+            fields = self.documents.fields(row[1])
+            fields.pop('market_calendars', None)
+            fields.pop('sources', None)
+            if subject not in MARKET_IDS:
+                binding = self.documents.fields(fields.pop('binding'))
+                binding.pop('rows', None)
+                return {**self.documents.decode_fields(fields), 'binding': self.documents.decode_fields(binding)}
+            return self.documents.decode_fields(fields)
         return self.documents.decode(row[1])
 
     def dates(self, publication: str, kind: str, instrument: str) -> tuple[str, ...]:
@@ -91,12 +103,11 @@ class Ranges:
             raise StorageError('storage_range_calendar_mismatch')
         return result
 
-    def activity_presence(self, publication: str, series: str, field: str) -> dict[str, bool]:
+    def activity_presence(self, publication: str, series: str, field: str, *, start: str | None = None) -> dict[str, bool]:
         """只查询各日指标的缺失标记供能力说明，不取未请求区间的数值。"""
-        from pmi.market_data.activity.model import MARKET_IDS
         if field not in ('amount', 'volume') or series in MARKET_IDS and field != 'amount':
             raise StorageError('range_parameters_invalid')
-        rows = self.publications.selected_rows(publication, kind='activity', instrument=series)
+        rows = self.publications.selected_rows(publication, kind='activity', instrument=series, start=start)
         references = list(rows.values())
         found: dict[str, list[tuple[str, bool]]] = {}
         for offset in range(0, len(references), 400):

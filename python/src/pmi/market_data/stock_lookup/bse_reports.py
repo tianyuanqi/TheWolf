@@ -1,5 +1,6 @@
 """北交所公司公告查询、原件地址与官方新旧证券代码对照。"""
 
+from pmi.market_data.history_config import history_years
 from html.parser import HTMLParser
 import json
 import re
@@ -123,7 +124,7 @@ class BseReports(SseReports):
         end = f"{int(filing['period_end'][:4])-1}-12-31"
         prior = next((r for r in self.catalog or [] if r["period_end"] == end and not r.get("issue")
                       and r["published_at"] <= filing["published_at"]), None)
-        if (not prior and filing["kind"] != "annual" and int(end[:4]) == self.cutoff.year - 6
+        if (not prior and filing["kind"] != "annual" and int(end[:4]) == self.cutoff.year - history_years() - 1
                 and filing_currency(pages, layout)[0] is None and not self.history_issue):
             # 最早一季需要上年人民币列报作为旁证。只用当时已公开的有效版本，不增加展示期次。
             candidates = [r for r in self.opening_annual.values() if r["published_at"] <= filing["published_at"]]
@@ -201,6 +202,6 @@ class BseReports(SseReports):
         filings = filings_for_title(self.sid, public, issuer.strip(), title, original_url)
         for filing in filings:
             filing["filing_code"] = code
-            if filing["kind"] == "annual" and filing["period_end"] == f"{self.cutoff.year - 6}-12-31":
+            if filing["kind"] == "annual" and filing["period_end"] == f"{self.cutoff.year - history_years() - 1}-12-31":
                 self.opening_annual[key] = filing
         return filings, key

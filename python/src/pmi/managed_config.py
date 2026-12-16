@@ -110,10 +110,12 @@ def parse(raw: str, repo: Path, *, fixed_ports: bool = False) -> tuple[dict, Ser
         raise ValueError('运行基目录须由当前用户独占写入')
     periodic = None
     if 'periodic' in value:
-        from pmi.market_data.periodic_budget import PeriodicOptions
+        from pmi.market_data.periodic_budget import ManualGrant, PeriodicOptions
         policy = value['periodic']
-        if not isinstance(policy, dict) or set(policy) != {'daily_requests', 'daily_bytes', 'monthly_requests', 'monthly_bytes'}:
+        if not isinstance(policy, dict) or set(policy) - {"manual"} != {'daily_requests', 'daily_bytes', 'monthly_requests', 'monthly_bytes'}:
             raise ValueError('周期配置字段无效')
+        if 'manual' in policy:
+            policy = {**policy, 'manual': ManualGrant.parse(policy['manual'])}
         periodic = PeriodicOptions(**policy)
     config = ServiceConfig(root, value['service_port'], (f"http://127.0.0.1:{value['browser_port']}",),
                            index_write_ids=tuple(idx['write_ids']), startup_index_ids=tuple(idx['startup_ids']),
@@ -137,7 +139,7 @@ def service_arguments(value: dict) -> list[str]:
         for series, evidence in act['blocked_series']: args.extend(['--activity-block', f'{series}={evidence}'])
     if 'periodic' in value:
         for key, item in value['periodic'].items():
-            args.extend(['--periodic-'+key.replace('_', '-'), str(item)])
+            args.extend(['--periodic-'+key.replace('_', '-'), json.dumps(item) if key == 'manual' else str(item)])
     etf = value.get('etf_flow')
     if etf is not None:
         args.extend(['--etf-root', etf['root'], '--etf-configuration', etf['configuration'], '--etf-evidence', etf['evidence'],

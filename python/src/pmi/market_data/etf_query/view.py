@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
@@ -250,36 +251,37 @@ def _nav_history(page, daily, sources, fund, chart_rows, events, reviews, estima
                 rows=[records[on] for on in selected])
 
 
-def project(
-    fund: dict,
-    catalog_day: str | None,
-    facts: list[dict],
-    job: dict,
-    *,
-    as_of: str | None = None,
-    report: str | None = None,
-    window: int = 60,
-    nav_page: int | None = None,
-    report_sources: bool = False,
-    estimates: bool = False,
-    dated_metrics: bool = False,
-    notice_segments=(),
-    payout_limits=None,
-    today: date | None = None,
-) -> dict:
-    """每类事实用自己的披露时间。周末公告与上一收盘日可同时展示。"""
-    today = today or datetime.now(SHANGHAI).date()
-    observe = day(as_of) if as_of else today
-    if observe > today or window not in (20, 60, 120, 250):
-        raise StockError("etf_invalid_observation", "观察日或图窗超出可用范围", 422)
-    if nav_page is not None and not 1 <= nav_page <= 9999:
-        raise StockError("etf_invalid_observation", "历史净值页码超出可用范围", 422)
-    if report:
-        day(report)
-    cutoff, market = observe.isoformat(), fund["market"]
+@dataclass
+class DailyContext:
+    """共用的日度事实、实际日历和事件核验范围。保留原精度到各页面计算完毕。"""
+    dates: set[str]
+    daily: dict
+    portfolios: list
+    holders: list
+    notices: dict
+    nav_sources: dict
+    identity: dict
+    market_dates: list
+    notes: list
+    sessions: list
+    flow_calendar: list
+    listing_in_window: str | None
+    fund_unit: str | None
+    currency_label: str
+    event_rows: dict
+    ranges: list
+    price_reviews: list
+
+
+def prepare_daily(fund: dict, catalog_day: str | None, facts: list[dict], *, today: date,
+                  cutoff: str, estimates: bool, dated_metrics: bool, nav_page: int | None = None,
+                  notice_segments=(), payout_limits=None) -> DailyContext:
+    """按同一披露顺序、交易日期和份额范围组装查询页与观察池的计算输入。"""
+    market = fund["market"]
     dates, daily, portfolios, holders, notices = set(), defaultdict(dict), [], [], {}
     events = defaultdict(dict)
     dated_sources = {}
+    ordinary_notices = set()
     reviews = []
     nav_sources = {}
     identity = dict(code=fund["code"], exchange={"SH": "上海证券交易所", "SZ": "深圳证券交易所"}[market])
@@ -350,6 +352,8 @@ def project(
             holders.append(fact)
         elif kind == "notice":
             url = _source_url(fact["source"], market)
+            if fact.get("ordinary_notice") and url:
+                ordinary_notices.add((public, url, data["title"]))
             notices[(public, url, data.get("title"))] = dict(
                 date=on, public=public, source=url, title=data["title"]
             )
@@ -402,14 +406,14 @@ def project(
         if not index or item.get("benchmark_id") != expected_id:
             item.pop("benchmark", None)
         item["expected_benchmark_id"] = expected_id
-    from .share_review import event_ranges, review_ranges
+    from .share_review import event_ranges, ordinary_period, review_ranges
     event_rows = {k: list(v.values()) for k, v in events.items()}
     from .payouts import payout_bounds
     if payout_limits is None:
         payout_limits = payout_bounds([r for r in facts if r["public"] <= cutoff])
     price_reviews = event_ranges(reviews, notices, dated_sources, cutoff, payout_limits)
     if estimates:
-        ranges = price_reviews
+        ranges = list(price_reviews)
         split_days = [on for on, entries in event_rows.items() if any(e.get("type") == "split" for e in entries)]
         for r in ranges:
             if r.get("split_change"):
@@ -418,8 +422,52 @@ def project(
         for start, end_date, checked, urls in notice_segments:
             if checked <= cutoff and set(urls) <= saved_notices:
                 ranges.append(dict(basis="notices", start=start, end=end_date, status="indexed"))
+                # 事后重读原件只用于最新资料。历史查询仍沿用当时已保存的核验结论。
+                if cutoff == today.isoformat() and ordinary_period(start, end_date, urls, notices, ordinary_notices):
+                    ranges.append(dict(basis="notice_index", start=start, end=end_date, status="ordinary"))
     else:
         ranges = review_ranges(reviews)
+    return DailyContext(dates, daily, portfolios, holders, notices, nav_sources, identity, market_dates,
+                        notes, sessions, flow_calendar, listing_in_window, fund_unit, currency_label,
+                        event_rows, ranges, price_reviews)
+
+
+def project(
+    fund: dict,
+    catalog_day: str | None,
+    facts: list[dict],
+    job: dict,
+    *,
+    as_of: str | None = None,
+    report: str | None = None,
+    window: int = 60,
+    nav_page: int | None = None,
+    report_sources: bool = False,
+    estimates: bool = False,
+    dated_metrics: bool = False,
+    notice_segments=(),
+    payout_limits=None,
+    today: date | None = None,
+) -> dict:
+    """每类事实用自己的披露时间。周末公告与上一收盘日可同时展示。"""
+    today = today or datetime.now(SHANGHAI).date()
+    observe = day(as_of) if as_of else today
+    if observe > today or window not in (20, 60, 120, 250):
+        raise StockError("etf_invalid_observation", "观察日或图窗超出可用范围", 422)
+    if nav_page is not None and not 1 <= nav_page <= 9999:
+        raise StockError("etf_invalid_observation", "历史净值页码超出可用范围", 422)
+    if report:
+        day(report)
+    cutoff, market = observe.isoformat(), fund["market"]
+    ctx = prepare_daily(fund, catalog_day, facts, today=today, cutoff=cutoff, estimates=estimates,
+                        dated_metrics=dated_metrics, nav_page=nav_page, notice_segments=notice_segments,
+                        payout_limits=payout_limits)
+    listed = ctx.identity.get("listed")
+    dates, daily, identity, notes = ctx.dates, ctx.daily, ctx.identity, ctx.notes
+    portfolios, holders, notices, nav_sources = ctx.portfolios, ctx.holders, ctx.notices, ctx.nav_sources
+    market_dates, sessions, flow_calendar = ctx.market_dates, ctx.sessions, ctx.flow_calendar
+    listing_in_window, fund_unit, currency_label = ctx.listing_in_window, ctx.fund_unit, ctx.currency_label
+    event_rows, ranges, price_reviews = ctx.event_rows, ctx.ranges, ctx.price_reviews
     latest_rows = {} if dated_metrics else None
     rows, totals, performance = calculate(sessions, daily, event_rows, window, flow_calendar=flow_calendar, reviews=ranges,
                                           price_reviews=price_reviews,
@@ -451,7 +499,7 @@ def project(
             gaps = []
             for row in rows[1:]:
                 on = row["date"]
-                evidence = daily[on].get("verified_events", list(events[on].values()))
+                evidence = daily[on].get("verified_events", event_rows.get(on, []))
                 if any(
                     e.get("type") == "dividend"
                     and not e.get("reinvest_nav")
@@ -511,9 +559,22 @@ def project(
 
 
 def notice_coverage(segments):
-    return [(first, last, checked[:10], disclosed["notice"])
-            for (feed, first), (last, checked, disclosed, _) in segments.items()
-            if feed == "notices" and last and "notice" in disclosed]
+    """只认完整公告查询，持仓报告、缺页及失败区间不能证明已排除折算。"""
+    complete = []
+    for (feed, first), (last, checked, disclosed, pending) in segments.items():
+        if feed != "notices" or pending or not last:
+            continue
+        urls = disclosed.get("notice") if isinstance(disclosed, dict) else None
+        if not isinstance(urls, list) or not all(isinstance(link, str) and link for link in urls):
+            continue
+        try:
+            if not all(date.fromisoformat(d).isoformat() == d for d in (first, last, checked[:10])):
+                continue
+        except (TypeError, ValueError):
+            continue
+        if first <= last <= checked[:10]:
+            complete.append((first, last, checked[:10], urls))
+    return complete
 
 
 def payout_documents(c, sid, cutoff):
@@ -560,18 +621,12 @@ def etf_price_summary(job, projected, materials):
     return summary
 
 
-def read_view(service, sid: str, *, manager_coverage=False, availability=False, **selection) -> dict:
+def read_view(service, sid: str, *, manager_coverage=False, availability=False, quick=False, **selection) -> dict:
     """普通读不创建任务或表，目录和日度、披露事实从同一个本地读事务取得。"""
     from .download import load_fact_rows
-    from .fact_selection import display_facts
-    from .history import checkpoints, window as history_window
-    from .manager import for_company
-    from .nav_coverage import coverage
+    from .history import checkpoints
 
     cutoff = selection.get("as_of")
-    coverage_result, calendar_missing = None, False
-    materials = {}
-    documents = {}
     with service.store.db.read(purpose="etf_detail") as c:
         batch, by_id = service.store.etf_catalog(c)
         fund = by_id.get(sid)
@@ -588,18 +643,41 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
         if selection.get("estimates"):
             selection["notice_segments"] = notice_coverage(segments)
         documents = payout_documents(c, sid, cutoff or datetime.now(SHANGHAI).date().isoformat())
+    moment = service.etf_downloads.clock().astimezone(SHANGHAI)
+    job_status = service.etf_downloads._status(job)
+    def calculate():
+        return _materialize(service, sid, selection.copy(), batch, fund, documents, segments, load_rows,
+                            job, job_status.copy(), moment, manager_coverage, availability, quick=quick)
+
+    # 短资料直接计算。历史查询、分页、口径、订单进度、目录及交易日边界分别固定。
+    if len(load_rows.rows) < 500 or job_status["active"]:
+        return calculate()
+    from ..storage.database import digest
+    key = (sid, load_rows.version(), moment.date(), moment.hour >= 15, datetime.now(SHANGHAI).date(),
+           manager_coverage, availability, digest([selection, fund, batch.get("as_of"), job, job_status,
+                                                    documents, sorted(segments.items())]))
+    return service.store.etf_views.get(key, calculate,
+                                       preview_if=(lambda value: value.get("reports_pending", False)) if quick else None)
+
+
+def _materialize(service, sid, selection, batch, fund, documents, segments, load_rows, job, job_status,
+                 moment, manager_coverage, availability, *, quick=False):
+    from .fact_selection import display_facts
+    from .history import window as history_window
+    from .manager import for_company
+    from .nav_coverage import coverage
+    cutoff = selection.get("as_of")
+    coverage_result, calendar_missing = None, False
+    materials = {}
     facts = load_rows()
     projected = list(display_facts(facts, sid, cutoff))
-    moment = service.etf_downloads.clock()
     nav_coverage = None
     if manager_coverage and not cutoff:
         try:
-            start, end = history_window(moment, fund.get("established"), job.get("start"))
+            start, end = history_window(moment, fund.get("established"))
         except FlowError:
             calendar_missing = True
         else:
-            if job.get("history_version") == 2 and job.get("start"):
-                start = job["start"]
             established = [r["data"]["established"] for r in facts
                            if r["kind"] == "profile" and r["data"].get("established")]
             start = max([start, fund.get("established") or start, *established])
@@ -612,12 +690,22 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
     if availability and not cutoff and not calendar_missing and (facts or job):
         from ..data_console_inventory import etf_coverage_materials
         materials = etf_coverage_materials(fund, moment, facts, projected, job, segments, nav_coverage=nav_coverage)
+    deferred = set() if quick else None
     if documents:
         from .payouts import payout_bounds
-        selection["payout_limits"] = payout_bounds(projected, documents=documents, database=service.store.db)
+        selection["payout_limits"] = payout_bounds(projected, documents=documents, database=service.store.db,
+                                                   deferred=deferred)
     # 用同次读取的订单和行情生成回执，避免跨单拼接目标日与数据。
-    job_status = service.etf_downloads._status(job)
     result = project(fund, batch.get("as_of"), projected, job_status, **selection)
+    if deferred:
+        # 保留同一版本已核实的日值。比较基数和再投资路径都要等完整读取，禁止先画猜测的收益。
+        result["reports_pending"] = True
+        for row in (*result["rows"], *result.get("latest_rows", {}).values()):
+            row.update(price_change=None, fund_return=None, benchmark_return=None)
+            row.pop("price_change_note", None)
+            row.pop("return_estimated", None)
+            row.pop("return_issue", None)
+        result["performance"] = dict(fund=None, benchmark=None, difference=None, drawdown=None)
     if not availability:
         result["job"].pop("result", None)
     else:

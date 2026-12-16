@@ -13,7 +13,7 @@ from .daily_state import State, MonthlyDownloads, BudgetStop, daily_slot, monthl
 from .daily_backup import Protection, fingerprints
 from .daily_fred import IncrementalFred, SCOPE as FRED_SCOPE
 from .download import request, treasury_url
-from .model import SERIES, START, SourceFile, YieldError, months_since
+from .model import SERIES, START, SourceFile, YieldError, earliest, months_since
 from .parsing import treasury, inspect_treasury
 from .store import TreasuryStore
 from .retention import rotate
@@ -162,12 +162,13 @@ class Daily:
         """按美国当前日为上界；月表从旧到新，完整一个月才推进补漏指针。"""
         end = self.clock().astimezone(NEW_YORK).date().isoformat()
         start_month = self.state.value.get('month_cursor')
+        first_prior = (date.fromisoformat(earliest(end)) - timedelta(days=1)).isoformat()
         periods = months_since(self.store.last_dates(), end)
         if start_month:
             periods = [p for p in periods if p >= start_month]
         results = []
         for period in periods:
-            last = self.store.last_dates()
+            last = {s: max(d, first_prior) for s, d in self.store.last_dates().items()}
             after = min(last.values())
             limit = min(end, month_end(period))
             point = self.clock().isoformat()

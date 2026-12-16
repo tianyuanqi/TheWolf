@@ -15,7 +15,8 @@ from pmi.market_data.index_catalog import INDICES
 from sqlite_fixture import price_writer as writer_lock, initialize as initialize_sqlite
 from pmi.service_config import ServiceConfig
 from http_test_support import ReadClient, disk
-from test_index_series_contract import NOW, originals
+from test_index_series_contract import NOW
+from overview_history_fixture import price_response
 
 
 class SeriesClient(ReadClient):
@@ -42,15 +43,15 @@ class SeriesClient(ReadClient):
 
 
 @contextmanager
-def sources(gate=None):
+def sources(gate=None, *, now=NOW):
     calls = []
     def fetch(parent, index, source, window, *args, **kwargs):
         if gate is not None and not gate.wait(4):
             raise AssertionError("合成来源门闩未释放")
         calls.append((index.index_id, source))
-        return next(item for item in originals(index, window) if item.source == source)
+        return price_response(index, source, window, now.isoformat())
     with patch("pmi.market_data.datetime") as clock, patch("pmi.market_data.index_series_update.fetch_bounded", side_effect=fetch):
-        clock.now.return_value = NOW
+        clock.now.return_value = now
         yield calls
 
 
@@ -150,7 +151,9 @@ class IndexSeriesAPITests(unittest.TestCase):
                 self.assertEqual(view["snapshot"]["instrument"]["id"], index_id)
                 self.assertEqual(len(view["snapshot"]["bars"]), 725)
                 views[index_id] = view
-            self.assertEqual(len(calls), 12)
+            self.assertEqual([source for _, source in calls],
+                             ["csindex", "sse", "csindex", "cnindex", "szse", "cnindex", "szse", "sse"])
+            self.assertTrue(all(v["snapshot"]["verification"]["mode"] == "official_only" for v in views.values()))
         self.assertTrue(client.app.state.updates.close())
         offline = self.client()
         before = disk(self.root)
@@ -208,7 +211,7 @@ class IndexSeriesAPITests(unittest.TestCase):
         def notify(code, state):
             notifications.append((code, state["stage"]))
             return real_notify(code, state)
-        with sources() as fetches, patch.object(storage, "_commit", side_effect=commit), \
+        with sources(now=NOW.replace(day=29)) as fetches, patch.object(storage, "_commit", side_effect=commit), \
                 patch.object(client.app.state.updates, "_series_notify", side_effect=notify):
             accepted = client.post(index_id, "uncertain-publication")
             self.assertEqual(accepted.status, 202, accepted.body)
@@ -217,7 +220,7 @@ class IndexSeriesAPITests(unittest.TestCase):
             self.assertIsNone(result["business_status"])
             self.assertEqual(result["job_id"], accepted.json()["job_id"])
             self.assertNotIn((index_id, "completed"), notifications)
-            self.assertEqual(len(fetches), 2)
+            self.assertEqual(fetches, [(index_id, "csindex")])
             self.assertEqual(len(failed), 1)
             self.assertFalse((self.root / "facts.sqlite-journal").exists())
             # A readable committed job cannot retroactively certify this request's durability.
@@ -226,7 +229,7 @@ class IndexSeriesAPITests(unittest.TestCase):
             self.assertEqual(status.json()["stage"], "completed")
             self.assertEqual(client.lookup(index_id, "uncertain-publication").json(), result)
             self.assertEqual(client.post(index_id, "uncertain-publication").json(), accepted.json())
-            self.assertEqual(len(fetches), 2)
+            self.assertEqual(fetches, [(index_id, "csindex")])
             self.assertEqual(client.request(f"/api/index-series/{other}/update").json()["stage"], "idle")
 
     def test_retired_files_are_not_read_or_rewritten(self):
@@ -249,7 +252,7 @@ class IndexSeriesAPITests(unittest.TestCase):
             client.app.state.updates.start_startup()
             client.app.state.updates._startup_thread.join(12)
             self.assertFalse(client.app.state.updates._startup_thread.is_alive())
-            self.assertEqual(len(calls), 4)
+            self.assertEqual(calls, [(ids[0], "csindex"), (ids[1], "cnindex"), (ids[1], "szse")])
             self.assertEqual([r["result"] for r in client.app.state.updates.startup_results], ["business_changed"] * 2)
         self.assertTrue(client.app.state.updates.close())
         reopened = self.client(ids, ids)

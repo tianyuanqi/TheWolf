@@ -64,7 +64,7 @@ class RuntimeTests(unittest.TestCase):
     def test_covered_holiday_zero_requests_and_restart_dedupe(self):
         calls = []
         dates = complete_window(self.clock()).dates
-        def read(_, code, snapshot_id=None): return {'format': 'v2', 'snapshot': {'calendar_dates': dates}}
+        def read(_, code, snapshot_id=None): return {'format': 'v2', 'snapshot': {'calendar_dates': dates, 'source_policy_version': 'index-official-daily-v3'}}
         with patch.object(MarketData, 'read_daily', read), patch.object(MarketData, '_update', side_effect=AssertionError('no update')):
             self.data.periodic_check(INDEX_IDS, 'c', 'i'); self.data.periodic_check(INDEX_IDS, 'c', 'i')
         ledger = self.data._periodic.budget.read()
@@ -161,7 +161,7 @@ class RuntimeTests(unittest.TestCase):
 
 
 class FullBatchTests(unittest.TestCase):
-    def test_normal_twelve_requests_failure_keeps_old_and_next_day(self):
+    def test_four_official_prices_and_two_reports_failure_keeps_old_and_next_day(self):
         from periodic_fixture import seed, transport
         from pmi.market_data.activity.model import TWO_MARKET
         with tempfile.TemporaryDirectory(prefix='wolf-periodic-chain-',dir='/private/tmp') as folder:
@@ -172,18 +172,18 @@ class FullBatchTests(unittest.TestCase):
                 with transport(data):data.periodic_check(INDEX_IDS,'config','instance')
                 status=data.periodic_status()
                 self.assertEqual(status['reason'],None,status)
-                self.assertEqual(status['daily'],{'requests':12,'bytes':10*MIB+2*65536})
+                self.assertEqual(status['daily'],{'requests':6,'bytes':4*MIB+2*65536})
                 self.assertEqual(status['market_anchor_date'],'2026-10-30')
                 for sid in INDEX_IDS:self.assertEqual(data.read_daily(sid)['snapshot']['window']['end'],'2026-10-29')
                 with transport(data):data.periodic_check(INDEX_IDS,'config','new-instance')
-                self.assertEqual(data.periodic_status()['daily']['requests'],12)
+                self.assertEqual(data.periodic_status()['daily']['requests'],6)
                 old=data.read_daily(INDEX_IDS[0])['snapshot']['snapshot_id']
                 clock.set('2026-10-31T07:00:00')
                 with transport(data,lambda:{'fail_ids':[INDEX_IDS[0]]}):data.periodic_check(INDEX_IDS,'config','instance')
                 self.assertEqual(data.read_daily(INDEX_IDS[0])['snapshot']['snapshot_id'],old)
                 self.assertEqual(data.periodic_status()['reason'],'periodic_update_failed')
-                self.assertEqual(data.periodic_status()['daily']['requests'],11)
-                self.assertEqual(data.periodic_status()['monthly']['requests'],23)
+                self.assertEqual(data.periodic_status()['daily']['requests'],6)
+                self.assertEqual(data.periodic_status()['monthly']['requests'],12)
                 before=data._periodic.budget.path.read_bytes()
                 clock.set('2027-01-02T07:00:00')
                 with transport(data):data.periodic_check(INDEX_IDS,'config','instance')

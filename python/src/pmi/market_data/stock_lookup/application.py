@@ -10,6 +10,7 @@ class StockApplication:
         self.preview = lookup.console.preview
         self.update = lookup.console.start
         self.catalog = lookup.catalog
+        self.quotes = lookup.quotes
         self.read_etf = lookup.read_etf
         self.download_etf = lookup.download_etf
         self.favorites = lookup.favorites

@@ -1,27 +1,28 @@
 """数据控制台的只读预览、手动任务以及逐项重试。"""
-from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from collections import Counter
+from concurrent.futures import Future
+from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timedelta
+from pmi.market_data import run_log, work
 import hmac
 import json
 from secrets import token_bytes
 import logging
 from pathlib import Path
-from threading import Event, RLock
-from time import time
+from threading import Event, Lock, RLock, Thread
+from time import monotonic, time
 
 from .data_console_inventory import CALENDAR_PENDING, INTEGRITY_PENDING, ETF_FIELDS, ETF_KINDS, STOCK_KINDS, InventoryInputs, etf_materials, inventory, storage_bytes
 from .etf_flow.model import FlowError
 from .etf_query.history import trading_dates, window
 from .etf_query.fact_selection import display_facts
 from .etf_query.download import RETRY_CODES, daily_changes, issue_text, load_fact_rows, save_batch
-from .stock_lookup.exchange_capital import issued_figure
+from .stock_lookup.exchange_capital import PUBLICATION_WAITS, PublicationPending, issued_figure, may_recheck
 from .storage.originals import Originals
 from .storage.documents import Documents
 from .storage.database import CommitUncertain, digest
 from .stock_lookup.price_segments import PriceGap
 from .stock_lookup.repository import DOMAIN
-from .stock_lookup.mairui_finance import edition_key
 from .stock_lookup.mairui_quota import legacy_used, read_certificates
 from .stock_lookup.peer_quotes import latest_closed
 from .stock_lookup.price_update import price_fill_dates, publish_prices
@@ -70,13 +71,29 @@ class DataConsole:
         self.lookup = lookup
         self.store = lookup.store
         self.clock = clock or (lambda: datetime.now(SHANGHAI))
-        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="data-console")
+        self.pool = work.WorkerPool(max_workers=1, thread_name_prefix="data-console")
         self.lock = RLock()
         self.stop = Event()
         self.active = None
+        self._progress_lock = Lock()
+        self._remaining: Counter[str] = Counter()
         self.preview_key = token_bytes(32)
         self.disk = None
         self.disk_at = None
+        self._warmer = None
+        self._snapshot_lock = RLock()
+        self._observer = ExitStack()
+        self._snapshot = None
+
+    def updating(self, sid: str) -> bool:
+        """从受理至该标的最后一项落库都算进行中。详情读取无需等待批量预览或外部请求。"""
+        with self._progress_lock:
+            return self._remaining[sid] > 0
+
+    def _release_batch(self):
+        with self.lock, self._progress_lock:
+            self._remaining.clear()
+            self.active = None
 
     def measure_storage(self):
         local = Path(__file__).resolve().parents[4] / ".local-data"
@@ -89,15 +106,40 @@ class DataConsole:
         try:
             self.disk = storage_bytes(roots)
             self.disk_at = self.clock().isoformat()
-        except OSError:
+        except OSError as error:
+            run_log.event("inventory.disk_failed", error=error)
             LOG.info("数据控制台的本地占用暂未盘点成功")
 
     def start_inventory(self):
-        self.pool.submit(self.measure_storage)
+        # 不挤占下载队列。完整性检查和首页先启动，空闲时逐标的预解码；不取数、不写库。
+        @work.active()
+        def warm():
+            try:
+                self.measure_storage()
+                if self.stop.wait(1.5):
+                    return
+                with run_log.operation("console.inventory") as result:
+                    rows = self.snapshot(_warming=True)["assets"]
+                    result.update(count=sum(asset["cached"] for asset in rows),
+                                  state="interrupted" if self.stop.is_set() else "completed")
+            except Exception as error:
+                run_log.event("inventory.failed", error=error)
+
+        if self._warmer is None:
+            self._warmer = Thread(target=warm, name="console-inventory", daemon=True)
+            self._warmer.start()
 
     def close(self):
         self.stop.set()
+        if self._warmer:
+            self._warmer.join()
         self.pool.shutdown(wait=True, cancel_futures=True)
+        self.clear_snapshot()
+
+    def clear_snapshot(self):
+        with self._snapshot_lock:
+            self._snapshot = None
+            self._observer.close()
 
     def _certificates(self):
         try:
@@ -153,8 +195,8 @@ class DataConsole:
         saved = inputs.read(None, f"api-total-shares:{sid}:{target}")
         return issued_figure(saved, sid, target, read_original=Originals(self.store.db).get).value is None
 
-    def _assets(self, inputs, now, latest):
-        assets = inventory(inputs, now)
+    def _assets(self, inputs, now, latest, *, warming=False):
+        assets = inventory(inputs, now, stop=self.stop) if warming else inventory(inputs, now)
         for asset in assets:
             for kind, part in asset["materials"].items():
                 item = latest.get((asset["id"], kind))
@@ -200,23 +242,61 @@ class DataConsole:
             and latest[(item["asset"], item["kind"])]["run"] == run["id"] for item in items))
         return public
 
-    def snapshot(self):
-        now = self.clock().astimezone(SHANGHAI)
+    def snapshot(self, *, quick=False, _warming=False):
+        """只复用已完成的盘点。订单预览、写入及其范围复核始终独立读库。"""
+        if quick and self._warmer and self._warmer.is_alive() and not self._snapshot and not self.stop.is_set():
+            # 完整盘点还在解码其他资料，先按独立的固定读点核对前几项。不缓存或参与计划。
+            now = self.clock().astimezone(SHANGHAI)
+            opening, _ = self._read_snapshot(now, *self._certificates(), first_batch=True)
+            if opening["assets"] and not self._snapshot:
+                return opening
+        with self._snapshot_lock:
+            now = self.clock().astimezone(SHANGHAI)
+            certificates, current, notice = self._certificates()
+            if self._warmer is None or self.stop.is_set():
+                return self._read_snapshot(now, certificates, current, notice)[0]
+            key = (now.date(), now.hour >= 15, self.active, notice,
+                   tuple((cert.key, cert.alias, cert.account, cert.limit, cert == current) for cert in certificates))
+            if self._snapshot:
+                prev, since, until, unchanged, payload = self._snapshot
+                if prev == key and now >= since and (until is None or now < until):
+                    # 即使命中也走库身份、模式和异常 journal 检查，不跨页面持有读锁。
+                    with self.store.db.read(purpose="console_version"):
+                        if unchanged():
+                            return dict(json.loads(payload), disk_bytes=self.disk, disk_at=self.disk_at)
+            self.clear_snapshot()
+            try:
+                same = self._observer.enter_context(self.store.db.watch_changes(shared=True))
+                value, times = self._read_snapshot(now, certificates, current, notice, warming=_warming)
+                if not self.stop.is_set() and same():
+                    until = min((at for at in times if at > now), default=None)
+                    payload = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+                    if len(payload) <= 32 * 1048576:
+                        self._snapshot = key, now, until, same, payload
+                return value
+            finally:
+                if not self._snapshot:
+                    self._observer.close()
+
+    def _read_snapshot(self, now, certificates, current, notice, *, warming=False, first_batch=False):
         billing_day = now.date().isoformat()
-        certificates, current, notice = self._certificates()
         certs = {cert.key: cert for cert in certificates}
         with self.store.db.read(purpose="console_snapshot") as c:
             runs = list(self._runs(c))
             latest = self._latest(runs)
-            inputs = InventoryInputs(self.store, c)
-        rows = self._assets(inputs, now, latest)
+            inputs = InventoryInputs(self.store, c, first_batch=first_batch)
+        rows = self._assets(inputs, now, latest, warming=warming)
         assets = {row["id"]: row for row in rows}
-        return dict(day=billing_day, disk_bytes=self.disk, disk_at=self.disk_at,
+        result = dict(day=billing_day, disk_bytes=self.disk, disk_at=self.disk_at,
                     certificates=[dict(cert.balance(inputs, None, billing_day), current=cert == current)
                                   for cert in certificates], certificate_notice=notice,
                     legacy_used=legacy_used(inputs, None, billing_day), assets=rows,
                     runs=[self._public_run(run, items, latest, assets, certs, inputs, billing_day)
                           for run, items in runs])
+        if first_batch:
+            result["inventory_pending"] = True
+            result["assets"] = [row for row in rows if row["cached"]]
+        return result, inputs.disclosure_times
 
     def _finance_progress(self, c, sid, today, latest):
         item = latest.get((sid, "finance"), {})
@@ -259,9 +339,8 @@ class DataConsole:
             elif (key, kind) in windows:
                 detail["price_window"] = windows[key, kind]
             else:
-                job = self.store.read(c, "etf-job:" + key) or {}
                 fund = funds[key]
-                start, end = window(now, fund.get("established"), job.get("start"))
+                start, end = window(now, fund.get("established"))
                 part = asset["materials"].get(kind, {})
                 detail["fund_window"] = dict(first=start, last=end, public=today, manager=fund.get("manager"),
                                              gaps=sorted(part.get("gaps", ())), latest=part.get("last"))
@@ -300,8 +379,9 @@ class DataConsole:
             else:
                 coverage = asset["materials"].get(kind, {})
                 if sid not in fund_windows:
-                    job = self.store.read(c, "etf-job:" + sid) or {}
-                    fund_windows[sid] = window(now, funds.get(sid, {}).get("listed_on"), job.get("start"))
+                    fund = funds.get(sid, {})
+                    inception = max(fund.get("listed_on") or "", fund.get("established") or "")
+                    fund_windows[sid] = window(now, inception or None)
                 first, target = fund_windows[sid]
                 if ETF_FIELDS.keys() <= asset["materials"].keys():
                     gaps = {on for on in coverage["gaps"] if first <= on <= target}
@@ -413,13 +493,19 @@ class DataConsole:
                         item.update(price_window=planned, gaps=planned["missing"], reused=0)
                     self._write_item(c, item)
                     pending.append(item)
-            self.active = request_id
+            with self._progress_lock:
+                self._remaining = Counter(item["asset"] for item in pending)
+                self.active = request_id
+            started = monotonic()
+            run_log.event("batch.start", operation="console", request=request_id, count=len(pending))
             try:
                 future = self.pool.submit(self._execute, pending, current, now)
-            except RuntimeError:
+            except RuntimeError as error:
                 self._settle_batch(pending, "调度失败")
+                run_log.event("batch.end", operation="console", request=request_id, error=error, stage="schedule",
+                              state="failed", failed=len(pending), elapsed_ms=round((monotonic() - started) * 1000))
             else:
-                future.add_done_callback(lambda done: self._observe(done, pending))
+                future.add_done_callback(lambda done: self._observe(done, pending, request_id, started))
         return {"id": request_id}
 
     @staticmethod
@@ -433,16 +519,20 @@ class DataConsole:
         with self.store.transaction() as c:
             self._write_item(c, item)
 
-    def _observe(self, done: Future, pending: list[dict]) -> None:
+    def _observe(self, done: Future, pending: list[dict], request_id: str, started: float) -> None:
         """接收线程池结果，只有持久化完成或已明确中断后才释放批次。"""
         error = None if done.cancelled() else done.exception()
         if error:
             LOG.warning("控制台批次未完成 (%s)", type(error).__name__)
-        if error or done.cancelled() or any(item["status"] in OPEN for item in pending):
+        interrupted = done.cancelled() or any(item["status"] in OPEN for item in pending)
+        if error or interrupted:
             self._settle_batch(pending, "任务中断" if not error else "任务状态保存失败")
         else:
-            with self.lock:
-                self.active = None
+            self._release_batch()
+        failed = sum(item["status"] not in ("updated", "current") for item in pending)
+        state = "interrupted" if interrupted else "completed" if not failed else "partial" if failed < len(pending) else "failed"
+        run_log.event("batch.end", operation="console", request=request_id, count=len(pending), failed=failed,
+                      state="failed" if error else state, error=error, elapsed_ms=round((monotonic() - started) * 1000))
 
     def _settle_batch(self, pending: list[dict], reason: str) -> None:
         """只补已知的本地状态，不重放网络。持续不可写时由读端明确区分未发与待核。"""
@@ -460,50 +550,91 @@ class DataConsole:
         try:
             self.store.save_response(settle)
         except Exception as error:
+            run_log.event("batch.unconfirmed", operation="console", request=pending[0]["run"] if pending else None,
+                          stage="save", error=error)
             LOG.warning("批次状态暂不可确认 (%s)", type(error).__name__)
         finally:
-            with self.lock:
-                self.active = None
+            self._release_batch()
 
     @SourceRequests.order()
     def _execute(self, pending, certificate, now):
-        for item in pending:
-            if self.stop.is_set():
-                return
-            item["status"] = "running"
+        # 同一轮所有标的共用等待时间。先发布可用行情、执行其余项目，再单独核对滞后的快照。
+        # 预览签名、回执顺序保持原样。日行情与份额先入库，慢的财报和持仓排在后面。
+        priority = {"price": 0, "shares": 1, "nav": 2}
+        queue = sorted(pending, key=lambda item: priority.get(item["kind"], 3))
+        for delay in (0, *PUBLICATION_WAITS):
+            if not queue:
+                break
+            if delay:
+                if not may_recheck(now.date().isoformat(), delay):
+                    break
+                run_log.event("publication.wait", request=queue[0]["run"], kind="capital",
+                              count=len(queue), wait_ms=delay * 1000)
+                if self.stop.wait(delay) or not may_recheck(now.date().isoformat()):
+                    break
+            for item in queue:
+                if self.stop.is_set():
+                    return
+                bounds = item.get("price_window") or item.get("fund_window") or {}
+                with run_log.operation("console", request=item["run"], asset=item["asset"], kind=item["kind"],
+                                       first=bounds.get("first"), last=bounds.get("last")) as result:
+                    self._execute_item(item, certificate, now)
+                    if item["status"] not in OPEN:
+                        with self._progress_lock:
+                            self._remaining[item["asset"]] -= 1
+                    result.update(state=item["status"], saved=len(item.get("dates", ())))
+                    for issue in item.get("issues", ()):
+                        run_log.event("validation.issue", stage=issue.get("stage"), code=issue.get("code"),
+                                      first=issue.get("first"), last=issue.get("last"))
+            queue = [item for item in queue if item.get("capital_pending")]
+        for item in queue:
+            if item.pop("capital_pending", False):
+                item.update(status="failed", finished=self.clock().isoformat())
+                self._save_item(item)
+                run_log.event("publication.unavailable", request=item["run"], asset=item["asset"],
+                              kind="capital", last=item["capital_date"])
+
+    def _execute_item(self, item, certificate, now):
+        item["status"] = "running"
+        self._save_item(item)
+        item.setdefault("started", self.clock().isoformat())
+        try:
+            self.lookup.check_writes()
+            sid = item["asset"]
+            with self.store.db.read() as c:
+                fund = self.store.etf_catalog(c)[1].get(sid)
+            if fund is not None:
+                self._update_etf(item, fund, now)
+            elif item["kind"] in STOCK_KINDS:
+                self._update_stock(item, certificate, now)
+            else:
+                raise StockError("console_etf_unavailable", "这只基金已不在当前挂牌目录，保留本地资料")
+        except CommitUncertain:
+            # 已发出请求但事务结果未知。由整批收尾读取持久状态，不能直接再发。
+            raise
+        except StockError as error:
+            run_log.event("item.failed", error=error)
+            if error.code == "console_plan_changed":
+                item["requires_preview"] = True
+            item.update(status="paused" if error.code == "stock_budget" else "failed", note="；".join(filter(None, (error.message, item.get("capital_issue")))))
+        except Exception as error:
+            run_log.event("item.failed", error=error)
+            LOG.warning("数据控制台项目未完成 %s %s (%s)", item["asset"], item["kind"], type(error).__name__)
+            local = isinstance(error, StorageError)
+            note = "本地保存未完成，可重试" if local else "来源响应未通过核对，可重试"
+            bounds = item.get("price_window") or {}
+            dates = item.get("gaps") or [now.date().isoformat()]
+            item.setdefault("issues", []).append(dict(asset=item["asset"], kind=item["kind"],
+                first=bounds.get("first", min(dates)), last=bounds.get("last", max(dates)),
+                source="本地资料库" if local else "标的已配置来源", stage="save" if local else "parse",
+                code="save_failed" if local else "request_failed", reason=note))
+            item.update(status="failed", note=note)
+        if item.get("capital_pending") and item["status"] == "running":
             self._save_item(item)
-            item["started"] = self.clock().isoformat()
-            try:
-                self.lookup.check_writes()
-                sid = item["asset"]
-                with self.store.db.read() as c:
-                    fund = self.store.etf_catalog(c)[1].get(sid)
-                if fund is not None:
-                    self._update_etf(item, fund, now)
-                elif item["kind"] in STOCK_KINDS:
-                    self._update_stock(item, certificate, now)
-                else:
-                    raise StockError("console_etf_unavailable", "这只基金已不在当前挂牌目录，保留本地资料")
-            except CommitUncertain:
-                # 已发出请求但事务结果未知。由整批收尾读取持久状态，不能直接再发。
-                raise
-            except StockError as error:
-                if error.code == "console_plan_changed":
-                    item["requires_preview"] = True
-                item.update(status="paused" if error.code == "stock_budget" else "failed", note="；".join(filter(None, (error.message, item.get("capital_issue")))))
-            except Exception as error:
-                LOG.warning("数据控制台项目未完成 %s %s (%s)", item["asset"], item["kind"], type(error).__name__)
-                local = isinstance(error, StorageError)
-                note = "本地保存未完成，可重试" if local else "来源响应未通过核对，可重试"
-                bounds = item.get("price_window") or {}
-                dates = item.get("gaps") or [now.date().isoformat()]
-                item.setdefault("issues", []).append(dict(asset=item["asset"], kind=item["kind"],
-                    first=bounds.get("first", min(dates)), last=bounds.get("last", max(dates)),
-                    source="本地资料库" if local else "标的已配置来源", stage="save" if local else "parse",
-                    code="save_failed" if local else "request_failed", reason=note))
-                item.update(status="failed", note=note)
-            item["finished"] = self.clock().astimezone(SHANGHAI).isoformat()
-            self._save_item(item)
+            return
+        item.pop("capital_pending", None)
+        item["finished"] = self.clock().astimezone(SHANGHAI).isoformat()
+        self._save_item(item)
 
     def _update_stock(self, item, certificate, now):
         sid = item["asset"]
@@ -512,29 +643,27 @@ class DataConsole:
                 job = self.store.read(c, "api-job:" + sid) or {}
                 if job.get("request_id") in self.lookup.running or job.get("lease", 0) > time():
                     raise StockError("console_stock_busy", "个股页正在更新这只股票，可稍后重试")
-            self.lookup.console_updates.add(sid)
-        try:
-            if item["kind"] == "price":
-                self._update_stock_price(item, now)
-                return
+        if item["kind"] == "price":
+            self._update_stock_price(item, now)
+        else:
             self._update_finance(item, certificate, now)
-        finally:
-            with self.lookup.work_lock:
-                self.lookup.console_updates.discard(sid)
 
     def _update_stock_price(self, item, now):
         sid = item["asset"]
         planned = item.get("price_window")
         bounds = (planned["first"], planned["last"]) if planned else None
-        checked = False
+        checked = pending = False
         def check_capital(bar):
-            nonlocal checked
+            nonlocal checked, pending
             checked = True
             target = bar["date"]
             try:
                 capital = self.lookup.prepare_daily_capital(sid, now, bar)
             except StockError as error:
+                run_log.event("validation.failed", kind="capital", error=error, last=target)
                 item.update(capital_date=target, capital_issue=f"{target} 总股本待补 · {error.message}")
+                pending = (isinstance(error, PublicationPending) and may_recheck(target)
+                           and SourceRequests.capital_remaining(sid) > 0)
                 return
             if not capital:
                 return
@@ -547,6 +676,18 @@ class DataConsole:
                 self._write_item(c, dict(item, note=f"已补入 {target} 交易所总股本"))
             self.store.save_response(save_capital, self.stop)
             item["capital_saved"] = target
+            run_log.event("validation.passed", kind="capital", last=target, saved=1)
+
+        if item.pop("capital_pending", False):
+            item.pop("capital_issue", None)
+            check_capital({"date": item["capital_date"]})
+            if pending:
+                item.update(capital_pending=True, note=item["capital_issue"])
+            elif item.get("capital_issue"):
+                item.update(status="failed", note=item["capital_issue"])
+            else:
+                item.update(status="updated", note=f"已核实 {item['capital_date']} 交易所总股本")
+            return
 
         try:
             update = self.lookup.prepare_daily_price(sid, now, window=bounds, on_target=check_capital,
@@ -560,6 +701,8 @@ class DataConsole:
             note = f"本次区间已核齐，整段行情待发布，历史仍缺 {len(gap.preview['missing'])} 日"
             item.update(status="failed" if item.get("capital_issue") else "updated" if item["dates"] else "current",
                         note="；".join(filter(None, (note, item.get("capital_issue")))))
+            if pending:
+                item.update(status="running", capital_pending=True)
             return
         status = "updated" if update.days else "current"
         note = ""
@@ -574,11 +717,14 @@ class DataConsole:
             self._write_item(c, dict(item, **saved))
         self.store.save_response(save_prices, self.stop)
         item.update(saved)
+        run_log.event("validation.passed", kind="prices", saved=len(update.added_days), last=update.quote["through"])
         if planned and planned["last"] != update.quote["through"]:
             raise StockError("console_price_date", "尚无本次目标日的已核实收盘价")
         if not checked:
             check_capital(update.quote["data"]["rows"][-1])
-        if item.get("capital_issue"):
+        if pending:
+            item.update(status="running", capital_pending=True, note=item["capital_issue"])
+        elif item.get("capital_issue"):
             item.update(status="failed", note="行情已保存。" + item["capital_issue"])
         elif item.get("capital_saved"):
             item.update(status="updated", note=f"已补入 {item['capital_saved']} 交易所总股本")
@@ -615,18 +761,15 @@ class DataConsole:
                 spent = self.store.read(c, meter) or 0
                 context = dict(as_of=cutoff, requests=spent, max_requests=plan["max_requests"])
                 part = {}
-                before = {}
-                if kind == "finance":
-                    before = {edition_key(row): row for row in self.store.read(c, "api-finance:" + sid) or []}
                 action(c, context, part)
                 if context["requests"] != spent:
                     self.store.write(c, meter, context["requests"])
-                if kind == "finance":
-                    after = self.store.read(c, "api-finance:" + sid) or []
-                    dates = sorted({row["row"]["date"] for row in after if before.get(edition_key(row)) != row})
+                # 只有实际发布才计算变更日期。请求记账和留存公告时不反复读取整份财报。
+                if kind == "finance" and part:
                     issue = part.get("note") or ""
                     incomplete = part.get("coverage") == "partial" or part.get("state") == "failed"
-                    self._write_item(c, dict(self.store.read(c, key), dates=dates))
+                    if "dates" in part:
+                        self._write_item(c, dict(self.store.read(c, key), dates=part["dates"]))
             return True
 
         if "allowed_tables" in item:
@@ -647,6 +790,7 @@ class DataConsole:
         if quota_pause:
             item.update(status="paused", note=quota_pause[0])
         elif incomplete:
+            run_log.event("validation.issue", stage="coverage", code="finance_incomplete", last=cutoff)
             item.update(status="failed", note=issue)
         else:
             item.update(status="updated" if item["dates"] else "current",
@@ -662,89 +806,85 @@ class DataConsole:
         with downloads.lock:
             if downloads.status(sid)["active"]:
                 raise StockError("console_etf_busy", "标的查询正在更新这只基金，可稍后重试")
-            downloads.console_updates.add(sid)
-        try:
-            with self.store.db.read() as c:
-                load_rows = load_fact_rows(self.store, c, sid, day, include_local_pcf=False)
-                prior = self.store.read(c, "etf-job:" + sid) or {}
-            old = load_rows()
+        planned = item.get("price_window")
+        # 已核齐的区间只需统计该段复用量。存在缺口时保留全历史供来源选择及版本核对。
+        first_day = planned["first"] if planned and not planned["missing"] else None
+        with self.store.db.read() as c:
+            load_rows = load_fact_rows(self.store, c, sid, day, include_local_pcf=False, daily_from=first_day)
+        old = load_rows()
+        if approved:
+            if approved["manager"] != fund.get("manager"):
+                raise StockError("console_plan_changed", "基金管理人已变化，请重新预览")
+            start, end, day = approved["first"], approved["last"], approved["public"]
+            now = datetime.fromisoformat(day + now.isoformat()[10:])
+        else:
+            start, end = window(now, fund.get("established"))
+        if planned:
+            start, end = planned["first"], planned["last"]
+        job = dict(start=start, end=end, clicked=now.isoformat(), console_kinds=(kind,),
+                   check_writes=self.lookup.check_writes, reserve=downloads.request_meter(sid, self._item_key(item), self.stop))
+        if planned:
+            wanted = set(planned["missing"])
+            job["wanted_dates"] = wanted
+            observed = {}
+            for row in display_facts(old, sid):
+                if row["kind"] == "daily" and start <= row["date"] <= end:
+                    observed.setdefault(row["date"], {}).update(row["data"])
+            item["reused"] = sum(all(values.get(field) is not None for field in ETF_FIELDS[kind])
+                                 for values in observed.values())
+        notes, problems = [], []
+        if planned:
+            wanted.difference_update(on for on, values in observed.items()
+                                     if all(values.get(field) is not None for field in ETF_FIELDS[kind]))
+        if planned and not wanted:
+            item.update(status="current", note="所选范围已有资料，检查无新增")
+            return
+        versions = {}
+        daily_changes(versions, old)
+        for batch, note in downloads.provider.collect(self.store, fund, job, old, self.stop):
+            batch_issues = getattr(batch, "issues", ())
+            problems.extend(dict(problem, asset=sid) for problem in batch_issues)
+            if note and not any(note == p["reason"] for p in batch_issues):
+                notes.append(note)
+            records = selected_etf_records(kind, batch)
+            document = getattr(batch, "document", None) if kind == "holdings" else None
             if approved:
-                if approved["manager"] != fund.get("manager"):
-                    raise StockError("console_plan_changed", "基金管理人已变化，请重新预览")
-                start, end, day = approved["first"], approved["last"], approved["public"]
-                now = datetime.fromisoformat(day + now.isoformat()[10:])
-            else:
-                start, end = window(now, None, prior.get("start"))
-            planned = item.get("price_window")
-            if planned:
-                start, end = planned["first"], planned["last"]
-            job = dict(start=start, end=end, clicked=now.isoformat(), console_kinds=(kind,),
-                       check_writes=self.lookup.check_writes, reserve=downloads.request_meter(sid, self._item_key(item), self.stop))
-            if planned:
-                wanted = set(planned["missing"])
-                job["wanted_dates"] = wanted
-                observed = {}
-                for row in display_facts(old, sid):
-                    if row["kind"] == "daily" and start <= row["date"] <= end:
-                        observed.setdefault(row["date"], {}).update(row["data"])
-                item["reused"] = sum(all(values.get(field) is not None for field in ETF_FIELDS[kind])
-                                     for values in observed.values())
-            notes, problems = [], []
-            if planned:
-                wanted.difference_update(on for on, values in observed.items()
-                                         if all(values.get(field) is not None for field in ETF_FIELDS[kind]))
-            if planned and not wanted:
-                item.update(status="current", note="所选范围已有资料，检查无新增")
-                return
-            versions = {}
-            daily_changes(versions, old)
-            for batch, note in downloads.provider.collect(self.store, fund, job, old, self.stop):
-                batch_issues = getattr(batch, "issues", ())
-                problems.extend(dict(problem, asset=sid) for problem in batch_issues)
-                if note and not any(note == p["reason"] for p in batch_issues):
-                    notes.append(note)
-                records = selected_etf_records(kind, batch)
-                document = getattr(batch, "document", None) if kind == "holdings" else None
-                if approved:
-                    records = [r for r in records if start <= r["date"] <= end and r["public"] <= day]
-                    if document and not (start <= document["period"] <= end and document["public"] <= day):
-                        document = None
-                if document and (not planned or document.get("period") in wanted):
-                    document = dict(document, selection="holdings")
-                else:
+                records = [r for r in records if start <= r["date"] <= end and r["public"] <= day]
+                if document and not (start <= document["period"] <= end and document["public"] <= day):
                     document = None
-                if planned:
-                    records = [row for row in records if row["date"] in wanted]
-                checkpoint = getattr(batch, "checkpoint", None)
-                stamp = self.clock().astimezone(SHANGHAI).isoformat()
-                records = daily_changes(versions, records, stamp[:10])
-                if not (records or checkpoint or document or getattr(batch, "mapping", None)
-                        or getattr(batch, "archive_evidence", None)):
-                    continue
-                def save(c):
-                    self.lookup.check_writes()
-                    _, changes = save_batch(self.store, c, sid, batch, records, stamp, document=document)
-                    if changes.get(kind):
-                        dates = sorted(set(item["dates"]) | changes[kind])
-                        self._write_item(c, dict(item, dates=dates))
-                    return changes.get(kind, set())
-                changed = self.store.save_response(save, self.stop)
-                if changed:
-                    item["dates"] = sorted(set(item["dates"]) | changed)
-            covered, _, _ = etf_materials(self.store, None, sid, fund, now)
-            current = covered[kind]
-            remaining = set(current["gaps"])
+            if document and (not planned or document.get("period") in wanted):
+                document = dict(document, selection="holdings")
+            else:
+                document = None
             if planned:
-                remaining.intersection_update(planned["missing"])
-            failed = any(problem["code"] in RETRY_CODES for problem in problems)
-            item["issues"] = problems
-            state = "failed" if remaining or failed or not current["count"] else ("updated" if item["dates"] else "current")
-            messages = [*(issue_text(p) for p in problems), *notes]
-            item.update(status=state, note="；".join(dict.fromkeys(messages))[:1400] or current.get("issue", "") or
-                        ("仍有已知资料待补" if state == "failed" else "检查无新增" if state == "current" else ""))
-        finally:
-            with downloads.lock:
-                downloads.console_updates.discard(sid)
+                records = [row for row in records if row["date"] in wanted]
+            checkpoint = getattr(batch, "checkpoint", None)
+            stamp = self.clock().astimezone(SHANGHAI).isoformat()
+            records = daily_changes(versions, records, stamp[:10])
+            if not (records or checkpoint or document or getattr(batch, "mapping", None)
+                    or getattr(batch, "archive_evidence", None)):
+                continue
+            def save(c):
+                self.lookup.check_writes()
+                _, changes = save_batch(self.store, c, sid, batch, records, stamp, document=document)
+                if changes.get(kind):
+                    dates = sorted(set(item["dates"]) | changes[kind])
+                    self._write_item(c, dict(item, dates=dates))
+                return changes.get(kind, set())
+            changed = self.store.save_response(save, self.stop)
+            if changed:
+                item["dates"] = sorted(set(item["dates"]) | changed)
+        covered, _, _ = etf_materials(self.store, None, sid, fund, now)
+        current = covered[kind]
+        remaining = set(current["gaps"])
+        if planned:
+            remaining.intersection_update(planned["missing"])
+        failed = any(problem["code"] in RETRY_CODES for problem in problems)
+        item["issues"] = problems
+        state = "failed" if remaining or failed or not current["count"] else ("updated" if item["dates"] else "current")
+        messages = [*(issue_text(p) for p in problems), *notes]
+        item.update(status=state, note="；".join(dict.fromkeys(messages))[:1400] or current.get("issue", "") or
+                    ("仍有已知资料待补" if state == "failed" else "检查无新增" if state == "current" else ""))
 
 
 def selected_etf_records(kind, batch):

@@ -15,7 +15,8 @@ from pmi.market_data.storage import index_store as store
 from pmi.market_data.activity import fetch, runtime
 from pmi.market_data.activity.model import INDEX_IDS, TWO_MARKET, Original, canonical
 from pmi.market_data.index_catalog import get_index
-from pmi.market_data.index_history_calendar import complete_window, SHANGHAI
+from pmi.market_data.index_history_calendar import overview_window, SHANGHAI
+from overview_history_fixture import price_response, price_items
 from pmi.market_data.index_series_contract import build_manifest
 from sqlite_fixture import price_writer as writer_lock, initialize as initialize_sqlite, set_activity_budget
 from pmi.market_data.periodic_budget import initialize, MIB
@@ -43,7 +44,10 @@ def activity_original(data: MarketData, series: str, dates: list[str]) -> Origin
     index = get_index(series)
     price = data.read_daily(series)['snapshot']
     rows = []
+    selected = set(dates)
     for v in price['bars']:
+        if v['trade_date'] not in selected:
+            continue
         stamp = int(datetime.fromisoformat(v['trade_date']).replace(tzinfo=SHANGHAI).timestamp()*1000)
         rows.append([str(stamp),v['close'],v['high'],v['open'],v['low'],v['close'],'0','0','123000000.00','10000','0'])
     body = {'code':'200','message':'','data':{'indexCode':index.code,'indexName':index.name,'indexEName':index.english_name,
@@ -51,26 +55,35 @@ def activity_original(data: MarketData, series: str, dates: list[str]) -> Origin
     return Original('cnindex-raw', canonical(body), url(series,dates), '2026-10-31T00:00:00Z', '2026-10-31T00:00:01Z')
 
 
-def seed(root: Path, anchor='2026-10-29') -> None:
-    """创建隔离旧版本，供一个新增交易日消耗12次的独立预期。"""
+def seed(root: Path, anchor='2026-10-29', *, market=TWO_MARKET) -> None:
+    """创建隔离旧版本，单日仅补四份官方行情和缺失的市场日报。"""
     for name in ('data','activity','runtime','cache'):
         (root/name).mkdir(mode=0o700)
     price_root = activity_root = root/'data'
     initialize_sqlite(price_root)
-    window = complete_window(datetime.fromisoformat(anchor+'T07:00:00+08:00'))
+    clicked = datetime.fromisoformat(anchor+'T07:00:00+08:00')
     with writer_lock(price_root):
         for sid in INDEX_IDS:
-            index = get_index(sid); items = price_originals(index, window)
+            index = get_index(sid)
+            window = overview_window(clicked, sid)
+            items = price_items(index, window)
             store.prepare_directories(price_root,index)
             store.publish(price_root,index,window,build_manifest(index,window,items),items,{**state(index, 'seed-'+index.code),'target_start':window.start,'target_end':window.end})
     ledger = price_root/'facts.sqlite'
     set_activity_budget(price_root, canonical({'cycle':'fixture','attempts':0,'bytes':0,'limit_attempts':2200,'limit_bytes':160*MIB}))
-    data = MarketData(price_root,{},activity_options=ActivityOptions(activity_root,write_series=(*INDEX_IDS,TWO_MARKET),max_attempts=2200,max_bytes=160*MIB,budget_cycle='fixture',budget_ledger=ledger))
-    def obtain(series, dates, options, cancel): return activity_original(data, series, dates)
-    with patch.object(fetch,'fetch',obtain):
-        for ordinal,sid in enumerate((*INDEX_IDS,TWO_MARKET)):
-            key = 'anchor_date' if sid==TWO_MARKET else 'price_snapshot_id'
-            target = anchor if sid==TWO_MARKET else data.read_daily(sid)['snapshot']['snapshot_id']
+    data = MarketData(price_root,{},activity_options=ActivityOptions(activity_root,write_series=(*INDEX_IDS,market),max_attempts=2200,max_bytes=160*MIB,budget_cycle='fixture',budget_ledger=ledger))
+    def obtain(series, dates, options, cancel):
+        if series == 'bse-a-json':
+            from test_three_market import original
+            return original('bse', dates[0])
+        return activity_original(data, series, dates)
+    def history(index, span, options, cancel):
+        return price_response(index, 'eastmoney', span, span.end+'T08:00:00Z')
+
+    with patch.object(fetch,'fetch',obtain), patch.object(fetch, 'earlier_quantity', history):
+        for ordinal,sid in enumerate((*INDEX_IDS,market)):
+            key = 'anchor_date' if sid==market else 'price_snapshot_id'
+            target = anchor if sid==market else data.read_daily(sid)['snapshot']['snapshot_id']
             result = data.activity('start',sid,'seed-'+str(ordinal), {key:target,'expected_activity_id':None},'fixture','fixture')
             assert result['state']=='completed', result
     data.close_updates(); initialize(price_root,activity_root)
@@ -87,7 +100,7 @@ def transport(data: MarketData, control=lambda: {}):
         success = False
         try:
             if index.index_id in control().get('fail_ids',[]): raise SnapshotError('source_fetch_failed')
-            result = next(x for x in price_originals(index,window) if x.source==source)
+            result = price_response(index, source, window, window.end+'T08:00:00Z')
             success = True
             return result
         finally:
@@ -108,12 +121,15 @@ def transport(data: MarketData, control=lambda: {}):
                 series,dates='sse-a-json',[query['SEARCH_DATE'][0]]
             else:
                 series='szse:'+query['indexCode'][0]+':price'
-                dates=data.read_daily(series)['snapshot']['calendar_dates']
+                dates=[day for day in data.read_daily(series)['snapshot']['calendar_dates']
+                       if query['startDate'][0] <= day <= query['endDate'][0]]
             original=activity_original(data,series,dates)
             assert original.url==request.full_url
             return Response(original)
     with ExitStack() as stack:
         stack.enter_context(patch('pmi.market_data.index_series_update.fetch_bounded',price))
+        stack.enter_context(patch.object(price_fetch, '_transfer', lambda index, source, window, entry, stop:
+                                          price_response(index, source, window, window.end+'T08:00:00Z')))
         stack.enter_context(patch.object(price_fetch,'MIN_HOST_INTERVAL_SECONDS',0))
         stack.enter_context(patch.object(fetch,'build_opener',lambda *args:Opener()))
         yield

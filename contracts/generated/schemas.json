@@ -340,6 +340,9 @@
     "Boundary_0cf53b03801753c1": {
       "$ref": "#/$defs/PublicDigest"
     },
+    "Boundary_0d3c7d176544971e": {
+      "type": "string"
+    },
     "Boundary_0d9829ac02f2632c": {
       "$ref": "#/$defs/ObjectId"
     },
@@ -353,7 +356,9 @@
       "type": "string"
     },
     "Boundary_0f3bcea4c016431c": {
-      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "enum": [
+        "1"
+      ],
       "type": "string"
     },
     "Boundary_0ffd1e97a29908b9": {
@@ -522,12 +527,7 @@
       "type": "string"
     },
     "Boundary_22a1ab10a967a025": {
-      "enum": [
-        "20",
-        "60",
-        "120",
-        "250"
-      ],
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
       "type": "string"
     },
     "Boundary_2358982219272671": {
@@ -565,6 +565,10 @@
     },
     "Boundary_27330a4dca0ba9fc": {
       "$ref": "#/$defs/PublicDigest"
+    },
+    "Boundary_28216dcf38415a92": {
+      "pattern": "^[1-9][0-9]{0,3}$",
+      "type": "string"
     },
     "Boundary_2856415d2e10d1de": {
       "type": "string"
@@ -647,6 +651,9 @@
     "Boundary_3325a7c1a7fe9141": {
       "type": "string"
     },
+    "Boundary_339406967f59f218": {
+      "$ref": "#/$defs/PublicDigest"
+    },
     "Boundary_33d3b6f2e48eaa51": {
       "type": "string"
     },
@@ -667,6 +674,10 @@
       "type": "string"
     },
     "Boundary_36089ef5e2bb4004": {
+      "type": "string"
+    },
+    "Boundary_363be6e263b15b66": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
     "Boundary_36bd952c913e4826": {
@@ -727,6 +738,12 @@
     "Boundary_40a86b6ec15fe71c": {
       "type": "string"
     },
+    "Boundary_4128a742ff61b5fa": {
+      "enum": [
+        "1"
+      ],
+      "type": "string"
+    },
     "Boundary_417e65aadf4dca57": {
       "enum": [
         "GET"
@@ -773,6 +790,9 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_483ab2d35997b249": {
+      "type": "string"
+    },
     "Boundary_48d767f05a45213d": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
@@ -794,6 +814,11 @@
     },
     "Boundary_4ca88dfffeda9639": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_4cd95a619f96ee64": {
+      "maxLength": 199,
+      "pattern": "^[0-9]{6}\\.(SH|SZ|BJ)(,[0-9]{6}\\.(SH|SZ|BJ)){0,19}$",
       "type": "string"
     },
     "Boundary_4d1a7455796e3d96": {
@@ -823,6 +848,10 @@
       "type": "string"
     },
     "Boundary_4fb840cc568b1625": {
+      "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_50c4d2a73d808847": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
@@ -885,6 +914,9 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_5a4c49fa6d33dd36": {
+      "type": "string"
+    },
     "Boundary_5aeee1ef5afe33f1": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
@@ -910,6 +942,10 @@
     },
     "Boundary_5f3aa701b2f3ca01": {
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
+      "type": "string"
+    },
+    "Boundary_5f410ad3b2f54aba": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_5f5efff4e8c1fcc2": {
@@ -976,6 +1012,10 @@
     "Boundary_6ae3d02d6ffd1527": {
       "description": "省略时为open,high,low,close；不允许重复字段，由业务校验拒绝。",
       "pattern": "^(?:open|high|low|close)(?:,(?:open|high|low|close)){0,3}$(?![\\s\\S])",
+      "type": "string"
+    },
+    "Boundary_6b5d7ec6a4396f05": {
+      "minLength": 1,
       "type": "string"
     },
     "Boundary_6b63817d45f7ef63": {
@@ -1161,11 +1201,18 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_7edbe1126f3d8214": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_7fa33db139d521b3": {
       "minLength": 1,
       "type": "string"
     },
     "Boundary_80ab7e02ac8f91ea": {
+      "type": "string"
+    },
+    "Boundary_80c29f63e7ba4a15": {
       "type": "string"
     },
     "Boundary_80fcc338956a405f": {
@@ -1298,6 +1345,9 @@
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
+    "Boundary_91d241dcc360b085": {
+      "$ref": "#/$defs/PublicDigest"
+    },
     "Boundary_92717ee01c05a5c6": {
       "$ref": "#/$defs/ObjectId"
     },
@@ -1335,7 +1385,12 @@
       "type": "string"
     },
     "Boundary_967bf97f0e507a68": {
-      "pattern": "^[1-9][0-9]{0,3}$",
+      "enum": [
+        "20",
+        "60",
+        "120",
+        "250"
+      ],
       "type": "string"
     },
     "Boundary_967f4595d75f2937": {
@@ -1457,6 +1512,10 @@
       "const": "0",
       "type": "string"
     },
+    "Boundary_aa528c0622228e60": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_aade8081bfbe8b84": {
       "type": "string"
     },
@@ -1517,6 +1576,10 @@
     "Boundary_b18426d749d30a96": {
       "type": "string"
     },
+    "Boundary_b231e5c2bba7d247": {
+      "const": "0",
+      "type": "string"
+    },
     "Boundary_b297af1f5815f64d": {
       "enum": [
         "sse:000001:price",
@@ -1544,6 +1607,12 @@
       "type": "string"
     },
     "Boundary_b47da80d0a1770a3": {
+      "type": "string"
+    },
+    "Boundary_b492b2ad621e9d05": {
+      "enum": [
+        "GET"
+      ],
       "type": "string"
     },
     "Boundary_b4c018c977809625": {
@@ -1733,6 +1802,9 @@
       "const": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers",
       "type": "string"
     },
+    "Boundary_c9c0e4d1fa9227b4": {
+      "type": "string"
+    },
     "Boundary_ca9ad6b42ea83e60": {
       "$ref": "#/$defs/IndexSeriesId"
     },
@@ -1751,6 +1823,9 @@
         "GET"
       ],
       "type": "string"
+    },
+    "Boundary_d03a49be6f085baa": {
+      "$ref": "#/$defs/RequestId"
     },
     "Boundary_d0cf6954d50fd868": {
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
@@ -1831,11 +1906,20 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_dc3525111bdc821d": {
+      "type": "string"
+    },
     "Boundary_dcdd73609d1e702e": {
       "type": "string"
     },
     "Boundary_dcf409abbd936c23": {
       "minLength": 1,
+      "type": "string"
+    },
+    "Boundary_dd664b9eac563427": {
+      "enum": [
+        "1"
+      ],
       "type": "string"
     },
     "Boundary_de8fc96bb55f0939": {
@@ -2114,7 +2198,18 @@
       "minLength": 1,
       "type": "string"
     },
+    "Boundary_f86bd66fb4fb2c25": {
+      "minLength": 1,
+      "type": "string"
+    },
     "Boundary_f8a16c47f8c8af2b": {
+      "type": "string"
+    },
+    "Boundary_f8b219fe910af11b": {
+      "enum": [
+        "GET",
+        "POST"
+      ],
       "type": "string"
     },
     "Boundary_f8e11c432d6de1b5": {
@@ -2152,6 +2247,12 @@
       "type": "string"
     },
     "Boundary_fc19e52fce2afa2b": {
+      "type": "string"
+    },
+    "Boundary_fc3f0de487352f92": {
+      "enum": [
+        "1"
+      ],
       "type": "string"
     },
     "Boundary_fd0ff43a5af71b0e": {
@@ -2757,7 +2858,10 @@
           "$ref": "#/$defs/Day"
         },
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "daily": {
@@ -2874,7 +2978,10 @@
           "$ref": "#/$defs/Day"
         },
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "definitions": {
@@ -3053,7 +3160,7 @@
           "items": {
             "$ref": "#/$defs/CompactIndexBar"
           },
-          "maxItems": 1100,
+          "maxItems": 3660,
           "type": "array"
         }
       },
@@ -3610,6 +3717,10 @@
               "type": "null"
             }
           ]
+        },
+        "inventory_pending": {
+          "description": "仅 quick=1 冷启动时可返回。清单只含首批已核实的标的，须随后完整读取，再计数或开启更新。",
+          "type": "boolean"
         },
         "legacy_used": {
           "type": "integer"
@@ -6081,6 +6192,41 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$",
           "type": "string"
         },
+        "daily_sources": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "enum": [
+                  "shares",
+                  "nav",
+                  "close",
+                  "amount",
+                  "volume"
+                ],
+                "type": "string"
+              },
+              "host": {
+                "maxLength": 255,
+                "type": "string"
+              },
+              "public_day": {
+                "$ref": "#/$defs/Day"
+              },
+              "reference": {
+                "$ref": "#/$defs/PublicDigest"
+              }
+            },
+            "required": [
+              "field",
+              "public_day",
+              "host",
+              "reference"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "disabled_date": {
           "anyOf": [
             {
@@ -7664,6 +7810,10 @@
           },
           "type": "array"
         },
+        "reports_pending": {
+          "description": "仅 quick=1 时可返回。旧报告的分红证据仍需解析，依赖它的涨跌幅和跟踪收益留空。以相同参数去掉 quick 重读完整结果。",
+          "type": "boolean"
+        },
         "rows": {
           "items": {
             "$ref": "#/$defs/EtfQueryRow"
@@ -8359,6 +8509,9 @@
         "context": {
           "$ref": "#/$defs/EtfContext"
         },
+        "daily_end": {
+          "$ref": "#/$defs/Day"
+        },
         "data_status": {
           "$ref": "#/$defs/EtfDataStatus"
         },
@@ -8695,7 +8848,7 @@
             "$ref": "#/$defs/IndexSeriesEvidenceRef"
           },
           "maxItems": 2,
-          "minItems": 2,
+          "minItems": 1,
           "type": "array"
         },
         "high": {
@@ -9065,7 +9218,7 @@
           "items": {
             "$ref": "#/$defs/IndexSeriesCalculationBar"
           },
-          "maxItems": 1100,
+          "maxItems": 3660,
           "type": "array"
         }
       },
@@ -9083,7 +9236,10 @@
           "$ref": "#/$defs/Day"
         },
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "daily": {
@@ -9306,7 +9462,9 @@
         "provider": {
           "enum": [
             "csindex",
-            "cnindex"
+            "cnindex",
+            "sse",
+            "szse"
           ],
           "type": "string"
         },
@@ -9415,6 +9573,13 @@
         "supported_years": {
           "items": {
             "enum": [
+              2016,
+              2017,
+              2018,
+              2019,
+              2020,
+              2021,
+              2022,
               2023,
               2024,
               2025,
@@ -9422,7 +9587,7 @@
             ],
             "type": "integer"
           },
-          "maxItems": 4,
+          "maxItems": 11,
           "minItems": 4,
           "type": "array"
         },
@@ -9780,7 +9945,9 @@
         "provider": {
           "enum": [
             "csindex",
-            "cnindex"
+            "cnindex",
+            "sse",
+            "szse"
           ],
           "type": "string"
         },
@@ -9928,7 +10095,10 @@
           "$ref": "#/$defs/Day"
         },
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "formula_version": {
@@ -10011,7 +10181,10 @@
       "additionalProperties": false,
       "properties": {
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "catalog_version": {
@@ -10032,12 +10205,16 @@
           "items": {
             "$ref": "#/$defs/IndexSeriesSourcePolicy"
           },
-          "maxItems": 2,
+          "maxItems": 3,
           "minItems": 2,
           "type": "array"
         },
         "window_years": {
-          "const": 3,
+          "enum": [
+            3,
+            5,
+            10
+          ],
           "type": "integer"
         }
       },
@@ -10302,7 +10479,7 @@
           "items": {
             "$ref": "#/$defs/IndexSeriesRetrievalSource"
           },
-          "minItems": 2,
+          "minItems": 1,
           "type": "array"
         }
       },
@@ -10364,7 +10541,10 @@
           "type": "array"
         },
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "catalog_version": {
@@ -10378,7 +10558,7 @@
           "items": {
             "$ref": "#/$defs/IndexSeriesEvidence"
           },
-          "minItems": 2,
+          "minItems": 1,
           "type": "array"
         },
         "instrument": {
@@ -10456,14 +10636,17 @@
       "enum": [
         "csindex",
         "cnindex",
-        "eastmoney"
+        "eastmoney",
+        "sse",
+        "szse"
       ],
       "type": "string"
     },
     "IndexSeriesSourcePolicy": {
       "enum": [
         "index-csindex-eastmoney-exact-v1",
-        "index-cnindex-eastmoney-rounding-aware-v1"
+        "index-cnindex-eastmoney-rounding-aware-v1",
+        "index-official-daily-v3"
       ],
       "type": "string"
     },
@@ -10572,7 +10755,7 @@
             "$ref": "#/$defs/IndexSeriesEvidenceRef"
           },
           "maxItems": 2,
-          "minItems": 2,
+          "minItems": 1,
           "type": "array"
         },
         "trade_date": {
@@ -10708,6 +10891,8 @@
             "preparing",
             "fetching_csindex",
             "fetching_cnindex",
+            "fetching_sse",
+            "fetching_szse",
             "fetching_eastmoney",
             "validating",
             "publishing",
@@ -10788,8 +10973,15 @@
       "additionalProperties": false,
       "properties": {
         "comparison_decimals": {
-          "const": 2,
-          "type": "integer"
+          "anyOf": [
+            {
+              "const": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "comparison_rounding": {
           "anyOf": [
@@ -10811,24 +11003,37 @@
         "mode": {
           "enum": [
             "exact",
-            "rounding_aware"
+            "rounding_aware",
+            "official_only"
           ],
           "type": "string"
         },
         "primary_source": {
           "enum": [
             "csindex",
-            "cnindex"
+            "cnindex",
+            "sse",
+            "szse"
           ],
           "type": "string"
         },
         "result": {
-          "const": "matched",
+          "enum": [
+            "matched",
+            "locally_validated"
+          ],
           "type": "string"
         },
         "verification_source": {
-          "const": "eastmoney",
-          "type": "string"
+          "anyOf": [
+            {
+              "const": "eastmoney",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -10923,7 +11128,9 @@
         "version": {
           "enum": [
             "three-natural-years-before-shanghai-day-v1",
-            "three-natural-years-through-shanghai-close-v1"
+            "three-natural-years-through-shanghai-close-v1",
+            "overview-before-shanghai-day-v2",
+            "overview-through-shanghai-close-v2"
           ],
           "type": "string"
         }
@@ -11772,7 +11979,10 @@
                   "$ref": "#/$defs/ObjectId"
                 },
                 "comparison": {
-                  "const": "exact_available_values_match",
+                  "enum": [
+                    "exact_available_values_match",
+                    "instrument_and_date"
+                  ],
                   "type": "string"
                 },
                 "price_object_id": {
@@ -12177,15 +12387,14 @@
                     "items": {
                       "$ref": "#/$defs/MarketActivityFact"
                     },
-                    "maxItems": 2,
+                    "maxItems": 3,
                     "minItems": 1,
                     "type": "array"
                   }
                 },
                 "required": [
                   "sse",
-                  "szse",
-                  "bse"
+                  "szse"
                 ],
                 "type": "object"
               },
@@ -12318,7 +12527,7 @@
           "items": {
             "$ref": "#/$defs/MarketActivityObservedSource"
           },
-          "maxItems": 2200,
+          "maxItems": 10980,
           "minItems": 1,
           "type": "array"
         }
@@ -12619,6 +12828,11 @@
           "type": "string"
         },
         "window_years": {
+          "enum": [
+            3,
+            5,
+            10
+          ],
           "type": "integer"
         }
       },
@@ -13042,7 +13256,7 @@
                     "items": {
                       "$ref": "#/$defs/MarketActivityFact"
                     },
-                    "maxItems": 2,
+                    "maxItems": 3,
                     "minItems": 1,
                     "type": "array"
                   }
@@ -13321,6 +13535,34 @@
           "const": "overview-periodic-ledger-v1",
           "type": "string"
         },
+        "manual": {
+          "additionalProperties": false,
+          "properties": {
+            "activity_requests": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "daily_requests": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "first_day": {
+              "$ref": "#/$defs/Day"
+            },
+            "index_requests": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "since": {
+              "$ref": "#/$defs/Day"
+            }
+          },
+          "required": [
+            "since",
+            "first_day"
+          ],
+          "type": "object"
+        },
         "monthly_bytes": {
           "type": "integer"
         },
@@ -13351,6 +13593,80 @@
         "charging",
         "ledger_version",
         "scope_id"
+      ],
+      "type": "object"
+    },
+    "OverviewRun": {
+      "additionalProperties": false,
+      "properties": {
+        "config_id": {
+          "$ref": "#/$defs/PublicDigest"
+        },
+        "instance_id": {
+          "$ref": "#/$defs/PublicInstanceId"
+        },
+        "request_id": {
+          "$ref": "#/$defs/RequestId"
+        },
+        "results": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "message": {
+                "maxLength": 400,
+                "type": "string"
+              },
+              "name": {
+                "maxLength": 80,
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "success",
+                  "no_new_data",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              "updated_dates": {
+                "items": {
+                  "$ref": "#/$defs/Day"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "name",
+              "state",
+              "message",
+              "updated_dates"
+            ],
+            "type": "object"
+          },
+          "maxItems": 6,
+          "type": "array"
+        },
+        "stage": {
+          "maxLength": 120,
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "unknown"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "instance_id",
+        "config_id",
+        "state",
+        "stage",
+        "results"
       ],
       "type": "object"
     },
@@ -13913,6 +14229,14 @@
         "enabled": {
           "type": "boolean"
         },
+        "history_years": {
+          "enum": [
+            3,
+            5,
+            10
+          ],
+          "type": "integer"
+        },
         "job_active": {
           "type": "boolean"
         },
@@ -14311,6 +14635,35 @@
         "market",
         "name",
         "pinyin"
+      ],
+      "type": "object"
+    },
+    "StockListQuote": {
+      "additionalProperties": false,
+      "properties": {
+        "change_pct": {
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "close": {
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "type": "string"
+        },
+        "date": {
+          "$ref": "#/$defs/Day"
+        },
+        "id": {
+          "$ref": "#/$defs/StockLookupId"
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "close",
+        "change_pct"
       ],
       "type": "object"
     },
@@ -14728,6 +15081,22 @@
       },
       "type": "array"
     },
+    "StockQuotes": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/StockListQuote"
+          },
+          "maxItems": 20,
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
     "StockRecent": {
       "additionalProperties": false,
       "properties": {
@@ -15036,7 +15405,10 @@
                   "$ref": "#/$defs/ObjectId"
                 },
                 "comparison": {
-                  "const": "exact_available_values_match",
+                  "enum": [
+                    "exact_available_values_match",
+                    "instrument_and_date"
+                  ],
                   "type": "string"
                 },
                 "price_object_id": {
@@ -15124,7 +15496,7 @@
           "items": {
             "$ref": "#/$defs/StoredDateRange"
           },
-          "maxItems": 1100,
+          "maxItems": 3660,
           "minItems": 1,
           "type": "array"
         },
@@ -15533,7 +15905,7 @@
           "items": {
             "$ref": "#/$defs/StoredDateRange"
           },
-          "maxItems": 1100,
+          "maxItems": 3660,
           "minItems": 1,
           "type": "array"
         },
@@ -15673,7 +16045,10 @@
           ]
         },
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "formula_version": {
@@ -15808,7 +16183,10 @@
           ]
         },
         "calendar_version": {
-          "const": "cn-indices-sse-szse-2023-2026-v1",
+          "enum": [
+            "cn-indices-sse-szse-2023-2026-v1",
+            "cn-indices-sse-szse-2016-2026-v2"
+          ],
           "type": "string"
         },
         "formula_version": {
@@ -15848,7 +16226,7 @@
           "items": {
             "$ref": "#/$defs/StoredDateRange"
           },
-          "maxItems": 1100,
+          "maxItems": 3660,
           "minItems": 1,
           "type": "array"
         },
@@ -15940,6 +16318,9 @@
       "properties": {
         "binding": {
           "type": "string"
+        },
+        "daily_revision": {
+          "$ref": "#/$defs/PublicDigest"
         },
         "first_observation_id": {
           "anyOf": [
@@ -16192,6 +16573,13 @@
         "supported_years": {
           "items": {
             "enum": [
+              2016,
+              2017,
+              2018,
+              2019,
+              2020,
+              2021,
+              2022,
               2023,
               2024,
               2025,
@@ -16199,7 +16587,7 @@
             ],
             "type": "integer"
           },
-          "maxItems": 4,
+          "maxItems": 11,
           "minItems": 4,
           "type": "array"
         },

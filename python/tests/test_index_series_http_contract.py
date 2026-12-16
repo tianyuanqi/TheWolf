@@ -138,7 +138,7 @@ class IndexSeriesHttpContractTests(unittest.TestCase):
             self.assertFalse(self.validator("Ready").is_valid(ready))
             catalog = config.market_data.index_catalog()
             self.assertEqual(response_value("IndexSeriesCatalog", catalog), catalog)
-            self.assertEqual(catalog["indices"], [public_index(index, index.index_id == INDICES[3].index_id) for index in INDICES])
+            self.assertEqual(catalog["indices"], [public_index(index, index.index_id == INDICES[3].index_id, dayk=True) for index in INDICES])
             self.assertEqual(disk(root),before)
         self.assertFalse(root.exists())
 

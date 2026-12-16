@@ -9,6 +9,7 @@ from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
 from typing import TypedDict
 
 from pmi.market_data.index_history_calendar import period_calendar
+from ..overview_policy import BSE_OPEN
 from .model import ActivityError, MARKET_IDS, TWO_MARKET, MARKETS, SERIES, VERSION, identifier, number
 
 FORMULA = 'market-activity-calculations-v1'
@@ -52,7 +53,7 @@ def _daily(snapshot: dict, kind: str) -> list[dict]:
     result = []
     for item in snapshot['rows']:
         if snapshot['series_id'] in MARKET_IDS:
-            markets = ('sse', 'szse') if snapshot['series_id'] == TWO_MARKET else MARKETS
+            markets = ('sse', 'szse') if snapshot['series_id'] == TWO_MARKET or item['trade_date'] < BSE_OPEN else MARKETS
             if set(item['components']) != set(markets) or any(not item['components'].get(m) for m in markets):
                 raise ActivityError('missing_market_input')
             parts = [part for m in markets for part in item['components'][m]]

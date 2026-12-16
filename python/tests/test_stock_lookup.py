@@ -17,7 +17,8 @@ from uuid import uuid4
 from http_test_support import ReadClient, disk
 from sqlite_fixture import initialize
 from pmi.api import create_app
-from pmi.market_data.index_history_calendar import CALENDAR_VERSION, period_calendar
+from pmi.market_data.index_history_calendar import period_calendar
+from pmi.market_data.overview_policy import HISTORY_CALENDAR
 from pmi.market_data.stock_lookup import StockError, StockLookup, StockSource
 from pmi.market_data.stock_lookup.catalog import BOARDS
 from pmi.market_data.stock_lookup.sources import SHANGHAI, price_start
@@ -113,7 +114,7 @@ def material_files(root, sid=SID):
     dates = []
     while cursor <= DAY:
         end = min(cursor + timedelta(days=30), DAY)
-        dates.extend(period_calendar(cursor, end, CALENDAR_VERSION))
+        dates.extend(period_calendar(cursor, end, HISTORY_CALENDAR))
         cursor = end + timedelta(days=1)
     rows = [
         dict(date=d, open="12.10", high="12.20", low="12.00", close="12.15", volume="200", amount="2420")
@@ -178,7 +179,8 @@ def settled(service, sid=SID):
     deadline = monotonic() + 12
     while monotonic() < deadline:
         result = service.details(sid)
-        if result["request_id"] and not any(
+        # 各项资料可能先于整单结束。等后台整理完明细，再核对最终缺项。
+        if result["request_id"] and not result.get("job_active") and not any(
             p["state"] in ("checking", "downloading") for p in result["materials"]
         ):
             return result
@@ -229,6 +231,8 @@ class StockTests(TestCase):
             unsent.assert_not_called()
 
     def setUp(self):
+        # 这组固定原件覆盖 2021 至 2025 五个完整财年。
+        self.enterContext(patch("pmi.market_data.history_config.HISTORY_YEARS", 5))
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         parent = Path(temp.name).resolve()
@@ -456,6 +460,10 @@ class StockTests(TestCase):
         }
         route = "/api/stocks/" + SID
         self.assertEqual(client.request("/api/stocks/catalog?query=23").status, 200)
+        quotes = "/api/stocks/quotes?ids=" + SID
+        self.assertEqual(client.request(quotes + "&quick=1").json(), {"items": []})
+        for invalid in ("", ",", "000001", "000001.SZ,000001", ",".join([SID]*21), SID+"%0A", SID+"&quick=2"):
+            self.assertEqual(client.request("/api/stocks/quotes?ids=" + invalid).status, 422)
         detail = client.request(route + "/details").json()
         self.assertEqual(detail["requested_id"], SID)
         headers = {"content-type": "application/json", "x-wolf-request-id": str(uuid4())}
@@ -489,7 +497,16 @@ class StockTests(TestCase):
             ).status,
             200,
         )
+        # 合成测试原价不能冒充已核验的不复权价格。
+        self.assertEqual(client.request(quotes).json(), {"items": []})
+        with service.store.transaction() as c:
+            service.store.write(c, "api-prices:" + SID, {
+                "data": dict(json.loads((self.folder / "prices.json").read_bytes()), price_type="不复权"), "version": "0"*64})
+        row = client.request(route + "/research").json()["prices"]["daily"][-1]
+        self.assertEqual(client.request(quotes).json(), {"items": [
+            dict(id=SID, date=row["end"], close=row["close"], change_pct=row["change_pct"])]})
         config.market_data._maintenance.failure = "storage_quarantined"
+        self.assertEqual(client.request(quotes).status, 409)
         self.assertEqual(client.request(route + "/details").status, 409)
         obj = detail["materials"][0]["object_id"] or "0" * 64
         self.assertEqual(client.request(route + "/materials/prices/" + obj).status, 409)

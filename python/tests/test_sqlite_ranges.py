@@ -26,6 +26,23 @@ from pmi.market_data.storage.validation import check_all
 
 
 class SqliteRangeTests(unittest.TestCase):
+    def test_source_projection_keeps_repeated_items_in_order_and_rejects_bad_chunks(self):
+        from pmi.market_data.storage.documents import Documents
+        with tempfile.TemporaryDirectory(prefix='wolf-source-list-', dir='/private/tmp') as directory:
+            database = Database(Path(directory))
+            database.initialize()
+            with database.writer(), database.transaction() as connection:
+                docs = Documents(connection)
+                sources = [dict(object_id=str(i % 110), url=str(i)) for i in range(920)]
+                root = docs.encode(sources)
+                selected = {str(i) for i in range(0, 110, 2)}
+                self.assertEqual(docs.matching_items(root, 'object_id', selected),
+                                 [item for item in sources if item['object_id'] in selected])
+                self.assertEqual(docs.matching_items(root, 'object_id', set()), [])
+                for bad in (docs.encode(sources + [{}]), docs.encode([dict(object_id=4)]), docs.encode('other')):
+                    with self.assertRaisesRegex(StorageError, 'storage_invalid_list'):
+                        docs.matching_items(bad, 'object_id', selected)
+
     def test_presence_keeps_shared_metadata_missing_values_and_chunk_boundaries(self):
         from pmi.market_data.storage.documents import Documents
         from pmi.market_data.storage.facts import Facts
@@ -143,10 +160,21 @@ class SqliteRangeTests(unittest.TestCase):
                             wanted = [{**row, 'ma': [value for value in row['ma'] if int(value['parameters']['period']) in selected]}
                                       for row in expected['rows'] if row['period_start'] in selection.visible_periods]
                             self.assertEqual(actual, {**expected, 'rows': wanted}, (frequency, selected, start, end))
+                            cutoff = range_calculations.availability_start(dates, frequency)
+                            tail = {day: present for day, present in presence.items() if day >= cutoff}
+                            with_tail = range_calculations.activity_series(snapshot, dates, tail, selection.visible_periods,
+                                'amount', frequency, selected, calculations.FORMULA)
+                            self.assertEqual(with_tail, actual)
+                            tail.pop(cutoff)
+                            with self.assertRaisesRegex(ValueError, 'activity_calendar_invalid'):
+                                range_calculations.activity_series(snapshot, dates, tail, selection.visible_periods,
+                                    'amount', frequency, selected, calculations.FORMULA)
             weekend = next((date.fromisoformat(day) + timedelta(days=1)).isoformat() for day in dates if date.fromisoformat(day).weekday() == 4)
             self.assertIsNone(plan(dates, weekend, weekend, 'weekly', (5,)).returned)
             with self.assertRaisesRegex(StorageError, 'coverage_insufficient'):
                 plan(dates, (date.fromisoformat(dates[0]) - timedelta(days=1)).isoformat(), dates[0], 'daily', ())
-            with self.assertRaisesRegex(StorageError, 'range_parameters_invalid'):
+            with self.assertRaisesRegex(StorageError, 'coverage_insufficient'):
                 plan(dates, '2020-01-01', dates[0], 'daily', ())
+            with self.assertRaisesRegex(StorageError, 'range_parameters_invalid'):
+                plan(dates, '2010-01-01', dates[0], 'daily', ())
         self.assertFalse(root.exists())

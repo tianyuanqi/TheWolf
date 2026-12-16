@@ -74,13 +74,17 @@ def check_activity(database: Database, connection: sqlite3.Connection, identity:
     from pmi.market_data.activity import two_market, three_market
     from pmi.market_data.activity.facts import index_manifest, market_from_originals
     from pmi.market_data.activity.model import Original, MARKET_IDS, TWO_MARKET, rule
-    from pmi.market_data.index_history_calendar import complete_window, from_manifest_window
+    from pmi.market_data.index_history_calendar import saved_window, from_manifest_window
     docs = Documents(connection)
     manifest = docs.get(identity)
     series = manifest['series_id']
-    sources = [Original(row['source'], Originals(database).get(row['object_id']), row['url'], '', '') for row in manifest['sources']]
+    raw = Originals(database).get_many(row['object_id'] for row in manifest['sources'])
+    sources = [Original(row['source'], raw[row['object_id']], row['url'], '', '') for row in manifest['sources']]
     if series in MARKET_IDS:
-        window = complete_window(datetime.fromisoformat(manifest['anchor_date'] + 'T00:00:00+08:00')) if manifest['source_policy_version'] == three_market.POLICY else from_manifest_window(manifest)
+        if manifest['source_policy_version'] == three_market.POLICY:
+            window = saved_window(manifest['window'])
+        else:
+            window = from_manifest_window(manifest)
         if series == TWO_MARKET:
             rebuilt = two_market.manifest(window, sources, policy_version=manifest['source_policy_version'])
         elif manifest['source_policy_version'] == three_market.POLICY:

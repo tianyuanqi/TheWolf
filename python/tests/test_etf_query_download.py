@@ -96,7 +96,7 @@ class EtfDownloadTest(TestCase):
 
     def test_windows_and_pcf_attribution(self):
         at = datetime(2026, 12, 3, 14, tzinfo=SHANGHAI)
-        self.assertEqual(window(at, None), ("2016-12-02", "2026-12-02"))
+        self.assertEqual(window(at, None), ("2023-12-02", "2026-12-02"))
         self.assertEqual(window(at.replace(hour=15), "2026-08-03"), ("2026-08-03", "2026-12-03"))
         raw = json.dumps(
             {
@@ -168,13 +168,14 @@ class EtfDownloadTest(TestCase):
     def test_official_sh_adapter_sources_match_date_and_units(self):
         from urllib.parse import parse_qs, urlsplit
         from pmi.market_data.etf_flow.sources import SHARES_QUERY
-        from pmi.market_data.etf_query.daily import kline_url
+        from datetime import date
+        from pmi.market_data.stock_lookup.sse_prices import price_url
         from pmi.market_data.etf_query.official import OfficialSources
         job = {"clicked":"2026-12-02T16:00:00+08:00","start":"2026-12-02","end":"2026-12-02",
                "console_kinds":("shares","price")}
         fund = {"code":SID[:6],"id":SID,"market":"SH"}
         def get(url):
-            if url == kline_url(fund["code"]):
+            if url == price_url(SID, date(2026, 12, 2), date(2026, 12, 2)):
                 return json.dumps(dict(code=fund["code"], begin=0,end=1,total=1,
                     kline=[[20261202,3,3.1,2.99,3.01,25000,42500]])).encode()
             q = parse_qs(urlsplit(url).query)
@@ -199,6 +200,24 @@ class EtfDownloadTest(TestCase):
         self.assertEqual((batch[0]["date"],batch[0]["public"],batch[0]["data"]),("2026-12-01","2026-12-02",{"shares":"125000.0"}))
         with self.assertRaises(ValueError):
             run("159001")
+
+    def test_sz_fund_notice_pagination_is_independent_of_stock_reports(self):
+        from pmi.market_data.etf_query.official import ANNOUNCEMENTS, complete_notice_pages
+        from pmi.market_data.stock_lookup.sources import StockError
+        on = "2024-12-05"
+        rows = [dict(secCode=["159000"], title=f"合成公告{i}", publishTime=on,
+                     attachPath=f"/disc/finalpage/{on}/{i}.pdf") for i in range(101)]
+
+        def get(url, body, size=100):
+            self.assertEqual((url, body["channelCode"], body["pageSize"]), (ANNOUNCEMENTS, ["etfNotice_disc"], 100))
+            page = body["pageNum"]
+            return json.dumps(dict(pageNum=page, pageSize=size, announceCount=len(rows),
+                                   data=rows[(page-1)*size:page*size])).encode()
+
+        pages = complete_notice_pages(get, "159000.SZ", on, on)
+        self.assertEqual([len(page[2]) for page in pages], [100, 1])
+        with self.assertRaises(StockError):
+            complete_notice_pages(lambda url, body: get(url, body, 50), "159000.SZ", on, on)
 
     def test_sz_first_click_newly_identified_inception_and_fund_table(self):
         from unittest.mock import patch
@@ -225,8 +244,8 @@ class EtfDownloadTest(TestCase):
                          q["txtKsrq"][0] <= d <= q["txtZzrq"][0]]
                 cols["value"]="单位净值（元）"
             elif cat == "scsj_fund_jjgm":
-                self.assertEqual((q["jjlb"],q["txtDm"],q["txtStart"],q["txtEnd"]),
-                                 (["ETF"],["159000"],["2024-12-04"],["2024-12-05"]))
+                self.assertEqual((q["jjlb"], q["txtDm"], q["txtEnd"]), (["ETF"], ["159000"], ["2024-12-05"]))
+                dates = q["txtStart"]
                 cols["value"]="基金份额(万份)"
             elif cat == "1815_stock":
                 self.assertEqual((q["TABKEY"],q["txtDMorJC"]),(["tab2"],["159000"]))
@@ -246,6 +265,41 @@ class EtfDownloadTest(TestCase):
         self.assertEqual([r["date"] for r in rows if "nav" in r["data"]],["2024-12-02","2024-12-03"])
         self.assertEqual(sorted(r["date"] for r in rows if "close" in r["data"]),["2024-12-04","2024-12-05"])
         self.assertEqual([r["date"] for r in rows if r["kind"]=="notice"],["2024-12-05"])
+        self.assertEqual([(q["txtStart"], q["txtEnd"]) for q in calls if q["CATALOGID"] == ["scsj_fund_jjgm"]],
+                         [(["2024-12-04"], ["2024-12-05"]), (["2024-12-05"], ["2024-12-05"])])
+        self.assertEqual([r["date"] for r in rows if "shares" in r["data"]], ["2024-12-04", "2024-12-05"])
+
+    def test_sz_late_latest_share_only_rechecks_that_day_on_manual_update(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        from urllib.parse import parse_qs
+        from pmi.market_data.etf_query.official import OfficialSources
+        from pmi.market_data.stock_lookup.sources import SourceRequests
+        left, right = "2026-12-02", "2026-12-03"
+        fund = dict(id="159000.SZ", code="159000", market="SZ", listed_on=left, established=left)
+        job = dict(start=left, end=right, clicked=right+"T19:00:00+08:00", console_kinds=("shares",),
+                   wanted_dates={left, right})
+
+        def reply(dates):
+            cols = dict(code="基金代码", on="交易日期", value="基金份额(万份)")
+            rows = [dict(code=fund["code"], on=d, value="3.25") for d in dates]
+            meta = dict(catalogid="scsj_fund_jjgm", tabkey="tab1", pageno=1, pagecount=1,
+                        recordcount=len(rows), cols=cols)
+            return BytesIO(json.dumps([dict(metadata=meta, data=rows)]).encode())
+
+        for extra, repeat in (({}, True), (dict(slot=right+" 18:00"), False),
+                              (dict(clicked="2026-12-04T09:00:00+08:00"), False)):
+            with (self.subTest(extra=extra), patch("pmi.market_data.stock_lookup.sources.build_opener") as opener,
+                  patch.object(SourceRequests, "wait") as wait):
+                send = opener.return_value.open
+                send.side_effect = [reply([left]), reply([]), reply([right])]
+                batches = list(OfficialSources().collect(self.store, fund, dict(job, **extra), [], Event()))
+                calls = [parse_qs(call.args[0].full_url.split("?")[1]) for call in send.call_args_list]
+                self.assertEqual([(q["txtStart"][0], q["txtEnd"][0]) for q in calls],
+                                 [(left, right)] + ([(right, right)]*2 if repeat else []))
+                self.assertEqual(wait.call_count, int(repeat))
+                records = [(r["date"], r["data"]["shares"]) for batch, _ in batches for r in batch]
+                self.assertEqual(records, [(d, "32500.00") for d in ([left, right] if repeat else [left])])
 
     def test_sz_download_saves_five_day_quotes_zero_page_nav_and_etf_notices(self):
         from unittest.mock import patch
@@ -420,6 +474,13 @@ class EtfDownloadTest(TestCase):
             self.assertEqual(nav(read_facts(self.store,c,SID)),[dict(nav="4.1529",nav_currency="CNY",nav_currency_source=report)])
             saved=read_facts(self.store,c,SID,include_local_pcf=False)
             self.assertEqual(nav(saved),[])
+        with self.store.transaction() as c:
+            last = c.execute("SELECT MAX(ordinal) FROM etf_query_fact WHERE fund=? AND kind='profile'", (SID,)).fetchone()[0]
+            self.store.write(c, "etf-pcf-cleared-through:" + SID, last)
+        with self.store.db.read() as c:
+            self.assertEqual(nav(read_facts(self.store,c,SID)), [])
+            self.assertEqual(read_facts(self.store,c,SID), saved)
+            self.assertEqual(Originals(self.store.db).get(object_id), raw)
         def offline(*args):
             raise ValueError("fixture has no network")
         job=dict(clicked="2026-12-03T16:00:00+08:00",start="2026-12-02",end="2026-12-03")

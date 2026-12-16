@@ -68,6 +68,8 @@ def bank_region_pages(period):
 
 class ExchangeReportTests(TestCase):
     def setUp(self):
+        # 这组固定原件覆盖 2021 至 2025 五个完整财年。
+        self.enterContext(patch("pmi.market_data.history_config.HISTORY_YEARS", 5))
         tmp = TemporaryDirectory(dir="/private/tmp")
         self.addCleanup(tmp.cleanup)
         self.app = seed(Path(tmp.name))
@@ -370,7 +372,7 @@ class OfficialInputTests(TestCase):
 
                 def next_chunk(size):
                     nonlocal elapsed
-                    elapsed += 12
+                    elapsed += 19
                     return next(chunks)
 
                 response.read1.side_effect = next_chunk
@@ -380,12 +382,13 @@ class OfficialInputTests(TestCase):
                     else:
                         with self.assertRaisesRegex(StockError, "超过本次时限"):
                             source.read_url(url, 5)
-                    self.assertGreater(elapsed, 50)
-                    self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 15)
+                    self.assertGreater(elapsed, 90)
+                    self.assertEqual(opener.return_value.open.call_args.kwargs["timeout"], 45)
             response.read1.side_effect = TimeoutError()
             with self.assertRaisesRegex(StockError, "来源文件暂时无法取得"):
                 source.read_url(url, 5, total_timeout_seconds=None)
 
+    @patch("pmi.market_data.history_config.HISTORY_YEARS", 5)
     def test_bank_retry_can_recheck_saved_reports_when_first_index_page_is_offline(self):
         begin, end = "2021-01-01", "2023-12-31"
         inputs = Mock()

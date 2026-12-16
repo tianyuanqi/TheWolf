@@ -1,7 +1,6 @@
-"""六指数三自然年窗口，使用已核验的沪深年度休市公告。"""
+"""指数历史窗口。手动总览按配置，旧版和其他调用者按原版本重放。"""
 
 import json
-from calendar import monthrange
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -9,6 +8,8 @@ from itertools import groupby
 from zoneinfo import ZoneInfo
 
 from pmi.market_data import SnapshotError
+from . import overview_policy as policy
+from .history_config import ALLOWED_YEARS, history_start, history_years
 
 CALENDAR_VERSION = "cn-indices-sse-szse-2023-2026-v1"
 WINDOW_VERSION = "three-natural-years-before-shanghai-day-v1"
@@ -56,6 +57,8 @@ class FrozenWindow(TradingRange):
     natural_start: str
     calendar_version: str = CALENDAR_VERSION
     include_close: bool = False
+    years: int = 0
+    available_from: str = ""
 
     @property
     def completion_basis(self) -> dict:
@@ -63,23 +66,26 @@ class FrozenWindow(TradingRange):
         rule = ("exchange_sessions_through_shanghai_close" if self.include_close else
                 "exchange_weekdays_excluding_announced_full_day_closures_before_shanghai_today")
         return {"rule": rule, "timezone": "Asia/Shanghai", "exclude_anchor_day": not self.include_close,
-                "supported_years": [2023, 2024, 2025, 2026],
+                "supported_years": list(range(2016 if self.years else 2023, 2027)),
                 "sources": [{"year": year, "exchange": exchange, "url": url, "evidence_kind": kind,
                              "evidence_sha256": sha} for year, exchange, url, kind, sha in _SOURCES],
                 "limitations": ["年度公告不承诺未来无临时休市；新增公告须重新核验并更新日历版本。",
                                 "2024-09-27 盘中异常不按全日休市剔除。",
-                                "2023 上交所年度依据为已保存工具正文，非直接 HTTP 原件。"]}
+                                "2023 上交所年度依据为已保存工具正文，非直接 HTTP 原件。"]
+                                + (["2016—2022 年沪深休市安排沿用已核验的历史日历（数据源清单 R21b）。"] if self.years else [])}
 
     def as_dict(self) -> dict:
         """生成可直接 JSON 化的固定窗口字段。"""
-        return {"version": CLOSE_WINDOW_VERSION if self.include_close else WINDOW_VERSION, "anchor_date": self.anchor_date,
+        version = CLOSE_WINDOW_VERSION if self.include_close else WINDOW_VERSION
+        if self.years:
+            version = policy.HISTORY_CLOSE if self.include_close else policy.HISTORY_BEFORE
+        return {"version": version, "anchor_date": self.anchor_date,
                 "natural_start": self.natural_start, "start": self.start, "end": self.end,
                 "expected_count": len(self.dates), "actual_count": len(self.dates)}
 
 
-def _natural_start(anchor: date) -> date:
-    year = anchor.year - 3
-    return date(year, anchor.month, min(anchor.day, monthrange(year, anchor.month)[1]))
+def _natural_start(anchor: date, years: int = 3) -> date:
+    return history_start(anchor, years=years)
 
 
 def _sessions(start: date, end: date) -> tuple[str, ...]:
@@ -116,6 +122,54 @@ def _from_anchor(anchor: date, include_close: bool = False) -> FrozenWindow:
     return FrozenWindow(days, anchor.isoformat(), start.isoformat(), include_close=include_close)
 
 
+def history_range(start: str, end: str) -> TradingRange:
+    """按沪深两所历史日历重建总览请求并限制最大范围。"""
+    from .etf_query.history import trading_dates
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    if (first > last or first < _natural_start(last, max(ALLOWED_YEARS))
+            or first.year < 2016 or last.year > max(_HOLIDAYS)):
+        raise SnapshotError("invalid_request_range")
+    days = trading_dates(start, end)
+    if not days or days[0] != start or days[-1] != end:
+        raise SnapshotError("invalid_request_range")
+    return TradingRange(days)
+
+
+def _history_window(anchor: date, include_close: bool, years: int, available_from: str) -> FrozenWindow:
+    from .etf_query.history import trading_dates
+    if type(years) is not int or years not in ALLOWED_YEARS or available_from not in ("", *policy.FIRST_SESSION.values()):
+        raise SnapshotError("invalid_window")
+    start = _natural_start(anchor, years)
+    if start.year < 2016 or anchor.year not in _HOLIDAYS:
+        raise SnapshotError("calendar_uncovered")
+    end = anchor if include_close else anchor - timedelta(days=1)
+    days = trading_dates(max(start.isoformat(), available_from), end.isoformat())
+    if not days or (include_close and days[-1] != anchor.isoformat()):
+        raise SnapshotError("empty_calendar")
+    return FrozenWindow(days, anchor.isoformat(), start.isoformat(), policy.HISTORY_CALENDAR,
+                        include_close, years, available_from)
+
+
+def overview_window(now: datetime, series: str = "", *, years: int | None = None, include_close: bool = True) -> FrozenWindow:
+    """按上海收盘时刻冻结手动任务窗口，指数不得早于其基日。"""
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        raise SnapshotError("naive_clock")
+    local = now.astimezone(SHANGHAI)
+    anchor = local.date()
+    return _history_window(anchor, include_close and local.hour >= 15 and bool(_sessions(anchor, anchor)),
+                           history_years() if years is None else years, policy.FIRST_SESSION.get(series, ""))
+
+
+def saved_window(window: dict, series: str = "") -> FrozenWindow:
+    """历史年月从快照头推导，修改默认年数不影响历史证据重放。"""
+    anchor = date.fromisoformat(window["anchor_date"])
+    version = window["version"]
+    if version in (policy.HISTORY_BEFORE, policy.HISTORY_CLOSE):
+        years = anchor.year - date.fromisoformat(window["natural_start"]).year
+        return _history_window(anchor, version == policy.HISTORY_CLOSE, years, policy.FIRST_SESSION.get(series, ""))
+    return _from_anchor(anchor, version == CLOSE_WINDOW_VERSION)
+
+
 def missing_ranges(window: TradingRange, covered: Iterable[str]) -> list[TradingRange]:
     """连续的缺日合并请求，已有日期隔开的两段分别请求。"""
     saved = set(covered)
@@ -140,7 +194,8 @@ def validate_window(window: FrozenWindow) -> None:
     """按记录的 D 重建并精确核对窗口，拒绝删日或改范围。"""
     try:
         anchor = date.fromisoformat(window.anchor_date)
-        expected = _from_anchor(anchor, window.include_close)
+        expected = (_history_window(anchor, window.include_close, window.years, window.available_from)
+                    if window.years else _from_anchor(anchor, window.include_close))
     except (TypeError, ValueError, AttributeError) as error:
         raise SnapshotError("invalid_window") from error
     if type(window) is not FrozenWindow or type(window.include_close) is not bool or window != expected:
@@ -158,8 +213,8 @@ def closed_window(now: datetime) -> FrozenWindow:
 def from_manifest_window(manifest: dict) -> FrozenWindow:
     """重建历史快照窗口；不使用当前时钟，也不信任存入的派生范围。"""
     try:
-        window = _from_anchor(date.fromisoformat(manifest["window"]["anchor_date"]),
-                              manifest["window"]["version"] == CLOSE_WINDOW_VERSION)
+        series = manifest.get("series_id") or manifest.get("instrument", {}).get("id", "")
+        window = saved_window(manifest["window"], series)
         actual = {"window": manifest["window"], "calendar_dates": manifest["calendar_dates"],
                   "calendar_version": manifest["calendar_version"], "completion_basis": manifest["completion_basis"]}
         expected = {"window": window.as_dict(), "calendar_dates": list(window.dates),
@@ -176,6 +231,13 @@ def period_calendar(start: date, end: date, version: str) -> tuple[str, ...] | N
 
     仅查询日历元数据，不扩大快照价格范围；历史版本实现须保留。
     """
+    if version == policy.HISTORY_CALENDAR:
+        from .etf_query.history import trading_dates
+        if end < start or (end - start).days > 31:
+            raise SnapshotError("calendar_period_invalid")
+        if start.year < 2016 or end.year > max(_HOLIDAYS):
+            return None
+        return trading_dates(start.isoformat(), end.isoformat())
     if version != CALENDAR_VERSION:
         raise SnapshotError("calendar_version_unsupported")
     if end < start or (end - start).days > 31:

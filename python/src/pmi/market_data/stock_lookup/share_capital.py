@@ -1,5 +1,6 @@
 """单股收盘股本核实。读取已有凭据，或在调用任务内补核公告后原子发表。"""
 
+from pmi.market_data.history_config import history_years
 from datetime import date, time, timedelta
 from hashlib import sha256
 import re
@@ -211,7 +212,7 @@ def observations(source, notice):
 
 def compute(source, target: date, previous):
     sid = source.sid
-    start_limit = date(day(source.inputs.plan["as_of"]).year - 5, 1, 1)
+    start_limit = date(day(source.inputs.plan["as_of"]).year - history_years(), 1, 1)
     boundary = day(previous["end"]) if previous else None
     facts = list(previous["pending"]) if previous else []
     rights = [previous["rights"]] if previous else []
@@ -469,7 +470,7 @@ def verify_share_capital(stock_id: str, close_day: str, inputs):
     if (
         stock_id != plan["stock_id"]
         or not plan.get("parts", {}).get("capital")
-        or at_close < date(day(plan["as_of"]).year - 5, 1, 1)
+        or at_close < date(day(plan["as_of"]).year - history_years(), 1, 1)
         or close_day > plan["parts"]["capital"]["close_day"]
         or exchange_sessions(stock_id[-2:], at_close, at_close) != [close_day]
     ):

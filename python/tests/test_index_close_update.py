@@ -20,7 +20,9 @@ from pmi.market_data.storage.validation import check_price
 from pmi.market_data.storage.views import Views
 from pmi.market_data.index_calculations import FORMULA_VERSION
 from sqlite_fixture import initialize, price_writer
-from test_index_series_contract import WINDOW, originals, changed, change_east_price
+from test_index_series_contract import WINDOW, NOW, originals
+from pmi.market_data.index_history_calendar import overview_window
+from overview_history_fixture import price_response, price_items
 from test_index_series_runtime import state
 from test_index_series_api import SeriesClient
 
@@ -49,16 +51,18 @@ class CloseUpdateTests(unittest.TestCase):
         with price_writer(self.root):
             for code in codes:
                 index = get_index(code)
-                pair = originals(index)
-                index_store.publish(self.root, index, WINDOW, build_manifest(index, WINDOW, pair), pair, state(index, code))
+                window = overview_window(NOW, code, include_close=False)
+                items = price_items(index, window)
+                index_store.publish(self.root, index, window, build_manifest(index, window, items), items, state(index, code))
 
     def fetch(self, root, index, source, span, job, **kwargs):
         self.calls.append((index.index_id, source, span.dates))
-        pair = originals(index, span)
-        if self.bad == index.index_id and source == "eastmoney":
-            pair = changed(pair, 1, lambda body: change_east_price(body, 0, 2, "106.00"))
-        original = next(item for item in pair if item.source == source)
-        return replace(original, started_at=self.clock.isoformat(), completed_at=self.clock.isoformat())
+        original = price_response(index, source, span, self.clock.isoformat())
+        if self.bad == index.index_id:
+            doc = json.loads(original.content)
+            doc["data"]["picupdata"][0][4] = 80
+            return replace(original, content=json.dumps(doc).encode())
+        return original
 
     def run_update(self):
         self.mock_clock.now.return_value = self.clock
@@ -90,10 +94,24 @@ class CloseUpdateTests(unittest.TestCase):
                     first_run = expected == "success"
                     self.assertEqual(json.loads(output.getvalue()), {"updated_dates": list(window.dates) if first_run else [],
                                                                      "result": expected, "failure_reason": None})
-                    self.assertEqual(self.calls, [(index.index_id, source, window.dates) for source in index.sources] if first_run else [])
+                    self.assertEqual(self.calls, [(index.index_id, "sse", window.dates)] if first_run else [])
+
+    def test_legacy_snapshot_stays_replayable_and_new_prices_are_official(self):
+        index = get_index(self.indices[0])
+        with price_writer(self.root):
+            pair = originals(index)
+            index_store.publish(self.root, index, WINDOW, build_manifest(index, WINDOW, pair), pair, state(index))
+        old = self.market.read_daily(index.index_id)["snapshot"]
+        self.assertEqual(self.run_update()["result"], "success")
+        self.assertEqual([source for _, source, _ in self.calls], ["sse", "cnindex", "szse"])
+        self.assertEqual(self.market.read_daily(index.index_id)["snapshot"]["verification"]["mode"], "official_only")
+        with self.db.read() as connection:
+            check_price(self.db, connection, old["snapshot_id"])
+        self.assertEqual(self.run_update()["result"], "no_new_data")
+        self.assertFalse(self.calls)
 
     def test_increment(self):
-        """已有三年行情，收盘只补今天；再运行一次，两处来源都不用请求。"""
+        """已有三年行情，收盘只补今天；再运行一次，不再请求来源。"""
         self.seed(self.indices)
         old = self.market.read_daily(self.indices[0])["snapshot"]
         # 模拟现存旧库，还没有这次增加的更新记录表。
@@ -101,7 +119,7 @@ class CloseUpdateTests(unittest.TestCase):
             connection.execute("DROP TABLE data_update_record")
         result = self.run_update()
         self.assertEqual(result, {"updated_dates": ["2026-10-28"], "result": "success", "failure_reason": None})
-        self.assertEqual(self.calls, [(code, source, ("2026-10-28",)) for code in self.indices for source in get_index(code).sources])
+        self.assertEqual(self.calls, [(code, code.split(":")[0], ("2026-10-28",)) for code in self.indices])
         with patch.object(index_store, "read_snapshot", side_effect=AssertionError("日期已齐不应再读价格")):
             self.assertEqual(self.run_update(), {"updated_dates": [], "result": "no_new_data", "failure_reason": None})
         self.assertEqual(self.calls, [])
@@ -110,7 +128,7 @@ class CloseUpdateTests(unittest.TestCase):
         snapshot = self.market.read_daily(sid)["snapshot"]
         self.assertEqual(snapshot["bars"][:-1], old["bars"])
         self.assertEqual(self.market.read_daily(sid, old["snapshot_id"])["snapshot"], old)
-        self.assertEqual(len(snapshot["evidence"]), 4)
+        self.assertEqual(len(snapshot["evidence"]), 2)
         for evidence in snapshot["evidence"]:
             inspected = self.market.read_evidence(sid, snapshot["snapshot_id"], evidence["object_id"])
             self.assertEqual(inspected["evidence"]["rows"], evidence["rows"])
@@ -127,13 +145,13 @@ class CloseUpdateTests(unittest.TestCase):
         self.assertEqual(current["bars"][0]["trade_date"], closed_window(self.clock).start)
 
     def test_failed_batch(self):
-        """两处价格对不上，旧行情全部保留；修好来源后仍只补缺的日子。"""
+        """官方价格高低关系错误，旧行情全部保留；修好来源后仍只补缺的日子。"""
         self.seed(self.indices)
         old = [self.market.read_daily(code)["snapshot"]["snapshot_id"] for code in self.indices]
         self.bad = self.indices[-1]
         failed = self.run_update()
         self.assertEqual((failed["result"], failed["updated_dates"]), ("failed", []))
-        self.assertIn("价格对不上", failed["failure_reason"])
+        self.assertIn("未通过核对", failed["failure_reason"])
         self.assertEqual([self.market.read_daily(code)["snapshot"]["snapshot_id"] for code in self.indices], old)
         self.assertEqual(self.records(), [("failed", [], failed["failure_reason"])])
         self.bad = None
