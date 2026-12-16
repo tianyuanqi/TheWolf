@@ -28,22 +28,26 @@ await timing.send('Performance.enable');
 page.on('pageerror', error => result.errors.push(String(error)));
 page.on('request', request => requestAttempts.set(request, attempt));
 page.on('response', response => result.requests.push({ attempt: requestAttempts.get(response.request()), url: response.url(), status: response.status() }));
+const completeSelector='#detail-section[data-state="connected"][aria-busy="false"] #detail-chart[data-price][data-activity] canvas';
+const completeChart=()=>page.locator(completeSelector).waitFor({timeout:180000});
+async function reloadViews(reconnect = false) {
+  const started=page.waitForRequest(request=>new URL(request.url()).pathname ===
+    (reconnect ? '/api/session/ready' : '/api/index-series/session'));
+  if (reconnect) await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  else await page.locator('.sidebar a[aria-current]').click();
+  await started;
+}
 async function complete(kind, start = 0) {
   // 每帧观察就绪时刻，避免长轮询间隔把浏览器等待计入加载。仍逐项检查内容和两帧绘制。
-  const ready = await page.waitForFunction(() =>
-    document.querySelector('.m-connection')?.textContent.includes('读取结束 · 当前读取不采集新行情')
-      && document.querySelector('.m-price-chart canvas') && document.querySelector('.m-activity-chart canvas')
-      && performance.now(), undefined, {timeout: 180000});
+  const ready = await page.waitForFunction(selector =>
+    document.querySelector(selector) && performance.now(),completeSelector,{timeout:180000});
   const visibleMs = await ready.jsonValue() - start;
   await ready.dispose();
-  await page.getByText('读取结束 · 当前读取不采集新行情', { exact: true }).waitFor({ timeout: 180000 });
-  await page.locator('.m-price-chart canvas').waitFor();
-  await page.locator('.m-activity-chart canvas').waitFor();
-  assert.equal(await page.locator('.m-table tbody tr').count(), 5);
-  const text = await page.locator('.m-table tbody').innerText();
-  assert.ok(!text.includes('暂无数据'), '完整样本不能有读取缺失');
-  assert.ok(!text.includes('上次数据'), '本轮读取未成功，不能以旧行计完整');
-  assert.equal(await page.locator('.m-warning').count(), 0, '本轮读取有警告，不能计完整');
+  await completeChart();
+  assert.equal(await page.locator('.metric-table tbody tr').count(), 5);
+  assert.equal(await page.locator('.metric-table [data-stale]').count(),0,'本轮读取未成功，不能以旧行计完整');
+  assert.ok((await page.locator('.metric-value').allTextContents()).every(value=>value!=='—'), '完整样本不能有读取缺失');
+  assert.equal(await page.locator('[role="alert"]').count(),0,'本轮读取有警告，不能计完整');
   const responses = result.requests.filter(x => x.attempt === attempt);
   for (const id of ['sse:000001:price', 'szse:399001:price', 'szse:399006:price', 'sse:000688:price']) {
     assert.ok(responses.some(x => decodeURIComponent(new URL(x.url).pathname) === `/api/index-series/${id}/view` && x.status === 200),
@@ -73,27 +77,24 @@ try {
     await page.reload({ waitUntil: 'commit' }); await complete('reload');
     attempt++;
     const start = await page.evaluate(() => performance.now());
-    await page.getByRole('button', { name: '重新连接', exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector('.m-connection')?.textContent.includes('读取结束'));
+    await reloadViews(true);
     await complete('reconnect', start);
   }
   // 实际故障反例：非选中指数重连失败时产品保旧，但基准不得计成功。
   failUnselected = true; attempt++;
   const sampleCount = result.samples.length;
-  await page.getByRole('button', { name: '重新读取', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('.m-connection')?.textContent.includes('读取结束'));
+  await reloadViews();
   await assert.rejects(() => complete('must-not-count'), /本轮读取未成功|本轮读取有警告|本轮没有成功读取/);
   assert.equal(result.samples.length, sampleCount);
-  assert.match(await page.locator('.m-table tbody tr').filter({ has: page.getByRole('button', { name: /科创50/ }) }).innerText(), /上次数据/);
-  const legacyWouldAccept = await page.locator('.m-activity-chart canvas').count() > 0
-    && await page.locator('.m-table tbody tr').count() === 5
-    && !(await page.locator('.m-table tbody').innerText()).includes('暂无数据');
+  assert.equal(await page.locator('.metric-table tbody tr[data-stale]').filter({ has: page.getByRole('button', { name: /科创50/ }) }).count(), 1);
+  const legacyWouldAccept = await page.locator('#detail-chart[data-activity] canvas').count() > 0
+    && await page.locator('.metric-table tbody tr').count() === 5
+    && (await page.locator('.metric-value').allTextContents()).every(value=>value!=='—');
   assert.equal(legacyWouldAccept, true, '反例须复现旧判据会误认成功的路径');
   result.faults.push({ case: 'unselected-current-failure-keeps-old', legacyWouldAccept, rejected: true, successSamplesUnchanged: true });
   failUnselected = false; attempt++;
   const recoveryStart = await page.evaluate(() => performance.now());
-  await page.getByRole('button', { name: '重新读取', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('.m-connection')?.textContent.includes('读取结束'));
+  await reloadViews();
   await complete('recovered-after-fault', recoveryStart);
   // 切换单独计时；成功必须包含完整价格图、配对量额图、均线及无失败状态。
   const indices = [['szse:399001:price','深证成指'],['szse:399006:price','创业板指'],['sse:000688:price','科创50'],['sse:000001:price','上证指数']];
@@ -102,11 +103,11 @@ try {
     const start = await page.evaluate(() => performance.now());
     await page.getByRole('button', { name: new RegExp(label) }).click();
     await page.getByRole('heading', { name: label, exact: true }).waitFor();
-    await page.getByText('读取结束 · 当前读取不采集新行情', { exact: true }).waitFor();
-    await page.locator('.m-price-chart canvas').waitFor();
-    await page.locator('.m-activity-chart canvas').waitFor();
-    assert.equal(await page.locator('.m-warning').count(),0);
-    assert.match(await page.locator('#overview-readout').innerText(), /开.*高.*低.*收/s);
+    await completeChart();
+    await page.locator('#detail-chart[data-price] canvas').waitFor();
+    await page.locator('#detail-chart[data-activity] canvas').waitFor();
+    assert.equal(await page.locator('[role=alert]').count(),0);
+    assert.match(await page.locator('#chart-readout').innerText(), /开.*高.*低.*收/s);
     const ms = await page.evaluate(async () => { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return performance.now(); });
     const reads = result.requests.slice(before).filter(x=>new URL(x.url).pathname.endsWith('/view'));
     assert.equal(reads.filter(x=>decodeURIComponent(new URL(x.url).pathname)===`/api/market-activity/${id}/view` && x.status===200).length,repeat || id==='sse:000001:price'?0:1);
@@ -125,11 +126,11 @@ try {
     await page.getByRole('button',{name:/深证成指/}).click();await started;
     await page.getByRole('button',{name:/创业板指/}).click();
     await page.getByRole('button',{name:/深证成指/}).click();
-    assert.match(await page.locator('.m-connection').innerText(),/正在读取所选范围/);
-    assert.equal(await page.locator('.m-price-chart canvas').count(),0,'概况不能绘成已取得完整详情');
+    assert.equal(await page.locator('#detail-section').getAttribute('aria-busy'),'true');
+    assert.equal(await page.locator('#detail-chart[data-price] canvas').count(),0,'概况不能绘成已取得完整详情');
   } finally {release();}
-  await page.getByText('读取结束 · 当前读取不采集新行情',{exact:true}).waitFor();
-  await page.locator('.m-price-chart canvas').waitFor();await page.locator('.m-activity-chart canvas').waitFor();
+  await completeChart();
+  await page.locator('#detail-chart[data-price] canvas').waitFor();await page.locator('#detail-chart[data-activity] canvas').waitFor();
   const rapid = result.requests.slice(beforeRapid);
   assert.equal(rapid.filter(x=>decodeURIComponent(new URL(x.url).pathname)==='/api/index-series/szse:399001:price/view').length,1);
   assert.equal(rapid.filter(x=>decodeURIComponent(new URL(x.url).pathname)==='/api/market-activity/szse:399001:price/view').length,1);
@@ -143,7 +144,7 @@ try {
   result.functional = true;
   result.targetMet = result.samples.every(x => x.ms <= 2000);
 } finally {
-  result.text = await page.locator('.m-connection').innerText().catch(() => 'unavailable');
+  result.text = await page.locator('#detail-section').getAttribute('data-state',{timeout:2000}).catch(() => 'unavailable');
   await context.close(); await browser.close();
   await writeFile(path.join(root, 'browser-result.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify({ ...result, requests: result.requests.length, samples: result.samples.map(({kind, ms}) => ({kind, ms})) }));

@@ -1,7 +1,6 @@
-/** 与已冻结设计的真实DOM样式直接比较；输入均为隔离合成数据。 */
+/** 与本地设计的真实DOM样式直接比较；输入均为隔离合成数据。 */
 import assert from 'node:assert/strict';
 import {readFile, writeFile, mkdir} from 'node:fs/promises';
-import {execFileSync} from 'node:child_process';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 /** 仅临时原型副本：把实际服务的同一合成显示输入交给原型渲染；金融算法另由领域测试验证。 */
@@ -34,10 +33,10 @@ export async function compareEtfDesign(page, output, view) {
  const reference=await page.context().newPage();
  const result={passed:false,comparisons:[],differences:[]};
  const pairs=[
-  ['main','.m-main','.main',['backgroundColor','paddingLeft','paddingRight','marginLeft']],
+  ['main','.main','.main',['backgroundColor','paddingLeft','paddingRight','marginLeft']],
   ['heading','h1','h1',['fontFamily','fontSize','fontWeight','letterSpacing','lineHeight','color']],
   ['subtitle','.subtitle','.subtitle',['fontSize','color','lineHeight']],
-  ['topbar','.m-topbar','.topbar',['marginBottom','minHeight','columnGap']],
+  ['topbar','.topbar','.topbar',['marginBottom','minHeight','columnGap']],
   ['notes-switch','.switch-label','.switch-label',['fontSize','color','columnGap']],
   ['scope','.etf-scope','.flow-scope',['marginBottom']],
   ['field','.etf-field select','.flow-field select',['fontFamily','fontSize','minHeight','paddingLeft','borderRadius','backgroundColor']],
@@ -49,8 +48,8 @@ export async function compareEtfDesign(page, output, view) {
   ['main-grid','.etf-main-grid','.flow-main-grid',['gridTemplateColumns','columnGap','marginBottom']],
   ['panel','.etf-panel','.flow-panel',['paddingTop','paddingLeft','borderRadius','backgroundColor','borderColor']],
   ['panel-title','.etf-panel-head h2','.flow-panel-head h2',['fontSize','fontWeight','lineHeight']],
-  ['range','.m-segmented','.segmented',['paddingTop','columnGap','borderColor','backgroundColor']],
-  ['range-button','.m-segmented button[aria-pressed="true"]','.segmented button[aria-pressed="true"]',['fontSize','paddingLeft','minHeight','fontWeight','backgroundColor']],
+  ['range','.segmented','.segmented',['paddingTop','columnGap','borderColor','backgroundColor']],
+  ['range-button','.segmented button[aria-pressed="true"]','.segmented button[aria-pressed="true"]',['fontSize','paddingLeft','minHeight','fontWeight','backgroundColor']],
   ['legend','.etf-chart-legend','.flow-chart-legend',['fontSize','color','columnGap']],
   ['chart','.etf-chart','.flow-chart',['height','marginTop']],
   ['readout','.etf-readout','.flow-readout',['fontSize','color','columnGap','paddingTop','minHeight']],
@@ -74,23 +73,24 @@ export async function compareEtfDesign(page, output, view) {
   ['member-name','.etf-member-button > span','.flow-member-button > span',['fontSize','fontWeight','color']],
   ['context','.etf-context','.flow-context',['display','fontSize','color','rowGap','paddingTop','marginTop']],
   ['versions','.etf-data-strip','.flow-data-strip',['fontSize','paddingLeft','color']],
-  ['footer','.m-footer','.page-footer',['fontSize','marginTop','paddingTop','color']]
+  ['footer','.page-footer','.page-footer',['fontSize','marginTop','paddingTop','color']]
  ];
  const style=async(locator,props)=>locator.first().evaluate((el,keys)=>{const s=getComputedStyle(el);return Object.fromEntries(keys.map(k=>[k,s[k]]));},props);
  async function compare(pairs,label){
   for(const [name,actual,expected,props] of pairs){
-   const a=await style(page.locator('.etf-app '+actual),props),e=await style(reference.locator(expected),props);
+   const a=await style(page.locator(actual),props),e=await style(reference.locator(expected),props);
    result.comparisons.push({label,name,actual:a,expected:e});
    for(const property of props)if(a[property]!==e[property])result.differences.push({label,name,property,actual:a[property],expected:e[property]});
   }
  }
  try{
-  const frozen=path.join(output,'approved-design');
+  const frozen=path.join(output,'design-check');
   await mkdir(frozen,{recursive:true});
-  execFileSync('unzip',['-q',path.resolve('design/versions/fund-flows-members-20261115.zip'),'-d',frozen]);
+  await mkdir(path.join(frozen,'design/market'),{recursive:true});
   const htmlPath=path.join(frozen,'design/market/fund-flows.html');
+  await writeFile(path.join(frozen,'design/market/fund-flows.js'), await readFile('design/market/fund-flows.js'));
   await writeFile(path.join(frozen,'design/market/same-input.js'),'('+installComparisonInput.toString()+')('+JSON.stringify(view)+');');
-  await writeFile(htmlPath,(await readFile(htmlPath,'utf8')).replace('<script defer src="fund-flows.js">','<script defer src="same-input.js"></script><script defer src="fund-flows.js">'));
+  await writeFile(htmlPath,(await readFile('design/market/fund-flows.html','utf8')).replaceAll('../shared/',pathToFileURL(path.resolve('design/shared')).href+'/').replace('<script defer src="fund-flows.js">','<script defer src="same-input.js"></script><script defer src="fund-flows.js">'));
   result.input={snapshot:view.snapshot_id,end:view.end,period:view.period,members:view.members.map(m=>m.id)};
   await reference.goto(pathToFileURL(htmlPath).href);
   await reference.locator('.flow-holding-ring').first().waitFor();
@@ -100,7 +100,7 @@ export async function compareEtfDesign(page, output, view) {
   for(const theme of ['light','dark']){
    for(const width of [1600,980,760]){
     await page.setViewportSize({width,height:1050});await reference.setViewportSize({width,height:1050});
-    if(await page.locator('.etf-app').getAttribute('data-theme')!==theme)await page.getByRole('button',{name:'深色备选主题',exact:true}).click();
+    if(await page.locator('html').getAttribute('data-theme')!==theme)await page.getByRole('button',{name:'深色备选主题',exact:true}).click();
     if(await reference.locator('html').getAttribute('data-theme')!==theme)await reference.getByRole('button',{name:'深色备选主题',exact:true}).click();
     await page.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
     await compare(pairs,`${theme}-${width}`);
@@ -110,6 +110,6 @@ export async function compareEtfDesign(page, output, view) {
    }
    // .15需求待定：仅在既有页面回归中核对功能兼容，不与新定稿比较样式。
   }
-  assert.deepEqual(result.differences,[],'正式页面必须与冻结定稿样式一致');result.passed=true;
+  assert.deepEqual(result.differences,[],'正式页面必须与当前设计稿样式一致');result.passed=true;
  }finally{await reference.close();await writeFile(path.join(output,'etf-design-browser.json'),JSON.stringify(result,null,2));}
 }

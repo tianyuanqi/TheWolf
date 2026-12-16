@@ -28,6 +28,19 @@ test('新价格发布且量额缺失时不展示旧配对；旧请求迟到不�
   }finally{await h.close()}
 });
 
+test('量额握手尚未返回时先读价格，跨标的切换后只补新选择的配对量额',async()=>{
+  const h=harness(),gate=h.holdConnection();
+  try{
+    await h.start();assert.equal(h.view.detail.price.id,IDS[0]);
+    assert.equal(h.view.detail.activity,undefined);assert.equal(h.view.busy,true);
+    await h.select(IDS[2]);assert.equal(h.view.detail.price.id,IDS[2]);
+    gate.resolve();await h.drain();
+    assert.equal(h.view.detail.activity.id,IDS[2]);
+    assert.deepEqual(h.calls.filter(x=>x.kind==='quantity').map(x=>x.id),[IDS[2]]);
+    assert.equal(h.view.busy,false);
+  }finally{gate.resolve();await h.close()}
+});
+
 test('量额连接延迟或失败时保留最新选择，未配置量额也可读取价格',async()=>{
   for(const options of [{failedConnection:true},{noQuantity:true}]){
     const h=harness(options),gate=h.holdConnection();try{await h.start();await h.select(IDS[2]);gate.resolve();await h.drain();
@@ -50,7 +63,7 @@ test('范围读取失败保留明确错误且不自动重试；旧连接和旧�
 test('版本检查失败立即停止展示；同版本恢复也重新读取；正常检查只查版本',async()=>{
   const h=harness();try{await h.start();const count=h.calls.length;await h.poll();assert.equal(h.calls.length,count);
     h.failVersions(true);await h.poll();assert.equal(Object.keys(h.view.rows).length,0);assert.equal(h.view.market,undefined);assert.equal(h.view.detail.price,undefined);
-    assert.match(h.view.phase,/版本核对失败/);h.failVersions(false);await h.poll();assert.ok(h.view.detail.price);assert.ok(h.calls.length>count);assert.equal(h.view.busy,false);
+    assert.equal(h.view.priceClient,undefined);h.failVersions(false);await h.poll();assert.ok(h.view.detail.price);assert.ok(h.calls.length>count);assert.equal(h.view.busy,false);
   }finally{await h.close()}
 });
 

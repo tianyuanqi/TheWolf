@@ -1,6 +1,6 @@
 import type { components } from "../../../contracts/generated/http";
 import { IndexSeriesDescriptor as validDescriptor, IndexSeriesReady as validReady,
-  OverviewUpdateStatus as validOverviewStatus, IndexSeriesUpdateStatus as validStatus, IndexSeriesAcceptedOperation as validAccepted, IndexSeriesOperationResult as validOperation,
+  OverviewRun as validOverviewRun, OverviewUpdateStatus as validOverviewStatus, IndexSeriesUpdateStatus as validStatus, IndexSeriesAcceptedOperation as validAccepted, IndexSeriesOperationResult as validOperation,
   IndexSeriesCalculationError as validCalculationError, IndexSeriesError as validError, BusinessError as validBoundaryError } from "../../../contracts/generated/validators.mjs";
 import generation from "../../../contracts/generated/manifest.json";
 import type { ConnectionDescriptor } from "./apiClient";
@@ -82,8 +82,8 @@ export class IndexSeriesClient {
     return new IndexSeriesClient(expected, instance_id);
   }
 
-  async storedVersions(signal: AbortSignal): Promise<unknown> {
-    return this.read("/api/storage/versions", signal, 8000);
+  async storedVersions(signal: AbortSignal, etfDaily = false): Promise<unknown> {
+    return this.read("/api/storage/versions" + (etfDaily ? "?etf_daily=1" : ""), signal, 8000);
   }
 
   async storedView(id: OverviewIndexId, query: Record<string, string>, signal: AbortSignal): Promise<unknown> {
@@ -114,6 +114,17 @@ export class IndexSeriesClient {
     if (!validOverviewStatus(value) || value.market_anchor_date > value.server_day
         || ![value.daily, value.monthly, value.reserved].every(row => [row.requests, row.bytes].every(n => Number.isSafeInteger(n) && n >= 0))
         || !Number.isSafeInteger(value.revision) || value.revision < 0) throw new Error("周期更新状态无效");
+    return value;
+  }
+
+  async overviewRun(request: string, signal: AbortSignal, start = false) {
+    if (!this.expected.policy.periodic?.manual || !/^[a-zA-Z0-9._:-]{1,128}$/.test(request)) {
+      throw new Error("未开放总览手动更新");
+    }
+    const path = "/api/overview-update/run" + (start ? "" : "?request_id=" + encodeURIComponent(request));
+    const value = await this.read(path, signal, 8000, false, start ? request : undefined);
+    if (!validOverviewRun(value) || value.request_id !== request || value.instance_id !== this.instance
+        || value.config_id !== this.expected.config_id) throw new Error("总览更新回执与当前请求不符");
     return value;
   }
 

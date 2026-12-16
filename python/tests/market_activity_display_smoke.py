@@ -24,7 +24,7 @@ from pmi.market_data.storage import index_store as prices
 from pmi.market_data.index_catalog import INDICES
 from pmi.market_data.index_series_contract import build_manifest
 from sqlite_fixture import initialize, price_writer as writer_lock
-from pmi.market_data.activity import facts, runtime, calculations
+from pmi.market_data.activity import facts, calculations
 from pmi.market_data.activity.model import Options, Original, MARKET, canonical, digest
 from pmi.market_data.activity.sources import url
 from pmi.market_data.storage.activity_store import Store
@@ -96,7 +96,7 @@ def fixtures(root):
 
 def serve(root, backend, frontend):
     import uvicorn
-    with admitted(), patch.object(runtime, 'market_from_originals', side_effect=lambda window, originals: json.loads((root/'market-test-replay.json').read_bytes())), \
+    with admitted(), patch.object(facts, 'market_from_originals', side_effect=lambda window, originals: json.loads((root/'market-test-replay.json').read_bytes())), \
          patch('urllib.request.OpenerDirector.open', side_effect=AssertionError('P3测试禁止外部网络')):
         config = ServiceConfig(root/'price', backend, (f'http://127.0.0.1:{frontend}',), activity_options=Options(root/'price'))
         for name, descriptor in [('legacy',config.public_descriptor()),('index',config.public_index_descriptor()),('activity',config.public_activity_descriptor())]:

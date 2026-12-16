@@ -25,7 +25,7 @@ export class DataConsoleClient {
     if (path.startsWith("/preview")) headers.Accept = "application/json;profile=console-scope-v1";
     const response = await this.connection.fetchBound("/api/data-console" + path, {
       method: body ? "POST" : "GET", body: body && JSON.stringify(body), headers,
-      signal: AbortSignal.any([signal, AbortSignal.timeout(body ? 150_000 : 30_000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(body || path.startsWith("/preview") ? 180_000 : 90_000)]),
     });
     if (!response.headers.get("Content-Type")?.startsWith("application/json"))
       throw new Error("数据控制台暂不可用，请重新读取");
@@ -35,8 +35,15 @@ export class DataConsoleClient {
     return value;
   }
 
-  read(signal: AbortSignal) {
-    return this.request("", check.DataConsoleSnapshot, signal);
+  async read(signal: AbortSignal, quick = false) {
+    const value = await this.request(quick ? "?quick=1" : "", check.DataConsoleSnapshot, signal);
+    if (value.inventory_pending && !quick) throw new Error("完整盘点返回了首批清单");
+    const pending = receipts.get(this.connection);
+    if (pending?.size) {
+      const confirmed = new Set(value.runs.map(run => run.id));
+      for (const [key, id] of pending) if (confirmed.has(id)) pending.delete(key);
+    }
+    return value;
   }
 
   preview(asset: string | null, kinds: ConsoleKind[], scope: "daily" | "history", signal: AbortSignal) {
@@ -58,15 +65,13 @@ export class DataConsoleClient {
       pending.delete(key);
       return accepted;
     } catch (error) {
-      if (error instanceof ConsoleError) {
+      // 409 也可能是写入后无法确认提交结果，不能仅凭状态码换号。
+      if (error instanceof ConsoleError && error.code !== "stock_store_unavailable") {
         pending.delete(key);
         throw error;
       }
       const snapshot = await this.read(this.connection.signal).catch(() => undefined);
-      if (snapshot?.runs.some(run => run.id === id)) {
-        pending.delete(key);
-        return { id };
-      }
+      if (snapshot?.runs.some(run => run.id === id)) return { id };
       throw new Error("尚未确认是否受理。请核对更新记录，再次提交相同操作会沿用原请求号。");
     }
   }

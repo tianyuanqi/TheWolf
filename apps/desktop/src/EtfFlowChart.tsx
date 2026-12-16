@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { init, use } from 'echarts/core';
 import { BarChart, LineChart } from 'echarts/charts';
 import { GridComponent, AxisPointerComponent, TooltipComponent, MarkLineComponent, GraphicComponent } from 'echarts/components';
@@ -8,9 +8,17 @@ import { placeEtfMarkers } from './etfFlowMarkers';
 import { etfDate, etfViewNumber, etfScaledText, etfScaled } from './etfFlowDisplay';
 
 use([BarChart, LineChart, GridComponent, AxisPointerComponent, TooltipComponent, MarkLineComponent, GraphicComponent, CanvasRenderer]);
-export type EtfChartPoint = { date: string; bar: string | null; line: string | null; price?: string | null; delta?: string | null; amount?: string | null; turnover?: string | null; readout: ReactNode };
+export type EtfChartPoint = { date: string; bar: string | null; line: string | null; price?: string | null; delta?: string | null; amount?: string | null; turnover?: string | null; readout: () => ReactNode };
 export type EtfChartMarker = { id: string; date: string; label: string; description?: string; detail: ReactNode };
 const NO_MARKERS: EtfChartMarker[] = [];
+
+/** 等本轮挂载完成后再画图。立即卸载或切换的旧视图不会创建再销毁两张画布。 */
+function mountChart(draw: () => () => void) {
+  let active = true;
+  let release: (() => void) | undefined;
+  queueMicrotask(() => { if (active) release = draw(); });
+  return () => { active = false; release?.(); };
+}
 
 /** 仅把服务端的元/份换成亿用于坐标显示；不计算金额、累计或跨日差值。 */
 export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, markers = NO_MARKERS, single = false, neutralBars = false, readoutAction, subhead }: {
@@ -22,18 +30,21 @@ export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, marker
   const [cursor, setCursor] = useState(points.length - 1);
   const cursorRef = useRef(cursor); cursorRef.current = cursor;
   const [markerId, setMarkerId] = useState<string>();
-  const located = placeEtfMarkers(points.map(point => point.date), markers);
+  const located = useMemo(() => placeEtfMarkers(points.map(point => point.date), markers), [points, markers]);
   const selectedMarker = located.find(item => item.marker.id === markerId);
   useEffect(() => setMarkerId(undefined), [points, markers]);
-  useEffect(() => {
+  useEffect(() => mountChart(() => {
+    if (!host.current) return () => {};
     setCursor(points.length - 1);
-    const style = getComputedStyle(host.current!);
+    const style = getComputedStyle(host.current);
     const css = (name: string) => style.getPropertyValue('--' + name).trim();
     const axisText = { color: css('muted'), fontFamily: css('font'), fontSize: 11 };
-    const chart = init(host.current!, undefined, { renderer: 'canvas' });
+    const chart = init(host.current, undefined, { renderer: 'canvas' });
     chartRef.current = chart;
     const category = { type: 'category', data: points.map(p => p.date), axisTick: { show: false },
       axisLine: { lineStyle: { color: css('line') } }, axisLabel: { ...axisText, hideOverlap: true, formatter: (date: string) => date.slice(5).replace('-', '/') } };
+    // 保持设计稿的绘图区边距。大刻度只去掉多余的尾零，避免小数碰到画布边界。
+    const tick = (value:number) => String(Number(value.toFixed(2)));
     const gridLines = { lineStyle: { color: css('line'), type: 'dashed' } };
     const bars = { type: 'bar', name: single ? neutralBars ? '成交额' : '份额增减' : '每日净申赎', xAxisIndex: single ? 1 : 0, yAxisIndex: single ? 1 : 0,
       barMaxWidth: single ? 9 : 10, data: points.map(p => ({ value: p.bar === null ? null : Number(p.bar) / 1e8,
@@ -65,7 +76,7 @@ export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, marker
         {type:'value',gridIndex:0,position:'left',scale:true,splitNumber:2,axisLabel:{...axisText,color:css('accent'),formatter:(value:number)=>value.toFixed(2)},splitLine:gridLines},
         {type:'value',gridIndex:1,position:'left',splitNumber:2,axisLabel:{...axisText,formatter:(value:number)=>neutralBars?value.toFixed(2):etfScaledText((value*1e8).toLocaleString('en-US',{useGrouping:false,maximumFractionDigits:20}),'份').replace('份','')},splitLine:gridLines},
         {type:'value',gridIndex:0,position:'right',scale:true,splitNumber:2,minInterval:.01,show:points.some(p=>p.price!=null),axisLabel:{...axisText,color:css('flow-price'),formatter:(value:number)=>value.toFixed(2)},splitLine:{show:false}}
-      ] : [0,1].map(axis=>({type:'value',position:axis?'right':'left',splitNumber:4,axisLabel:{...axisText,formatter:(value:number)=>value.toFixed(2)},splitLine:{show:!axis,...gridLines}})),
+      ] : [0,1].map(axis=>({type:'value',position:axis?'right':'left',splitNumber:4,axisLabel:{...axisText,formatter:tick},splitLine:{show:!axis,...gridLines}})),
       graphic:single?[
         {type:'text',top:0,left:0,style:{text:'总份额 · 亿份',fill:css('accent'),font:`11px ${css('font')}`}},
         {type:'text',top:0,right:0,style:{text:'收盘价 · 元',fill:css('flow-price'),font:`11px ${css('font')}`}}
@@ -77,9 +88,12 @@ export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, marker
       const index = (event as { axesInfo?: { value?: unknown }[] }).axesInfo?.[0]?.value;
       if (typeof index === 'number' && Number.isInteger(index) && index >= 0 && index < points.length) setCursor(index);
     });
-    const resize = new ResizeObserver(() => chart.resize()); resize.observe(host.current!);
+    const resize = new ResizeObserver(() => {
+      if (chart.isDisposed()) return;
+      if (host.current && (host.current.clientWidth !== chart.getWidth() || host.current.clientHeight !== chart.getHeight())) chart.resize();
+    }); resize.observe(host.current);
     return () => { resize.disconnect(); chartRef.current = null; chart.dispose(); };
-  }, [points, theme, barLabel, lineLabel, single, neutralBars]);
+  }), [points, theme, barLabel, lineLabel, single, neutralBars]);
   const selected = points[Math.min(cursor, points.length - 1)];
   return <><div className={`etf-chart-frame ${single ? 'etf-single-frame' : ''}`}><div ref={host} className={single ? 'etf-single-chart etf-chart-single' : 'etf-chart'} role="region" tabIndex={0}
     aria-label={`${label}。左右键逐日查看，Home和End跳到首尾。`} onKeyDown={event => {
@@ -105,5 +119,11 @@ export function EtfFlowChart({ points, theme, label, barLabel, lineLabel, marker
       <strong>{selectedMarker.marker.date} · {selectedMarker.marker.label}{selectedMarker.nonTrading ? '（非交易日，不对应交易数据点）' : ''}</strong>
       {selectedMarker.marker.detail}
     </div>}
-    <div className={`etf-readout ${single ? 'etf-single-readout' : ''}`} aria-live="off"><div className="etf-readout-values">{selected ? <><time className="numeric" dateTime={selected.date}>{etfDate(selected.date)}</time>{selected.readout}</> : '暂无数据'}</div>{readoutAction && <div className="etf-readout-action">{readoutAction}</div>}</div></>;
+    <div className={`etf-readout ${single ? 'etf-single-readout' : ''}`}>
+      <div className="etf-readout-values" aria-live="off">
+        {selected ? <><time className="numeric" dateTime={selected.date}>{etfDate(selected.date)}</time>{selected.readout()}</> : '—'}
+      </div>
+      {readoutAction}
+    </div>
+  </>;
 }

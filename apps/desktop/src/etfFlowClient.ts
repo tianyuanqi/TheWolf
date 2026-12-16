@@ -60,7 +60,7 @@ export function parseEtfDescriptor(value: unknown, legacy: ConnectionDescriptor)
 export const etfReason = (code?: string | null): string => ({
   institution_not_disclosed:'未披露全部机构汇总',institution_unverified:'机构汇总口径待核实',institution_not_public:'机构汇总来源尚未公开',
   etf_disabled:'未配置大资金动向服务',etf_not_initialized:'ETF数据尚未初始化',etf_update_disabled:'ETF更新未启用',
-  etf_budget_exhausted:'本次取数授权额度已用尽',etf_grant_expired:'本次取数授权已到期',etf_plan_changed:'计划或已保存版本已变化，请重新读取',
+  etf_snapshot_changed:'本地 ETF 资料已变化，请重新读取',etf_budget_exhausted:'本次取数授权额度已用尽',etf_grant_expired:'本次取数授权已到期',etf_plan_changed:'计划或已保存版本已变化，请重新读取',
   etf_unresolved_operation:'存在未核对的原请求，请先核对',etf_busy:'ETF数据正在处理',periodic_busy:'其他更新正在处理',
   etf_commit_uncertain:'本次写入结果尚未确认，请核对并显式恢复原请求',
   etf_operation_not_found:'未找到可确证的原请求记录，结果仍待确认',etf_source_http_rejected:'来源拒绝请求，本批已停止',
@@ -306,14 +306,17 @@ export class EtfFlowClient {
     numericTree(value);return freeze(value);
   }
 
-  async view(snapshot:string,mode:EtfMode,period:EtfPeriod,signal:AbortSignal,end?:string,group?:string):Promise<EtfView>{
+  async view(snapshot:string,mode:EtfMode,period:EtfPeriod,signal:AbortSignal,end?:string,group?:string,revision?:string):Promise<EtfView>{
     if(!hash.test(snapshot) || ![20,60,120,260].includes(period) || mode!=='current'
-        || (end!==undefined && !validDay(end)) || (group!==undefined && !hash.test(group)))throw new Error('ETF查询参数无效');
-    const query=new URLSearchParams({mode,period:String(period),...(end?{end}:{}),...(group?{group}:{})});
+        || (revision!==undefined && !hash.test(revision)) || (end!==undefined && !validDay(end)) || (group!==undefined && !hash.test(group)))throw new Error('ETF查询参数无效');
+    const query=new URLSearchParams({mode,period:String(period),...(end?{end}:{}),...(group?{group}:{}),...(revision?{daily_revision:revision}:{})});
     if(signal.aborted || this.closed)throw new DOMException('读取已取消','AbortError');
     const key=snapshot+'?'+query, cached=this.views.get(key), generation=this.viewGeneration;
     if(cached){this.views.delete(key);this.views.set(key,cached);return cached;}
     const value=parseEtfView(await this.request('/api/etf-flow/snapshots/'+snapshot+'?'+query,signal),{snapshot,mode,period,end,group});
+    if (revision && (value.input_version !== revision || !value.daily_end || !validDay(value.daily_end)
+        || value.daily_end < value.end || value.daily_end > value.server_day || !end && value.end !== value.daily_end)
+        || !revision && value.daily_end !== undefined) throw new Error("ETF 日值版本或日期不符");
     if(generation===this.viewGeneration){this.views.set(key,value);if(this.views.size>32)this.views.delete(this.views.keys().next().value!);}
     return value;
   }
@@ -322,9 +325,9 @@ export class EtfFlowClient {
     const summary=view.members.find(member=>member.id===memberId)?.holder_reports.reports.find(report=>report.id===reportId);
     if(!summary || !hash.test(view.snapshot_id))throw new Error('所选持有人报告不在当前目录中');
     if(signal.aborted || this.closed)throw new DOMException('读取已取消','AbortError');
-    const key=JSON.stringify([view.snapshot_id,memberId,view.end,reportId]), cached=this.reports.get(key), generation=this.viewGeneration;
+    const key=JSON.stringify([view.snapshot_id,view.input_version,memberId,view.end,reportId]), cached=this.reports.get(key), generation=this.viewGeneration;
     if(cached){this.reports.delete(key);this.reports.set(key,cached);return parseEtfHolderReport(cached,view,memberId,summary);}
-    const path='/api/etf-flow/snapshots/'+view.snapshot_id+'/members/'+encodeURIComponent(memberId)+'/reports/'+encodeURIComponent(reportId)+'?end='+view.end;
+    const path='/api/etf-flow/snapshots/'+view.snapshot_id+'/members/'+encodeURIComponent(memberId)+'/reports/'+encodeURIComponent(reportId)+'?end='+view.end+(view.daily_end?'&daily_revision='+view.input_version:'');
     const value=parseEtfHolderReport(await this.request(path,signal),view,memberId,summary);
     if(generation===this.viewGeneration){this.reports.set(key,value);if(this.reports.size>32)this.reports.delete(this.reports.keys().next().value!);}
     return value;

@@ -16,12 +16,29 @@ const choices = [
   {key:'activity:'+LEGACY_MARKET,label:'沪深北三市合计',operation:'market.activity.update' as const,target:LEGACY_MARKET},
 ];
 function explain(error: unknown) { return error instanceof Error?error.message:'操作结果待确认'; }
-function pause(signal: AbortSignal) { return new Promise<void>(resolve=>{const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve();};const timer=setTimeout(done,1000);signal.addEventListener('abort',done,{once:true});if(signal.aborted)done();}); }
+/** 只推迟下一次进度读取。关闭对话框或服务时及时解除等待。 */
+function pause(signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const timer = setTimeout(resume, 1000);
+    function resume() {
+      if (!signal.aborted && document.hidden) {
+        document.addEventListener("visibilitychange", resume);
+        return;
+      }
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+      signal.removeEventListener("abort", resume);
+      resolve();
+    }
+    signal.addEventListener("abort", resume, {once: true});
+    if (signal.aborted) resume();
+  });
+}
 
-/** App常驻核对区；失联仍可复制记录，连接权限只来自受控Client。 */
+/** 仅在主动打开更新时连接对应的更新服务，操作身份独立保存。 */
 export function OperationCenter({client, requested, onPublished, reconnect}: {client?:ApiClient;requested?:string;onPublished:()=>void;reconnect:()=>void}) {
   useSyncExternalStore(subscribeOperations,operationsRevision);
-  const [selection,setSelection]=useState('price:'+OVERVIEW_INDICES[0].id);
+  const [selection,setSelection]=useState(requested ?? 'price:'+OVERVIEW_INDICES[0].id);
   const [connections,setConnections]=useState<{owner:ApiClient;price?:IndexSeriesClient;activity?:ActivityClient;etf?:EtfFlowClient}>();
   const [message,setMessage]=useState(''); const [busy,setBusy]=useState(false);
   const [paste,setPaste]=useState(''); const [copy,setCopy]=useState('');
@@ -46,13 +63,13 @@ export function OperationCenter({client, requested, onPublished, reconnect}: {cl
   useEffect(()=>{
     const controller=new AbortController();let p:IndexSeriesClient|undefined,a:ActivityClient|undefined,e:EtfFlowClient|undefined;
     setConnections(undefined);setRecoverable(undefined);
-    if(client) void (async()=>{
+    if(client && choice.operation === "etf.flow.update") void (async()=>{
       const descriptor=await etfConnectionDescriptor(client.expected,controller.signal);
       if(descriptor)e=await EtfFlowClient.connect(descriptor,client.instance,controller.signal);
       if(controller.signal.aborted){e?.close();return;}
       if(!controller.signal.aborted)setConnections(previous=>({...previous,owner:client,etf:e}));
     })().catch(error=>{if(!controller.signal.aborted)setMessage(explain(error));});
-    if(client) void (async()=>{
+    if(client && choice.operation !== "etf.flow.update") void (async()=>{
       const descriptor=await indexConnectionDescriptor(client.expected,controller.signal);
       if(!descriptor)return;
       p=await IndexSeriesClient.connect(descriptor,client.instance,controller.signal);
@@ -63,7 +80,7 @@ export function OperationCenter({client, requested, onPublished, reconnect}: {cl
       if(!controller.signal.aborted)setConnections(previous=>({...previous,owner:client,price:p,activity:a}));
     })().catch(error=>{if(!controller.signal.aborted)setMessage(explain(error));});
     return()=>{controller.abort();action.current?.abort();p?.close();a?.close();e?.close();};
-  },[client]);
+  },[client,choice.operation]);
 
   async function currentStatus(signal:AbortSignal) {
     if(!client || client.closed)throw new Error('连接不可用');
@@ -79,7 +96,6 @@ export function OperationCenter({client, requested, onPublished, reconnect}: {cl
   }
   async function confirm(identity:Identity, signal:AbortSignal, ownRequest=false) {
     if(!scope)return;
-    const until=Date.now()+120000;
     do {
       try {
         const result=await query(identity,signal);
@@ -101,8 +117,7 @@ export function OperationCenter({client, requested, onPublished, reconnect}: {cl
         setMessage('结果待确认：'+explain(error));return;
       }
       await pause(signal);
-    } while(!signal.aborted && Date.now()<until);
-    if(!signal.aborted)setMessage('自动核对已暂停；原请求保留，可再次核对');
+    } while(!signal.aborted);
   }
   async function check(identity:Identity) {
     if(busy || !canQuery)return;
@@ -176,14 +191,15 @@ export function OperationCenter({client, requested, onPublished, reconnect}: {cl
   const all=allScopes();
   return <details id="operation-center" ref={details} className="operation-center">
     <summary>更新与操作核对记录</summary>
-    <p>启动补齐由服务端显式配置执行；页面重连与核对只读，不重发请求。关闭页面不等于取消更新。</p>
     <label>更新对象 <select aria-label="更新对象" value={selection} disabled={busy} onChange={e=>setSelection(e.target.value)}>{choices.map(x=><option key={x.key} value={x.key}>{x.label}</option>)}</select></label>
-    <button disabled={!!reason || !!storedError || busy || !book || needsExplicit(book)} onClick={()=>void start(false)}>检查更新</button>
-    {book && needsExplicit(book) && <><p className="warning">{book.continuity_unverified?'本页尚未接续此前操作。':''}先前操作可能已执行。接续记录只能帮助核对，不能保证此前没有执行；继续将创建全新请求。</p>
-      <button disabled={!!reason || !!storedError || busy} onClick={()=>void start(true)}>明确发起新检查</button></>}
-    {reason&&<p>{reason}{choice.operation==='etf.flow.update'?'；已有ETF版本保留':'；未准入或缺失量额仍为“暂无数据”，G1—G4保留。'}</p>}
+    {(!book || !needsExplicit(book)) && <button disabled={!!reason || !!storedError || busy || !book}
+      aria-description={reason} onClick={()=>void start(false)}>检查更新</button>}
+    {book && needsExplicit(book) && <><p className="warning">{book.continuity_unverified?'本页尚未接续此前操作。':''}先前操作可能已执行，继续将创建新请求。</p>
+      <button disabled={!!reason || !!storedError || busy} aria-description={reason}
+        onClick={()=>void start(true)}>明确发起新检查</button></>}
     {storedError&&<p role="alert">{storedError}</p>}
-    {message&&<p role="status">{message}</p>}<button onClick={reconnect}>重新连接服务</button>
+    {message&&<p role="status">{message}</p>}
+    {!canQuery && <button onClick={reconnect}>重新连接服务</button>}
     {scope&&book&&<>
       {[...(book.pending?[book.pending]:[]),...book.history,...book.settled.filter(x=>x.source==='carried').map(x=>x.identity)].map((identity,i)=><div key={identityKey(identity)+i}>
         <code>{identity.request_id}</code><span> · 原实例 {identity.instance_id} · 结果待核对</span>
@@ -191,11 +207,14 @@ export function OperationCenter({client, requested, onPublished, reconnect}: {cl
         {recoverable===identityKey(identity)&&<><p>明确恢复只使用原请求与原参数，不代表此前已失败。</p><button disabled={!!reason||busy||!!storedError} onClick={()=>void start(true,identity)}>明确恢复原请求</button></>}
       </div>)}
       {book.settled.map(x=><p key={identityKey(x.identity)}>{x.identity.request_id} · {x.state} · {x.source==='local'?'本页精确核对的终态':'旧页带入的既往终态，当前未重新验证'}</p>)}
-      <label>接续旧页记录<textarea aria-label="接续旧页记录" value={paste} onChange={e=>setPaste(e.target.value)} /></label>
-      <button disabled={busy||!client||client.closed} onClick={()=>{try{importBook(paste,scope);setMessage('已接续这份记录；未证明其他标签页没有请求');}catch(error){setMessage(explain(error));}}}>接续记录</button>
+      <details>
+        <summary>接续旧页记录</summary>
+        <textarea aria-label="接续旧页记录" value={paste} onChange={e=>setPaste(e.target.value)} />
+        <button disabled={busy||!client||client.closed} onClick={()=>{try{importBook(paste,scope);setMessage('已接续这份记录，其他标签页的请求仍需单独核对。');}catch(error){setMessage(explain(error));}}}>接续记录</button>
+      </details>
       <button onClick={()=>setCopy(exportBook(scope))}>复制当前核对记录</button>
     </>}
-    <h3>本标签页已有记录（断连仍可导出）</h3>
+    {all.length > 0 && <h3>本标签页的操作记录</h3>}
     {all.map(s=><p key={JSON.stringify(s)}>{s.target} · {s.operation} <button onClick={()=>setCopy(exportBook(s))}>显示可复制记录</button></p>)}
     {retiredRecords().map(record => <p key={record.key}>旧操作已退役，结果未重新核对；原记录保留。
       <button onClick={() => setCopy(JSON.stringify({ retired: true, key: record.key, original_record: record.text }, null, 2))}>导出旧操作记录</button>

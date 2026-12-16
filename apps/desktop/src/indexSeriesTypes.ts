@@ -11,6 +11,26 @@ export type OverviewIndexId = typeof OVERVIEW_INDICES[number]["id"];
 export type SeriesSnapshot = components["schemas"]["IndexSeriesSnapshot"];
 export type SeriesBar = components["schemas"]["IndexSeriesBar"];
 
+const DAYK_POLICY = "index-official-daily-v3";
+
+/** 新发布绑定交易所日 K 规则，旧版的原始精度和身份要求保持不变。 */
+export function priceDefinition(id: OverviewIndexId, policy: string) {
+  const registered = OVERVIEW_INDICES.find(item => item.id === id)!;
+  const dayk = policy === DAYK_POLICY;
+  const provider = dayk ? (id.startsWith("sse:") ? "sse" : "szse") : registered.provider;
+  return { ...registered, dayk, provider, decimals: dayk ? 4 : registered.decimals,
+    official: (name: string) => name === provider || (provider === "szse" && name === "cnindex") };
+}
+
+export function validVerification(verification: SeriesSnapshot["verification"], definition: ReturnType<typeof priceDefinition>) {
+  if (verification.primary_source !== definition.provider) return false;
+  if (definition.dayk) return verification.mode === "official_only" && verification.result === "locally_validated"
+    && verification.comparison_rounding === null && verification.comparison_decimals === null && verification.verification_source === null;
+  return verification.mode === (definition.decimals === 2 ? "exact" : "rounding_aware")
+    && verification.result === "matched" && verification.verification_source === "eastmoney" && verification.comparison_decimals === 2
+    && verification.comparison_rounding === (definition.decimals === 2 ? null : "ROUND_HALF_UP");
+}
+
 /** 十进制价格原值的精确比较，仅用于校验与选择展示标签，不生成金融结果。 */
 export function comparePrice(left: string, right: string): number {
   const scaled = (value: string) => { const [whole, fraction = ""] = value.split("."); return BigInt(whole + fraction.padEnd(4, "0")); };
@@ -24,11 +44,11 @@ export function validDay(value: string): boolean {
     && new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value;
 }
 
-/** 结构之后核对指数、快照引用、精度及行归属，旧CSI包装不冒充四指数三年资料。 */
+/** 结构之后核对指数、快照引用、精度及行归属，旧CSI包装不冒充四指数历史资料。 */
 export function parseSeriesView(value: unknown, indexId: OverviewIndexId): SeriesSnapshot {
   if (!validView(value) || value.format !== "v2" || value.index_id !== indexId) throw new Error("指数视图契约或归属不符");
   const snapshot = value.snapshot;
-  const definition = OVERVIEW_INDICES.find(item => item.id === indexId)!;
+  const definition = priceDefinition(indexId, snapshot.source_policy_version);
   const { bars, calendar_dates: dates, summary, window: range, evidence, retrieval } = snapshot;
   if (snapshot.instrument.id !== indexId || snapshot.instrument.code !== definition.code.slice(0, 6)
       || snapshot.instrument.name !== definition.name || snapshot.instrument.provider !== definition.provider
@@ -37,22 +57,26 @@ export function parseSeriesView(value: unknown, indexId: OverviewIndexId): Serie
       || range.actual_count !== bars.length || range.expected_count !== bars.length
       || range.start !== dates[0] || range.end !== dates.at(-1)
       || range.natural_start > range.start || range.anchor_date < range.end
-      || snapshot.completion_basis.exclude_anchor_day !== (range.version === "three-natural-years-before-shanghai-day-v1")
+      || snapshot.completion_basis.exclude_anchor_day !== (range.version === "three-natural-years-before-shanghai-day-v1" || range.version === "overview-before-shanghai-day-v2")
+      || definition.dayk !== range.version.startsWith("overview-")
+      || !validVerification(snapshot.verification, definition)
       || (snapshot.completion_basis.exclude_anchor_day && range.anchor_date === range.end)
       || ![range.natural_start, range.anchor_date, range.start, range.end].every(validDay)) throw new Error("指数范围、精度或快照归属不符");
   const point = new RegExp(`^[0-9]+\\.[0-9]{${definition.decimals}}$`);
   const evidenceIds = new Map(evidence.map(item => [item.object_id, item.source]));
-  if (evidenceIds.size !== evidence.length || new Set(retrieval.sources.map(item => item.object_id)).size !== evidenceIds.size
+  if (evidenceIds.size !== evidence.length
+      || new Set(retrieval.sources.map(item => item.object_id)).size !== evidenceIds.size
       || retrieval.sources.length !== evidence.length
-      || retrieval.sources.some(item => evidenceIds.get(item.object_id) !== item.source)) throw new Error("指数来源引用不符");
+      || retrieval.sources.some((item, i) => evidence[i].object_id !== item.object_id || evidenceIds.get(item.object_id) !== item.source)) throw new Error("指数来源引用不符");
   for (const [i, bar] of bars.entries()) {
     if (!validDay(bar.trade_date) || bar.trade_date !== dates[i] || (i > 0 && bar.trade_date <= dates[i - 1])
         || ![bar.open, bar.high, bar.low, bar.close].every(price => point.test(price) && Number.isFinite(Number(price)) && Number(price) > 0)
         || comparePrice(bar.low, bar.open) > 0 || comparePrice(bar.low, bar.close) > 0
         || comparePrice(bar.high, bar.open) < 0 || comparePrice(bar.high, bar.close) < 0
-        || new Set(bar.evidence_refs.map(item => item.object_id)).size !== 2
-        || !bar.evidence_refs.some(item => item.source === definition.provider)
-        || !bar.evidence_refs.some(item => item.source === "eastmoney")
+        || bar.evidence_refs.length !== (definition.dayk ? 1 : 2)
+        || new Set(bar.evidence_refs.map(item => item.object_id)).size !== bar.evidence_refs.length
+        || !bar.evidence_refs.some(item => definition.official(item.source))
+        || (!definition.dayk && !bar.evidence_refs.some(item => item.source === "eastmoney"))
         || bar.evidence_refs.some(item => evidenceIds.get(item.object_id) !== item.source)) throw new Error("指数日线与固定日历不符");
   }
   if (summary.trade_date !== range.end || summary.close !== bars.at(-1)!.close) throw new Error("指数摘要与日线不符");

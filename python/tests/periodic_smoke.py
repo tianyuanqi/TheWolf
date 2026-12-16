@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from periodic_fixture import seed, transport
 from pmi.market_data.index_history_calendar import SHANGHAI
-from pmi.market_data.periodic_budget import Budget
+from pmi.market_data.periodic_budget import Budget, PeriodicOptions
 from pmi.periodic_scheduler import Scheduler
 
 REPO=Path(__file__).resolve().parents[2]
@@ -32,10 +32,18 @@ def isolated_service(root: Path,args: list[str]):
     def initialize(self,*args,**kwargs): original_init(self,*args,**kwargs);self.clock=clock
     def run(self):
         self.clock=clock
-        while not self.stop.is_set():self.tick();self.stop.wait(.2)
+        while not self.stop.is_set():
+            if self.tick():
+                # 测试旁路只读正式 SQLite 账本，不恢复退役的 JSON 存储。
+                temp = root / "confirmed-ledger.tmp"
+                temp.write_text(json.dumps(observed[0].read()))
+                temp.replace(root / "confirmed-ledger.json")
+            self.stop.wait(.2)
+    observed = []
     with ExitStack() as stack:
         def app(config):
             config.market_data._activity_runtime.clock=clock
+            observed.append(config.market_data._periodic.budget)
             stack.enter_context(transport(config.market_data,control))
             result=actual_app(config)
             @result.middleware('http')
@@ -75,7 +83,7 @@ else:raise RuntimeError('invalid test invocation')
     from pmi.market_data.activity.model import INDEX_IDS,TWO_MARKET
     config=dict(python=str(wrapper),data_root=str(root/'data'),runtime_base=str(root/'runtime'),service_port=port(),browser_port=port(),
        index=dict(write_ids=list(INDEX_IDS),startup_ids=list(INDEX_IDS),max_attempts=0,max_bytes=0),
-       activity=dict(root=str(root/'activity'),write_series=[*INDEX_IDS,TWO_MARKET],startup_series=[*INDEX_IDS,TWO_MARKET],blocked_series=[],budget_ledger=None,budget_cycle='fixture',max_attempts=0,max_bytes=0),
+       activity=dict(root=str(root/'data'),write_series=[*INDEX_IDS,TWO_MARKET],startup_series=[*INDEX_IDS,TWO_MARKET],blocked_series=[],budget_ledger=None,budget_cycle='fixture',max_attempts=0,max_bytes=0),
        periodic=dict(daily_requests=80,daily_bytes=33554432,monthly_requests=500,monthly_bytes=536870912))
     (root/'config.json').write_text(json.dumps(config));(root/'config.json').chmod(0o600)
     env={k:v for k,v in os.environ.items() if not k.startswith('WOLF_') and k not in ('PYTHONHOME','PYTHONPYCACHEPREFIX','NODE_OPTIONS','NODE_COMPILE_CACHE')}
@@ -93,7 +101,7 @@ else:raise RuntimeError('invalid test invocation')
             if child.poll() is not None:raise RuntimeError('test launcher failed')
             time.sleep(.1)
         else:raise RuntimeError('test launcher timeout')
-        env.update(WOLF_PERIODIC_ROOT=str(root),WOLF_UI_ORIGIN=urls[0],WOLF_PLAYWRIGHT_MODULE=os.environ['WOLF_PLAYWRIGHT_MODULE'])
+        env.update(WOLF_BROWSER_EXECUTABLE=os.environ.get("WOLF_BROWSER_EXECUTABLE",""), WOLF_PERIODIC_ROOT=str(root),WOLF_UI_ORIGIN=urls[0],WOLF_PLAYWRIGHT_MODULE=os.environ['WOLF_PLAYWRIGHT_MODULE'])
         with (root/'browser.log').open('wb') as out:
             browser=subprocess.Popen(['node','apps/desktop/scripts/periodic_browser.mjs'],cwd=REPO,env=env,stdout=out,stderr=subprocess.STDOUT,start_new_session=True)
             record['browser_pid']=browser.pid
@@ -109,6 +117,10 @@ else:raise RuntimeError('invalid test invocation')
         for key in ('service_port','browser_port'):
             with socket.socket() as sock:record['ports_closed'].append(sock.connect_ex(('127.0.0.1',config[key]))!=0)
         record['runtime_removed']=list((root/'runtime').iterdir())==[]
+        if record['passed']:
+            value = Budget(root/'data', root/'data', PeriodicOptions()).read()
+            assert len(value['attempts']) == 12
+            assert value['months']['2026-10']['requests'] == 12
         (root/'result.json').write_text(json.dumps(record,indent=2));print(json.dumps(record),flush=True)
         assert all(record['ports_closed']) and record['runtime_removed'] and not record.get('forced_cleanup'),record
 

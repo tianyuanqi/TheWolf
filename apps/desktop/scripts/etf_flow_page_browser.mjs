@@ -30,15 +30,15 @@ async function loaded(){
  const key=await rendered.jsonValue();await rendered.dispose();
  for(let i=0;i<100&&!responses.has(key);i++)await page.waitForTimeout(10);
  view=responses.get(key);assert.ok(view,'渲染必须匹配已收到的真实服务结果');
- await app.getByText(`已读取 ${view.end} · 当前观察池 · 事后回算`,{exact:true}).waitFor({state:'attached'});
+ assert.equal(await app.getByRole('alert').count(),0);
+ assert.match(await section('01').innerText(),/按当前观察池回算历史（事后结果）/);
  assert.ok((await section('09').locator('header').innerText()).includes('持有人报告'));
- assert.ok((await app.locator('.m-heading').innerText()).includes('观察日 '+view.end.replaceAll('-','.')));return view;
+ assert.ok((await app.locator('.etf-heading').innerText()).includes('观察日 '+view.end.replaceAll('-','.')));return view;
 }
 async function read(action){await action();return loaded();}
 async function reload(){
  const response=page.waitForResponse(r=>/\/api\/etf-flow\/snapshots\/[a-f0-9]+\?/.test(r.url())&&r.status()===200);
- await app.getByRole('switch',{name:'数据说明',exact:true}).check();
- await app.getByRole('button',{name:'重新读取',exact:true}).click();
+ await page.evaluate(()=>window.dispatchEvent(new Event("online")));
  const received=await (await response).json();
  await page.waitForFunction(key=>document.querySelector('.etf-app')?.getAttribute('data-view-identity')===key,identity(received));
  return loaded();
@@ -54,66 +54,77 @@ async function reportLoaded(){await page.locator('dialog .etf-holder-summary').w
 async function activeReport(){const id=await page.getByLabel('持有人报告期',{exact:true}).inputValue();const response=result.reports.findLast(item=>item.report.id===id&&item.observation_date===view.end);assert.ok(response,'报告必须匹配当前选择及实际HTTP缓存');return response.report;}
 async function posts(){return (await readFile(path.join(root,'http.jsonl'),'utf8')).trim().split('\n').map(JSON.parse).filter(r=>r.method==='POST').length;}
 try{
- await page.goto(process.env.WOLF_UI_ORIGIN);await page.getByText('读取结束 · 当前读取不采集新行情',{exact:true}).waitFor({timeout:30000});
+ await page.goto(process.env.WOLF_UI_ORIGIN);await page.locator('#detail-section[aria-busy=false][data-state=connected]').waitFor({timeout:30000});
  if(expected.case==='four'){
-  const overview=page.locator('.overview-app');assert.equal(await overview.locator('.m-table tbody tr').count(),5);
-  assert.equal(await overview.locator('.m-table .m-metric-value').count(),4);
-  for(let i=0;i<4;i++){await overview.locator('.m-table tbody tr').nth(i).getByRole('button').click();await overview.locator('.m-price-chart canvas').first().waitFor();assert.ok((await overview.locator('.m-readout').innerText()).includes('收'));}
+  const overview=page.locator('.main');assert.equal(await overview.locator('.metric-table tbody tr').count(),5);
+  const saved=await overview.locator('.metric-table tbody tr:not(:last-child) .metric-value').allTextContents();
+  assert.equal(saved.length,4);assert.ok(saved.every(s=>s!=="—"));
+  for(let i=0;i<4;i++){
+    await overview.locator('.metric-table tbody tr').nth(i).getByRole('button').click();
+    await overview.locator('#detail-section[aria-busy=false] #detail-chart[data-price] canvas').first().waitFor();
+    assert.ok((await overview.locator('#chart-readout').innerText()).includes('收'));
+  }
   result.checks.push('overview-four-indices-and-three-market-total-preserved');
  }
  let releaseStatus,seeStatus;
  const statusHeld=new Promise(resolve=>releaseStatus=resolve),statusSeen=new Promise(resolve=>seeStatus=resolve);
  const delayStatus=async route=>{seeStatus();await statusHeld;await route.continue().catch(()=>{});};
  if(expected.case==='four')await page.route('**/api/etf-flow/current',delayStatus);
- await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('button',{name:'大资金动向',exact:true}).click();
+ await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('link',{name:'大资金动向',exact:true}).click();
  if(expected.case==='single'){
-  await app.getByText('尚无已发布数据，请完成获准的历史初始化与更新。',{exact:true}).waitFor();
+  await page.locator('.etf-app[data-state=empty]').waitFor();
+  assert.doesNotMatch(await app.innerText(),/尚无已发布|请完成|重新读取|本地已保存数据/);
+  await page.getByRole('switch',{name:'数据说明',exact:true}).check();
   assert.equal(await app.locator('canvas').count(),0);assert.equal(await posts(),0);
   await app.getByRole('button',{name:'更新数据',exact:true}).click();await center.getByRole('button',{name:'明确发起新检查',exact:true}).click();
   await center.getByText('该请求已精确确认完成；其他未知记录仍保留',{exact:true}).waitFor({timeout:30000});
+  await page.keyboard.press("Escape");
+  await page.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
   result.checks.push('empty-no-fallback-explicit-update-through-operation-center');
  }
  await loaded();assert.equal(view.period,60);assert.equal(await section('09').locator('tbody tr').count(),expected.expected_count);
  if(expected.case==='four'){
-  await statusSeen;
+  assert.ok(!loadingRequests.some(url=>url.endsWith('/api/etf-flow/current')),'查看图表无需计算更新计划');
   await app.getByRole('button',{name:'查看配置与版本 ↗',exact:true}).click();
-  await page.getByRole('dialog').getByText('正在读取现行目录与更新状态…',{exact:true}).waitFor();
+  await statusSeen;
+  assert.doesNotMatch(await page.getByRole('dialog').innerText(),/正在读取|加载中/);
   assert.ok((await page.getByRole('dialog').innerText()).includes(view.pool.version));
-  await page.keyboard.press('Escape');
   const statusDone=page.waitForResponse(r=>r.url().endsWith('/api/etf-flow/current')&&r.status()===200);
   releaseStatus();await statusDone;await page.unroute('**/api/etf-flow/current',delayStatus);
-  await app.getByRole('button',{name:'查看配置与版本 ↗',exact:true}).click();
   await page.getByRole('dialog').getByRole('heading',{name:/现行完整目录 ·/}).waitFor();await page.keyboard.press('Escape');
   const expensive=()=>loadingRequests.filter(url=>/\/etf-flow\/(session|current|snapshots\/)/.test(url));
   const before=expensive().length;
-  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('button',{name:'行情总览',exact:true}).click();
-  await page.getByText('读取结束 · 当前读取不采集新行情',{exact:true}).waitFor();
+  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('link',{name:'行情总览',exact:true}).click();
+  await page.locator('#detail-section[aria-busy=false][data-state=connected]').waitFor();
   let releaseVersion,seeVersion;
   const versionHeld=new Promise(resolve=>releaseVersion=resolve),versionSeen=new Promise(resolve=>seeVersion=resolve);
   const delayVersion=async route=>{seeVersion();await versionHeld;await route.continue().catch(()=>{});};
-  await page.route('**/api/storage/versions',delayVersion);
-  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('button',{name:'大资金动向',exact:true}).click();
+  await page.route('**/api/storage/versions?etf_daily=1',delayVersion);
+  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('link',{name:'大资金动向',exact:true}).click();
   await versionSeen;assert.equal(await app.locator('canvas').count(),0,'缓存必须先通过当前版本核对');
-  releaseVersion();await loaded();await page.unroute('**/api/storage/versions',delayVersion);
-  assert.equal(expensive().length,before,'切页只核对版本，复用连接、图表和更新状态');
-  result.checks.push('chart-visible-before-update-plan','return-checks-version-before-reusing-session-view-status');
+  releaseVersion();await loaded();await page.unroute('**/api/storage/versions?etf_daily=1',delayVersion);
+  assert.deepEqual(expensive().slice(before),[],'切页核对版本后复用连接、图表，不请求更新计划');
+  result.checks.push('chart-visible-before-update-plan','return-checks-version-reuses-session-view');
   const abortStatus=route=>route.abort('failed');
-  await page.route('**/api/etf-flow/current',abortStatus);await reload();
-  await app.getByRole('alert').filter({hasText:'更新状态读取失败'}).waitFor();
-  assert.equal(await app.locator('canvas').count(),2,'更新状态失败不得撤下已核对的固定图表');
+  await page.route('**/api/etf-flow/current',abortStatus);
+  const planFailed=page.waitForEvent("requestfailed",r=>r.url().endsWith("/api/etf-flow/current"));
   await app.getByRole('button',{name:'查看配置与版本 ↗',exact:true}).click();
-  await page.getByRole('dialog').getByRole('alert').waitFor();
+  await planFailed;
+  assert.equal(await app.locator('canvas').count(),2,'更新状态失败不得撤下已核对的固定图表');
+  assert.equal(await page.getByRole('dialog').getByRole('alert').count(),0);
   assert.ok((await page.getByRole('dialog').innerText()).includes(view.pool.version));await page.keyboard.press('Escape');
-  await page.unroute('**/api/etf-flow/current',abortStatus);await reload();
+  await page.unroute('**/api/etf-flow/current',abortStatus);
   await app.getByRole('button',{name:'查看配置与版本 ↗',exact:true}).click();
   await page.getByRole('dialog').getByRole('heading',{name:/现行完整目录 ·/}).waitFor();await page.keyboard.press('Escape');
-  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('button',{name:'行情总览',exact:true}).click();
-  await page.getByText('读取结束 · 当前读取不采集新行情',{exact:true}).waitFor();
-  const abortVersion=route=>route.abort('failed');await page.route('**/api/storage/versions',abortVersion);
-  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('button',{name:'大资金动向',exact:true}).click();
-  await app.getByRole('alert').waitFor();assert.equal(await app.locator('canvas').count(),0,'版本核对失败不得展示缓存');
-  await page.unroute('**/api/storage/versions',abortVersion);await reload();
-  await app.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
+  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('link',{name:'行情总览',exact:true}).click();
+  await page.locator('#detail-section[aria-busy=false][data-state=connected]').waitFor();
+  const abortVersion=route=>route.abort('failed');await page.route('**/api/storage/versions?etf_daily=1',abortVersion);
+  await page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('link',{name:'大资金动向',exact:true}).click();
+  await page.locator('.etf-app[data-state=unavailable]').waitFor();
+  assert.equal(await app.getByRole("alert").count(),0);
+  assert.equal(await app.locator('canvas').count(),0,'版本核对失败不得展示缓存');
+  await page.unroute('**/api/storage/versions?etf_daily=1',abortVersion);await reload();
+  await page.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
   result.checks.push('plan-failure-keeps-fixed-view-and-recovers','version-failure-hides-cache-and-recovers');
  }
  assert.equal(await section('09').locator('thead th').count(),3);assert.equal(await section('10').locator('.etf-single-metrics > div').count(),4);
@@ -140,7 +151,7 @@ try{
   await page.mouse.move(0,0);
  }
  await financialDisplay();
- await app.getByRole('switch',{name:'数据说明',exact:true}).check();
+ await page.getByRole('switch',{name:'数据说明',exact:true}).check();
  const institutionFacts=app.getByRole('region',{name:'机构报告原值与来源',exact:true}).locator('article').first();
  const institution=view.members[0].holder_reports.reports[0].institution;
  assert.equal(await institutionFacts.locator('[title^="未舍入原值"]').first().getAttribute('title'),`未舍入原值：${institution.shares} 份`);
@@ -161,7 +172,7 @@ try{
  await page.getByText(/服务已核对保存原件的摘要及归属/).waitFor();
  assert.ok((await page.locator('dialog .etf-digest').innerText()).includes(institution.previous.source_id));
  await page.keyboard.press('Escape');
- await app.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
+ await page.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
  result.checks.push('actual-linked-previous-600-preserved-despite-visible-revised-700');
  result.checks.push('institution-raw-numerator-denominator-independent-evidence-and-focus-without-holder-dialog');
  assert.deepEqual(await section('09').locator('thead th').allTextContents(),['ETF / 跟踪指数','机构持仓占比','机构份额变化（较上期）']);
@@ -170,7 +181,11 @@ try{
  for(const n of ['11','12'])assert.equal(await section(n).count(),0);assert.equal(await app.getByRole('button',{name:'当时版本',exact:true}).count(),0);
  const left=await section('10').boundingBox(),right=await section('09').boundingBox();assert.ok(left.x<right.x&&Math.abs(left.y-right.y)<2);
  assert.equal(view.summary.evaluation.amount,({single:'40',four:'160',expanded:'200',states:'40'})[expected.case]);
- if(expected.case==='single'){assert.ok((await section('08').innerText()).includes('数据不足'));assert.ok((await section('08').innerText()).includes('参数待确认'));}
+ if(expected.case==='single'){
+  assert.equal(view.data_status.parameters_confirmed,false);
+  assert.equal(await section('08').locator('.etf-tag').innerText(),'—');
+  assert.equal(view.summary.evaluation.valid_count,1);
+ }
  const c=view.summary.evaluation.c2;assert.equal(await section('08').locator('.etf-sync-row b').first().innerText(),`${c.positive_count??'—'} / ${c.denominator??'—'}`);assert.equal(await section('08').locator('.etf-sync-row b').last().innerText(),`${c.negative_count??'—'} / ${c.denominator??'—'}`);
  assert.equal(view.data_status.complete_amount_through,expected.case==='states'?expected.previous:expected.end);
  result.checks.push('default-60-four-metrics-three-columns-left-chart-right-table','retired-modules-absent','pool-amount-c2-complete-cutoff');
@@ -195,7 +210,7 @@ try{
  await section('09').getByRole('button',{name:new RegExp(expected.members[0].name)}).click();
  const chart=section('10').getByRole('region');await chart.focus();await page.keyboard.press('Home');assert.notEqual(await section('10').locator('.etf-readout time').getAttribute('datetime'),expected.end);
  await page.keyboard.press('End');assert.equal(await section('10').locator('.etf-readout time').getAttribute('datetime'),expected.end);
- assert.ok((await section('10').locator('.etf-readout').innerText()).includes('收盘价'));await app.getByRole('switch',{name:'数据说明',exact:true}).check();assert.ok((await app.locator('.etf-extra-notes').innerText()).includes('已核验普通份额'));await app.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
+ assert.ok((await section('10').locator('.etf-readout').innerText()).includes('收盘价'));await page.getByRole('switch',{name:'数据说明',exact:true}).check();assert.ok((await app.locator('.etf-extra-notes').innerText()).includes('已核验普通份额'));await page.getByRole('switch',{name:'数据说明',exact:true}).uncheck();
  const config=app.getByRole('button',{name:'查看配置与版本 ↗',exact:true});await config.click();
  for(const m of expected.members)for(const value of [m.name,m.code,m.manager,m.exchange,m.tracking_index,m.group,m.enabled_date,m.basis.locator])assert.ok((await page.getByRole('dialog').innerText()).includes(value));
  await page.keyboard.press('Escape');assert.ok(await config.evaluate(e=>e===document.activeElement));
@@ -206,7 +221,8 @@ try{
  const latestId=view.members[0].holder_reports.default_report_id;
  const reportDelay=async route=>{if(route.request().url().includes('/reports/'+latestId+'?')){reportHit();await reportHeld;}await route.continue().catch(()=>{});};
  await page.route('**/api/etf-flow/snapshots/*/members/*/reports/*?*',reportDelay);await open.click();await reportArrived;
- await page.getByText('正在读取所选报告…',{exact:true}).waitFor();assert.equal(await page.locator('dialog .etf-holder-table').count(),0);
+ assert.doesNotMatch(await page.locator('dialog').innerText(),/正在读取|加载中/);
+ assert.equal(await page.locator('dialog .etf-holder-table').count(),0);
  const earlyChoices=await page.getByLabel('持有人报告期',{exact:true}).locator('option').evaluateAll(a=>a.map(o=>o.value));
  await page.getByLabel('持有人报告期',{exact:true}).selectOption(earlyChoices[1]);await reportLoaded();
  assert.equal((await activeReport()).top_ten_shares,'358');reportRelease();await page.unroute('**/api/etf-flow/snapshots/*/members/*/reports/*?*',reportDelay);
@@ -239,9 +255,13 @@ try{
  if(expected.case==='single'){
   await reload();
   const abortReport=route=>route.abort('failed');await page.route('**/api/etf-flow/snapshots/*/members/*/reports/*?*',abortReport);
-  await open.click();await page.locator('dialog').getByRole('alert').waitFor();assert.equal(await page.locator('dialog .etf-holder-table').count(),0);
-  await page.unroute('**/api/etf-flow/snapshots/*/members/*/reports/*?*',abortReport);await page.getByRole('button',{name:'重新读取报告',exact:true}).click();await reportLoaded();await page.keyboard.press('Escape');
-  result.checks.push('report-error-no-fallback-explicit-retry');
+  const reportFailed=page.waitForEvent('requestfailed',r=>r.url().includes('/reports/'));
+  await open.click();await reportFailed;
+  assert.equal(await page.locator('dialog').getByRole('alert').count(),0);
+  assert.equal(await page.locator('dialog .etf-holder-table').count(),0);
+  await page.unroute('**/api/etf-flow/snapshots/*/members/*/reports/*?*',abortReport);
+  await reportLoaded();await page.keyboard.press('Escape');
+  result.checks.push('report-error-no-fallback-auto-read-recovery');
  }
  if(expected.case==='states'){
   assert.equal(view.members[0].metrics.close,null);assert.ok((await section('10').locator('.etf-readout').innerText()).includes('收盘价 — 元'));
@@ -256,7 +276,7 @@ try{
  }
  if(expected.case==='four'){await section('10').getByRole('button',{name:'份额增减',exact:true}).click();await compareEtfDesign(page,root,view);}
  await ringCentered();await page.screenshot({path:path.join(root,'etf-page-light.png'),fullPage:true});
- await app.getByRole('button',{name:'深色备选主题',exact:true}).click();await app.getByRole('switch',{name:'数据说明',exact:true}).check();
+ await page.getByRole('button',{name:'深色备选主题',exact:true}).click();await page.getByRole('switch',{name:'数据说明',exact:true}).check();
  await page.setViewportSize({width:980,height:900});await ringCentered();await page.screenshot({path:path.join(root,'etf-page-dark-980.png'),fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.setViewportSize({width:760,height:900});await ringCentered();await open.click();await reportLoaded();await page.screenshot({path:path.join(root,'etf-holders-dark-760.png'),fullPage:true});
@@ -267,10 +287,15 @@ try{
  const handler=async route=>{if(route.request().url().includes('period=20')){hit();await held;}await route.continue().catch(()=>{});};
  await reload();
  await page.route('**/api/etf-flow/snapshots/*?*',handler);await app.getByRole('button',{name:'20日',exact:true}).click();await arrived;
- await app.getByText('正在读取固定版本…',{exact:true}).waitFor();await read(()=>app.getByRole('button',{name:'120日',exact:true}).click());
+ await page.locator('.etf-app[data-state=loading]').waitFor();
+ assert.equal(await app.locator('canvas').count(),0);
+ await read(()=>app.getByRole('button',{name:'120日',exact:true}).click());
  release();await page.unroute('**/api/etf-flow/snapshots/*?*',handler);assert.equal(view.period,120);
- const abort=route=>route.abort('failed');await page.route('**/api/etf-flow/snapshots/*?*',abort);await (async()=>{await app.getByRole('switch',{name:'数据说明',exact:true}).check();await app.getByRole('button',{name:'重新读取',exact:true}).click();})();
- await app.getByRole('alert').filter({hasText:'本地服务连接不可用'}).waitFor();assert.equal(await app.locator('canvas').count(),0);
+ const abort=route=>route.abort('failed');await page.route('**/api/etf-flow/snapshots/*?*',abort);
+ await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+ await page.locator('.etf-app[data-state=unavailable]').waitFor();
+ assert.equal(await app.getByRole('alert').count(),0);
+ assert.equal(await app.locator('canvas').count(),0);
  await page.unroute('**/api/etf-flow/snapshots/*?*',abort);await reload();
  result.checks.push('loading-error-no-fallback-cancel-late-range-explicit-recovery');
  assert.equal(await posts(),expected.case==='single'?1:0);assert.deepEqual(result.errors,[]);assert.deepEqual(result.external,[]);result.passed=true;

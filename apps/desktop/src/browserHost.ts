@@ -23,12 +23,12 @@ export async function connectionDescriptor(signal: AbortSignal): Promise<Connect
   if (signal.aborted) throw new DOMException("连接已取消", "AbortError");
   // A fresh root entry may bind only to the validated host. Never rebind an existing fragment.
   const query = stockQueryEntry();
-  const consoleEntry = location.search === "?page=data-console";
-  if (descriptor.connection_mode === "managed" && location.pathname === "/" && (!location.search || query || consoleEntry) && !location.hash) {
-    const entry = new URLSearchParams({ "wolf-run": descriptor.run_id!, "wolf-instance": descriptor.expected_instance_id!, page: query ? "stock-query" : consoleEntry ? "data-console" : "overview" });
+  const direct = /^\?page=(overview|fund-flows|data-console)$/.exec(location.search)?.[1];
+  if (descriptor.connection_mode === "managed" && location.pathname === "/" && (!location.search || query || direct) && !location.hash) {
+    const entry = new URLSearchParams({ "wolf-run": descriptor.run_id!, "wolf-instance": descriptor.expected_instance_id!, page: query ? "stock-query" : direct ?? "overview" });
     if (query?.stock) entry.set("stock",query.stock);
     if (query?.etf) entry.set("etf",query.etf);
-    history.replaceState(null, "", (query || consoleEntry ? "/#" : "#") + entry);
+    history.replaceState(null, "", (query || direct ? "/#" : "#") + entry);
   } else if (descriptor.connection_mode !== "managed" && query) {
     history.replaceState(null, "", "/#"+new URLSearchParams({page:"stock-query",...query}));
   }

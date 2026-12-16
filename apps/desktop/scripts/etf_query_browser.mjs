@@ -15,17 +15,21 @@ const fixture=`
   import {EtfQueryDetail} from "../src/EtfQueryDetail";
   import {StockLookupPage} from "../src/StockLookupPage";
   import {ApiClient} from "../src/apiClient";
+  import {StockApiError} from "../src/stockLookupClient";
+  window.unknownCommit = () => new StockApiError("stock_store_unavailable", "隔离提交结果不明");
   import {stockQueryEntry} from "../src/browserHost";
-  import "../src/overview.css";
+  import {Workspace} from "../src/Workspace";
   import "../src/stockLookup.css";
   const root=createRoot(document.getElementById("app"));
   window.bookmark=stockQueryEntry();
-  window.series=()=>getInstanceByDom(document.querySelector(".eq-chart"))?.getOption().series ?? [];
+  window.series=()=>{const host=document.querySelector(".eq-price-chart,.eq-track-chart");return host?getInstanceByDom(host)?.getOption().series??[]:[]};
   window.plotted=()=>window.series().map(s=>s.name);
-  window.workbench=connection=>root.render(h(StockLookupPage,{
-    connection:new ApiClient(connection.expected,connection.instance),reconnect:()=>{},navigate:()=>{}
-  }));
-  window.mount=(props)=>root.render(h(StrictMode,null,h(EtfQueryDetail,{...props,key:props.id})));
+  const shell=body=>h(Workspace,{page:"stock-query",navigate:()=>{}},body);
+  window.workbench=connection=>root.render(shell(h(StockLookupPage,{
+    connection:new ApiClient(connection.expected,connection.instance),homeRequest:0
+  })));
+  window.mount=(props)=>root.render(h(StrictMode,null,shell(h("div",{className:"sk-workspace"},
+    h("aside",{className:"sk-watchlist"}),h("main",{className:"sk-content"},h(EtfQueryDetail,{...props,key:props.id}))))));
 `;
 const result=await build({root,configFile:false,logLevel:'error',plugins:[react(),{
   name:'etf-query-fixture',resolveId:id=>id===entry?entry:null,load:id=>id===entry?fixture:null
@@ -38,10 +42,11 @@ const browser=await chromium.launch({executablePath:process.env.WOLF_BROWSER_EXE
 try {
   const page=await browser.newPage({viewport:{width:1150,height:850}});
   const url='http://127.0.0.1:5173/?etf=510300';
+  page.setDefaultTimeout(6000);
   const errors=[],requests=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',route=>{
-    if(route.request().url()===url)return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><main id="app" class="overview-app stock-app"></main>'});
+    if(route.request().url()===url)return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><div id="app"></div>'});
     requests.push(route.request().url()); return route.abort();
   });
   await page.goto(url);await page.addStyleTag({content:css});await page.addScriptTag({content:script});
@@ -111,6 +116,7 @@ try {
         if(id!==sid)throw Error('不该请求另一只');
         state.tokens.push(token);
         if(state.rejectSubmission){state.rejectSubmission=false;throw Error('模拟连接中断');}
+        if(state.unknownCommit){state.unknownCommit=false;throw window.unknownCommit();}
         if(afterClose !== undefined) state.afterClose = afterClose;
         if(getJob(id).active)return getJob(id);
         state.sent++;state.until=Date.now()+state.updateDelay;return getJob(id);
@@ -121,18 +127,42 @@ try {
     state.client=client; state.switchTo=render;window.check=state;render(sid);
   });
   await page.getByRole('heading',{name:'隔离样本甲'}).waitFor();
-  assert.equal(await page.locator('.sq-market').textContent(),'场内 ETF · 股票型');
-  assert.equal(await page.locator('.sq-identity').getByRole('button',{name:'下载数据'}).count(),1);
+  const notes=page.getByRole("switch",{name:"数据说明"});
+  const coverage=page.getByText('同步记录与历史覆盖',{exact:true});
+  const evidence=page.getByRole('region',{name:'份额与申赎核对'});
+  const silent=async({emptyStock=false}={})=>{
+    // 股票无缓存时原型有且只有一个下载区标题。ETF 各状态不允许带入该标题。
+    const live = page.locator('[role="alert"],[role="status"],[aria-live]');
+    if (emptyStock) {
+      const heading = page.locator('#sk-download[data-phase="none"] h2#sk-download-title[aria-live="polite"]');
+      await heading.waitFor();
+      assert.equal(await heading.innerText(),'尚未下载数据');
+      assert.equal(await page.locator('[role="alert"],[role="status"]').count(),0);
+    }
+    assert.equal(await live.count(),emptyStock ? 1 : 0);
+    const text=await page.locator("body").innerText();
+    assert.doesNotMatch(emptyStock ? text.replace("尚未下载数据","") : text,/缺同日|尚未下载|模拟连接中断|已新增|下载未完成|本次检查结束|净值待补|待核|读取失败|本地资料库正忙/);
+  };
+  assert.match(await page.locator('.sk-identity-subtitle').textContent(),/股票型.*上海证券交易所/);
+  assert.equal(await page.locator('#sk-top-action').getByRole('button',{name:'下载数据'}).count(),1);
+  await silent();
   assert.equal(await page.getByText(/本地下载记录|尚未下载数据|已新增 137/).count(),0);
   assert.equal(await page.getByRole('tab').count(),5);
   await page.getByRole('tab',{name:'基金档案',exact:true}).click();
   await page.getByText('股票型',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.check.sent),0);
+  await notes.check();
   await page.getByRole('checkbox',{name:'盘后自动更新'}).check();
   await page.evaluate(()=>{window.check.rejectSubmission=true;window.check.updateDelay=60000;});
   await page.getByRole('button',{name:'下载数据',exact:true}).click();
-  await page.getByRole('alert').filter({hasText:'模拟连接中断'}).waitFor();
-  await page.getByRole('button',{name:'重试下载',exact:true}).click();
+  await page.waitForFunction(()=>window.check.tokens.length===1);
+  await page.evaluate(()=>{window.check.unknownCommit=true;});
+  await page.getByRole('button',{name:'下载数据',exact:true}).click();
+  await page.waitForFunction(()=>window.check.tokens.length===2);
+  assert.equal(await page.getByRole('checkbox',{name:'盘后自动更新'}).isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.check.sent),0);
+  await silent();
+  await page.getByRole('button',{name:'下载数据',exact:true}).click();
   await page.getByRole('button',{name:'下载中',exact:true}).waitFor();
   assert.equal(await page.getByRole('alert').count(),0);
   assert.equal(await page.evaluate(()=>new Set(window.check.tokens).size),1);
@@ -146,6 +176,7 @@ try {
     assert.equal(await page.evaluate(()=>window.check.sent),1);
   }
   assert.equal(await page.evaluate(()=>new Set(window.check.tokens).size),3);
+  await notes.uncheck();
   await page.evaluate(()=>{window.check.updateDelay=500;window.check.until=Date.now()+500;});
   await page.getByRole('button',{name:'下一只自选'}).click();
   await page.getByRole('heading',{name:'隔离样本乙'}).waitFor();
@@ -165,84 +196,93 @@ try {
   await page.getByRole('button',{name:'成交额',exact:true}).click();
   await page.evaluate(()=>{window.check.currencyCase='different';});
   await page.getByRole('button',{name:'250日',exact:true}).click();
-  await page.getByText('场内价与净值币种不同',{exact:true}).waitFor();
+  await page.waitForFunction(()=>window.plotted().length===2);
+  await silent();
+  await notes.check();await coverage.click();
+  await evidence.getByText('场内价与净值币种不同',{exact:true}).waitFor();
+  await notes.uncheck();
   assert.deepEqual(await page.evaluate(()=>window.plotted()),['场内收盘价','成交额']);
   let cards=await page.locator('.eq-quotes > div').allTextContents();
-  assert.ok(cards[0].includes('元/份') && cards[1].includes('美元/份') && cards[3].includes('万元') && cards[4].includes('万美元'));
+  assert.ok(cards[0].includes('元') && cards[1].includes('美元 / 份') && cards[3].includes('万元') && cards[4].includes('万美元'));
   assert.match(await page.locator('.eq-flow-value').textContent(),/万美元/);
-  const fxChart=page.getByRole('img',{name:'场内价格与成交图，方向键查看逐日原值'});
-  await fxChart.press('Home');
+  await chart.press('Home');
   await page.locator('.eq-chart-tail').getByText(/收盘 2.000 元.份.*单位净值 2.0000 美元.份/).waitFor();
   await page.evaluate(()=>{window.check.currencyCase='conflict';});
   await page.getByRole('button',{name:'60日',exact:true}).click();
-  await page.getByText('场内计价币种待核',{exact:true}).waitFor();
+  await notes.check();await coverage.click();
+  await evidence.getByText('场内计价币种待核',{exact:true}).waitFor();
+  await notes.uncheck();
+  await silent();
   assert.deepEqual(await page.evaluate(()=>window.plotted()),['场内收盘价','成交额']);
   cards=await page.locator('.eq-quotes > div').allTextContents();
-  for(const i of [0,1,3,4])assert.match(cards[i],/币种待核/);
+  for(const i of [0,1,3,4])assert.doesNotMatch(cards[i],/港元|美元|人民币|币种待核/);
   assert.ok(cards.every(text=>!text.includes('港元')));
   await page.evaluate(()=>{window.check.currencyCase='default';window.check.gapCase='nav-only';});
   await page.getByRole('button',{name:'120日',exact:true}).click();
   await page.waitForFunction(()=>window.check.reads.at(-1)[1]===120 && window.plotted().includes('单位净值'));
   cards=await page.locator('.eq-quotes > div').allTextContents();
-  assert.match(cards[1],/2\.0000元\/份/);
+  assert.match(cards[1],/2\.0000元 \/ 份/);
   assert.ok(cards.every(text=>!text.includes('币种待核')));
   await page.evaluate(()=>{window.check.currencyCase='same';window.check.gapCase='nav';});
   await page.getByRole('button',{name:'20日',exact:true}).click();
-  const quotes=page.locator('.eq-quotes > div'), flow=page.locator('.eq-flow');
+  const quotes=page.locator('.eq-quotes > div'), flow=page.locator('.eq-flow-body');
   const navCard=quotes.filter({has:page.getByText('单位净值',{exact:true})});
-  await navCard.getByText('2026-08-27 · 2026-08-28 净值待补',{exact:true}).waitFor();
+  await navCard.getByText('2026-08-27',{exact:true}).waitFor();
   assert.equal(await navCard.locator('strong').textContent(),'2.0000');
   const navSeries=await page.evaluate(()=>window.series().find(series=>series.name==='单位净值'));
   assert.equal(navSeries?.showSymbol,true);
   assert.equal(navSeries?.connectNulls,false);
   assert.deepEqual(navSeries?.data,[2,null]);
-  await quotes.filter({hasText:'收盘折溢价率'}).getByText('缺同日单位净值',{exact:true}).waitFor();
-  await quotes.filter({hasText:'基金规模估算'}).getByText('缺同日单位净值',{exact:true}).waitFor();
+  for(const label of ['收盘折溢价率','基金规模估算'])
+    assert.equal(await quotes.filter({hasText:label}).locator('strong').textContent(),'—');
+  await silent();
   assert.equal(await flow.locator('.eq-flow-value').textContent(),'—');
-  assert.match(await flow.locator('.eq-shares').textContent(),/日终总份额110.00 万份原始份额差\+10.00 万份可比份额差\+10.00 万份/);
+  assert.match(await flow.locator('.eq-share-totals').textContent(),/日终总份额110.00 万份份额日变化\+10.00 万份/);
   assert.deepEqual(await flow.locator('dd').allTextContents(),['—','—','—']);
-  const coverage=page.getByText('同步记录与历史覆盖',{exact:true});
-  await coverage.click();
-  const evidence=page.getByRole('region',{name:'份额与申赎核对'});
+  await notes.check();await coverage.click();
+  assert.match(await evidence.textContent(),/原始份额差 \+10.00 万份可比份额差 \+10.00 万份/);
   await evidence.getByText(/2026-08-28 缺同日单位净值/).waitFor();
   await page.evaluate(()=>{window.check.gapCase='previous-shares';});
   await page.getByRole('button',{name:'60日',exact:true}).click();
   await evidence.getByText(/2026-08-28 缺前一交易日日终份额/).waitFor();
-  assert.match(await flow.locator('.eq-shares').textContent(),/日终总份额110.00 万份/);
+  assert.match(await flow.locator('.eq-share-totals').textContent(),/日终总份额110.00 万份/);
   assert.doesNotMatch(await flow.textContent(),/缺当日日终份额|缺同日单位净值/);
   await page.evaluate(()=>{window.check.gapCase='conversion';});
   await page.getByRole('button',{name:'120日',exact:true}).click();
   await evidence.getByText('原始份额差未剔除折算影响',{exact:true}).waitFor();
-  assert.match(await quotes.first().textContent(),/2\.040元\/份分红或折算待核/);
+  await evidence.getByText('分红或折算待核',{exact:true}).waitFor();
+  assert.doesNotMatch(await quotes.first().textContent(),/待核|较前收盘/);
   await evidence.getByText(/近 60 日累计.*59\/60 日有效/).click();
   await evidence.locator('details[open]').getByText('2026-08-28 公告请求失败',{exact:true}).waitFor();
   assert.doesNotMatch(await flow.textContent(),/公告|待核|缺|有效|剔除/);
   assert.equal(await flow.locator('details').count(),0);
-  await coverage.click();
+  await notes.uncheck();
+  await silent();
   await page.evaluate(()=>{window.check.gapCase='zero-flow';});
   await page.getByRole('button',{name:'60日',exact:true}).click();
   assert.match(await flow.locator('.eq-flow-value').textContent(),/0\.00 元/);
-  await flow.getByText('近 60 日小计（59/60 日）',{exact:true}).waitFor();
+  await flow.getByText(/近 60 日小计（59\/60 日）/).waitFor();
   assert.equal(await flow.getByText('含估算',{exact:true}).count(),3);
   await page.evaluate(()=>{window.check.gapCase='dated';});
   await page.getByRole('button',{name:'20日',exact:true}).click();
-  await flow.locator('header').getByText('2026-08-28',{exact:true}).waitFor();
+  await flow.locator('.eq-bar-labels').getByText('2026-08-28',{exact:true}).waitFor();
   await flow.getByText(/净申赎估算 · 2026-08-27/).waitFor();
   assert.match(await quotes.first().textContent(),/-4\.00% 较交易所参考价 2\.125/);
   assert.match(await flow.locator('.eq-flow-value').textContent(),/万元/);
   await page.evaluate(()=>{window.check.gapCase=null;});
 
   assert.equal(await page.evaluate(()=>window.check.afterClose),true);
-  await coverage.click();
+  await notes.check();await coverage.click();
   await page.getByText('已新增 137 条字段或资料版本。',{exact:true}).waitFor();
-  await coverage.click();
+  await notes.uncheck();
   await page.getByRole('tab',{name:'投资组合'}).click();await page.getByText('75.00%',{exact:true}).waitFor();
   assert.equal(await page.getByText('前十大合计').count(),0);
   const holdings=page.getByRole('table',{name:'指数投资'});
   await page.getByText(/资产配置采用 2026-03-31 期报告/).waitFor();
   assert.equal(await holdings.locator('tbody tr').nth(1).locator('td').first().textContent(),'3');
   const desktopHeight=await holdings.locator('tbody tr').first().evaluate(row=>row.getBoundingClientRect().height);
-  assert.ok(desktopHeight<=30, '一行能放下的名称和代码应紧凑排列');
+  const padding = await holdings.locator('tbody td').first().evaluate(td=>getComputedStyle(td).paddingTop);
+  assert.ok(desktopHeight > 0 && padding==='8px','行内间距遵循设计稿的 --space-2');
   for(const width of [1150,768,390,320]) {
     await page.setViewportSize({width,height:850});
     const fits=await holdings.evaluate(table=>{
@@ -258,7 +298,9 @@ try {
   }
   await page.setViewportSize({width:1150,height:850});
   await page.getByLabel('观察日',{exact:true}).selectOption('2026-08-28');
-  await page.getByText('尚无本地可核实的组合报告。').first().waitFor();
+  await holdings.waitFor({state:"detached"});
+  await page.waitForFunction(()=>window.check.reads.at(-1)[2]==='2026-08-28');
+  assert.equal(await page.getByText('尚无本地可核实的组合报告。').count(),0);
   await page.getByLabel('观察日',{exact:true}).selectOption('2026-08-29');
   await page.getByText('模拟股票',{exact:false}).waitFor();
   await page.getByRole('tab',{name:'持有人与公告'}).click();
@@ -268,7 +310,8 @@ try {
   assert.equal(await page.getByRole('dialog').getByRole('link').getAttribute('href'),'https://www.sse.com.cn/sample.pdf#page=3');
   await page.keyboard.press('Escape'); await page.getByRole('dialog').waitFor({state:'hidden'});
   await page.setViewportSize({width:390,height:720});
-  await page.evaluate(()=>document.getElementById('app').dataset.theme='dark');
+  await page.locator('#theme-toggle').click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   await page.getByRole('tab',{name:'跟踪表现'}).click();await page.getByText('-3.00 个百分点',{exact:true}).waitFor();
   await page.getByText('区间基金收益 · 估算',{exact:true}).waitFor();
   await page.locator('.eq-track-stats > div').filter({hasText:'区间基金收益'}).getByText('2026-08-03 至 2026-08-27').waitFor();
@@ -278,8 +321,11 @@ try {
   await page.evaluate(()=>{window.check.workerFailed=true;});
   await page.getByRole('button',{name:'更新数据',exact:true}).click();
   await page.getByRole('button',{name:'下载中'}).waitFor();
-  await page.getByRole('alert').filter({hasText:'本次下载未完成'}).waitFor();
-  assert.equal(await page.getByText(/已新增 137/).count(),0);
+  await page.getByRole('button',{name:'更新数据',exact:true}).waitFor();
+  await silent();
+  await notes.check();await coverage.click();
+  await page.getByText(/下载未完成，已新增 137 条/).waitFor();
+  await notes.uncheck();
   await page.getByRole('button',{name:'下一只自选'}).click();
   await page.getByRole('heading',{name:'隔离样本乙'}).waitFor();
   await page.getByRole('button',{name:'上一只自选'}).click();
@@ -287,22 +333,23 @@ try {
   assert.equal(await page.getByRole('alert').count(),0);
   await page.evaluate(()=>Object.assign(window.check,{workerFailed:false,noNewData:true,gapCase:'nav'}));
   await page.getByLabel('观察日',{exact:true}).selectOption('2026-08-28');
-  await navCard.getByText('2026-08-27 · 2026-08-28 净值待补',{exact:true}).waitFor();
+  await navCard.getByText('2026-08-27',{exact:true}).waitFor();
   await page.getByLabel('观察日',{exact:true}).selectOption('');
   for(const delay of [500,0]) {
     await page.evaluate(updateDelay=>{window.check.updateDelay=updateDelay;},delay);
     await page.getByRole('button',{name:'更新数据',exact:true}).click();
     if(delay) await page.getByRole('button',{name:'下载中',exact:true}).waitFor();
-    await navCard.getByRole('status').getByText('2026-08-27 · 本次检查结束，2026-08-28 净值仍待补',{exact:true}).waitFor({timeout:4000});
+    await page.getByRole('button',{name:'更新数据',exact:true}).waitFor();
+    await navCard.getByText('2026-08-27',{exact:true}).waitFor({timeout:4000});
     assert.equal(await navCard.locator('strong').textContent(),'2.0000');
-    assert.equal(await page.getByText('行情日期 2026-08-28',{exact:true}).count(),1);
-    assert.equal(await page.getByText(/已新增 0 条/).count(),0);
+    assert.match(await page.locator('.eq-legend').textContent(),/2026-08-28/);
+    await silent();
   }
   await page.getByLabel('观察日',{exact:true}).selectOption('2026-08-28');
-  await navCard.getByText('2026-08-27 · 2026-08-28 净值待补 · 本次检查结束，当前为历史回看',{exact:true}).waitFor();
+  await navCard.getByText('2026-08-27',{exact:true}).waitFor();
   await page.evaluate(()=>{window.check.showHistory=true;});
   await page.getByLabel('观察日',{exact:true}).selectOption('');
-  const openHistory=page.getByRole('button',{name:'查看历史净值与估算（11 日）'});
+  const openHistory=page.getByRole('button',{name:'查看历史净值与估算'});
   await openHistory.waitFor();
   const sentBeforeHistory=await page.evaluate(()=>window.check.sent);
   assert.equal(await page.locator('table[aria-label="历史单位净值及同日估算"]').count(),0);
@@ -311,11 +358,13 @@ try {
   assert.equal(await history.locator('tbody tr').count(),10);
   await page.evaluate(()=>{window.check.failNextHistory=true;});
   await history.getByRole('button',{name:'更早日期'}).click();
-  await history.getByRole('alert').getByRole('button',{name:'重新读取 ETF 资料'}).click();
+  await page.waitForFunction(()=>!window.check.failNextHistory);
+  assert.equal(await history.locator('tbody tr').count(),10);
+  await silent();
   await history.getByRole('row',{name:/2024-03-31.*基金定期报告/}).waitFor();
   assert.equal(await history.locator('tbody tr').count(),1);
   assert.equal(await navCard.locator('strong').textContent(),'2.0000');
-  assert.match(await flow.locator('.eq-prior').textContent(),/2026-08-27.*20.00 万元/);
+  assert.equal(await flow.locator('.eq-flow-value').textContent(),'—');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.keyboard.press('Escape');
   await history.waitFor({state:'detached'});
@@ -329,12 +378,38 @@ try {
   assert.equal(await page.evaluate(()=>window.check.sent),sentBeforeHistory);
   await page.evaluate(()=>Object.assign(window.check,{showHistory:false,archivePartial:true,updateDelay:0}));
   await page.getByRole('button',{name:'更新数据',exact:true}).click();
-  const summary=page.getByRole('status').filter({hasText:'目标收盘日 2026-08-28 已入库'});
-  await summary.waitFor();
-  assert.match(await summary.innerText(),/\n历史行情 · 待补 1 个交易日/);
+  await silent();
+  await notes.check();await coverage.click();
+  const summary=page.locator('.eq-detail .data-notes details').first();
+  await summary.getByText(/目标收盘日 2026-08-28 已入库/).waitFor();
+  assert.match(await summary.innerText(),/历史行情 · 待补 1 个交易日/);
   assert.equal(await page.getByRole('alert').count(),0);
-  if(!await coverage.evaluate(el=>el.parentElement.open)) await coverage.click();
   await page.getByText('模拟归档连接中断',{exact:true}).waitFor();
+  // 模拟首次进入时的旧报告，先显示经过核对的收盘，再取完整收益。切换标的会废弃原请求。
+  await notes.uncheck();
+  await page.evaluate(()=>{
+    const state=window.check, base=state.client.etfView;
+    state.client.etfView=async(...args)=>{
+      const result=await base(...args);
+      if(args[0]!=="510300.SH"||!state.delayReport)return result;
+      if(args[6])return {...result,reports_pending:true,rows:result.rows.map(row=>({...row,price_change:null}))};
+      await new Promise(resolve=>state.finishReport=resolve);
+      state.delayReport=false;
+      return result;
+    };
+    Object.assign(state,{delayReport:true,gapCase:null,archivePartial:false});
+  });
+  await page.getByRole('button',{name:'下一只自选'}).click();
+  await page.getByRole('heading',{name:'隔离样本乙'}).waitFor();
+  await page.getByRole('button',{name:'上一只自选'}).click();
+  await page.waitForFunction(()=>!!window.check.finishReport);
+  await page.locator('.eq-price-chart canvas').waitFor();
+  assert.equal(await quotes.first().locator("strong").textContent(),"2.040");
+  assert.doesNotMatch(await quotes.first().textContent(),/较前收盘/);
+  await silent();
+  await page.evaluate(()=>window.check.finishReport());
+  await quotes.first().getByText('较前收盘',{exact:false}).waitFor();
+  assert.match(await quotes.first().textContent(),/\+2\.00%/);
   // 生产工作台和真实客户端通过同一个内存响应边界，验证混合列表、收藏、最近浏览和个股详情。
   await page.setViewportSize({width:1360,height:900});
   await page.evaluate(()=>{
@@ -343,7 +418,7 @@ try {
     const instruments=[etf,stock], favorite=[], recent=[], calls=[];
     const selectId=path=>instruments.find(s=>path.includes(s.id));
     window.fixtureCalls=calls;
-    let catalogBusy = true;
+    const interruptOnce = new Set(["catalog:510300","catalog:隔离","favorites","recent","quotes"]);
     window.fetch=async(input,init)=>{
       const u=new URL(input,location.origin), key=u.pathname.replace('/api/stocks/',''), m=init.method;
       const actor=selectId(key),query=u.searchParams;let data;
@@ -353,16 +428,18 @@ try {
       if(['catalog','favorites','recent','default'].includes(key)||/\/(visit|favorite)$/.test(key)) {
         if(query.get('include_etf')!=='1')throw Error('混合目录请求缺 include_etf');
       }
+      const read = key==='catalog' ? key+':'+query.get('query') : key;
+      if (m==='GET' && interruptOnce.delete(read)) {
+        if (key==='favorites') throw new TypeError('隔离连接中断');
+        return new Response(JSON.stringify({detail:{code:'stock_store_unavailable',message:'本地资料库正忙'}}),
+          {status:key==='recent'?503:409,headers:{'Content-Type':'application/json','X-Wolf-Instance':'fixture','X-Wolf-Config':'fixture'}});
+      }
       if (key==='catalog') {
         const term=query.get('query');const ids=instruments.filter(s=>!term||s.code.includes(term)||s.name.includes(term));
-        if(term==='隔离' && catalogBusy) {
-          catalogBusy=false;
-          return new Response(JSON.stringify({detail:{code:'stock_store_unavailable',message:'本地资料库正忙'}}),
-            {status:409,headers:{'Content-Type':'application/json','X-Wolf-Instance':'fixture','X-Wolf-Config':'fixture'}});
-        }
         data={items:ids,total:ids.length,offset:0,catalog_count:1,complete:true,updated_at:'2026-08-29T00:00:00Z',issue:null,
           etf_count:1,etf_as_of:'2026-08-28',etf_complete:true};
-      } else if(key==='favorites')data={items:favorite};
+      } else if(key==='quotes')data={items:[]};
+      else if(key==='favorites')data={items:favorite};
       else if(key==='recent')data={items:recent};
       else if(key==='default')data={stock:null};
       else if(key.endsWith('/visit')){const i=recent.findIndex(s=>s.id===actor.id);if(i>=0)recent.splice(i,1);recent.unshift(actor);data={items:recent};}
@@ -385,21 +462,26 @@ try {
   });
   await page.getByRole('heading',{name:'隔离样本甲'}).waitFor();
   await page.waitForFunction(()=>new URLSearchParams(location.hash.slice(1)).get('etf')==='510300.SH');
-  const search=page.getByRole('searchbox',{name:'搜索股票或 ETF'});
+  const search=page.getByRole('searchbox',{name:'搜索个股或 ETF'});
   await search.fill('隔离');
-  await page.getByRole('alert').filter({hasText:'本地资料库正忙'}).waitFor();
-  await page.getByRole('button',{name:/隔离股票.*000001.SZ/}).click();
-  assert.equal(await page.getByRole('alert').filter({hasText:'本地资料库正忙'}).count(),0);
+  await page.waitForFunction(()=>window.fixtureCalls.some(([key,qs])=>key==="catalog" && new URLSearchParams(qs).get("query")==="隔离"));
+  await silent();
+  await page.waitForFunction(()=>window.fixtureCalls.filter(([key])=>key==="quotes").length>=2);
+  await page.locator('[data-stock="000001.SZ"]').click();
   await page.getByRole('heading',{name:'隔离股票'}).waitFor();
-  await page.locator('.sq-security').filter({hasText:'隔离样本甲'}).click();
+  await silent({emptyStock:true});
+  await page.locator('.sk-stock-row').filter({hasText:'隔离样本甲'}).click();
   await page.getByRole('heading',{name:'隔离样本甲'}).waitFor();
-  await page.locator('.sq-step').getByRole('button',{name:'加入自选 隔离样本甲'}).click();
-  await page.locator('.sq-row').getByRole('button',{name:'取消自选 隔离样本甲'}).waitFor();
-  assert.deepEqual(await page.locator('.sq-recent button').allTextContents(),['隔离样本甲当前','隔离股票']);
+  await silent();
+  await page.locator('.sk-identity-actions').getByRole('button',{name:'加入自选 隔离样本甲'}).click();
+  await page.locator('.sk-stock-entry').getByRole('button',{name:'取消自选 隔离样本甲'}).waitFor();
+  assert.deepEqual(await page.locator('.sk-recent button').allTextContents(),['隔离样本甲当前','隔离股票↗']);
   const calls=await page.evaluate(()=>window.fixtureCalls);
   assert.equal(calls.filter(([key])=>key.endsWith('download')).length,0);
+  for(const key of ["favorites","recent","quotes"]) assert.ok(calls.filter(c=>c[0]===key).length>=2,key);
+  for(const q of ["510300","隔离"]) assert.equal(calls.filter(([op,qs])=>op==="catalog" && new URLSearchParams(qs).get("query")===q).length,2);
   assert.deepEqual(calls.filter(([, ,method])=>method==='POST').map(([key])=>key),
     ['000001.SZ/visit','510300.SH/visit','510300.SH/favorite']);
   assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);
-  console.log('ETF 正式组件隔离回放通过：混合搜索、自选、最近浏览、股票切换、书签、五页签、页头下载与失败重试、就地缺项解释、观察日、报告、币种与图表、键盘读图、窄窗口、深色及零额外请求。');
+  console.log('ETF 正式组件隔离回放通过：混合搜索、自选、最近浏览、股票切换、书签、五页签、页头下载与失败重试、静默缺数与按需核对、观察日、报告、币种与图表、键盘读图、窄窗口、深色及零额外请求。');
 } finally { await browser.close(); }

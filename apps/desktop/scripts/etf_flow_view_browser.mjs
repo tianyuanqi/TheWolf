@@ -20,20 +20,21 @@ async function read(action){
  &&a.querySelector('[aria-label="观察分组"]').value===(group??'')&&a.querySelector('[aria-label="图表范围"] button[aria-pressed="true"]').textContent===period+'日';});
  const key=await app.getAttribute('data-view-identity');for(let i=0;i<100&&!responses.has(key);i++)await page.waitForTimeout(10);
  received=responses.get(key);assert.ok(received);view=received.value;
- await app.getByText(`已读取 ${view.end} · 当前观察池 · 事后回算`,{exact:true}).waitFor({state:'attached'});
+ assert.equal(await app.getByRole('alert').count(),0);
+ assert.match(await section('01').innerText(),/按当前观察池回算历史（事后结果）/);
  assert.ok((await section('09').locator('header').innerText()).includes('持有人报告'));
  assert.equal(await app.getByLabel('观察日期',{exact:true}).getAttribute('max'),expected.end);
- assert.ok((await app.locator('.m-heading').innerText()).includes('观察日 '+view.end.replaceAll('-','.')));
+ assert.ok((await app.locator('.etf-heading').innerText()).includes('观察日 '+view.end.replaceAll('-','.')));
  result.views.push({snapshot:view.snapshot_id,end:view.end,group:view.group_id,input:view.input_version,amount:view.summary.evaluation.amount,complete:view.data_status.complete_amount_through});
 }
 async function adjustment(factor,tail,proof){
- await app.getByRole('switch',{name:'数据说明',exact:true}).check();const line=app.locator('.etf-extra-notes');await line.getByText(new RegExp(`倍率 ${factor} · 尾差 ${tail.replace('.','\\.')} 份`)).waitFor();
+ await page.getByRole('switch',{name:'数据说明',exact:true}).check();const line=app.locator('.etf-extra-notes');await line.getByText(new RegExp(`倍率 ${factor} · 尾差 ${tail.replace('.','\\.')} 份`)).waitFor();
  await line.getByRole('button',{name:new RegExp('查看调整证据 '+proof.slice(0,8))}).click();
  await page.getByRole('dialog').getByText(/测试折算公告倍率和尾差段/).waitFor();await page.keyboard.press('Escape');assert.equal(await line.locator('button:focus').count(),1);
 }
 try{
- await page.goto(process.env.WOLF_UI_ORIGIN);await page.getByText('读取结束 · 当前读取不采集新行情',{exact:true}).waitFor({timeout:30000});
- await read(()=>page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('button',{name:'大资金动向',exact:true}).click());
+ await page.goto(process.env.WOLF_UI_ORIGIN);await page.locator('#detail-section[aria-busy=false][data-state=connected]').waitFor({timeout:30000});
+ await read(()=>page.getByRole('navigation',{name:'市场研究',exact:true}).getByRole('link',{name:'大资金动向',exact:true}).click());
  assert.equal(view.data_status.complete_amount_through,expected.previous);assert.equal(view.summary.evaluation.amount,'80');
  const group=view.groups.find(g=>g.member_ids.includes(expected.members[0].id));
  await read(()=>app.getByLabel('观察分组',{exact:true}).selectOption(group.id));await read(()=>app.getByLabel('观察日期',{exact:true}).fill(expected.previous));
@@ -48,10 +49,10 @@ try{
  await page.screenshot({path:path.join(root,'before-update.png'),fullPage:true});
  const center=page.locator('#operation-center');
  await Promise.all([
-  page.waitForResponse(async r=>r.url().endsWith('/api/etf-flow/current')&&r.status()===200&&(await r.json()).snapshot_id!==old.snapshot_id),
+  page.waitForResponse(async r=>/\/api\/etf-flow\/snapshots\/[a-f0-9]+\?/.test(r.url())&&r.status()===200&&(await r.json()).snapshot_id!==old.snapshot_id),
   (async()=>{await app.getByRole('button',{name:'更新数据',exact:true}).click();console.log('update-open');await center.getByRole('button',{name:'明确发起新检查',exact:true}).click();console.log('update-submitted');await center.getByText('该请求已精确确认完成；其他未知记录仍保留',{exact:true}).waitFor({timeout:30000});})()
  ]);
- await read(()=>app.getByRole('button',{name:'重新读取',exact:true}).click());
+ await read(()=>page.keyboard.press('Escape'));
  assert.notEqual(view.snapshot_id,old.snapshot_id);assert.notEqual(view.input_version,old.input_version);assert.equal(view.group_id,group.id);assert.equal(view.summary.evaluation.amount,'50.00');
  await adjustment('3','0.75',expected.new_proof);
  const oldResponse=await context.request.get(oldRequest.url,{headers:oldRequest.headers});assert.equal(oldResponse.status(),200);const retained=await oldResponse.json();
@@ -68,10 +69,10 @@ try{
  await read(()=>app.getByLabel('观察日期',{exact:true}).fill(expected.previous));
  await read(()=>app.getByRole('button',{name:'120日',exact:true}).click());
  const reconnected=page.waitForResponse(r=>/\/api\/etf-flow\/snapshots\/[a-f0-9]+\?/.test(r.url())&&r.status()===200);
- await read(async()=>{await app.getByRole('button',{name:'重新连接',exact:true}).click();await reconnected;});
+ await read(async()=>{await page.evaluate(()=>window.dispatchEvent(new Event('online')));await reconnected;});
  assert.equal(view.end,expected.previous);assert.equal(view.data_status.complete_amount_through,expected.previous);
  result.checks.push('data-cutoff-stable-through-history-group-range-update-reconnect');await page.screenshot({path:path.join(root,'etf-view-light.png'),fullPage:true});
- await page.setViewportSize({width:980,height:900});await app.getByRole('button',{name:'深色备选主题',exact:true}).click();await page.screenshot({path:path.join(root,'etf-view-dark-980.png'),fullPage:true});
+ await page.setViewportSize({width:980,height:900});await page.getByRole('button',{name:'深色备选主题',exact:true}).click();await page.screenshot({path:path.join(root,'etf-view-dark-980.png'),fullPage:true});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  const requests=(await readFile(path.join(root,'http.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);assert.equal(requests.filter(r=>r.method==='POST').length,1);
  assert.deepEqual(result.errors,[]);assert.deepEqual(result.external,[]);result.passed=true;

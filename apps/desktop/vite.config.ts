@@ -61,17 +61,19 @@ export default defineConfig(({ command }) => {
     "Content-Security-Policy": "frame-ancestors 'none'",
     "X-Frame-Options": "DENY",
   };
-  const guard = (request: IncomingMessage, response: ServerResponse, next: () => void) => {
+  const trustedRequest = (request: IncomingMessage) => {
     const headers: Record<string, string[]> = {};
     for (let i = 0; i < request.rawHeaders.length; i += 2) {
       const key = request.rawHeaders[i].toLowerCase();
       (headers[key] ??= []).push(request.rawHeaders[i + 1]);
     }
+    return headers.host?.length === 1 && headers.host[0] === authority
+      && (!headers.origin || (headers.origin.length === 1 && headers.origin[0] === origin))
+      && !Object.keys(headers).some(key => key === "forwarded" || key.startsWith("x-forwarded-"));
+  };
+  const guard = (request: IncomingMessage, response: ServerResponse, next: () => void) => {
     for (const [name, value] of Object.entries(responseHeaders)) response.setHeader(name, value);
-    const invalid = headers.host?.length !== 1 || headers.host[0] !== authority
-      || (headers.origin && (headers.origin.length !== 1 || headers.origin[0] !== origin))
-      || Object.keys(headers).some(key => key === "forwarded" || key.startsWith("x-forwarded-"));
-    if (invalid) { response.statusCode = 403; response.end("Forbidden"); return; }
+    if (!trustedRequest(request)) { response.statusCode = 403; response.end("Forbidden"); return; }
     const configPath = request.url?.split("?")[0];
     // 旧设计首页可能仍从HTTP缓存跳到此路径；清除同源资源缓存后回到正式入口。
     // 只清cache，保留操作记录、偏好及Cookie；Location不带片段，旧会话身份仍由浏览器保留并校验。
@@ -106,6 +108,10 @@ export default defineConfig(({ command }) => {
   };
   return {
     plugins: [{ name: "wolf-browser-host", configureServer(server) {
+      // 热更新共用当前端口。升级请求不经过 HTTP 中间件，先核对同源，再交由 Vite 校验令牌。
+      server.httpServer?.prependListener("upgrade", (request, socket) => {
+        if (!request.headers.origin || !trustedRequest(request)) socket.destroy();
+      });
       server.watcher.add(validatorFile);
       server.watcher.on("all", (event, path) => {
         if (path !== validatorFile) return;
@@ -116,7 +122,7 @@ export default defineConfig(({ command }) => {
     },
       configurePreviewServer(server) { server.middlewares.use(guard); } }, react()],
     cacheDir: process.env.WOLF_VITE_CACHE ?? "node_modules/.vite",
-    server: { host: "127.0.0.1", port, strictPort: true, hmr: false, cors: { origin }, headers: responseHeaders,
+    server: { host: "127.0.0.1", port, strictPort: true, hmr: true, cors: { origin }, headers: responseHeaders,
       fs: { strict: true, allow: [resolve(appRoot), resolve(appRoot, "../../contracts/generated")],
         deny: ["**/.local-data/**", "**/.git/**", "**/.env*", "**/*.pem"] } },
     preview: { host: "127.0.0.1", port, strictPort: true, headers: responseHeaders },

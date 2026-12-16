@@ -21,7 +21,9 @@ from sqlite_fixture import initialize, price_writer as writer_lock
 from pmi.market_data.activity import fetch
 from pmi.market_data.activity.model import INDEX_IDS, TWO_MARKET, MARKET_MAX_BYTES, Original, canonical
 from pmi.market_data.activity.sources import url
-from http_test_support import disk
+from pmi.market_data.storage.views import Views
+from pmi.market_data.storage.database import Database
+from pmi.market_data.activity.calculations import formula_for
 from test_index_series_contract import originals, WINDOW
 from test_index_series_runtime import state
 from test_two_market import market_original
@@ -74,7 +76,7 @@ def prepare(root: Path) -> None:
                 for i,row in enumerate(raw['data']):row.update(tradingValue='1.23',tradingVol='0' if i==len(raw['data'])-1 else '10000')
                 items[0]=replace(items[0],content=canonical(raw))
             prices.prepare_directories(root/'data',index)
-            prices.publish(root/'data',index,WINDOW,build_manifest(index,WINDOW,items),items,state(index))
+            prices.publish(root/'data',index,WINDOW,build_manifest(index,WINDOW,items),items,state(index, 's2-'+index.index_id.replace(':', '-')))
     from sqlite_fixture import set_activity_budget
     set_activity_budget(root/'data', canonical({'cycle':'s2-smoke','attempts':0,'bytes':0,'limit_attempts':2200,'limit_bytes':160000000}))
     wrapper=root/'test-python'
@@ -101,11 +103,30 @@ else:raise RuntimeError('invalid invocation')
     (root/'config.json').write_text(json.dumps(config));(root/'config.json').chmod(0o600)
 
 
+def price_inputs(root):
+    return {sid: prices.read_snapshot(root, get_index(sid)) for sid in INDEX_IDS}
+
+
+def verify_two_market(root):
+    """单独验证沪深口径，不能以旧的两市页面替代三市行情。"""
+    reader = Views(Database(root))
+    versions = reader.versions(datetime.now(SHANGHAI).date().isoformat(), activity=True, etf=False)
+    two = next(row['activity'] for row in versions['markets'] if row['series_id'] == TWO_MARKET)
+    meta = reader.market_overview(TWO_MARKET, two['publication_id'], two['observation_id'],
+                                  two['binding'], formula_for(TWO_MARKET))
+    rows = meta['series']['rows']
+    assert rows[-1]['end'] > '2026-10-27'
+    from decimal import Decimal
+    assert Decimal(rows[-1]['total']['value']) == 400000000
+    assert rows[-4]['total']['value'] is None
+    assert {s['source'] for s in meta['sources']} == {'sse', 'szse'}
+
+
 def main():
     parent=Path(os.environ['WOLF_TEST_ROOT']).resolve()
     if not str(parent).startswith('/private/tmp/wolf-s2-') or not parent.is_dir():raise ValueError('仅自有隔离根')
     root=Path(tempfile.mkdtemp(prefix='run-',dir=parent));prepare(root)
-    before=disk(root/'data')
+    before=price_inputs(root/'data')
     env={k:v for k,v in os.environ.items() if not k.startswith('WOLF_') and k not in ('PYTHONHOME','PYTHONPYCACHEPREFIX','NODE_OPTIONS','NODE_COMPILE_CACHE')}
     env.update(TMPDIR=str(root),XDG_CACHE_HOME=str(root/'cache'),PYTHONDONTWRITEBYTECODE='1')
     out=(root/'entry.log').open('wb')
@@ -119,7 +140,7 @@ def main():
             if child.poll() is not None:raise RuntimeError('启动失败：'+str(root))
             time.sleep(.2)
         else:raise RuntimeError('启动超时')
-        env.update(WOLF_S2_ROOT=str(root),WOLF_UI_ORIGIN=urls[0],WOLF_PLAYWRIGHT_MODULE=os.environ['WOLF_PLAYWRIGHT_MODULE'])
+        env.update(WOLF_BROWSER_EXECUTABLE=os.environ.get('WOLF_BROWSER_EXECUTABLE',''),WOLF_S2_ROOT=str(root),WOLF_UI_ORIGIN=urls[0],WOLF_PLAYWRIGHT_MODULE=os.environ['WOLF_PLAYWRIGHT_MODULE'])
         with (root/'browser.log').open('wb') as log:
             browser=subprocess.Popen(['node','apps/desktop/scripts/s2_activity_browser.mjs'],cwd=REPO,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             record['browser_pid']=browser.pid
@@ -134,7 +155,7 @@ def main():
         try:child.wait(timeout=30)
         except subprocess.TimeoutExpired:os.killpg(child.pid,signal.SIGTERM);child.wait(timeout=20)
         out.close()
-        record['price_unchanged']=before==disk(root/'data')
+        record['price_unchanged']=before==price_inputs(root/'data')
         record['runtime_empty']=not any((root/'runtime').iterdir())
         config=json.loads((root/'config.json').read_text());closed=[]
         for port in (config['service_port'],config['browser_port']):
@@ -142,6 +163,9 @@ def main():
         record['ports_closed']=closed;record['exit_code']=child.returncode
         (root/'result.json').write_text(json.dumps(record,indent=2))
         print(json.dumps(record))
+        assert record['price_unchanged'] and record['runtime_empty'] and all(closed)
+        if record['passed']:
+            verify_two_market(root/'data')
 
 
 if __name__=='__main__':main()

@@ -20,31 +20,38 @@ await context.route('**/*',async route=>{
  }
  return route.continue();
 });
-const loaded=()=>page.getByText('读取结束 · 当前读取不采集新行情',{exact:true}).waitFor({timeout:60000});
+const loaded=()=>page.locator('#detail-section[data-state="connected"][aria-busy="false"]').waitFor({timeout:60000});
+const paired='#detail-chart[data-price][data-activity] canvas';
 try{
- await page.goto(process.env.WOLF_UI_ORIGIN);await loaded();await page.locator('.m-activity-chart canvas').waitFor();
- await page.getByRole('button',{name:/深证成指/}).click();await loaded();await page.locator('.m-activity-chart canvas').waitFor();
+ await page.goto(process.env.WOLF_UI_ORIGIN);await loaded();await page.locator(paired).waitFor();
+ await page.getByRole('button',{name:/深证成指/}).click();await loaded();await page.locator(paired).waitFor();
  await page.getByRole('group',{name:'图表显示范围',exact:true}).getByRole('button',{name:'3 月',exact:true}).click();await loaded();
  const held=new Promise(resolve=>{received=resolve});hold=true;
  await page.getByRole('button',{name:/上证指数/}).click();await held;
  await writeFile(path.join(root,'control.txt'),'price');
- await page.waitForFunction(()=>document.querySelector('.m-table tbody tr:first-child .m-metric-value')?.textContent==='106.00',null,{timeout:60000});
+ await page.waitForFunction(()=>document.querySelector('.metric-table tbody tr:first-child .metric-value')?.textContent==='106.00',null,{timeout:60000});
  assert.equal((JSON.parse(await readFile(path.join(root,'p2.json'),'utf8'))).missing_quantity,true);
  release();release=undefined;
  await loaded();
- assert.equal(await page.getByRole('button',{name:'重新读取',exact:true}).isEnabled(),true);
- assert.equal(await page.locator('.m-activity-chart canvas').count(),0,'旧配对不可挂到P2');
- assert.match(await page.locator('.m-activity-empty').innerText(),/暂无数据/);
+ assert.equal(await page.getByRole('button',{name:'更新数据',exact:true}).isEnabled(),true);
+ assert.equal(await page.locator(paired).count(),0,'旧配对不可挂到P2');
+ const p2=JSON.parse(await readFile(path.join(root,'p2.json'),'utf8'));
+ assert.equal(await page.locator('#detail-chart').getAttribute('data-price'),p2.snapshot_id);
+ assert.equal(await page.locator('#detail-chart').getAttribute('data-activity'),null);
+ assert.match(await page.locator('#chart-readout').innerText(),/成交额\s*—/);
+ assert.doesNotMatch(await page.locator('body').innerText(),/暂无数据|未配置|正在读取|读取失败/);
  result.checks.push('p1-late-p2-missing-loading-ended-reread-enabled-no-stale-pair');
  await page.screenshot({path:path.join(root,'missing-pair.png'),fullPage:true});
  await writeFile(path.join(root,'control.txt'),'quantity');
- await page.locator('.m-activity-chart canvas').waitFor({timeout:60000});await loaded();
- assert.equal(await page.getByRole('button',{name:'重新读取',exact:true}).isEnabled(),true);
- assert.equal(await page.locator('.m-table tbody tr:first-child .m-metric-value').innerText(),'106.00');
+ await page.locator(paired).waitFor({timeout:60000});await loaded();
+ assert.equal(await page.getByRole('button',{name:'更新数据',exact:true}).isEnabled(),true);
+ assert.equal(await page.locator('.metric-table tbody tr:first-child .metric-value').innerText(),'106.00');
+ assert.equal(await page.locator('#detail-chart').getAttribute('data-price'),p2.snapshot_id);
+ assert.doesNotMatch(await page.locator('#chart-readout').innerText(),/成交额\s*—/);
  result.checks.push('later-p2-quantity-publish-observed-and-rendered');
  await page.screenshot({path:path.join(root,'recovered-pair.png'),fullPage:true});
  assert.deepEqual(result.errors,[]);assert.deepEqual(result.external,[]);result.passed=true;
 }finally{
- release?.();result.phase=await page.locator('.m-connection').innerText().catch(()=>'?');
+ release?.();result.phase=await page.locator('#detail-section').getAttribute('data-state',{timeout:1000}).catch(()=>'?');
  await context.close();await browser.close();await writeFile(path.join(root,'browser-result.json'),JSON.stringify(result,null,2));
 }

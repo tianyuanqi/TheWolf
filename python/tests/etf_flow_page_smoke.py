@@ -83,6 +83,8 @@ def page_seed(root: Path) -> dict:
                 prior_rows.append(Input.parse(item))
             prior_ev = deepcopy(ev); prior_ev.update(confirmed_at=prior_at, version='test-prior-evidence')
             prior_ev['disclosures'] = []; prior_ev['events'] = []
+            if 'listings' in prior_ev:
+                prior_ev['listings'] = [r for r in prior_ev['listings'] if r['member_id'] in prior_members]
             prior_ev['sources'] = [s for s in prior_ev['sources'] if s['object_id'] != proof]
             for source in prior_ev['sources']: source['retrieved_at'] = prior_at
             prior_ev['adjustments'] = [a for a in prior_ev['adjustments'] if a['member_id'] in prior_members]

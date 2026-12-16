@@ -39,20 +39,7 @@ function activityDecimal(value: string, field: ActivityField): string {
   return (negative ? "-" : "") + digits.slice(0, -shift) + (tail ? "." + tail : "");
 }
 
-/** 金额文字按亿元四舍五入为整数；VOL保留原显示精度，缺失不补零。 */
-export function activityText(value: string | null, field: ActivityField): string {
-  if (value === null) return "暂无数据";
-  const converted = activityDecimal(value, field);
-  const negative = converted.startsWith("-");
-  const [whole, fraction = ""] = (negative ? converted.slice(1) : converted).split(".");
-  if (field === "amount") {
-    const rounded = BigInt(whole) + (fraction[0] >= "5" ? 1n : 0n);
-    return (negative && rounded !== 0n ? "-" : "") + rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  }
-  return (negative ? "-" : "") + whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (fraction ? "." + fraction : "");
-}
-
-/** 图形坐标沿用未舍入的单位换算值；不得把文字整数反写为绘图或金融输入。 */
+/** 图形坐标沿用未舍入的单位换算值；不得把显示值反写为绘图或金融输入。 */
 export function activityPlotValue(value: string | null, field: ActivityField): number | null {
   return value === null ? null : Number(activityDecimal(value, field));
 }
@@ -69,7 +56,7 @@ export function activityGate(config: ActivityDescriptor, id: ActivityId): string
 /** 校验固定配对、日历与原始单位；不重算任何量额、均线或比较值。 */
 export function parseActivitySnapshot(value: unknown, id: ActivityId, aid: string, anchor: string, price?: SeriesSnapshot): ActivitySnapshot {
   if (!validSnapshot(value) || value.series_id !== id || value.activity_id !== aid || value.price_snapshot_id !== (price?.snapshot_id ?? null)
-      || value.anchor_date !== anchor || !value.calendar_dates.length || value.calendar_dates.length > 1100
+      || value.anchor_date !== anchor || !value.calendar_dates.length || value.calendar_dates.length > 3660
       || value.rows.length !== value.calendar_dates.length || value.window.start !== value.calendar_dates[0]
       || value.window.end !== value.calendar_dates.at(-1)
       || (isMarket(id) ? !("market_calendars" in value) || value.binding !== null : "market_calendars" in value || !price || !value.binding)
@@ -79,6 +66,9 @@ export function parseActivitySnapshot(value: unknown, id: ActivityId, aid: strin
   const objects = new Set(value.sources.map(item => item.object_id));
   for (const [i, row] of value.rows.entries()) {
     if (row.trade_date !== value.calendar_dates[i] || !validDay(row.trade_date) || (i > 0 && row.trade_date <= value.calendar_dates[i - 1])) throw new Error("量额日期不符");
+    if ("components" in row && id === LEGACY_MARKET && (("bse" in row.components) !== (row.trade_date >= "2021-11-15"))) {
+      throw new Error("市场分项与开市日期不符");
+    }
     const fields: [components["schemas"]["MarketActivityFact"], string][] = "components" in row
       ? Object.values(row.components).flatMap(parts => parts.map(part => [part, "元"] as [typeof part, string]))
       : [[row.amount, "元"], [row.volume, "股"]];
@@ -94,12 +84,16 @@ export function parseActivitySnapshot(value: unknown, id: ActivityId, aid: strin
 
 /** 核对固定来源精度，不允许单序列悄悄混入别的单位、刻度或来源。 */
 export function checkActivityPolicy(snapshot: ActivitySnapshot, config: ActivityDescriptor): void {
+  const sources = new Map(snapshot.sources.map(source => [source.object_id, source.source]));
   function check(fact: components["schemas"]["MarketActivityFact"], key: string, field: ActivityField) {
     const policyKey = (snapshot.series_id === MARKET || snapshot.source_policy_version === "activity-source-policy-sse-szse-bse-v1") ? key + "-a-json" : key;
     const rule = config.policy.sources.find(item => item.series === policyKey);
+    const source = fact.object_id ? sources.get(fact.object_id) : null;
+    const earlier = snapshot.source_policy_version === "activity-exchange-dayk-v3"
+      && rule?.version === snapshot.source_policy_version && key.startsWith("szse:") && source === "eastmoney";
     if (!rule || fact.raw_unit !== (field === "volume" ? rule.volume_unit : rule.amount_unit)
         || fact.source_quantum !== (field === "volume" ? "1" : rule.amount_quantum)
-        || (fact.object_id && snapshot.sources.find(source => source.object_id === fact.object_id)?.source !== rule.source)) throw new Error("量额来源、单位或精度与冻结策略不符");
+        || (fact.object_id && source !== rule.source && !earlier)) throw new Error("量额来源、单位或精度与冻结策略不符");
   }
   for (const row of snapshot.rows) {
     if ("components" in row) for (const [market, parts] of Object.entries(row.components)) parts.forEach(part => check(part, market, "amount"));

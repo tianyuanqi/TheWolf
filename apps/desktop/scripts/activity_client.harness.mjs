@@ -30,9 +30,10 @@ function harness() {
   }
   return {types,client,response,connect,queue,calls};
 }
-test('十进制显示不丢精度，真零和缺失区分',()=>{
+test('量额绘图按原精度换算，真零和缺失区分',()=>{
   const {types}=harness();
-  for(const [value,field,result] of [['123000000.00','amount','1'],['0','volume','0'],[null,'amount','暂无数据'],['1234567890123456789012345.1234','amount','12,345,678,901,234,568'],['10000.0001','volume','1.00000001']])assert.equal(types.activityText(value,field),result);
+  for (const [value,field,result] of [['123000000.00','amount',1.23],['0','volume',0],[null,'amount',null],['10000.0001','volume',1.00000001]])
+    assert.equal(types.activityPlotValue(value,field),result);
 });
 test('生产门禁、撤回优先，无current请求且无写入',async()=>{
   for(const mutate of [v=>v.policy.sources.forEach(r=>r.admitted=false),v=>v.blocked_series=[{series_id:id,evidence_id:'a'.repeat(64),reason:'source_withdrawn'}]]){

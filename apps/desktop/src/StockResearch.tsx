@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FinanceChart, num, PriceChart, Quote, Segments, ValuationMultiple } from "./StockDetailCharts";
+import { FinanceChart, num, PriceChart, Segments, ValuationMultiple } from "./StockDetailCharts";
+import { useDisplay } from "./Workspace";
 import { type Detail, type Research, type Stock } from "./stockLookupClient";
-import "./stockResearch.css";
 
 const dimensions = [["product","产品"],["industry","行业"],["region","地区"]] as const;
 type RevenueDimension = typeof dimensions[number][0] | "business_segment" | "net_income";
@@ -40,30 +40,31 @@ function Business({data, bank}: {data:Research;bank:boolean}) {
   const profileReport=reports.find(r=>r.profile?.trim());
   const profile=profileReport?.profile.trim() || "";
   const lead=profile.match(/^[^。！？]*[。！？](?=\s*\S)/)?.[0];
-  return <section className="sd-panel" id="sd-business" aria-label="经营分析"><div className="sd-heading"><h2>经营分析</h2>
-    <button type="button" disabled title="详细信息暂未开放">更多</button></div>
-    {(["annual","interim"] as const).map(k=>data.issues[k] &&
-      !(data.issues[k]==="尚缺与本期对应的主业介绍和完整收入构成接口" && reports.some(r=>r.kind===k)) &&
-      <p key={k} className="sq-warning">{businessReportNames[k]} · {data.issues[k]}</p>)}
-    {profile && profileReport && <>
-      {lead ? <details className="sd-profile" key={profileReport.version}><summary title="展开主业介绍">{lead}</summary>
-        <p>{profile.slice(lead.length).trim()}</p></details> : <p className="sd-profile">{profile}</p>}
-      <small className="sd-caption">主业资料 {profileReport.period}{profileReport.published && ` · ${profileReport.published} 披露`}</small>
-    </>}
-    {!!reports.length &&
-      <div className="sd-heading sd-subheading"><h3>营业收入构成</h3><Segments label="收入构成维度" options={labels} value={activeDim} change={setDim}/></div>
-    }
-    {report && <>
-      <small className="sd-report-date">{chart ? "图表使用" : "营业收入取自"} {report.period.slice(0,4)} {businessReportNames[report.kind]??"财报"} · {report.period}{report.published && ` · ${report.published} 披露`}</small>
-      <div className="sd-total"><span>{totalLabel}</span><strong>{num(groupTotal ?? report.total,1e8)}</strong><small>亿元</small></div>
-    </>}
-    {chart ? <>
-      <div className="sd-composition" aria-hidden="true">{rows.map((r,i)=>r.pct!=null && Number(r.pct)>0 &&
-        <i key={r.name+i} className={"sd-swatch s"+i%6} style={{width:r.pct+"%"}}/>)}</div>
-      {rows.map((r,i)=><div className="sd-revenue-row" key={r.name+i}><span><i className={"sd-swatch s"+i%6}/>{r.name}</span><span>{num(r.amount,1e8)} 亿</span><b>{r.pct!==null?num(r.pct)+"%":"—"}</b></div>)}
-      </> :
-      <p className="sd-caption">{report ? `本地${labels.find(([key])=>key===activeDim)?.[1]}收入分项暂无数据` : "暂无数据"}</p>}
-    <footer className="sd-source">数据来源：{source || chart?.report.source || "—"}</footer>
+  const {notes}=useDisplay();
+  return <section className="sk-panel" id="sk-business" aria-label="经营分析">
+    <div className="sk-section-heading"><h2>经营分析</h2>
+      <span className="sk-period-label">{report && report.period.slice(0,4)+(businessReportNames[report.kind]??"财报")}</span></div>
+    {profile && profileReport && <div id="sk-company-profile">
+      {lead ? <details className="sk-company-description" key={profileReport.version}><summary>{lead}</summary>
+        <p>{profile.slice(lead.length).trim()}</p></details> : <p className="sk-company-description">{profile}</p>}
+      <div className="sk-company-facts"><span>{profileReport.period}</span>
+        {profileReport.published && <span>{profileReport.published} 披露</span>}</div>
+    </div>}
+    <div className="sk-subheading"><h3>营业收入构成</h3>
+      <Segments label="收入构成维度" options={labels} value={activeDim} change={setDim}/></div>
+    <div id="sk-business-content">
+      <div className="sk-revenue-total"><span>{totalLabel}</span><strong>{num(groupTotal ?? report?.total,1e8)}</strong><span>亿元</span></div>
+      {rows.length > 0 && <div className="sk-composition-bar" aria-hidden="true">
+        {rows.map((r,i)=>r.pct!=null && Number(r.pct)>0 &&
+          <span key={r.name+i} className={"sk-business-dot-"+i%3} style={{width:r.pct+"%"}}/>)}</div>}
+      {rows.map((r,i)=><div className="sk-business-row" key={r.name+i}>
+        <span><i className={"sk-business-dot-"+i%3}/>{r.name}</span>
+        <span>{r.amount == null ? "—" : num(r.amount,1e8)+" 亿"}</span><b>{r.pct!=null?num(r.pct)+"%":"—"}</b></div>)}
+      {report && <p className="sk-business-source">{[report.period,report.published && "披露于 "+report.published,
+        source || chart?.report.source].filter(Boolean).join(" · ")}</p>}
+    </div>
+    {notes && <aside className="data-notes"><h3>经营分析</h3>
+      <p>每个维度读取最近一期有分项数据的报告。日期、收入合计与分项随维度一起切换。</p></aside>}
   </section>;
 }
 
@@ -72,15 +73,14 @@ type PeerContext={key:string; industry:Peers|null; returning?:boolean};
 export type PeerVisit={stock:Stock; context:PeerContext};
 
 /** 按所选来源批次显示公司、名次及中值。 */
-function PeerPanel({peers,issue,stock,metric:key,selectMetric,visit,action,note}: {
-  peers:Peers|null; issue:string; stock:Stock; metric:string; selectMetric:(metric:string)=>void;
+function PeerPanel({peers,stock,metric:key,selectMetric,visit,action}: {
+  peers:Peers|null; stock:Stock; metric:string; selectMetric:(metric:string)=>void;
   visit:(stock:Stock,context:PeerContext)=>void;
-  action?:ReactNode;note:string;
+  action?:ReactNode;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const batch=peers?.metrics.find(b=>b.key===key);
-  const quoteDay=peers?.metrics.find(b=>b.key==="market_value")?.date;
-  const financePeriod=peers?.metrics.find(b=>b.key==="operating_income_total")?.date;
+  const {notes}=useDisplay();
   const [,label,unit]=f10.find(m=>m[0]===key)!;
   const source = key==="market_value" ? "同花顺 F10 来源市值" : "同花顺 F10";
   const sourceRows=new Map(batch?.rows.map(r=>[r.id,r]));
@@ -94,48 +94,71 @@ function PeerPanel({peers,issue,stock,metric:key,selectMetric,visit,action,note}
     const text=value==null?"—":num(value,unit==="亿元"?1e8:1)+" "+unit;
     const signed=key==="change_rate_5_days";
     const width=Math.abs(Number(value??0))/max*(signed?50:100)+"%";
-    const body=<><small>{rank??"—"}</small><span>{name}</span><span className="sd-peer-track" data-signed={signed} aria-hidden="true">
-      {value!=null && <i data-negative={Number(value)<0} style={{width}}/>}</span><b>{text}</b></>;
-    if(!member) return <div className="sd-peer-row sd-median">{body}</div>;
-    if(!member.stock.name) return <div className="sd-peer-row" key={member.source_id}>{body}</div>;
-    return <button className="sd-peer-row" data-current={member.stock.id===stock.id} key={member.source_id} disabled={member.stock.id===stock.id} onClick={()=>{
-      dialog.current?.close();visit(member.stock,{key,industry:peers});}}>{body}</button>;
+    const current = member?.stock.id === stock.id;
+    const body = <><span>{rank ?? "—"}</span><span>{name}</span>
+      <span className={"sk-peer-track" + (signed ? " sk-peer-signed" : "")} aria-hidden="true">
+        {value != null && <i className={"sk-peer-bar" + (signed ? Number(value) < 0 ? " sk-peer-down" : " sk-peer-up" : "")}
+          style={{width, ...(signed ? Number(value) < 0 ? {right:"50%"} : {left:"50%"} : {})}}/>}
+      </span><strong>{text}</strong></>;
+    if (!member) return <div className="sk-peer-row sk-peer-median">{body}</div>;
+    if (!member.stock.name || current) return <div className={"sk-peer-row" + (current ? " sk-peer-current" : "")}
+      key={member.source_id} aria-current={current || undefined}>{body}</div>;
+    return <button className="sk-peer-row" key={member.source_id} onClick={() => {
+      dialog.current?.close();
+      visit(member.stock, {key, industry: peers});
+    }}>{body}</button>;
   }
-  return <section className="sd-panel" id="sd-peers" aria-label="行业对比"><div className="sd-heading"><h2>行业对比</h2>
-    <div className="sd-tools">{action}{ranked.length>0 && <button className="sd-link" onClick={()=>dialog.current?.showModal()}>全部同行 ↗</button>}</div></div>
-    <p className="sd-caption">{peers ? <>{peers.path}{ranked.length>0 && <> · {ranked.length} 家</>}</> : issue || "本地暂无同花顺 F10 三级行业名单"}</p>
-    {peers && <p className="sd-caption">同行行情 {quoteDay??"待补"} · 同行财务报告期 {financePeriod??"待补"}{issue && " · "+issue}</p>}
-    {note && (batch && note.startsWith("行情 · ") ? <details className="sd-caption"><summary>{quoteDay?"同行行情更新未完成":"同行行情待补"}</summary>{note}</details> :
-      <p className="sd-caption" role="status">{note}</p>)}
-    {peers && <div className="sd-peer-tabs" role="group" aria-label="行业比较指标">{f10.map(([k,n])=><button key={k} aria-pressed={key===k} onClick={()=>selectMetric(k)}>{n}</button>)}</div>}
-    {batch ? <>{row("行业中位值",batch.median,null)}{top.map(member=>row(member.stock.name??member.stock.id,member.row?.value,member.row?.rank,member))}</> :
-      peers && !note && <p className="sd-empty">{label}尚缺可核对的来源批次</p>}
-    <dialog ref={dialog} className="sd-dialog" aria-label="全部同行"><div className="sd-heading"><h2>全部同行</h2><button onClick={()=>dialog.current?.close()}>关闭 ×</button></div>
-      <p>{peers?.path} · {source} · {label} · {batch?.date??"指标日期待补"} · {ranked.length} 家
-        {!batch && peers && <> · 名单观察日 {peers.observed}</>}
-        {batch && <> · 版本 {batch.version.slice(0,12)}</>}</p>
-      {ranked.map(member=>row(member.stock.name??member.stock.id,member.row?.value,member.row?.rank,member))}</dialog>
-    <footer className="sd-source">数据来源：{peers ? "同花顺F10" : "—"}</footer>
+  const caption = [peers?.path, ranked.length ? ranked.length + " 家" : null, batch?.date].filter(Boolean).join(" · ");
+  return <section className="sk-panel" id="sk-peers" aria-label="行业对比">
+    <div className="sk-section-heading"><h2>行业对比</h2>
+      <button className="sk-text-button" disabled={!ranked.length} onClick={() => dialog.current?.showModal()}>全部同行 ↗</button></div>
+    <p className="sk-peers-caption">{caption}</p>
+    <div className="sk-peer-tabs" role="group" aria-label="行业比较指标">
+      {f10.map(([k,n]) => <button key={k} aria-pressed={key === k} onClick={() => selectMetric(k)}>{n}</button>)}
+    </div>
+    {batch && <div className="sk-peer-table">{row("行业中位值",batch.median,null)}
+      {top.map(member => row(member.stock.name??member.stock.id,member.row?.value,member.row?.rank,member))}</div>}
+    {batch && <p id="sk-peer-note" className="sk-footnote">{source} · {key === "pe_ttm" ? "按数值降序" : "当前公司与行业前三名"}</p>}
+    <dialog ref={dialog} className="sk-dialog" aria-label="全部同行">
+      <header><div><h2>全部同行</h2><p>{caption} · {source} · {label}</p></div>
+        <button className="outline-button" onClick={()=>dialog.current?.close()}>关闭 ×</button></header>
+      {ranked.map(member => row(member.stock.name??member.stock.id,member.row?.value,member.row?.rank,member))}
+    </dialog>
+    {notes && <aside className="data-notes"><h3>行业对比</h3>
+      <p>{source}{batch && " · 版本 "+batch.version.slice(0,12)}{peers?.observed && " · 名单观察日 "+peers.observed}</p>
+      {action}</aside>}
   </section>;
 }
 
 function Valuation({value}: {value:Research["valuation"]}) {
+  const {notes} = useDisplay();
   const labels: Record<string,string>={pe:"市盈率 PE-TTM（归母净利润）",pb:"市净率 PB",ps:"市销率 PS-TTM（营业收入）"};
-  return <section className="sd-panel" id="sd-valuation" aria-label="估值参考"><div className="sd-heading"><h2>估值参考</h2><small>{value.date ? "估值日 "+value.date : "缺 A 股收盘价"}</small></div>
-    <div className="sd-values">{value.items.map(item=><article key={item.key}>
-      <h3 title={item.period}>{labels[item.key]}</h3>
-      <div><ValuationMultiple item={item}/></div>
-      {item.base != null && (item.key !== "pe" || item.value == null) &&
-        <p>{item.key === "pe" ? "滚动归母净利润" : item.key === "ps" ? "滚动营业收入" :
-          item.proof?.includes("以同期合并归母净资产近似") ? "归母净资产（估算分母）" : "普通股净资产"}　{num(item.base,1e8)} 亿元</p>}
-    </article>)}</div></section>;
+  return <section className="sk-panel" id="sk-valuation" aria-label="估值参考">
+    <div className="sk-section-heading"><h2>估值参考</h2>
+      <span className="sk-period-label">{value.date && "按 A 股价格估值 · "+value.date}</span>
+    </div>
+    <div className="sk-valuation-grid">{Object.entries(labels).map(([key, label]) => {
+      const item = value.items.find(item => item.key === key);
+      return <div className="sk-valuation-item" key={key}>
+        <p>{label}</p>
+        <div>{item?.value != null ? <><strong>{num(item.value)}</strong><small>倍</small></>
+          : <strong><ValuationMultiple item={item}/></strong>}</div>
+        <p>{item?.base != null && <>{key === "pe" ? "滚动归母净利润" : key === "ps" ? "滚动营业收入" :
+          item.proof?.includes("以同期合并归母净资产近似") ? "归母净资产（估算分母）" : "普通股净资产"}　{num(item.base,1e8)} 亿元</>}</p>
+      </div>;
+    })}</div>
+    {notes && <aside className="data-notes"><h3>估值参考</h3>
+      <p>按同日交易所总股数与不复权 A 股收盘价计算总市值。PE、PB、PS 分别核对各自的分母。</p>
+      {value.items.map(item => item.published && <p key={item.key}>{labels[item.key]} · {item.period} · {item.published} 披露</p>)}
+    </aside>}
+  </section>;
 }
 
 /** 搜索、本地缓存及下载完成共用相同的五个栏目。 */
-export function StockResearch({detail,data,theme,restored,visit,peerAction,peerNote=""}: {
+export function StockResearch({detail,data,theme,restored,visit,peerAction}: {
   detail:Detail;data:Research;theme:string;restored?:PeerContext;
   visit:(stock:Stock,context:PeerContext)=>void;
-  peerAction?:ReactNode;peerNote?:string;
+  peerAction?:ReactNode;
 }) {
   const [section,setSection]=useState("overview");
   const [selectedPeerMetric,setPeerMetric]=useState<string | undefined>(restored?.key);
@@ -143,12 +166,12 @@ export function StockResearch({detail,data,theme,restored,visit,peerAction,peerN
     if(!data)return;
     const observer=new IntersectionObserver(entries=>{const visible=entries.find(e=>e.isIntersecting);if(visible)setSection(visible.target.id.slice(3));},
       {rootMargin:"-3% 0px -70% 0px"});
-    for(const [id] of sections){const el=document.getElementById("sd-"+id);if(el)observer.observe(el);}
+    for(const [id] of sections){const el=document.getElementById("sk-"+id);if(el)observer.observe(el);}
     return ()=>observer.disconnect();
   },[data]);
   const returnTo=useRef(!!restored?.returning);
   useEffect(()=>{
-    if(data && returnTo.current){returnTo.current=false;document.getElementById("sd-peers")?.scrollIntoView({block:"start"});}
+    if(data && returnTo.current){returnTo.current=false;document.getElementById("sk-peers")?.scrollIntoView({block:"start"});}
   },[data]);
   const priorIndustry = restored?.returning ? restored.industry : null;
   const peers = data.peers ?? (priorIndustry?.members.some(member=>member.stock.id===detail.stock.id) ? priorIndustry : null);
@@ -159,12 +182,22 @@ export function StockResearch({detail,data,theme,restored,visit,peerAction,peerN
   const bank = !!detail.stock.name?.endsWith("银行") || !!peers?.path.split("/").some(level=>level.trim()==="银行");
   function goToSection(id:string) {
     setSection(id);
-    document.getElementById("sd-"+id)?.scrollIntoView({block:"start"});
+    document.getElementById("sk-"+id)?.scrollIntoView({block:"start"});
   }
-  return <div className="sd-research"><Quote data={data}/><nav className="sd-nav" aria-label="股票详情栏目">{sections.map(([id,name])=><button key={id} aria-current={id===section?"location":undefined}
-    onClick={()=>goToSection(id)}>{name}</button>)}</nav>
-    <PriceChart prices={data.prices} theme={theme}/><div className="sd-grid"><Business data={data} bank={bank}/>
-      <PeerPanel peers={peers} issue={data.issues.peers} stock={detail.stock} metric={peerMetric} selectMetric={setPeerMetric} visit={visit} action={peerAction} note={peerNote}/></div>
-    <FinanceChart bankIndustry={bank} reports={data.finance} theme={theme} issue={data.issues.finance} gaps={data.finance_gaps}/>
-    <Valuation value={data.valuation}/></div>;
+  return <>
+    <section id="sk-overview" className="sk-overview" aria-label="走势概览">
+      <nav className="sk-section-nav" aria-label="股票详情栏目">
+        {sections.map(([id,name]) => <a key={id} href={"#sk-"+id} aria-current={id === section ? "location" : undefined}
+          onClick={event => {event.preventDefault();goToSection(id);}}>{name}</a>)}
+      </nav>
+      <PriceChart prices={data.prices} theme={theme}/>
+    </section>
+    <div className="sk-research-grid">
+      <Business data={data} bank={bank}/>
+      <PeerPanel peers={peers} stock={detail.stock} metric={peerMetric} selectMetric={setPeerMetric} visit={visit} action={peerAction}/>
+    </div>
+    <FinanceChart bankIndustry={bank} reports={data.finance} theme={theme}/>
+    <Valuation value={data.valuation}/>
+    <footer className="sk-footer"><span>THE WOLF / 股票研究</span></footer>
+  </>;
 }

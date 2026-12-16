@@ -39,7 +39,7 @@ try {
   for (const key of Object.keys(process.env)) if (key.startsWith('WOLF_')) delete process.env[key];
   Object.assign(process.env, { WOLF_DEV_PORT: String(port), WOLF_BROWSER_CONFIG: configPath, WOLF_VITE_CACHE: join(root, 'vite-cache') });
   vite = await createViteServer({ root: appRoot, configFile: join(appRoot, 'vite.config.ts'),
-    configLoader: 'runner', server: { middlewareMode: true } });
+    configLoader: 'runner', server: { middlewareMode: true, ws: { server } } });
   const { chromium } = await import(pathToFileURL(join(savedEnv.WOLF_PLAYWRIGHT_MODULE, 'index.mjs')).href);
   browser = await chromium.launch({ headless: true, executablePath: savedEnv.WOLF_BROWSER_EXECUTABLE,
     proxy: { server: 'http://127.0.0.1:9', bypass: '127.0.0.1' } });
@@ -67,13 +67,20 @@ try {
     '切换服务后仍从真实HTTP缓存自动跳回旧页，未请求新首页');
   console.log('已复现：输入根地址后，缓存旧首页自动跳到旧设计稿。');
 
+  async function assertCurrentEntry() {
+    await page.locator('#detail-section[data-state="unavailable"][aria-busy=false]').waitFor();
+    assert.equal(await page.getByRole('heading', { name: '行情总览', exact: true }).count(), 1);
+    assert.equal(await page.locator('#update-button').isDisabled(), true);
+    assert.equal(await page.getByText(/指数连接未配置|隔离旧设计稿缓存/).count(), 0);
+    assert.ok(hits.includes('/__wolf/index-config'));
+  }
   const recovery = await context.request.get(origin + '/market/overview.html?entry-reset=test', { maxRedirects: 0 });
   assert.equal(recovery.status(), 302, '旧路径应重定向到当前入口');
   assert.equal(recovery.headers().location, '/');
   assert.equal(recovery.headers()['clear-site-data'], '"cache"');
   assert.equal(recovery.headers()['cache-control'], 'no-store');
   await page.goto(origin + '/market/overview.html?entry-reset=test');
-  await page.getByText('指数连接未配置', { exact: true }).waitFor();
+  await assertCurrentEntry();
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('wolf-run'), descriptor.run_id);
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem('entry-cache-preference'),
@@ -81,15 +88,18 @@ try {
   assert.ok(await page.evaluate(() => document.styleSheets.length > 0));
   await page.goto('about:blank');
   await page.goto(origin);
-  await page.getByText('指数连接未配置', { exact: true }).waitFor();
+  await assertCurrentEntry();
   assert.equal(new URL(page.url()).pathname, '/');
   await page.goto(origin + '/market/overview.html');
-  await page.getByText('指数连接未配置', { exact: true }).waitFor();
+  await assertCurrentEntry();
   assert.equal(new URL(page.url()).pathname, '/');
 
   const stale = '#wolf-run=33333333-3333-4333-8333-333333333333&wolf-instance=' + descriptor.expected_instance_id;
+  const earlier = hits.length;
   await page.goto(origin + '/market/overview.html' + stale);
-  await page.getByText(/托管运行身份不符/).waitFor();
+  await page.locator('#detail-section[data-state="offline"]').waitFor();
+  assert.equal(await page.getByText(/托管运行身份不符/).count(), 0);
+  assert.equal(hits.slice(earlier).some(url => url.startsWith('/api/')), false, '旧身份不能发起服务请求');
   assert.equal(new URL(page.url()).hash, stale, '旧会话身份不因路径兼容而被覆盖');
   for (const headers of [{ Origin: 'http://example.invalid' }, { 'X-Forwarded-Host': 'example.invalid' }]) {
     const rejected = await context.request.get(origin + '/market/overview.html', { headers, maxRedirects: 0 });

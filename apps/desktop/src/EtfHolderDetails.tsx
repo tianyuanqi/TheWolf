@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { EtfFlowClient, etfReason, type EtfHolderReport, type EtfHolderSummary, type EtfView } from './etfFlowClient';
-import { EtfDialog, EtfEvidenceDialog } from './EtfFlowDetails';
+import { EtfDialog, EtfEvidenceDialog, readDocument } from './EtfFlowDetails';
 import { etfDate, etfNumber, etfPercent, etfSignedNumber, etfTime, etfTone, etfRingPercent, etfViewSigned, etfViewTone } from './etfFlowDisplay';
 
 type Member = EtfView['members'][number];
@@ -16,7 +16,7 @@ export function EtfHoldingRing({ report }: { report?: EtfHolderSummary }) {
       <circle cx="32" cy="32" r="27" pathLength="100" strokeDasharray={`${percent} 100`} className="etf-ring-value" /></svg>
     <strong className="etf-ring-label numeric">{etfRingPercent(ratio)}</strong>
   </span><span className="etf-holding-delta" title={institution?.points == null ? etfReason(institution?.points_reason ?? 'institution_not_disclosed') : undefined}>
-    <span>较上期</span><strong className={`numeric ${etfViewTone(institution?.points)}`}>{etfViewSigned(institution?.points)}</strong><span>{institution?.points == null ? '无法比较' : '个百分点'}</span>
+    <span>较上期</span><strong className={`numeric ${etfViewTone(institution?.points)}`}>{etfViewSigned(institution?.points)}</strong><span>个百分点</span>
   </span></span>;
 }
 
@@ -38,16 +38,13 @@ export function EtfHolderDialog({ client, view, member, reportId, select, close 
   client: EtfFlowClient; view: EtfView; member: Member; reportId: string;
   select: (id: string) => void; close: () => void;
 }) {
-  const [loaded, setLoaded] = useState<{key:string; value?:EtfHolderReport; error?:string}>();
-  const [retry, setRetry] = useState(0);
+  const [loaded, setLoaded] = useState<{key:string; value:EtfHolderReport}>();
   const [sourceId, setSourceId] = useState<string>();
-  const key = JSON.stringify([client.instance, client.expected.config_id, view.snapshot_id, member.id, view.end, reportId, retry]);
+  const key = JSON.stringify([client.instance, client.expected.config_id, view.snapshot_id, member.id, view.end, reportId]);
   useEffect(() => {
-    const abort = new AbortController(); setLoaded({key}); setSourceId(undefined);
-    void client.holderReport(view, member.id, reportId, abort.signal).then(value=>{
-      if(!abort.signal.aborted)setLoaded({key,value});
-    }).catch(error=>{if(!abort.signal.aborted)setLoaded({key,error:error instanceof Error?error.message:'报告读取失败'});});
-    return ()=>abort.abort();
+    setLoaded(undefined); setSourceId(undefined);
+    return readDocument(signal => client.holderReport(view, member.id, reportId, signal),
+      value => setLoaded({key,value}));
   }, [client, view, member.id, reportId, key]);
   const result = loaded?.key===key ? loaded : undefined;
   const report = result?.value?.report;
@@ -56,8 +53,7 @@ export function EtfHolderDialog({ client, view, member, reportId, select, close 
     <div className="etf-holder-toolbar"><label className="etf-field">报告期<select aria-label="持有人报告期" value={reportId} onChange={event=>select(event.target.value)}>
       {member.holder_reports.reports.map(item=><option key={item.id} value={item.id}>{item.label} · {item.report_date}</option>)}</select></label>
       <span className="etf-muted">披露日 {etfDate(selected?.published_date)}</span></div>
-    {result?.error ? <p role="alert">{result.error} <button onClick={()=>setRetry(value=>value+1)}>重新读取报告</button></p>
-      : !report ? <p role="status">正在读取所选报告…</p> : <>
+    {report && <>
       <div className="etf-holder-summary etf-holders-summary" aria-live="polite"><div><span>十大持有人合计</span><strong className="numeric" title={report.top_ten_shares??undefined}>{shares(report.top_ten_shares)}<small>份</small></strong></div>
         <div><span>合计持仓占比</span><strong className="numeric">{report.top_ten_ratio == null ? '—' : <>{etfNumber(report.top_ten_ratio, .01)}<small>%</small></>}</strong></div>
         <div><span>持有份额环比</span><strong className="numeric etf-holders-change"><HoldingChange value={report.change} total/></strong></div></div>

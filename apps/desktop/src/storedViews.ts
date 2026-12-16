@@ -3,7 +3,7 @@ import { MarketVersions as validVersions, StoredPriceOverview as validPriceOverv
   StoredActivityRange as validActivityRange, StoredMarketOverview as validMarketOverview } from "../../../contracts/generated/validators.mjs";
 import { CALCULATION_VERSION, MA_PERIODS, checkStoredPerformance, type Frequency } from "./indexCalculationTypes";
 import { activityFormula, isMarket, type ActivityField, type ActivityId, type ActivityScalar } from "./activityTypes";
-import { validDay, monthsBefore, comparePrice, OVERVIEW_INDICES, type OverviewIndexId } from "./indexSeriesTypes";
+import { validDay, monthsBefore, comparePrice, OVERVIEW_INDICES, priceDefinition, validVerification, type OverviewIndexId } from "./indexSeriesTypes";
 import type { ChartWindow } from "./OverviewCharts";
 import type { IndexSeriesClient } from "./indexSeriesClient";
 import type { ActivityClient } from "./activityClient";
@@ -89,7 +89,7 @@ function selected(value: SelectedRange, request: DateRange, frequency: Frequency
 
 function activityContext(value: ActivityRange | MarketOverview, id: ActivityId) {
   if (value.formula_version !== activityFormula(id) || !validDay(value.anchor_date) || value.anchor_date < value.source_coverage.end
-      || (isMarket(id) && value.anchor_date === value.source_coverage.end)
+      || (id === "cn-a-turnover-sse-szse" && value.anchor_date === value.source_coverage.end)
       || !value.source_scope || value.source_revision_relation !== "unknown" || new Set(value.sources.map(source => source.object_id)).size !== value.sources.length
       || (isMarket(id) ? value.binding !== null || value.price_snapshot_id !== null : !value.binding || !value.price_snapshot_id)) throw new Error("量额来源或固定配对说明无效");
   if (value.binding && ((value.binding.price_object_id === value.binding.activity_object_id) !== (value.binding.relation === "same_source_object"))) throw new Error("量额来源配对关系无效");
@@ -123,6 +123,17 @@ export class StoredViews {
   private pending = new Map<string, { controller: AbortController; promise: Promise<unknown> }>();
   private storeId?: string;
   constructor(readonly price: IndexSeriesClient, readonly activity?: ActivityClient) {}
+
+  /** 在同一次版本检查下另开量额读取，握手慢时不阻塞价格，也不改变价格的缓存键。 */
+  forActivity(client: ActivityClient) {
+    if (!this.storeId || this.price.closed || client.closed || client.instance !== this.price.instance
+        || client.expected.price_index_config_id !== this.price.expected.config_id)
+      throw new Error("量额与价格连接不匹配");
+    const scoped = new StoredViews(this.price, client);
+    scoped.storeId = this.storeId;
+    return scoped;
+  }
+
   clear() {
     this.cache.clear();
     for (const entry of this.pending.values()) entry.controller.abort();
@@ -163,8 +174,8 @@ export class StoredViews {
       return structuredClone(value) as T;
     } finally { signal.removeEventListener("abort", abort); }
   }
-  async versions(signal: AbortSignal): Promise<Versions> {
-    const value = await this.price.storedVersions(signal);
+  async versions(signal: AbortSignal, etfDaily = false): Promise<Versions> {
+    const value = await this.price.storedVersions(signal, etfDaily);
     const ids = [...OVERVIEW_INDICES.map(item => item.id), "csi:000300:price", "csi:000852:price"];
     if (!validVersions(value) || value.indices.length !== 6 || ![0, 2].includes(value.markets.length)
         || value.indices.some(item => !ids.includes(item.index_id)) || value.markets.some(item => !isMarket(item.series_id))
@@ -192,13 +203,14 @@ export class StoredViews {
       if (!validPriceOverview(value) || value.index_id !== id || value.snapshot_id !== version.publication_id || value.observation_id !== version.first_observation_id
           || stable(value.source_coverage) !== stable(version.source_coverage) || value.instrument.id !== id || !value.bars.length
           || value.summary.trade_date !== value.source_coverage.end || value.summary.close !== value.bars.at(-1)!.close) throw new Error("价格概况归属无效");
-      const definition = OVERVIEW_INDICES.find(item => item.id === id)!;
+      const definition = priceDefinition(id, value.source_policy_version);
+      const sources = new Set(value.sources.map(source => source.source));
       if (value.instrument.name !== definition.name || value.instrument.code !== definition.code.slice(0, 6) || value.instrument.provider !== definition.provider
           || value.storage_decimals !== definition.decimals || !validDay(value.anchor_date) || value.anchor_date < value.source_coverage.end
           || new Set(value.sources.map(source => source.object_id)).size !== value.sources.length
-          || stable([...new Set(value.sources.map(source => source.source))].sort()) !== stable([definition.provider, "eastmoney"].sort())
-          || value.verification.primary_source !== definition.provider || value.verification.mode !== (definition.decimals === 2 ? "exact" : "rounding_aware")
-          || value.verification.comparison_rounding !== (definition.decimals === 2 ? null : "ROUND_HALF_UP")) throw new Error("指数身份、来源或精度不符");
+          || sources.has("eastmoney") === definition.dayk || !sources.has(definition.provider)
+          || [...sources].some(name => name !== "eastmoney" && !definition.official(name))
+          || !validVerification(value.verification, definition)) throw new Error("指数身份、来源或精度不符");
       coverage(value, { start: [value.source_coverage.start, monthsBefore(value.source_coverage.end, 12)].sort().at(-1)!, end: value.source_coverage.end });
       if (!value.returned_range || value.returned_range.start !== value.bars[0].trade_date || value.returned_range.end !== value.bars.at(-1)!.trade_date) throw new Error("概况范围无效");
       const point = new RegExp(`^\\d+\\.\\d{${definition.decimals}}$`);
