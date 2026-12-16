@@ -1,0 +1,108 @@
+/* 复用项目地图的 THE WOLF 品牌、图标和明暗配色。 */
+#wolf-atlas[data-doc] {
+  --reader-width:1160px; --reader-pad:clamp(16px,3.6vw,44px);
+  --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  background:var(--wm-bg); min-height:100svh; font-size:13px; font-variant-numeric:tabular-nums;
+}
+#wolf-atlas[data-doc] :is(button,summary,select){cursor:pointer}
+#wolf-atlas[data-doc] :is(button,a,summary,select,input):focus-visible {
+  outline:2px solid var(--wm-blue); outline-offset:3px; border-radius:5px;
+}
+#wolf-atlas[data-doc] a {text-decoration:none}
+#wolf-atlas[data-doc] .wm-i {width:16px;height:16px}
+#wolf-atlas .reader-top {
+  background:var(--wm-panel); border-bottom:1px solid var(--wm-rule);
+}
+#wolf-atlas :is(.reader-bar,.paper) {
+  width:min(100%,var(--reader-width)); margin-inline:auto; padding-inline:var(--reader-pad);
+}
+#wolf-atlas .reader-bar, #wolf-atlas .reader-bar :is(nav,a,button,span) {
+  display:flex; align-items:center; gap:7px;
+}
+#wolf-atlas .reader-bar {min-height:61px; gap:19px}
+#wolf-atlas .reader-bar .reader-brand {
+  font-size:15px; font-weight:780; letter-spacing:1px; white-space:nowrap; margin-right:14px;
+}
+#wolf-atlas .reader-brand .wm-logo {width:27px; height:27px}
+#wolf-atlas .reader-bar nav {gap:3px}
+#wolf-atlas .reader-bar nav a, #wolf-atlas .reader-bar .reader-map {
+  color:var(--wm-body); font-weight:500; padding:8px 12px; border-radius:7px;
+}
+#wolf-atlas .reader-bar nav a[aria-current] {color:var(--wm-blue);background:var(--wm-tint);font-weight:600}
+#wolf-atlas .reader-bar .reader-map {margin-left:auto;font-size:12px;color:var(--wm-quiet);padding-inline:4px}
+#wolf-atlas .reader-bar .reader-theme {border-radius:8px; padding:8px; color:var(--wm-body)}
+#wolf-atlas .reader-bar :is(button,a):hover {color:var(--wm-blue);background:var(--wm-soft)}
+#wolf-atlas .reader-foot {border-top:1px solid var(--wm-rule);margin-top:30px}
+#wolf-atlas .reader-foot .reader-bar {flex-wrap:wrap; gap:10px 18px; font-size:12px;color:var(--wm-quiet);padding-block:18px}
+#wolf-atlas .reader-foot span {margin-right:auto}
+#wolf-atlas .reader-foot a .wm-i {width:12px}
+#wolf-atlas .paper {padding-top:24px;min-height:calc(100svh - 165px);overflow-wrap:anywhere;line-height:1.65}
+#wolf-atlas .paper h1 {font-size:23px;letter-spacing:-.4px;line-height:1.45;font-weight:670}
+#wolf-atlas .paper :is(h2,h3) {font-size:15px;font-weight:630;line-height:1.55}
+#wolf-atlas .paper h3 {font-size:13px}
+#wolf-atlas .paper p {color:var(--wm-body)}
+#wolf-atlas .paper .lede {margin-top:5px;color:var(--wm-quiet)}
+#wolf-atlas .paper .line, #wolf-atlas .paper .links, #wolf-atlas .paper .line h2 {
+  display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px;
+}
+#wolf-atlas .paper .line {justify-content:space-between; margin:19px 0 9px}
+#wolf-atlas .paper .line h2 {gap:7px}
+#wolf-atlas .paper .line h2 .wm-i {color:var(--wm-blue)}
+#wolf-atlas .paper .links {font-size:12px;gap:7px 17px}
+#wolf-atlas .paper .links a, #wolf-atlas .paper .links span {
+  display:inline-flex; align-items:center;gap:4px; color:var(--wm-sky);
+}
+#wolf-atlas .paper .links a:hover {text-decoration:underline;text-underline-offset:3px}
+#wolf-atlas .paper .links a .wm-i {width:12px;height:12px}
+#wolf-atlas .paper .links span, #wolf-atlas .paper small {color:var(--wm-quiet);font-size:12px}
+#wolf-atlas .paper .panel {
+  border:1px solid var(--wm-hair);border-radius:11px;background:var(--wm-card);box-shadow:var(--wm-elev);
+}
+#wolf-atlas .paper .dotted {
+  background:radial-gradient(circle,var(--wm-dots) .8px,transparent 1px) 1px 1px / 17px 17px var(--wm-card);
+}
+#wolf-atlas .paper .switches {
+  display:inline-flex;gap:2px;flex-wrap:wrap;background:var(--wm-soft);border-radius:8px;
+  padding:3px;max-width:100%;
+}
+#wolf-atlas .paper .switches :is(button,a) {
+  color:var(--wm-quiet);font-size:12px;padding:5px 12px;border-radius:6px;white-space:nowrap;
+}
+#wolf-atlas .paper .switches :is([aria-pressed=true],[aria-current]) {
+  color:var(--wm-blue);font-weight:600;background:var(--wm-card);box-shadow:var(--wm-elev);
+}
+#wolf-atlas .paper .switches :is(button,a):hover {color:var(--wm-blue)}
+#wolf-atlas .paper code {font:12px/1.6 var(--mono);overflow-wrap:anywhere}
+#wolf-atlas .paper .hint {
+  font-size:12px;display:flex;align-items:flex-start;gap:7px;color:var(--wm-quiet);margin-top:11px;
+}
+#wolf-atlas .paper .hint .wm-i {margin-top:2px}
+#wolf-atlas .paper .grid-list {display:grid;grid-template-columns:106px minmax(0,1fr);gap:7px 15px;margin:0}
+#wolf-atlas .paper .grid-list dt {font-weight:570}
+#wolf-atlas .paper .grid-list dd {margin:0;color:var(--wm-body)}
+#wolf-atlas .paper .grid-list dd+dt {margin-top:0}
+#wolf-atlas .paper .rule {border-top:1px solid var(--wm-rule);margin-top:14px;padding-top:13px}
+#wolf-atlas .paper [id] {scroll-margin:16px}
+@media(max-width:780px){
+  #wolf-atlas .reader-bar {gap:9px;flex-wrap:wrap}
+  #wolf-atlas .reader-bar .reader-brand {margin-right:0}
+  #wolf-atlas .reader-bar nav a {padding-inline:8px}
+}
+@media(max-width:680px){
+  #wolf-atlas .reader-bar {padding-block:9px;gap:6px 9px}
+  #wolf-atlas .reader-bar nav {order:3;width:100%}
+  #wolf-atlas .reader-bar nav a {flex:1;justify-content:center;padding:7px 2px;font-size:12px;gap:4px}
+  #wolf-atlas .paper {padding-top:18px}
+  #wolf-atlas .paper h1 {font-size:20px}
+  #wolf-atlas .paper .switches :is(button,a) {padding-inline:9px}
+  #wolf-atlas .reader-foot span {width:100%}
+  #wolf-atlas .reader-foot .reader-bar {gap:8px 12px}
+  #wolf-atlas .paper .grid-list {grid-template-columns:1fr;gap:2px}
+  #wolf-atlas .paper .grid-list dd+dt {margin-top:7px}
+}
+@media print {
+  #wolf-atlas[data-doc] {color-scheme:light;background:white}
+  #wolf-atlas .reader-bar nav,#wolf-atlas .reader-map,#wolf-atlas .reader-theme,#wolf-atlas .reader-foot {display:none}
+  #wolf-atlas .paper {width:100%;padding:0}
+  #wolf-atlas .paper .panel {box-shadow:none;break-inside:avoid}
+}

@@ -455,3 +455,22 @@ body #wolf-atlas .wm-frame { min-height: max(100svh,clamp(700px,56cqw,820px)); }
 #wolf-atlas .wm-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
 #wolf-atlas .wm-note summary { cursor: pointer; font-weight: 600; }
 body:has(dialog[open], .wm-mobile-open) { overflow: hidden; }
+
+#wolf-atlas .wm-topic { display: grid; gap: 8px; padding-block: 10px; border-bottom: 1px solid var(--wm-rule); }
+#wolf-atlas .wm-topic a:first-child { font-weight: 600; }
+#wolf-atlas .wm-links button { color: var(--wm-blue); font-size: 14px; padding-block: 4px; }
+#wolf-atlas .wm-finder label {
+  position: sticky; top: 0; display: flex; align-items: center; gap: 8px; color: var(--wm-quiet);
+  margin-top: 18px; border: 1px solid var(--wm-hair); border-radius: 9px; padding: 11px; background: var(--wm-card);
+}
+#wolf-atlas .wm-finder label:focus-within { border-color: var(--wm-blue); }
+#wolf-atlas .wm-finder output { font-size: 12px; flex-shrink: 0; }
+#wolf-atlas .wm-finder input { flex: 1; min-width: 0; font: inherit; color: var(--wm-ink); border: none; background: none; outline: none; }
+#wolf-atlas .wm-finder h3,#wolf-atlas .wm-finder p { color: var(--wm-quiet); font-size: 13px; margin-top: 23px; }
+#wolf-atlas .wm-finder a {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px; padding: 13px 4px;
+  border-bottom: 1px solid var(--wm-rule);
+}
+#wolf-atlas .wm-finder small { color: var(--wm-quiet); font-size: 12px; }
+#wolf-atlas .wm-finder a .wm-i { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--wm-blue); }
+#wolf-atlas .wm-finder a:hover { color: var(--wm-blue); background: var(--wm-bg); }

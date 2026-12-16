@@ -4,13 +4,14 @@ const sourceTabs = {request: "接口与示例", flow: "采集流程", fields: "�
 const tabIcons = {request: "terminal", flow: "trace", fields: "list", storage: "db"};
 
 /** 页签保留各自选中的节点。可直接通过原有的 #source/来源/页签/节点 打开。 */
-function sourceView(source, part, item, cross, selected = {}) {
+function sourceView(source, part, item, cross, selected = {}, origin = null) {
   const tabs = Object.entries(sourceTabs).map(([id, title]) =>
     selectedLink(sourceURL(source, id, selected[id]), icon(tabIcons[id]) + title, id === part, "wx-tab")).join("");
   const draw = {request: requestExample, flow: acquisitionFlow, fields: fieldMapping, storage: storageGuide};
   const first = metricList.find(m => m.source === source.id);
-  return detailHeader(source, null, cross || metricURL(first)) +
-    `<nav class="wx-tabs" aria-label="数据源详情">${tabs}</nav>${draw[part](source, item)}`;
+  return detailHeader(source, null, cross || metricURL(first), origin) +
+    `<nav class="wx-tabs" aria-label="数据源详情">${tabs}</nav>` +
+    (source.calls ? guideRenderers : draw)[part](source, item);
 }
 
 /** 合成样例保留原始数字文本，避免 JSON 往返丢失尾数。高亮只改变标记。 */
@@ -62,6 +63,7 @@ function requestExample(source) {
       <article class="wx-card">
         ${heading("send", "blue", "请求示例", tag(source.rows.length + " 个交易日"))}
         <pre class="wx-pre wx-json">${readable}</pre>
+        <p>${source.policy[0][1]}</p>
         ${section("请求参数", information(parameters))}
         ${fold("完整请求地址与请求头", complete)}
         <div class="wx-foot">${jump(sourceURL(source,"flow","cache"), "试算请求次数")}</div>

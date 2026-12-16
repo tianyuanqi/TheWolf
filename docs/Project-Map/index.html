@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>TheWolf 项目地图 · 功能全景与数据流转</title>
+  <title>TheWolf 项目地图 · 功能说明</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="assets/map.css">
   <link rel="stylesheet" href="assets/detail.css">
+  <link rel="stylesheet" href="assets/index-dayk.css">
+  <link rel="stylesheet" href="assets/overview.css">
 </head>
 <body>
   <noscript>请在浏览器中启用 JavaScript，打开本地项目地图。</noscript>
@@ -20,7 +22,7 @@
         </div>
         <nav aria-label="项目地图">
           <div class="wm-navtitle">项目地图</div>
-          <a class="wm-sidelink" data-view="home" aria-current="page"><span data-wm-symbol="tree"></span>全景与流转</a>
+          <a class="wm-sidelink" data-view="home" aria-current="page"><span data-wm-symbol="list"></span>功能说明</a>
           <a class="wm-sidelink" data-view="source"><span data-wm-symbol="db"></span>数据源详情</a>
           <a class="wm-sidelink" data-view="metric"><span data-wm-symbol="trace"></span>指标溯源</a>
         </nav>
@@ -42,10 +44,11 @@
         <button type="button" class="wm-theme wm-iconbtn" data-do="theme" aria-label="切换深色模式"></button>
       </div>
       <main class="wm-main">
-        <section class="wm-canvas" aria-label="功能全景图">
+        <section class="wm-canvas" hidden aria-label="功能全景图">
           <div class="wm-head">
             <button type="button" class="wm-iconbtn wm-openside" data-do="expand" aria-controls="directory" aria-label="展开侧栏" data-wm-symbol="panel"></button>
             <div class="wm-titles"><h1>功能全景</h1><p id="scope"></p></div>
+            <a class="wm-more wi-return" hidden></a>
             <div class="wm-tools" aria-label="视图选项">
               <div class="wm-zoom">
                 <button type="button" class="wm-iconbtn" data-do="minus" aria-label="缩小" data-wm-symbol="minus"></button>
@@ -64,7 +67,7 @@
             </div>
           </div>
         </section>
-        <section class="wm-flow" aria-label="所选功能的数据流转">
+        <section class="wm-flow" hidden aria-label="所选功能的数据流转">
           <div class="wm-flowhead">
             <h2>数据流转</h2>
             <div class="wm-crumb" aria-live="polite"></div>
@@ -72,7 +75,7 @@
           </div>
           <ol class="wm-stages"></ol>
         </section>
-        <section class="wx-area" hidden aria-label="数据源和指标"></section>
+        <section class="wx-area" aria-label="功能说明、数据源和指标"></section>
       </main>
     </div>
     <dialog class="wm-panel" aria-labelledby="wm-panel-name">
@@ -93,7 +96,11 @@
   <script src="assets/map.js"></script>
   <script src="assets/source.js"></script>
   <script src="assets/charts.js"></script>
+  <script src="assets/guide.js"></script>
   <script src="assets/metric.js"></script>
+  <script src="assets/index-dayk.js"></script>
+  <script src="assets/overview.js"></script>
+  <script src="assets/feature-guide.js"></script>
   <script src="assets/navigation.js"></script>
 </body>
 </html>

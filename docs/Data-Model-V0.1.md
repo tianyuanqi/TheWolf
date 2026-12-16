@@ -4,7 +4,14 @@
 
 ## 1. 阅读说明
 
-本目录于2026-11-18按本人确认的文档结构整理。字段与代码映射依据现有实现；下列覆盖数字、日期和库内形态沿用本对话前一轮只读盘点及既有交付记录，**本次文档整理没有重新查询金融库或取数**。它是注明时点的盘点快照，不是实时库存，也不重新核验金融事实、来源许可或用户验收。
+本目录于 2026-11-18 整理，2026-12-16 按现有实现补充读取路径。**表中注明时点的存量数字来自原盘点**。本轮只核对代码和文档，未读取工作库或请求行情。当前覆盖请按标的、日期和资料种类在页面核对。
+
+| 想知道什么 | 从这里开始 |
+|---|---|
+| 一个数字用了哪些原始字段 | [项目地图](Project-Map/index.html) · [指标口径对照](Metric-Comparison/index.html) |
+| 同一个标的为什么有多条记录 | [表间关系](System-Architecture/index.html#database) · [读取规则](#common-data-rules) |
+| 股票、ETF、指数如何读取 | [正式个股](#stock-current-data) · [单只 ETF 与观察池](#etf-query-data) · [四指数现行与历史版本](#index-data) |
+| 一次更新补了什么 | [控制台记录](#console-data) · [更新机制](Update-Mechanism/index.html) · [异常排查](Troubleshooting.md) |
 
 | 本文标记 | 表示什么 | 不代表什么 |
 |---|---|---|
@@ -56,21 +63,21 @@
 10. **派生结果现算。** 涨跌幅、均线、周月K由后端基于固定输入现算，用有上限的进程内缓存；已引用的历史信号/计算依据继续保留，不用现算结果冒充过去的结论。
 11. **单写者与保留。** 仅后端更新任务批量写入并原子发布；操作账本、旧版本分活动与历史管理，超期压缩/归档，保留指纹目录和可恢复引用。未结束操作、未核销额度、被报告引用的原件/输入及笔记不自动清理；本轮保持原数据与旧版本，恢复步骤见架构；清理周期尚未批准，不自动压缩、归档或删除。
 
-迁移方式已决定：一次性脚本导入，按对象核对条数、内容指纹及引用关系，验证备份恢复后删除旧读取路径；不做兼容层、不长期保留双存储。当时删除旧读取代码并保留旧数据；其后旧目录清理按本人11-12明确授权执行，不能由此删除当前库内历史版本。已授权实施须先方案独审，备份、核对、恢复与代码独审通过后切换；采集和定时更新保持关闭。阶段性能门槛归[PRD §3](PRD-V0.1.md#3-可观察结果与边界)，数据库测试不能替代首页端到端验收。
+2026-11 迁移阶段采用一次性脚本导入，按对象核对条数、内容指纹及引用关系，验证备份恢复后删除旧读取路径；不做兼容层、不长期保留双存储。当时删除旧读取代码并保留旧数据；其后旧目录清理按本人11-12明确授权执行，不能由此删除当前库内历史版本。当时先做方案独审，备份、核对、恢复与代码独审通过后切换。迁移期间采集和定时更新保持关闭。现行任务条件见[更新机制](Update-Mechanism/index.html)。阶段性能门槛归[PRD §3](PRD-V0.1.md#3-可观察结果与边界)，数据库测试不能替代首页端到端验收。
 
 ### 指数与个股口径
 
-本节于2026-11-16从来源清单归并既有字段定义与限制，不改变金融口径或来源准入。来源选择、来源状态及取数流程统一见[取数规范与唯一清单](Data-Sources-V0.1.md#数据源清单)；本节只解释字段和计算限制，实际授权与当前行动归status。保留个股源码位于`codex/multi-asset-query`工作区的`stock_query/types.py`、`model.py`及`writer.py`，文件尚未提交，不能只按分支HEAD重现；本次未迁移它们。
+本节于2026-11-16从来源清单归并既有字段定义与限制，不改变金融口径或来源准入。来源选择、来源状态及取数流程统一见[取数规范与唯一清单](Data-Sources-V0.1.md#数据源清单)；本节只解释字段和计算限制，实际授权与当前行动归status。当时保留的样本源码位于`codex/multi-asset-query`工作区的`stock_query/types.py`、`model.py`及`writer.py`，当时未提交，不能只按当时的分支 HEAD 重现。正式个股查询另见[现行读取路径](#stock-current-data)。
 
 <a id="data-catalog"></a>
 
 ## 3. 数据目录总览
 
-下表的日期及数量均是 2026-11-18 前一轮盘点快照。实际查询还须选定发布版本。12 月接入的沪深 ETF 全量目录及单只查询资料另见[标的查询数据](#etf-query-data)。
+下表保留 2026-11-18 整理前的盘点快照。表内“当前发布”指该次盘点选中的版本。后续功能见[正式个股](#stock-current-data)、[单只 ETF](#etf-query-data)、[指数](#index-data)和[控制台](#console-data)。
 
 | 数据域／入口 | 实际保存与覆盖快照 | 读取和实现边界 | 来源行 |
 |---|---|---|---|
-| [个股](#stock-data) | 蔚蓝锂芯002245.SZ、招商银行600036.SH、宝钢股份600019.SH；两份股票资料包；各727个行情日期，2023-11-06—2026-11-05；非价格范围见分项 | **样本／历史保全**：两包`unaccepted`，股票域无当前正式发布；库内某标的包含其他历史行版本，不能按行数算覆盖。原股票功能未验收 | R4—R7b |
+| [个股](#stock-data) | 蔚蓝锂芯002245.SZ、招商银行600036.SH、宝钢股份600019.SH；两份股票资料包；各727个行情日期，2023-11-06—2026-11-05；非价格范围见分项 | **样本／历史保全**：两包`unaccepted`，盘点时旧股票资料包无正式发布；库内某标的包含其他历史行版本，不能按行数算覆盖。原股票功能未验收 | R4—R7b |
 | [ETF](#etf-data) | 510300五项日指标328日，2025-07-09—2026-11-13；510050／510500／512100各321日，2025-07-18—2026-11-13；四只两期机构汇总及旧报告版本 | **已实现（限定范围）**：大资金动向固定发布；1291个标的日期组合不等于1291个市场日期。12 月单只 ETF 查询另见[§5.7](#etf-query-data) | R9a—R11；新增持有人明细限制见R12 |
 | [指数](#index-data) | 六指数历史价格；四个总览指数全库日期2023-10-30—2026-11-05，盘点当前发布为2023-11-06—2026-11-05；沪深300／中证1000保存至2026-10-28 | 四个总览指数**已实现**；另外两者是有历史事实、当前完整交付依据仍待核，不能由旧发布或适配登记提升来源状态；成分／权重另列缺口 | R1a—R2b |
 | [市场成交额](#market-data) | 沪深北分项及旧沪深两市分项；三市盘点当前覆盖2023-11-06—2026-11-05 | **已实现（限定范围）**：按固定市场范围读取，三市与两市不能互换补缺 | R3a—R3c |
@@ -83,9 +90,27 @@
 
 ## 4. 个股数据
 
-以下全部实存内容属于三只固定样本。字段与粒度按现有资料包整理，不把它们提升为已确认的正式股票查询口径。保留股票类型／计算／写入代码在`codex/multi-asset-query`工作区的`python/src/pmi/market_data/stock_query/{types,model,writer}.py`，未提交文件不能只凭分支HEAD复现；本工作区可核对[历史导入器的stock方法](../tools/migrations/import_legacy.py)、[事实适配](../python/src/pmi/market_data/storage/facts.py)及[文档解码](../python/src/pmi/market_data/storage/documents.py)。不复制另一工作区源码或恢复页面。
+<a id="stock-current-data"></a>
 
-股票非价格字段的保存位置默认是`document → node/node_edge → stocks[]`，按固定资料包ID解码。包内`source_id`关联该包`sources[]`，不宣称每个非价格字段都已独立进入`row_provenance`。下面各表共同继承这些来源、版本和读取限制。
+### 正式页面读取路径
+
+当前标的查询通过 [StockRepository](../python/src/pmi/market_data/stock_lookup/repository.py) 读取工作库。股票资料按 `state` 的域和键选中 `revision`，再从 `document` 还原。下表用键名前缀帮助找记录，完整选择条件见[个股读取器](../python/src/pmi/market_data/stock_lookup/structured_view.py)。
+
+| 页面内容 | 本地定位 | 选取条件 |
+|---|---|---|
+| 搜索、自选和最近浏览 | `catalog`、`favorites`、`recent` | 核对市场与证券身份。目录入选、个人收藏和已下载资料分开 |
+| 日行情和量额 | `api-prices`、`price-segment`、`price-gap` | 按证券、行情口径与交易日选已发布结果或可用分段。已存、缺口与整段齐备分别判断 |
+| 当日股本与市值 | `api-total-shares:{证券}:{日期}` 和同日未复权收盘 | 按交易所原始单位换为股。已核实的当日可以独立使用，不能从上一日补股本。见[市值溯源](Project-Map/index.html#metric/stock-cap/display) |
+| 财务与估值 | `api-mairui`、`api-finance`、`api-finance-observations`、`api-finance-results`、`api-links` | 核对报告期、披露时间和输入版本。收盘回看使用当时可知的材料，行业表的来源值单列 |
+| 经营与行业 | `api-f10-business`、`api-business` 和[同行共享资料](Architecture-V0.1.md#stock-query-peer-data-path) | 分项按报告期、维度取值。行业对比按行业和行情日或报告期选批次，不用个股页重算值替换 |
+
+[个股存储说明](Architecture-V0.1.md#stock-query-structured-db-read) · [市值对照](Metric-Comparison/index.html#cap) · [当前来源](Data-Sources-V0.1.md#stock-query-page-sources)
+
+### 固定资料包的历史口径
+
+以下原始盘点属于三只固定样本。字段与粒度按现有资料包整理，不把它们提升为已确认的正式股票查询口径。盘点时保留的股票类型／计算／写入代码在`codex/multi-asset-query`工作区的`python/src/pmi/market_data/stock_query/{types,model,writer}.py`，未提交文件不能只凭分支HEAD复现；本工作区可核对[历史导入器的stock方法](../tools/migrations/import_legacy.py)、[事实适配](../python/src/pmi/market_data/storage/facts.py)及[文档解码](../python/src/pmi/market_data/storage/documents.py)。不复制另一工作区源码或恢复页面。
+
+旧资料包非价格字段的保存位置默认是`document → node/node_edge → stocks[]`，按固定资料包ID解码。包内`source_id`关联该包`sources[]`，不宣称每个非价格字段都已独立进入`row_provenance`。下面各表共同继承这些来源、版本和读取限制。
 
 ### 4.1 基本资料与身份
 
@@ -103,7 +128,7 @@
 
 ### 4.3 市值、股本与来源估值
 
-`valuation.date` 是估值所用的已发布收盘日。只有分段时可展示参考收盘，市值和倍数留空。沪深北个股的结构化详情中，`valuation.shares` 为交易所公布的该证券当日总股数（股）。页头 `valuation.cap` 为该股数乘同日未复权收盘价（元），PE、PB、PS 共用这个未舍入金额。`share_note` 和 `cap_note` 记录来源或缺项。原接口的可选 `a_share_cap` 和 `a_share_note` 仍只表达有独立 A 股数量依据的市值。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
+`valuation.date` 是估值所用的已发布收盘日。未核实目标日的分段行情仅供参考，市值和倍数留空。若目标日收盘与同日股本均已核实，更早日期有缺口不阻断当天市值计算。沪深北个股的结构化详情中，`valuation.shares` 为交易所公布的该证券当日总股数（股）。页头 `valuation.cap` 为该股数乘同日未复权收盘价（元），PE、PB、PS 共用这个未舍入金额。`share_note` 和 `cap_note` 记录来源或缺项。原接口的可选 `a_share_cap` 和 `a_share_note` 仍只表达有独立 A 股数量依据的市值。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
 
 下列四项为 2026-11-05 的来源样本，保存于 `groups[capital].fields[]`，粒度为股票、来源观察日与资料包版本，标记为 `source_only`。来源依据为 R5。
 
@@ -187,7 +212,7 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 ## 5. ETF数据
 
-§5.1—5.6 记录四只 ETF 大资金动向的输入，§5.7 记录标的查询的沪深场内 ETF。大资金动向的金融规则归[ETF需求](tasks/ETF-Requirements-Draft-20261105.md)。写入定位为[Store.put_json／publish](../python/src/pmi/market_data/storage/etf_store.py)，字段类型见[model](../python/src/pmi/market_data/etf_flow/model.py)。普通读取经 `input_window`、[Repository](../python/src/pmi/market_data/etf_flow/repository.py)及[view](../python/src/pmi/market_data/etf_flow/view.py)。接口结构见[OpenAPI](../contracts/openapi.yaml)。
+§5.1—5.6 记录大资金动向的固定发布和历史盘点，§5.7 记录单只 ETF 资料和共用日值选取。大资金动向的金融规则归[ETF需求](tasks/ETF-Requirements-Draft-20261105.md)。写入定位为[Store.put_json／publish](../python/src/pmi/market_data/storage/etf_store.py)，字段类型见[model](../python/src/pmi/market_data/etf_flow/model.py)。普通读取经 `input_window`、[Repository](../python/src/pmi/market_data/etf_flow/repository.py)及[view](../python/src/pmi/market_data/etf_flow/view.py)。接口结构见[OpenAPI](../contracts/openapi.yaml)。
 
 ### 5.1 基本资料与跟踪关系
 
@@ -197,7 +222,7 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 ### 5.2 日度份额、净值、价格和量额
 
-五项均为**已实现（限定覆盖）**。每项按ETF＋基金交易日＋指标＋行版本保存在`daily_metric`，`metric_projection`保留字段元数据；`input_assembly/input_field`固定同日输入组合。输入字段含`value/date/unit/source`，各项来源独立，不借相邻日或其他指标补缺。
+下表五项属于固定发布的**已实现（限定覆盖）**范围。该路径的每项按ETF＋基金交易日＋指标＋行版本保存在`daily_metric`，`metric_projection`保留字段元数据；`input_assembly/input_field`固定同日输入组合。输入字段含`value/date/unit/source`，各项来源独立，不借相邻日或其他指标补缺。
 
 | 目录ID／metric | 数值含义与规范单位 | 来源原精度／换算 | 来源行 |
 |---|---|---|---|
@@ -241,7 +266,7 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 `etf.flow`的份额变化、净申赎估算、5／20／60日累计以及`etf.institution`占比／比较，依赖固定日指标、折算、配置、报告及同口径分母，公式见[calculation](../python/src/pmi/market_data/etf_flow/calculation.py)、[institutions](../python/src/pmi/market_data/etf_flow/institutions.py)及需求附件，不新增一份来源定义。新view按范围现算；旧信号与重算档案作为历史依据保留，不能把全部结果称为永久日度事实。
 
-市场背景复用[context](../python/src/pmi/market_data/etf_flow/context.py)中的固定指数／市场版本；日度ETF资料截至11-13不保证背景也截至11-13。异常阈值待确认的原结论保持，目录不赋予默认参数。
+市场背景复用[context](../python/src/pmi/market_data/etf_flow/context.py)中的固定指数／市场版本；日值与背景可有不同截止日。原盘点中的 11-13 仅指当次 ETF 日度资料。异常阈值待确认的原结论保持，目录不赋予默认参数。
 
 <a id="etf-query-data"></a>
 
@@ -255,28 +280,48 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 查询响应按日给出折算核验或估算状态、收益估算标记和缺项原因。各累计窗口记录有效天数、目标天数、估算日期、可合计币种及实际区间。报告对现金分配和份额折算的证据分别保存。小计及收益曲线随观察日读取本地版本重新计算。[计算口径](PRD-V0.1.md#stock-query-etf-share-flow)
 
+[单只事实表](../python/src/pmi/market_data/etf_query/download.py)以 `ordinal` 为主键，`fund` 与 `fingerprint` 组合唯一。按 `kind` 区分事实，`as_of` 与 `public_day` 分别表示资料归属日和可知日。读数还要核对 `source`、`payload` 和可用的 `original_id`。例如份额、净值和公告证据可来自不同记录。
+
+[观察池读取器](../python/src/pmi/market_data/etf_flow/shared.py)能复用单只基金资料。选择时还要核对成员范围、实际交易日、普通日或折算依据、同日净值和输入版本。`share_review` 等记录与可复核的本地回执提供核验依据。单只查询中标注的暂估值不能直接充当观察池的已核日值。对照[单日申赎](Metric-Comparison/index.html#flow)和[区间有效性](Metric-Comparison/index.html#five)。
+
 <a id="index-data"></a>
 
 ## 6. 指数数据
 
 | 目录ID | 保存与读取 | 当前覆盖及边界 |
 |---|---|---|
-| `index.identity` | [index_catalog](../python/src/pmi/market_data/index_catalog.py)登记身份／别名，`instrument`关联事实 | 六个登记身份不等于六个完整功能；覆盖见总览，来源R1a—R1c |
+| `index.identity` | [index_catalog](../python/src/pmi/market_data/index_catalog.py)登记身份／别名，`instrument`关联事实 | 六个登记身份不等于六个完整功能；盘点覆盖见总览，现行和历史来源见 R1a、R1b、R1c、R1d |
 | `index.price` | 四价在`price_row`，投影和固定发布关联；[index_store.publish](../python/src/pmi/market_data/storage/index_store.py)保存，[Views.price_range／price_overview](../python/src/pmi/market_data/storage/views.py)读取 | 指数点、原精度及价格类型`index_points`；四个总览指数已交付，另两者完整交付依据待核 |
-| `index.volume`、`index.amount` | `daily_metric(metric=volume/amount)`，量额日文档组合指标引用；[activity_store](../python/src/pmi/market_data/storage/activity_store.py)保存，[Views.activity_range](../python/src/pmi/market_data/storage/views.py)读取 | 股／元；四个总览指数量额，盘点全库日期2023-10-31—2026-11-05；绑定指定价格发布，来源R2a—R2b |
+| `index.volume`、`index.amount` | `daily_metric(metric=volume/amount)`，量额日文档组合指标引用；[activity_store](../python/src/pmi/market_data/storage/activity_store.py)保存，[Views.activity_range](../python/src/pmi/market_data/storage/views.py)读取 | 股／元；四个总览指数量额，盘点全库日期2023-10-31—2026-11-05；绑定指定价格发布，现行与历史来源见 R2a、R2b、R2c |
 | `index.derived` | 周月K、涨跌幅、均线等按固定原始输入现算 | 周期、样本不足及舍入继承原规则；响应结构见OpenAPI的`indexSeriesView`等入口 |
 | `index.constituents` | 未见已接入的成分证券、权重及调整历史 | 价格存在不证明成分关系齐备；未来成分有效期间与公开时间须分别明确，不用当前成员代替历史 |
 
 ### 指数精度、窗口与量额
 
 - 六个身份沿用[指数登记](../python/src/pmi/market_data/index_catalog.py)：`csi:000300:price`、`csi:000852:price`、`sse:000001:price`、`sse:000688:price`、`szse:399001:price`、`szse:399006:price`。名称与代码只解析已登记别名，不靠代码前缀推断市场。中证1000的`000852/399852`依据[官方编制方案检索正文](https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/indices/detail/files/zh_CN/20231208175402-000852_Index_Methodology_cn.pdf)，未取得PDF二进制，不记为已归档原件。
-- 中证四价保留2位并与东财逐字段精确比较；深圳两指数官方4位原值进入原件、存储及计算，只在核对时用Decimal `ROUND_HALF_UP`舍入到2位，再与东财精确比较，无附加容差。此法不能发现小于0.005点的差异，不能独立验证第3、4位，也不能推断东财未披露的精度。不符保留原值与比较值并拒绝发布。
-- 图表的三年范围按上海日期 D 计算，闰日退至对应年 2 月末，记录实际交易日数。历史版本排除 D。四个总览指数手动补数时，交易日 15:00 起可纳入 D，盘中和休市时取最近收盘日。价格按实际下载段关联两份原件和各自的行号，旧日沿用原来的依据。缺日、重复、身份、精度或四价不符均保留旧版。沪深日历为`cn-indices-sse-szse-2023-2026-v1`，三市日历为`cn-markets-sse-szse-bse-2023-2026-v1`。日历越界须补证，临时休市未穷尽。
-- 量额用[原值规则及绑定](../python/src/pmi/market_data/activity/model.py)：中证`tradingVol/tradingValue`，国证`volume/amount`，不用价格格式化接口数值补量额。国证既存日线URL仅接受省略frequency或显式day，逐行校验日期、身份、量价绑定；同标的多版本量额必须带对应价格绑定。价格登记里的`amount=unavailable`不否定独立量额模块能力。
-- 全市场分项：上海固定01主板A＋03科创板；深圳固定`1803_sczm` JSON的主板A＋创业板A，均保留0.01亿元。本人已接受深圳JSON与旧XLSX换算可差0.01亿元，统一JSON，不拼XLSX。北交所只取唯一`xxzrlx=2`股票日报主记录的`hqcjje`元原值、最多分精度，`rq`须匹配，仅剥离固定null包装；日期不符、异常或空日报不产生有效值，不叠加分类、不用北证50替代。
-- 合计用Decimal按同日有效原分项求和，不制造额外精度：沪深缺一不算且标“不含北交所”；三市缺一不算。量额继续标官方单源、未经双源核验、来源日期及范围限制。G1—G4历史限制（稳定性与完整覆盖、深圳精度／绑定、上海连续性、交易方式范围与独立核对）保留，整理文档不代表已解决。
 
-取数端点、响应上限、间隔和累计预算由现有[价格适配](../python/src/pmi/market_data/index_series_contract.py)、[价格取数边界](../python/src/pmi/market_data/index_series_fetch.py)、[量额原值适配](../python/src/pmi/market_data/activity/sources.py)及[量额取数边界](../python/src/pmi/market_data/activity/fetch.py)约束，本次未修改。旧新浪个股／中证腾讯专用切片已退役，不因历史`retired-*`记录恢复现役。
+**现行总览。** 价格与量额使用各自的版本标识 `index-official-daily-v3`、`activity-exchange-dayk-v3`。先查标的、日期和版本，再选来源。四个指数的价格按官方数据进行本地校验，价格发布无需再等待第二个来源逐笔比对。量额与价格版本绑定，补充量额失败可保留已核实的价格。
+
+| 对象与区间 | 价格 | 成交量与成交额 |
+|---|---|---|
+| 上证指数、科创 50 | 上交所日 K，保留 4 位价格原精度 | 复用交易所日 K 的量额 |
+| 深证成指、创业板指，目标窗口末 180 个交易日 | 深交所日 K，保留 2 位价格原精度 | 复用深交所对应的量额 |
+| 深市两指数，更早的交易日 | 国证日线，保留 4 位价格原精度 | 另取对应指数的东方财富日 K 量额。国证成分量额属于旧口径，不能补进这列 |
+
+- **下载范围。** 默认近 3 年，可配置 5 年或 10 年。以点击时的上海日期向前推相应自然年，闰日退至当年 2 月末。科创 50 不早于 2019-12-31。手动更新可从交易日 15:00 起纳入当日，之前或休市时截至最近收盘日。周期检查排除当天。首次与日常按同一窗口规则判断缺日，已完整的区间无需重取。
+- **日历和版本。** 沪深历史日历为 `cn-indices-sse-szse-2016-2026-v2`，三市历史日历为 `cn-markets-sse-szse-bse-2016-2026-v2`。记录实际交易日、窗口和可用起点。配置年限不能扩大已核日历范围。缺日、重复、越界或四价不合格时保留原有效价格版，目标收盘日未发布时按[更新规则](Update-Mechanism/index.html#index)复查。
+- **单位。** 计算用原精度，价格一般显示两位。日 K 量额按原始单位换算，手数乘 100 存为股，金额统一为元。保留来源、行定位、单位、缺项原因与价格版本。价格登记中的 `amount=unavailable` 只描述该登记，不否定独立量额记录。
+- **定位。** [历史范围](../python/src/pmi/market_data/index_history_calendar.py) · [版本和切分常量](../python/src/pmi/market_data/overview_policy.py) · [日 K 适配](../python/src/pmi/market_data/overview_klines.py) · [三市日历](../python/src/pmi/market_data/activity/three_market.py) · [量额单位](../python/src/pmi/market_data/activity/facts.py) · [来源限制](Data-Sources-V0.1.md#数据源清单)
+
+**历史重放。** 保留旧版三年窗口及当时的来源证据。旧沪深与三市日历分别为 `cn-indices-sse-szse-2023-2026-v1`、`cn-markets-sse-szse-bse-2023-2026-v1`。旧窗口有排除锚点日和纳入已收盘当日两种版本，按原记录解释。
+
+- 旧版价格按实际下载段关联两份原件和行号。中证四价保留 2 位与东财逐项精确比较。深市国证原价保留 4 位，只在核对时用 Decimal `ROUND_HALF_UP` 舍入到 2 位比较，无额外容差。不能据此独立确认第 3、4 位或推断东财未披露的精度。旧版不符时保留原值、比较值并拒绝发布。
+- 旧量额按[原值规则及绑定](../python/src/pmi/market_data/activity/model.py)取中证 `tradingVol/tradingValue`、国证 `volume/amount`。国证旧日线仅接受省略 frequency 或显式 day，逐行核实日期、身份和量价绑定。旧资料沿用自己的版本和来源结论。
+
+- 全市场分项：上海固定01主板A＋03科创板；深圳固定`1803_sczm` JSON的主板A＋创业板A，均保留0.01亿元。本人已接受深圳JSON与旧XLSX换算可差0.01亿元，统一JSON，不拼XLSX。北交所只取唯一`xxzrlx=2`股票日报主记录的`hqcjje`元原值、最多分精度，`rq`须匹配，仅剥离固定null包装；日期不符、异常或空日报不产生有效值，不叠加分类、不用北证50替代。
+- 合计以 Decimal 对同日应有分项求和。2021-11-15 北市开市前按当时沪深范围，开市后按沪深北应有分项计算。旧沪深系列始终标明不含北交所。缺应有分项时不出完整合计。来源日期、统计范围与 G1—G4 历史限制保留，包括稳定性、覆盖、精度、绑定、交易方式和独立核对边界。
+
+现行总览手动更新的外部传输、单次上限与重试见[总览传输](../python/src/pmi/market_data/overview_transport.py)。各入口预算见[更新机制](Update-Mechanism/index.html)。版本校验与历史证据另受[价格适配](../python/src/pmi/market_data/index_series_contract.py)、[价格取数边界](../python/src/pmi/market_data/index_series_fetch.py)、[量额原值适配](../python/src/pmi/market_data/activity/sources.py)及[量额取数边界](../python/src/pmi/market_data/activity/fetch.py)约束，本次未修改。旧新浪个股／中证腾讯专用切片已退役，不因历史`retired-*`记录恢复现役。
 
 <a id="market-data"></a>
 
@@ -314,6 +359,21 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 以下迁移对照继续保留原历史结论，不作为本次新增实施或清理清单。
 
+<a id="console-data"></a>
+
+## 8. 数据控制台的记录
+
+[盘点](../python/src/pmi/market_data/data_console_inventory.py)读取各证券现有事实和缺项。预览按选中范围估算，不能用计划数替代实际结果。控制台的键通过 `state.revision` 指向文档，具体键由[执行模块](../python/src/pmi/market_data/data_console.py)和[本机额度账本](../python/src/pmi/market_data/stock_lookup/mairui_quota.py)解释。
+
+| 记录 | 本地定位 | 读取时注意 |
+|---|---|---|
+| 更新单 | `console-run:{请求号}` | 按原号查确认范围与本次结果，重试有自己的处理记录 |
+| 分项 | `console-item:{请求号}:{标的}:{资料种类}` | 看分项状态、缺日期、已补日期与原因。已处理包含失败或暂停 |
+| 本机计数 | `mairui-certificate:{证书标识}:{北京时间日期}` | 单股和批量共用。已用包含失败及重试，页面只展示非敏感标识 |
+| 未归属用量 | `mairui-used:{北京时间日期}` | 单独列出旧账，发出请求前预留，不能从单张证书展示余额直接判断能否发送 |
+
+[额度对照](Metric-Comparison/index.html#quota) · [历史补缺](Project-Map/index.html#data-console/history) · [更新记录](Project-Map/index.html#data-console/runs)
+
 ## 与迁移前设计逐条核对
 
 | 条 | 迁移前设计与冲突 | 本轮实施选择 |
@@ -330,4 +390,4 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 | 10 | 总览现算和进程缓存已部分一致；ETF原信号/重算档案属于研究依据。 | 沿用确定性公式与缓存上限；不借此删除ETF原信号、固定输入或已保存历史结论。 |
 | 11 | 已有后端排他写、账本与恢复边界；统一压缩/归档策略未落地。 | 给活动/历史对象设保留目录、可恢复归档和容量预警，不能靠清空额度账本或删除引用对象腾空间。 |
 
-实际产品仍是已准入的固定三年指数窗口和既有ETF能力；十年与全市场是压力模型，不扩大日历、来源或功能。工作区已采用统一SQL读取，现行HTTP契约为4.0.0；候选库导入、逐版本核对和恢复副本检查已完成；性能、适用独审、只读日常切换及旧读取退役已完成，2026-11-10本人已验收通过并确认加载时间符合预期，具体边界及原失败记录见任务书。[架构迁移方案](Architecture-V0.1.md#单sqlite迁移实施方案2026-11-08方案独审通过实施中)固定恢复身份、范围读取和完整性检查，HTTP结构只编辑[OpenAPI](../contracts/openapi.yaml)。金融与保留红线见[业务约束](Business-Constraints.md)，数量盘点及进度见[本次任务](tasks/TASK-20261107-storage-read-baseline.md)。
+2026-11 迁移验收时的产品范围为固定三年指数窗口和当时的 ETF 能力。十年与全市场当时用于压力模型。现行可配置历史范围见[指数数据](#index-data)。工作区已采用统一SQL读取，现行HTTP契约为4.0.0；候选库导入、逐版本核对和恢复副本检查已完成；性能、适用独审、只读日常切换及旧读取退役已完成，2026-11-10本人已验收通过并确认加载时间符合预期，具体边界及原失败记录见任务书。[架构迁移方案](Architecture-V0.1.md#单sqlite迁移实施方案2026-11-08方案独审通过实施中)固定恢复身份、范围读取和完整性检查，HTTP结构只编辑[OpenAPI](../contracts/openapi.yaml)。金融与保留红线见[业务约束](Business-Constraints.md)，数量盘点及进度见[本次任务](tasks/TASK-20261107-storage-read-baseline.md)。

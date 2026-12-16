@@ -92,11 +92,31 @@ function showFeature(route) {
   scheduleTree();
 }
 
+function sourcesForRoute(key) {
+  const metrics = metricList.filter(m => m.feature === key);
+  const primary = metrics.find(m => sourceFor(m).feature === key) || metrics[0];
+  const ids = new Set(metrics.map(m => m.source));
+  const guide = routes.get(key)?.feature.guide;
+  if (guide?.focus) {
+    for (const [,source] of guide.rows || []) ids.add(source);
+    for (const metric of metrics) {
+      for (const ref of allMetricFields(metric)) if (ref.includes(":")) ids.add(ref.split(":")[0]);
+    }
+  }
+  return sourceList.filter(s => ids.has(s.id) || s.feature === key || s.related.includes(key))
+    .sort((a,b) => Number(b.id === primary?.source) - Number(a.id === primary?.source));
+}
+
+function sourceForRoute(key) {
+  return sourcesForRoute(key)[0];
+}
+
 function relatedLinks(key) {
-  return sourceList.filter(s => s.feature === key || s.related.includes(key)).map(s => {
-    const metrics = metricList.filter(m => m.source === s.id && m.feature === key)
-      .map(m => jump(metricURL(m), "追溯" + m.name)).join("");
-    return jump(sourceURL(s), s.title + " · 数据源详情") + jump(sourceURL(s, "flow"), "采集流程") + metrics;
+  return sourcesForRoute(key).map(s => {
+    const matches = metricList.filter(m => m.source === s.id && m.feature === key);
+    const metrics = matches.map(m=>jump(metricURL(m),"追溯" + m.name)).join("");
+    return `<div class="wm-topic">${jump(sourceURL(s),s.title+" · 数据源详情")}
+      ${jump(sourceURL(s,"flow"),"采集流程")}${metrics}</div>`;
   }).join("");
 }
 
@@ -118,7 +138,9 @@ function projectDocs() {
       <a href="../Functional-Structure.md" target="_blank" rel="noopener">功能结构 ↗</a>
       <a href="../Architecture-V0.1.md" target="_blank" rel="noopener">系统架构 ↗</a>
       <a href="../Data-Sources-V0.1.md" target="_blank" rel="noopener">数据来源 ↗</a>
-      ${sourceList.map(sourceRef).join("")}
+      <button type="button" data-do="sources">查找数据源 · ${sourceList.length} 组</button>
+      <button type="button" data-do="metrics">查找指标 · ${metricList.length} 项</button>
+      ${sourceList.map(s => `<div class="wm-topic">${jump(sourceURL(s),s.title)}${sourceRef(s)}</div>`).join("")}
     </nav>`;
 }
 
@@ -169,4 +191,52 @@ let pendingDraw = 0;
 function scheduleTree() {
   cancelAnimationFrame(pendingDraw);
   pendingDraw = requestAnimationFrame(drawTree);
+}
+
+/** 离线查找只筛选本页文字，输入不会成为 HTML 或外部地址。 */
+function openCatalog(metrics) {
+  const drawer = $(".wm-panel");
+  const title = metrics ? "查找指标" : "查找来源";
+  const entries = metrics ? metricList : sourceList;
+  const groups = catalog.map(page => {
+    const list = entries.filter(e => routes.get(e.feature).page === page).map(e => {
+      const s = metrics ? sourceFor(e) : e;
+      const {feature} = routes.get(e.feature);
+      const label = metrics ? e.name : s.title;
+      const note = metrics ? s.title : s.exchange;
+      const inputs = metrics ? traceInputs(s,{inputs:allMetricFields(e)}) : s.fields.map(field => ({field,origin:s}));
+      const calls = metrics ? new Set(inputs.map(input => input.call)) : s.calls || [];
+      const terms = [page.name,feature.name,s.title,s.code,s.exchange,...Object.values(s.refs),
+        e.name,e.selector,e.operation,e.api,
+        ...inputs.flatMap(({field,origin,store}) => [field.raw,field.name,field.id,field.target,
+          origin.title,origin.endpoint,store?.table || origin.stores?.find(t => t.id === field.store)?.table]),
+        ...Array.from(calls).flatMap(call => [call?.name,call?.request])].filter(Boolean).join(" ");
+      return `<a href="${metrics ? metricURL(e) : sourceURL(e)}" data-terms="${textHTML(terms.toLowerCase())}">
+        <strong>${label}</strong><small>${feature.name} · ${note}</small>${icon("right")}</a>`;
+    }).join("");
+    return `<section><h3>${page.name}</h3>${list}</section>`;
+  }).join("");
+  $(".wm-paneltop span").textContent = "THE WOLF";
+  $("#wm-panel-name").textContent = title;
+  $(".wm-explanation").innerHTML = `<div class="wm-finder"><label>${icon("search")}
+    <input type="search" aria-label="${title}" placeholder="输入功能、名称、接口、字段或表名" autocomplete="off">
+    <output aria-live="polite"></output></label>
+    <nav aria-label="${title}结果">${groups}</nav><p hidden>没有匹配项，试试更短的关键词。</p></div>`;
+  const input = $(".wm-finder input");
+  const filter = () => {
+    const words = input.value.trim().toLowerCase().split(/\s+/);
+    let count = 0;
+    for (const a of all(".wm-finder [data-terms]")) {
+      a.hidden = !words.every(word => a.dataset.terms.includes(word));
+      if (!a.hidden) count++;
+    }
+    all(".wm-finder section").forEach(group => group.hidden = !group.querySelector("a:not([hidden])"));
+    $(".wm-finder output").textContent = count + " 项";
+    $(".wm-finder p").hidden = count !== 0;
+    drawer.scrollTop = 0;
+  };
+  if (!drawer.open) drawer.showModal();
+  input.addEventListener("input",filter);
+  filter();
+  input.focus();
 }

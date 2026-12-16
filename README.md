@@ -4,18 +4,35 @@
 
 ## 最小必读入口
 
-开始任务先读本节、[协作规则](AGENTS.md)、[当前状态](docs/status.md)。产品和金融变化再读[PRD §1–3](docs/PRD-V0.1.md)、[业务约束](docs/Business-Constraints.md)；涉及外部数据的开发或数据更新先读[取数规范与唯一清单](docs/Data-Sources-V0.1.md#取数规范)。其余按影响读[架构](docs/Architecture-V0.1.md)、[数据模型](docs/Data-Model-V0.1.md)、[编码规范](docs/Coding-Standards.md)、[任务流程](docs/Task-Workflow.md)和[独审规范](docs/Independent-Code-Review-Policy.md)。近期目标见[任务树](docs/Roadmap-Tree.md)。权限统一见[自主边界](AGENTS.md#自主边界)。同一任务中未变的内容不重复通读，历史日志仅在需要追溯时查相关条目。
+遵守[协作规则](AGENTS.md)，按任务核对[当前状态](docs/status.md)。产品和金融变化再读[PRD §1–3](docs/PRD-V0.1.md)、[业务约束](docs/Business-Constraints.md)。涉及外部数据的开发或数据更新先读[取数规范与唯一清单](docs/Data-Sources-V0.1.md#取数规范)。按影响查[架构](docs/Architecture-V0.1.md)、[数据模型与字段](docs/Data-Model-V0.1.md)、[编码规范](docs/Coding-Standards.md)、[任务流程](docs/Task-Workflow.md)和[独审规范](docs/Independent-Code-Review-Policy.md)。目标和依赖查[任务树](docs/Roadmap-Tree.md)，权限查[自主边界](AGENTS.md#自主边界)。需要追溯时才查历史。
 
 需求归PRD，架构归Architecture，操作命令归本页；HTTP结构只编辑`contracts/openapi.yaml`，其余生成物禁止手改。审查报告、截图、日志、来源原件、真实数据和机器私有配置只在本地保全，不纳入发布树。源码测试及合成夹具是可复现代码，保留纳管。
 
-| 要查的问题 | 唯一入口 |
+## 文档导航
+
+本地直接打开下表的 HTML 即可看图，无需启动服务。保留 `docs/` 内各文档的相对位置，三份配套页面共用 `guide-assets/` 和项目地图的样式、图标或清单。图中示例只用合成数据，实机配置、余额和覆盖进度以本机为准。
+
+| 要查的问题 | 建议入口 |
 |---|---|
-| 各页面能做什么，数据如何到达页面 | 双击[项目地图](docs/Project-Map/index.html)，离线查看功能全景与数据流转。从上证指数日 K 可查[接口与采集流程](docs/Project-Map/index.html#source/sse-dayk/request)和[指标溯源](docs/Project-Map/index.html#metric/close/display)。请保留同目录的 `assets/` 和 `data/`。 |
-| 已保存哪些字段、覆盖什么标的／期间、能否读取 | [数据目录与阅读说明](docs/Data-Model-V0.1.md#data-reading)；覆盖数字带盘点时点，区分已实现、样本和待定 |
-| 哪些功能已有页面、哪些只有后台 | [功能结构](docs/Functional-Structure.md) |
-| 数据如何关联、存在哪里、由谁校验 | [架构的数据关系与存储映射](docs/Architecture-V0.1.md#data-relationships) |
-| 某个功能还缺什么数据 | [PRD数据依赖](docs/PRD-V0.1.md#feature-data-dependencies)，引用数据目录项，不再抄字段定义 |
-| 数据来自哪里、是否准入及允许怎样获取 | [来源唯一清单](docs/Data-Sources-V0.1.md#数据源清单)；任务授权、进度和验收仍查status |
+| 某个功能如何工作，页面数字从哪里来 | [项目地图](docs/Project-Map/index.html)按页面查看功能说明和数据流程。例如从[指数日 K](docs/Project-Map/index.html#overview/index)查[接口与采集流程](docs/Project-Map/index.html#source/sse-dayk/flow)和[收盘点位溯源](docs/Project-Map/index.html#metric/close/display) |
+| 何时更新，哪些需要手动点，失败后等多久 | [数据更新机制](docs/Update-Mechanism/index.html)按时间和资料查首次下载、日常补缺、重试、额度和停机处理 |
+| 有收盘没市值、申赎留空或更新卡住 | [异常排查](docs/Troubleshooting.md)按症状找原因，结合[本机日志](#本机日志)核对原单 |
+| 两个页面的同名指标为什么不同 | [指标口径对照](docs/Metric-Comparison/index.html)并排比较来源、计算、缺项和字段，也可[自选两项](docs/Metric-Comparison/index.html#custom) |
+| 页面、服务、数据库和任务怎么衔接 | [系统架构图](docs/System-Architecture/index.html) · [数据库关系](docs/System-Architecture/index.html#database) · [任务执行](docs/System-Architecture/index.html#task) · [架构正文](docs/Architecture-V0.1.md#data-relationships) |
+| 改动后要验证哪些页面 | [四页验收清单](docs/Acceptance-Checklist.md)及[影响范围](docs/Acceptance-Checklist.md#impact)，实际命令见[验证入口](#验证入口) |
+| 已保存哪些字段，覆盖什么标的和期间 | [数据模型与字段](docs/Data-Model-V0.1.md#data-reading)，查看带日期的历史盘点与当前读取条件 |
+| 哪些功能已有页面，哪些只有后台或设计稿 | [功能结构](docs/Functional-Structure.md) · [产品数据依赖](docs/PRD-V0.1.md#feature-data-dependencies) |
+| 来源是否准入，当前授权到哪一步 | [来源唯一清单](docs/Data-Sources-V0.1.md#数据源清单) · [进度与未关闭问题](docs/status.md#open-issues) |
+
+维护时，功能入口、接口与指标分别沿用 [features.js](docs/Project-Map/data/features.js)、[sources.js](docs/Project-Map/data/sources.js)、[metrics.js](docs/Project-Map/data/metrics.js)。对照页引用指标编号，更新页复用来源策略。修改编号或规则时同步检查对应的对照组合、时间说明、异常场景和架构关系。历史任务记录按[项目状态](docs/status.md#timeline)的索引追溯。
+
+从 [启动指引](#启动) 查看前后端单独启动、联启和 IDE 入口。保存代码后的行为见 [热更新](#热更新)，排查时看 [本机日志](#本机日志)。
+
+### 配置历史下载年限
+
+在 [history_config.py](python/src/pmi/market_data/history_config.py) 只改 `HISTORY_YEARS = 3`，允许整数 `3`、`5` 或 `10`。保存后重启后端。联启时重启整个项目，单独运行前端时也重启开发服务器以重新读取连接配置。刷新浏览器后手动更新，不会在启动时为这项设置下载行情。
+
+在[行情总览](http://127.0.0.1:5173/)点「更新数据」再点「开始更新」。空库会先保存四指数，再补量额和沪深北 A 股日报。已有数据只补缺口，三市日报分站并行。首次可能需等待较久，收起进度后任务继续。若中断，重启后重新点更新会复用已核准的原件。切换年限不会删除历史版本。详见[统一取数规则](docs/PRD-V0.1.md#history-years)。
 
 ## 验证入口
 
@@ -65,6 +82,8 @@ WOLF_STORED_FIXTURE="$WOLF_CHECK_ROOT/stored-views.json" node apps/desktop/scrip
 ```bash
 node --test apps/desktop/scripts/daily_release.test.mjs apps/desktop/scripts/start_daily.test.mjs apps/desktop/scripts/start_fixed.test.mjs
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_b1_managed
+# 用临时端口和源码副本验证查询、展示可更新，金融公式、延迟导入及子进程沿用启动版本。设置上文的浏览器环境变量后也核对 React 和 CSS。
+PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_hot_reload
 # 沿用上文已有浏览器环境变量；独占临时端口与合成连接，复现并检查旧首页缓存恢复：
 node apps/desktop/scripts/browser_entry_cache.mjs
 ```
@@ -77,12 +96,14 @@ node apps/desktop/scripts/etf_query_browser.mjs
 node apps/desktop/scripts/stock_download_poll_browser.mjs
 ```
 
-数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。
+数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。浏览器测试包括未下载股票的三栏设计对比，以及一次提交后行情先到、切换页面、迟发股本自动补齐和日志核对。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_data_console
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B python/tests/data_console_smoke.py
 ```
+
+<a id="固定验收与日常入口"></a>
 
 ## 启动
 
@@ -92,19 +113,55 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/py
 
 沿用已确认的一份本地工作库，指数、量额、ETF共用SQLite，原件保留在原件池。不因代码修改、启动或验收复制数据库；普通开发不制作备份、源码发布包或切换清单。实际数据删除、迁移和覆盖的保护要求见[业务约束§5](docs/Business-Constraints.md#5-数据保留与恢复)。
 
-### 固定验收与日常入口
+### 单独启动和一起启动
 
-双击仓库根目录的`TheWolf-daily.command`，或执行：
+在仓库根目录运行。使用已有的 Node、`apps/desktop/node_modules`、`python/.venv` 和 `.local-data/config.json`。前后端使用同一份私有配置，分别监听 `127.0.0.1` 的 5173 和 8000。已有同一项目实例时直接打开 [行情总览](http://127.0.0.1:5173/)。
+
+| 想启动的部分 | 在 IDE 终端执行 | 启动结果 |
+|---|---|---|
+| 仅后端 | `npm --prefix apps/desktop run backend` | 在 8000 提供 API。也可用 `python/.venv/bin/python -B python/run_backend.py` |
+| 仅前端 | `npm --prefix apps/desktop run frontend` | 打开 [5173](http://127.0.0.1:5173/)。启动时调用一次 Python 导出公开连接参数，不会启动后端或执行下载 |
+| 一起启动 | `npm --prefix apps/desktop start` | 也可双击根目录的 `TheWolf-daily.command`。就绪后自动打开 5173 |
+
+单独启动时开两个终端，顺序不限。后端还没就绪时界面保留原有结构，连接成功后读取本地内容。后端沿用已有的维护和已配置的定时任务。分开启动时分别按 Ctrl+C，联启时在联启窗口按一次 Ctrl+C。切换方式前先停掉本次已开的服务。端口被占用时不会改号或接管未知进程。
+
+- **VS Code** 打开项目根目录，选择「终端 → 运行任务」，运行 [任务列表](.vscode/tasks.json) 中相应的 TheWolf 任务。
+- **IntelliJ IDEA / PyCharm** 已启用 Node.js 和 npm 支持时，打开项目根目录，在运行配置中选择 [前端](.run/TheWolf-frontend.run.xml)、[后端](.run/TheWolf-backend.run.xml) 或 [联启](.run/TheWolf-start.run.xml)。也可在 [package.json](apps/desktop/package.json) 的 `scripts` 旁点击运行。Python 调试时选 `python/.venv/bin/python` 为解释器，直接运行 [run_backend.py](python/run_backend.py)。
+- `npm --prefix apps/desktop start -- --no-open` 联启但不自动打开页面。`dev` 和 `start:fixed` 继续指向联启入口。
+
+四个页面可从侧边栏进入，也可直接打开 [行情总览](http://127.0.0.1:5173/)、[大资金动向](http://127.0.0.1:5173/?page=fund-flows)、[标的查询](http://127.0.0.1:5173/?page=stock-query)、[数据控制台](http://127.0.0.1:5173/?page=data-console)。预览中的资料说明可以展开日期和缺项，补齐历史需另选。范围有变化时重新核对后再确认。关闭页面不取消已受理的后台任务。
+
+在以上两端已启动且本地有股票与 ETF 数据时，可用已有 Playwright 对照这四份 HTML。按[验证入口](#验证入口)设置模块和浏览器路径后，从仓库根运行以下命令，将参数换成本地有资料的股票、ETF 代码。检查只允许读本地页面与 API，比较浅深主题、四种宽度下的计算样式和固定区域尺寸。样例文案和行情数值不参与比较。
 
 ```bash
-npm --prefix apps/desktop start
-# 使用同一入口，不另开环境：
-npm --prefix apps/desktop run dev
-# 仅启动，不自动打开浏览器：
-npm --prefix apps/desktop start -- --no-open
+node apps/desktop/scripts/design_parity.mjs 002245.SZ 510500
 ```
 
-`start`、`dev`、`start:fixed`均启动当前工作区并固定使用5173/8000；已有`TheWolf-daily.command`只需指向此工作区的`apps/desktop/scripts/start_fixed.mjs`。启动成功后自动打开5173，Ctrl+C关闭本次前后端。端口占用会给出明确错误，不自动改号、不接管未知进程；已有正确实例时直接使用页面。
+### 热更新
+
+上面的分开启动和联启默认开启热更新，PyCharm、VS Code 和双击启动沿用相同设置。升级热更新程序本身时，需重启对应服务一次。
+
+- **前端**保存 `apps/desktop/src` 下的 React 组件和 CSS 后，已打开的页面自动更新。组件结构允许时保留选中项和输入状态。修改入口或无法局部替换的模块时，Vite 可能自动刷新整页。
+- **后端只允许部分普通查询和展示热更新**，例如指数目录排序、股票与 ETF 搜索、自选和最近浏览列表、任务状态展示。具体见 [`_READ_ONLY` 函数清单](python/src/pmi/hot_reload.py)。服务等当前请求、下载和后台检查结束后再切换，下一次请求使用新代码。刷新页面即可重读，无需点「更新数据」。
+- **金融计算、数据下载、清洗和数据库写入禁止热更新**。这些代码沿用后端启动时的版本，包括稍后才加载的行情模块和新开的下载、解析进程。清单外的函数、增删函数、改参数、改模块导入或常量也要重启。同一文件混改了展示和受保护的代码时，两者都保留原版。请先在隔离环境验证，等任务结束后手动重启后端。联启时重启联启入口。重启不会自动验证公式或数据。
+- **没生效时**查看后端运行窗口或 [本机日志](#本机日志)。`reload.ready` 表示监听就绪，`reload.waiting` 表示等待空闲，`reload.applied` 表示已加载。`reload.restart_required` 提示文件在清单外。`reload.deferred` 表示保留上一版，语法错误修好再保存即可，新增调用、运算或结构变化等以窗口提示为准。
+
+修改私有配置、[历史下载年限](#配置历史下载年限) 或重新生成接口契约后，仍需重启两端，并从 [5173 首页](http://127.0.0.1:5173/) 重新进入。
+
+### 本机日志
+
+后端把每条事件写为一行 JSON。默认在 `.local-data/logs/backend.log`，自定义配置时位于该配置文件同级的 `logs` 目录。单文件约 5 MiB 后轮换，保留当前和此前 4 个文件。时间记录 UTC，行情日和界面时间按北京时间。日志含运行阶段、请求号、标的、实际发送次数的逐次记录、校验结果、耗时和错误类别，不保存原文、证书、完整地址或私有配置。
+
+```bash
+tail -f .local-data/logs/backend.log
+grep -h '000001.SZ' .local-data/logs/backend.log*
+```
+
+先按标的或更新记录的时间找到对应的 `request`，再用这个请求号串起同一次操作的事件。`service.start`、`service.configured`、`service.stop` 表示服务进程的开始、装配和退出。`job.start`、`job.end` 记录工作过程。异常时核对 `code`、`exception`、`stage` 和调用位置。来源仍给出旧日期时，`reported` 记录实际返回日。`source.failed` 记录来源故障，`stage` 区分连接和读取，`status` 记录可用的 HTTP 状态。`source.retry` 的 `wait_ms` 给出下次尝试前的等待。`source.pending`、`validation.issue` 和 `activity.incomplete` 可定位空表和缺失日期。`activity.resumed` 记录复用的日报数。网络中断或收到旧日数据均不会用示例值填充。
+
+指数更新时，`source.send` 的 `wait_ms` 记录发送前的本地预登记耗时。若 `source.failed` 同时有 `status=200` 和 `code=source_not_ready`，来源已回复，`count` 是实际返回的交易日数，非空时 `reported` 是最后一日。`overview.wait` 记录本单稍后复查的项目及等待毫秒数，`prices.reused` 表示已按当次来源规则重新核对并复用本地原件，`count` 为复用份数。
+
+### 启动配置和旧入口
 
 日常启动默认让后端读取 macOS 的网络代理设置。切换网络或 VPN 后，如需重开后端，在原启动窗口按 Ctrl+C，再双击 `TheWolf-daily.command`。如果这次特意在终端设置了代理和例外地址，从该终端运行 `./TheWolf-daily.command --inherit-proxy` 即可沿用这些变量。
 
@@ -112,17 +169,23 @@ npm --prefix apps/desktop start -- --no-open
 
 配置优先使用显式`--config`，否则读取`.local-data/config.json`。已有项目还可从旧`runtime-release.json`取得配置文件位置，或沿用旧`market-overview.json`；这些只是配置来源，不再选择旧源码包或扫描清单。配置只读取一次，端口在内存中统一为5173/8000，私有文件、数据根及金融写权限不被自动改写。无配置时说明缺少什么，不伪造真实数据或静默生成样本。
 
-前后端来自同一工作区；修改后台或启动配置后正常重启，前端修改后刷新5173。结果检查通过即可交付，不再单独切换发布环境。历史包无需搬动或整理即可使用新入口。
+前后端来自同一工作区，修改代码见 [热更新](#热更新)。结果检查通过即可交付，不再单独切换发布环境。历史包无需搬动或整理即可使用新入口。
+
+### 行情总览手动更新
+
+在[行情总览](http://127.0.0.1:5173/)点「更新数据」，核对日期范围后点一次「开始更新」。后台只补缺项，可收起进度。刷新后会按原编号继续查询。总览手动更新取消累计和单日次数限制，北交所不再每次预等一分钟。短暂断线或空表可在同一单内复查。官方价格通过本地校验后保存。深市早期的成交量和成交额单独补取，补充来源故障不会阻止官方价格入库。配置中原手动次数字段无需修改，前后端一并重启后生效。
+
+如果官方行情只缺目标收盘日，保持后端运行即可。三市成交额等独立项目先处理，后台按原日期复查缺项，最晚在收盘日次日北京时间 10:00 进行最后一轮。这个时间是本地等待上限，实际到达时间取决于来源。收起进度或刷新页面不影响任务。关闭后端会停止本单，再次启动后需手动点击更新，之前已通过复核的同区间原件可继续使用。
 
 ### 指数日 K 盘后补数
 
-从项目根目录执行下面一行，可以在临时库验证首次备齐三年、平时只补缺日、重复运行、来源不一致和保存失败。测试会打印每项的中文说明，结束时清理自己生成的假数据。
+从项目根目录执行下面一行，可以在临时库验证首次备齐默认三年、平时只补缺日、重复运行、官方四价异常和保存失败。测试会打印每项的中文说明，结束时清理自己生成的假数据。
 
 ```bash
 PYTHONPATH=python/src python/.venv/bin/python -B python/tests/test_index_close_update.py
 ```
 
-手动补工作库时，使用项目已有的指数写入配置和请求额度。下列入口一次更新已启用的总览指数，结束后打印补到的交易日、结果和失败原因。`success` 表示已补数据，`no_new_data` 表示本地已齐，`failed` 会给出原因。有任何一个指数未通过，整批保留更新前的行情。普通打开页面读取本地行情。
+下列命令行入口只适用于已单独配置指数写入权限的工作库，沿用该入口原有额度。一次更新已启用的总览指数，结束后打印补到的交易日、结果和失败原因。`success` 表示已补数据，`no_new_data` 表示本地已齐，`failed` 会给出原因。有任何一个指数未通过，整批保留更新前的行情。普通打开页面读取本地行情。
 
 ```bash
 PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.after_close --config .local-data/config.json
@@ -130,9 +193,9 @@ PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.after_close 
 
 ETF 份额和已下载股票的日 K 共用同一条命令。加 `--module etf_shares` 或 `--module stock_daily` 可单独运行。加 `--module all` 会依次运行指数、ETF、个股，并分别打印结果。该命令手动运行一次，按本地配置使用原有来源和额度。
 
-上述命令按交易日给原 ETF 观察池补份额。程序可以从已有的基金报告里核对上市日，也支持原 ETF 凭据文件中的 `listings`（基金身份 `member_id`、上市日 `listed_on` 和原件 `source_id`）。如果库里已能证明该基金在三年窗口开始时就有份额，直接用这段历史。除此以外，上市日查不到时会保留原份额并说明原因。
+上述命令按交易日给原 ETF 观察池补份额。程序可以从已有的基金报告里核对上市日，也支持原 ETF 凭据文件中的 `listings`（基金身份 `member_id`、上市日 `listed_on` 和原件 `source_id`）。如果库里已能证明该基金在所配置的历史窗口开始时就有份额，直接用这段历史。除此以外，上市日查不到时会保留原份额并说明原因。
 
-每只股票第一次备齐近三年，新股从已核实的上市日起算。打开图表直接读本地。手动更新时，沪市和深市只请求缺少的交易日，中途退出后可接着补。深市使用深交所「证券历史行情」的股票栏，旧日 K 的量额单独保留。北市首次从官方日 K 截取所需历史，核实前只能列出后续缺日。同批已补齐的其他股票仍会保存。[三市行情来源](docs/Data-Sources-V0.1.md#stock-three-year-price-sources)
+每只股票首次下载按[统一年限](#配置历史下载年限)取日行情，新股从已核实的上市日起算。打开图表直接读本地。手动更新时，沪市和深市只请求缺少的交易日，中途退出后可接着补。深市使用深交所「证券历史行情」的股票栏，旧日 K 的量额单独保留。北市首次从官方日 K 截取所需历史，核实前只能列出后续缺日。同批已补齐的其他股票仍会保存。[三市行情来源](docs/Data-Sources-V0.1.md#stock-three-year-price-sources)
 
 下面一行用临时库模拟首次下载、漏掉中间一天、中断后续传和失败保留旧图，也会检查 ETF 份额和三个模块的执行顺序。运行结束看到 `OK` 即通过。
 
@@ -142,7 +205,7 @@ PYTHONPATH=python/src python/.venv/bin/python -B python/tests/test_etf_stock_clo
 
 ### 标的查询
 
-在 5173 的“市场研究 → 标的查询”中按代码、名称或已有拼音缩写点选公司。有任一项可展示的本地资料即可打开五模块详情。点击「下载数据」「重试」或「更新数据」会请求当前股票的数据并在保存后刷新页面。经营分析在首单及每次更新时直接保存 F10 收入明细，普通打开读取本地。每次点击按北京时间确定最近已收盘交易日。当天且目标收盘日相同的未完成任务继续补缺。打开“我的自选”时先按添加倒序找有缓存的公司，再查最近浏览。主动点选的最近十家公司保存在同一套本地系统中。[股票目录来源规则](docs/Data-Sources-V0.1.md#stock-query-catalog-sources) · [自选与浏览](docs/PRD-V0.1.md#stock-query-favorites-requirements)
+在 5173 的“市场研究 → 标的查询”中按代码、名称或已有拼音缩写点选公司。有任一项可展示的本地资料即可打开五模块详情。未下载时直接点击「下载数据」。已有缓存时点击右上方「更新数据」展开下载区，核对范围并点击区内更新按钮，资料保存后自动刷新。经营分析在首单及每次更新时直接保存 F10 收入明细，普通打开读取本地。每次点击按北京时间确定最近已收盘交易日。当天且目标收盘日相同的未完成任务继续补缺。打开“我的自选”时先按添加倒序找有缓存的公司，再查最近浏览。主动点选的最近十家公司保存在同一套本地系统中。[股票目录来源规则](docs/Data-Sources-V0.1.md#stock-query-catalog-sources) · [自选与浏览](docs/PRD-V0.1.md#stock-query-favorites-requirements)
 
 普通 A 股目录通过私有配置 `stock_catalog_daily_root` 指定与工作库分开的已有目录，用于保存每日来源文件和核对结果。启动 5173/8000 时，后台调用 [update_stock_catalog](python/src/pmi/market_data/stock_lookup/daily.py)；同一北京时间自然日不会重复联网。项目一直开启时跨日检查，关闭时随服务停止；不需要 Codex 自动化或系统定时任务。北市读取使用本机已有的 Node、Chrome 和 Playwright，逐页读取官网股票列表。三市全部通过后才更新正式搜索。停用方法：移除该配置项并重启项目，已存数据仍可查。
 
@@ -154,9 +217,9 @@ PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.etf_query.ca
 
 同一工具的 `--collect` 会访问交易所并把原件写入指定的新目录，`--config` 会把核对成功的批次发布到指定配置的本地库。两项分别用于获准的取数和入库操作。[两市目录来源](docs/Data-Sources-V0.1.md#stock-query-etf-catalog-sources)
 
-在「标的查询」里选择任一只沪深场内 ETF，点击「下载数据」开始入库。已有缓存时点「更新数据」。可从[沪市 510050](http://127.0.0.1:5173/?etf=510050) 或[深市 159919](http://127.0.0.1:5173/?etf=159919) 直接进入。首次下载以成立以来或近十年为目标，沪市日 K 保存可取得的全部上市历史。展开「同步记录与历史覆盖」可查看实际日期和仍待补的字段。[字段与来源](docs/Data-Sources-V0.1.md#stock-query-etf-detail-sources)
+在「标的查询」里选择任一只沪深场内 ETF，点击「下载数据」开始入库。已有缓存时点「更新数据」。可从[沪市 510050](http://127.0.0.1:5173/?etf=510050) 或[深市 159919](http://127.0.0.1:5173/?etf=159919) 直接进入。首次下载遵循[统一年限](#配置历史下载年限)。成立较晚的基金从成立日起取净值，场内日 K 和交易份额不早于上市日。打开顶部「数据说明」，展开「同步记录与历史覆盖」可查看实际日期和仍待补的字段。[字段与来源](docs/Data-Sources-V0.1.md#stock-query-etf-detail-sources)
 
-如需这只基金每天更新，先勾选「盘后自动更新」，再点下载或更新。服务运行时在北京时间交易日 18:00、每日 23:30 和 09:30 检查。电脑关机或休眠几天后，下次启动会按已有记录追补。取消勾选再点更新即可停止后续自动更新。下载中可直接改选并点「保存盘后设置」，当前下载继续，取消后不再自动重试。断网期间仍可浏览本地数据。已登记基金遇到请求或保存失败后，服务会在 30 分钟重试期满后的定时检查中补缺，也可手动点击「更新数据」。[验收用例](docs/tasks/TASK-20261118-stock-query-development.md#stock-query-etf-acceptance)
+如需这只基金每天更新，先打开顶部「数据说明」，勾选「盘后自动更新」，再点下载或更新。服务运行时在北京时间交易日 18:00、每日 23:30 和 09:30 检查。电脑关机或休眠几天后，下次启动会按已有记录追补。取消勾选再点更新即可停止后续自动更新。下载中可直接改选并点「保存盘后设置」，当前下载继续，取消后不再自动重试。断网期间仍可浏览本地数据。已登记基金遇到请求或保存失败后，服务会在 30 分钟重试期满后的定时检查中补缺，也可手动点击「更新数据」。[验收用例](docs/tasks/TASK-20261118-stock-query-development.md#stock-query-etf-acceptance)
 
 单股资料的可选配置 `stock_query.source_root` 与上述目录日更分开。旧的 `stock_query.daily_at` 只检查预先准备的同日三市文件，不能和正式项目的取数方法同时启用。
 

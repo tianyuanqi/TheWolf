@@ -1,0 +1,53 @@
+#wolf-atlas .paper .pick {display:inline-flex;align-items:center;gap:5px;font-weight:550;font-size:12px;color:var(--wm-sky);padding:6px 11px;border:1px solid var(--wm-hair);border-radius:7px;background:var(--wm-card)}
+#wolf-atlas .paper .pick:is(:hover,[aria-current]) {background:var(--wm-tint);border-color:var(--wm-blue)}
+#wolf-atlas #topics {display:flex;gap:3px 18px;flex-wrap:wrap;margin:11px 0 15px}
+#wolf-atlas #topics a {display:block;font-size:13px;padding:6px 0;color:var(--wm-body);border-bottom:2px solid transparent}
+#wolf-atlas #topics a[aria-current] {color:var(--wm-blue);border-color:var(--wm-blue);font-weight:600}
+#wolf-atlas #topics a:hover {color:var(--wm-blue)}
+#wolf-atlas #matrix {overflow:hidden}
+#wolf-atlas #matrix .answer {display:flex;align-items:flex-start;gap:10px;padding:16px 18px;background:var(--wm-tint)}
+#wolf-atlas #matrix .answer .wm-i {width:19px;height:19px;color:var(--wm-blue);margin-top:2px}
+#wolf-atlas #matrix .answer h2 {margin-bottom:5px}
+#wolf-atlas #matrix .answer p {font-size:13px}
+#wolf-atlas #matrix .matrix-row {display:grid;grid-template-columns:105px repeat(var(--items),minmax(0,1fr));border-top:1px solid var(--wm-rule)}
+#wolf-atlas .matrix-row>* {padding:13px 16px;min-width:0}
+#wolf-atlas #matrix .row-name {color:var(--wm-quiet);font-weight:500;font-size:12px;background:color-mix(in srgb,var(--wm-soft) 60%,transparent)}
+#wolf-atlas .matrix-row>div {border-left:1px solid var(--wm-rule);color:var(--wm-body)}
+#wolf-atlas #matrix .cell-title {display:none}
+#wolf-atlas #matrix .place {font-size:12px;color:var(--wm-quiet)}
+#wolf-atlas #matrix .cell-top h3 {font-size:14px;color:var(--wm-ink);margin-block:4px 6px}
+#wolf-atlas #matrix .num {font-size:19px;letter-spacing:-.25px;line-height:1.35;font-weight:640;color:var(--tone);display:inline-block}
+#wolf-atlas #matrix .num+small {margin-left:5px}
+#wolf-atlas .paper .source-name {display:block;font-weight:560;margin-bottom:4px;color:var(--wm-ink)}
+#wolf-atlas .paper .refs {margin-top:8px}
+#wolf-atlas .paper .refs summary {font-size:12px;color:var(--wm-sky)}
+#wolf-atlas .paper .refs li {padding-block:8px;border-bottom:1px dashed var(--wm-hair);font-size:12px}
+#wolf-atlas .paper .refs li:last-child {border:0;padding-bottom:0}
+#wolf-atlas .paper .refs code {display:block;color:var(--wm-quiet);line-height:1.55}
+#wolf-atlas .paper .refs a {color:var(--wm-sky)}
+#wolf-atlas .paper .refs a:hover {text-decoration:underline}
+#wolf-atlas #customise {padding:12px 16px 16px;margin:12px 0}
+#wolf-atlas #customise :is(.pick-search,.pick-cols) {display:flex;gap:8px 15px;align-items:center;flex-wrap:wrap}
+#wolf-atlas #customise .pick-cols {display:grid;grid-template-columns:1fr 1fr;margin-top:9px}
+#wolf-atlas #customise label {display:block;min-width:0;font-size:12px;color:var(--wm-quiet)}
+#wolf-atlas #customise :is(input,select) {appearance:auto;padding:7px 9px;margin:0;border:1px solid var(--wm-hair);min-width:0;background:var(--wm-panel);color:var(--wm-ink);font:inherit;font-size:13px;border-radius:6px}
+#wolf-atlas #customise input {flex:1}
+#wolf-atlas #customise select {display:block;margin-top:4px;width:100%}
+@media(max-width:930px){
+  #wolf-atlas #matrix .matrix-row {grid-template-columns:84px repeat(var(--items),minmax(0,1fr))}
+  #wolf-atlas .matrix-row>* {padding:11px}
+}
+@media(max-width:740px){
+  #wolf-atlas #matrix .matrix-row {display:block}
+  #wolf-atlas .matrix-row>* {padding:9px 13px}
+  #wolf-atlas .matrix-row>div {border-left:0}
+  #wolf-atlas .matrix-row>div+div {border-top:1px dashed var(--wm-rule)}
+  #wolf-atlas #matrix .row-name {color:var(--wm-ink);font-weight:600;font-size:13px;background:var(--wm-soft)}
+  #wolf-atlas #matrix .cell-title {display:block;font-size:12px;font-weight:570;color:var(--tone);margin-bottom:4px}
+  #wolf-atlas #matrix .cell-top {display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px}
+  #wolf-atlas #matrix .cell-top h3 {margin:0}
+  #wolf-atlas #matrix .cell-top .readout {grid-row:1/3;grid-column:2;max-width:42vw;text-align:right}
+  #wolf-atlas #customise .pick-cols {grid-template-columns:1fr}
+  #wolf-atlas #customise .pick-search input {flex-basis:60%}
+  #wolf-atlas #topics {gap:4px 12px;margin-top:6px}
+}

@@ -1,0 +1,52 @@
+#wolf-atlas #scene {overflow:hidden}
+#wolf-atlas #scene :is(.plot-key,.key,.key span,.node-main,.info h2,.neighbors) {display:flex;align-items:center;gap:7px}
+#wolf-atlas #scene .plot-key {flex-wrap:wrap;justify-content:space-between;gap:8px 18px;padding:12px 17px;font-size:12px;color:var(--wm-body)}
+#wolf-atlas #scene .key {color:var(--wm-quiet);gap:14px;flex-wrap:wrap}
+#wolf-atlas #scene .key span:before {content:"";display:inline-block;width:22px;border-top:2px solid var(--wm-blue)}
+#wolf-atlas #scene .key span+span:before {border-top:2px dashed var(--wm-amber)}
+#wolf-atlas #plot {isolation:isolate;position:relative;border-block:1px solid var(--wm-rule)}
+#wolf-atlas #arrows {position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+#wolf-atlas #nodes {display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:36px clamp(26px,4.8vw,68px);padding:24px clamp(17px,3.1vw,38px)}
+#wolf-atlas #nodes button {
+  --tone:var(--wm-blue);min-height:69px;position:relative;display:flex;flex-direction:column;justify-content:center;
+  background:var(--wm-card);color:var(--wm-ink);border-radius:9px;padding:10px clamp(8px,1.2vw,18px);
+  box-shadow:var(--wm-elev);border:1px solid var(--wm-hair);overflow-wrap:anywhere;
+}
+#wolf-atlas #nodes .node-main {font-weight:590;font-size:13px;line-height:1.45}
+#wolf-atlas #nodes small {display:block;margin-top:4px;line-height:1.45;color:var(--wm-quiet);font-size:11.5px}
+#wolf-atlas #nodes button .wm-i {color:var(--tone)}
+#wolf-atlas #nodes button[data-shade=amber] {--tone:var(--wm-amber)}
+#wolf-atlas #nodes button[data-shade=violet] {--tone:var(--wm-violet)}
+#wolf-atlas #nodes button[data-shade=teal] {--tone:var(--wm-teal)}
+#wolf-atlas #nodes button.near {border-color:color-mix(in srgb,var(--wm-blue) 42%,var(--wm-rule))}
+#wolf-atlas #nodes button:is(:hover,[aria-pressed=true]) {border-color:var(--wm-blue);box-shadow:0 0 0 3px var(--wm-tint)}
+#wolf-atlas #nodes button[aria-pressed=true] {background:var(--wm-tint)}
+#wolf-atlas #nodes button[aria-pressed=true] :is(.node-main,.wm-i) {color:var(--wm-blue)}
+#wolf-atlas #scene .info {padding:17px 20px 18px}
+#wolf-atlas #scene .info h2 {font-size:15px;margin-bottom:10px}
+#wolf-atlas #scene .info h2 .wm-i {color:var(--wm-blue)}
+#wolf-atlas #scene .neighbors {flex-wrap:wrap;gap:7px 15px}
+#wolf-atlas #scene .neighbors a {color:var(--wm-sky);font-size:12px;display:inline-flex;align-items:baseline;gap:5px;flex-wrap:wrap}
+#wolf-atlas #scene .neighbors a[data-type=branch] {color:var(--wm-amber)}
+#wolf-atlas #scene .neighbors a:hover {text-decoration:underline}
+#wolf-atlas #scene .info code {font-weight:400}
+@media(max-width:920px){
+  #wolf-atlas #nodes {gap:30px 25px;padding:18px 13px}
+  #wolf-atlas #nodes .node-main {font-size:12px;gap:5px}
+  #wolf-atlas #nodes small {font-size:11px}
+  #wolf-atlas #nodes button {padding:9px}
+}
+@media(max-width:740px){
+  #wolf-atlas #scene .plot-key {padding:10px 12px}
+  #wolf-atlas #nodes {gap:24px 20px;padding:14px 12px}
+  #wolf-atlas #nodes button {min-height:48px;padding:6px 3px;align-items:center}
+  #wolf-atlas #nodes small {display:none}
+  #wolf-atlas #nodes .node-main {text-align:center;text-wrap:balance}
+  #wolf-atlas #scene .info {padding:14px}
+}
+@media(max-width:540px){
+  #wolf-atlas #nodes {gap:20px 16px;padding:12px 8px}
+  #wolf-atlas #nodes .node-main .wm-i {display:none}
+  #wolf-atlas #nodes button {padding:5px 2px;border-radius:6px}
+}
+@media(max-width:365px){#wolf-atlas #nodes .node-main{font-size:11.5px}}

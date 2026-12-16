@@ -20,6 +20,17 @@ function halfUp(value, divisor) {
 
 /** 从同一组 kline 行取原值，同时生成原始行定位、存储示例和显示文字。 */
 function sampleOf(source, metric) {
+  if (metric.inputs) return guideSample(source,metric);
+  if (source.queries) {
+    const value = id => dataColumn(source, id).values.at(-1);
+    const price = scaledInteger(value("close"), 2), shares = scaledInteger(value("shares"), 8);
+    const cents = price * shares;
+    const isCap = metric.field === "shares";
+    const divisor = isCap ? 100000000n : BigInt(value(metric.field));
+    return {field: dataColumn(source, metric.field).field, price: value("close"), shares: shares.toString(),
+      cap: fixedDecimal(cents, 2, true), base: isCap ? null : divisor.toString(),
+      shown: fixedDecimal(halfUp(cents, divisor), 2, true)};
+  }
   const {field, i, values} = dataColumn(source, metric.field);
   const money = field.metric === "amount";
   const places = money ? 2 : 4;
@@ -39,12 +50,20 @@ function sampleOf(source, metric) {
 
 function metricPicker(source, metric) {
   const options = metricList.filter(m => m.source === source.id);
-  const cards = options.map(m => {
+  const page = Math.floor(options.indexOf(metric) / 3);
+  const visible = options.slice(page * 3, page * 3 + 3);
+  const cards = visible.map(m => {
     const sample = sampleOf(source, m);
-    const name = `<span>${m.name}<b>${sample.shown}<small>${m.unit}</small></b></span>`;
-    return selectedLink(metricURL(m), name + spark(source, m, sample), m === metric, "wx-metric");
+    const name = `<span>${m.name}<b>${textHTML(sample.shown)}<small>${m.unit}</small></b></span>`;
+    const sparkline = m.inputs ? guideSpark(m,sample) : source.queries ? guideSpark(m,{inputs:[sample.price,sample.shares,sample.base].filter(Boolean)}) : spark(source, m, sample);
+    return selectedLink(metricURL(m), name + sparkline, m === metric, "wx-metric");
   });
-  return `<nav class="wx-metrics" aria-label="选择溯源指标" style="--metrics:${options.length}">${cards.join("")}</nav>`;
+  const pages = Math.ceil(options.length / 3);
+  const move = (shift,name) => `<a href="${metricURL(options[3*((page + shift + pages) % pages)])}"
+    title="${name}" aria-label="${name}" class="wm-iconbtn">${icon("right")}</a>`;
+  const paging = pages <= 1 ? "" : `<div class="wx-paging">${move(-1,"上一组指标")}
+    <span>${page+1} / ${pages}</span>${move(1,"下一组指标")}</div>`;
+  return `<nav class="wx-metrics" aria-label="选择溯源指标" style="--metrics:${visible.length}">${cards.join("")}${paging}</nav>`;
 }
 
 function inputsTable(sample) {
@@ -86,8 +105,12 @@ function formula(metric, sample) {
     <p class="wx-muted">公式版本 <code>${metric.formula}</code>。均线随查询计算，没有单独的 ${metric.name} 存储列。</p>`;
 }
 
+function indexViewEndpoint(money) {
+  return money ? "/api/market-activity/{series_id}/view" : "/api/index-series/{index_id}/view";
+}
+
 function queryExplanation(source, metric, sample) {
-  const endpoint = sample.money ? "/api/market-activity/{series_id}/view" : "/api/index-series/{index_id}/view";
+  const endpoint = indexViewEndpoint(sample.money);
   const version = sample.money
     ? "activity_id、observation_id 和绑定的 price_snapshot_id"
     : "snapshot_id 和 observation_id";
@@ -102,7 +125,7 @@ function queryExplanation(source, metric, sample) {
   const result = `<pre class="wx-pre">${metric.selector} = ${sample.value} ${sample.field.unit}</pre>
     <p class="wx-muted">按交易日定位返回行 i，和原始响应的行号分别核对。</p>`;
   return `<p>${metric.read}</p><div class="wx-endpoint"><span class="wx-get">GET</span><code>${endpoint}</code></div>
-    ${section("查询条件", conditions)}${section("返回值", result)}`;
+    ${requestHeaders("GET " + endpoint)}${section("查询条件", conditions)}${section("返回值", result)}`;
 }
 
 function storedReading(source, metric, sample) {
@@ -145,7 +168,36 @@ function originalColumn(source, sample) {
 }
 
 /** 溯源步骤由指标类型和来源列决定。原始值与单位换算无需经过后端均线计算。 */
+function stockTrace(source, metric, sample) {
+  const cap = sample.price + " 元 × " + sample.shares + " 股 = " + sample.cap + " 元";
+  const inputs = traceInputs(source,metric);
+  const extra = {
+    display:()=>guideChart(metric,{...sample,inputs}),
+    api:()=>codeBox(stockApi+"\n"+metric.selector) + requestHeaders(stockApi),
+    formula:()=>inputRows(inputs),
+    table:()=>tableTrail(inputs),
+    original:()=>originalInputs(inputs)
+  };
+  const steps = [
+    ["display","chart","blue","页面展示",sample.shown + " " + metric.unit,metric.kind,
+      "个股页头与估值参考读取同一次本地计算结果。显示时保留两位小数。",metric.links],
+    ["api","terminal","teal","本地查询",metric.selector,"GET",
+      "读取所选股票的 research。报价和市值对齐实际收盘日，历史回看只选已发布行情及当时可知的报告。",["stockClient","stockPage"]],
+    ["formula","calc","amber","计算依据",metric.operation,"合成示例",
+      cap + (sample.base ? "。用该市值除以 "+sample.base+" 元，得到 "+sample.shown+" 倍。" : "。换算后为 "+sample.shown+" 亿元。"),metric.links],
+    ["table","db","violet","本地记录","price-segment · api-total-shares","SQLite",
+      "同股同日匹配已核实日线和交易所总股数。历史缺口单列，估值分母取对应财报版本。",["stockProgress","stockPage"]],
+    ["evidence","filecheck","teal","来源依据","state → document","版本",source.evidence,["stateRead","stockRepo","stockRelease"]],
+    ["original","exchange","blue","来源字段",sample.field.raw,metric.field === "shares" ? "R4a / R5b" : "P4",
+      "收盘价取 ss，总股数取同日 now_zgb。"+sample.field.rule,["stockShares","stockReports","stockFinance"]]
+  ];
+  return steps.map(([id,icon,color,name,short,badge,body,links]) =>
+    ({id,icon,color,name,short,badge,links,body:()=>`<p>${body}</p>` + (extra[id]?.() || "")}));
+}
+
 function traceSteps(source, metric, sample) {
+  if (metric.inputs) return guideTrace(source,metric,sample);
+  if (source.queries) return stockTrace(source, metric, sample);
   const {field, money, shown, i} = sample;
   const blocks = [
     {
@@ -203,6 +255,6 @@ function metricView(metric, item, cross) {
   const note = ["display","api","formula"].includes(active.id) ? `<p class="wx-muted">${metric.missing}</p>` : "";
   const panel = heading(active.icon, active.color, active.name, tag(active.badge)) +
     active.body() + following + note + references(source, active.links, jump(sourceURL(source), "查看数据源详情"));
-  return detailHeader(source, metric, cross || sourceURL(source, "flow", "request")) +
+  return detailHeader(source, metric, cross || sourceURL(source, "flow")) +
     metricPicker(source, metric) + splitView(plot, panel, "wx-chain");
 }

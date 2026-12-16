@@ -1,0 +1,175 @@
+/* 行情总览的正文。与日 K 共用标题、紧凑字号、合成示例和页内溯源。 */
+#wolf-atlas .wi-day .wi-requests {
+  margin: 12px 0 6px; align-items: baseline; justify-content: space-between;
+  gap: 4px 15px; min-height: 0;
+}
+#wolf-atlas .wi-requests + .wi-sheet { margin-top: 0; }
+#wolf-atlas .wi-fold { font-size: 12px; color: var(--wm-body); }
+#wolf-atlas .wi-fold>summary {
+  display: flex; align-items: center; gap: 6px; width: fit-content; cursor: pointer;
+  padding-block: 4px; list-style: none; color: var(--wm-sky); font-weight: 500;
+}
+#wolf-atlas .wi-fold>summary::-webkit-details-marker { display: none; }
+#wolf-atlas .wi-fold>summary .wm-i { width: 13px; height: 13px; transform: rotate(90deg); }
+#wolf-atlas .wi-fold[open]>summary .wm-i { transform: rotate(-90deg); }
+#wolf-atlas .wi-fold>div {
+  background: var(--wm-card); border: 1px solid var(--wm-rule); border-radius: 8px;
+  padding: 11px 14px; margin: 3px 0 6px; line-height: 1.7;
+}
+#wolf-atlas .wi-fold p+p { margin-top: 6px; }
+#wolf-atlas .wi-settings { flex: 1 1 300px; }
+#wolf-atlas .wi-settings>summary { margin-left: auto; color: var(--wm-quiet); }
+#wolf-atlas .wi-settings>summary :is(strong,.wm-i) { color: var(--wm-sky); font-weight: 500; }
+#wolf-atlas .wi-settings>summary strong { white-space: nowrap; }
+#wolf-atlas .wi-requests h2 { flex-shrink: 0; }
+#wolf-atlas .wi-fold .evidence, #wolf-atlas .wi-links, #wolf-atlas .wi-more .wm-topic {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; margin-top: 7px;
+}
+#wolf-atlas .wi-fold .evidence { font-size: 11.5px; font-family: var(--mono); }
+#wolf-atlas .wi-fold .evidence :is(span,b) { color: var(--wm-quiet); font-weight: 500; }
+#wolf-atlas .wi-day :is(.wi-links,.wi-data,.wi-list,.wi-fold) a { color: var(--wm-sky); }
+#wolf-atlas .wi-day :is(.wi-links,.wi-data,.wi-list,.wi-fold) .wx-link { font-size: 12px; gap: 4px; }
+#wolf-atlas .wi-day :is(.wi-links,.wi-data,.wi-list,.wi-fold,.wi-run,.wi-activity) a:hover,
+#wolf-atlas .wi-fold>summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+#wolf-atlas .wi-activity, #wolf-atlas .wi-activity>span {
+  display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--wm-quiet);
+}
+#wolf-atlas .wi-activity { flex-wrap: wrap; margin-top: 9px; }
+#wolf-atlas .wi-day .wi-quick { padding: 4px 8px; border-radius: 5px; color: var(--wm-sky); }
+#wolf-atlas .wi-quick:is([aria-current],:hover) { background: var(--wm-tint); font-weight: 550; }
+#wolf-atlas .wi-activity .wi-fold { margin-left: auto; }
+#wolf-atlas .wi-activity .wi-fold[open] { flex-basis: 100%; }
+#wolf-atlas .wi-section { margin-top: 12px; }
+#wolf-atlas .wi-section p, #wolf-atlas .wi-guide .wi-intro { margin-top: 5px; color: var(--wm-body); }
+#wolf-atlas .wi-data {
+  background: var(--wm-card); box-shadow: var(--wm-elev); border-radius: 9px; margin-top: 10px;
+  border: 1px solid var(--wm-hair); overflow: hidden;
+}
+#wolf-atlas .wi-data table { width: 100%; text-align: left; border-collapse: collapse; color: var(--wm-body); }
+#wolf-atlas .wi-data :is(th,td) { font-weight: 450; padding: 6px 14px; }
+#wolf-atlas .wi-data thead { color: var(--wm-quiet); background: var(--wm-soft); font-size: 12px; }
+#wolf-atlas .wi-data tbody tr { border-top: 1px solid var(--wm-rule); }
+#wolf-atlas .wi-data tbody th { color: var(--wm-ink); font-weight: 570; }
+#wolf-atlas .wi-data td small { display: inline-block; margin-left: 6px; }
+#wolf-atlas .wi-markets :is(th,td):last-child { text-align: right; }
+#wolf-atlas .wi-markets th span, #wolf-atlas .wi-markets td code { display: inline-block; }
+#wolf-atlas .wi-markets td a { white-space: nowrap; }
+#wolf-atlas .wi-markets td:last-child { font-weight: 600; color: var(--wm-ink); }
+#wolf-atlas .wi-guide .wi-list {
+  display: grid; grid-template-columns: 94px 1fr; gap: 8px 12px; margin: 10px 0 0; line-height: 1.65;
+}
+#wolf-atlas .wi-list dt { font-weight: 550; }
+#wolf-atlas .wi-list dd { color: var(--wm-body); margin: 0; }
+#wolf-atlas .wi-guide .wi-run { counter-reset: step; margin-top: 5px; }
+#wolf-atlas .wi-guide .wi-run li {
+  display: grid; grid-template-columns: 23px 151px 1fr; gap: 10px; align-items: start;
+  border-bottom: 1px solid var(--wm-rule); padding: 12px 0; color: var(--wm-body); line-height: 1.65;
+}
+#wolf-atlas .wi-run li::before {
+  counter-increment: step; content: counter(step); background: var(--wm-tint); color: var(--wm-blue);
+  border-radius: 6px; width: 22px; text-align: center; font-weight: 600; font-size: 12px; line-height: 22px;
+}
+#wolf-atlas .wi-run h3 a {
+  display: inline-flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 600; color: var(--wm-ink);
+}
+#wolf-atlas .wi-run h3 .wm-i { width: 12px; height: 12px; color: var(--wm-quiet); }
+#wolf-atlas .wi-run li p { font-size: 12px; margin-top: 5px; color: var(--wm-quiet); }
+#wolf-atlas .wi-run p a { color: var(--wm-sky); font-weight: 550; }
+#wolf-atlas .wi-references { border-top: 1px solid var(--wm-rule); padding: 9px 0 18px; }
+#wolf-atlas .wi-outline { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+#wolf-atlas .wi-outline strong { margin-right: 7px; }
+#wolf-atlas .wi-fold .wi-outline { margin-block: 6px; }
+#wolf-atlas .wi-more .wm-topic { margin-top: 0; }
+#wolf-atlas .wi-more>a { display: inline-block; margin-top: 8px; }
+
+/* 功能说明共用行情总览的版式。长字段和复合键只在所在的单元格内折行。 */
+#wolf-atlas .wi-feature :is(.wi-data table,.wi-data code,.wi-list dd,.wi-calculation,.wi-fold) {
+  overflow-wrap: anywhere;
+}
+#wolf-atlas .wi-feature .wi-bar { flex-wrap: wrap; }
+#wolf-atlas .wi-feature .wi-requests { margin-bottom: 0; }
+#wolf-atlas .wi-feature .wi-picker { max-width: min(55%, 300px); text-overflow: ellipsis; }
+#wolf-atlas .wi-feature .wi-data table { table-layout: fixed; }
+#wolf-atlas .wi-feature .wi-data td { font-size: 12.5px; }
+#wolf-atlas .wi-feature .wi-calls { flex-wrap: wrap; gap: 2px 12px; }
+#wolf-atlas .wi-calls a { font-weight: 500; }
+#wolf-atlas .wi-origins thead th:first-child { width: 16%; }
+#wolf-atlas .wi-origins thead th:nth-child(2) { width: 33%; }
+#wolf-atlas .wi-origins tr:has(.wi-market[aria-current]) {
+  background: var(--wm-tint); box-shadow: inset 3px 0 var(--wm-blue);
+}
+#wolf-atlas .wi-day .wi-data .wi-market { display: block; color: var(--wm-ink); }
+#wolf-atlas .wi-day .wi-data .wi-market:is([aria-current],:hover) { color: var(--wm-blue); }
+#wolf-atlas .wi-inputs thead th:first-child { width: 17%; }
+#wolf-atlas .wi-inputs thead th:nth-child(2) { width: 26%; }
+#wolf-atlas .wi-inputs thead th:nth-child(2):nth-last-child(2) { width: auto; }
+#wolf-atlas .wi-inputs thead th:last-child { width: 17%; }
+#wolf-atlas .wi-inputs :is(th,td):last-child { text-align: right; }
+#wolf-atlas .wi-inputs td code { font: 11.5px/1.5 var(--mono); }
+#wolf-atlas .wi-inputs .wi-note { overflow-wrap: anywhere; }
+#wolf-atlas .wi-inputs .wi-note a { color: var(--wm-sky); }
+#wolf-atlas .wi-day .wi-inputs td a {
+  color: var(--wm-body); text-decoration: underline dotted var(--wm-hair); text-underline-offset: 3px;
+}
+#wolf-atlas .wi-day .wi-inputs td a:hover { color: var(--wm-sky); }
+#wolf-atlas .wi-feature .wi-list p { margin: 3px 0 0; font-size: 12px; color: var(--wm-quiet); }
+#wolf-atlas .wi-feature .wi-list { grid-template-columns: 138px minmax(0,1fr); }
+#wolf-atlas .wi-feature .wi-calculation>div:first-child { max-width: 42%; }
+#wolf-atlas .wi-feature .wi-calculation strong { font-size: 18px; }
+#wolf-atlas .wi-feature .wi-step>summary { grid-template-columns: 25px 74px minmax(0,1fr) 16px; }
+#wolf-atlas .wi-feature .wi-step>summary code { overflow-wrap: anywhere; }
+@container spread (max-width:680px) {
+  #wolf-atlas .wi-guide .wi-run li { grid-template-columns: 23px 1fr; gap: 4px 9px; padding-block: 10px; }
+  #wolf-atlas .wi-run li div { grid-column: 2; }
+  #wolf-atlas .wi-guide .wi-list { grid-template-columns: 76px 1fr; }
+  #wolf-atlas .wi-data :is(th,td) { font-size: 12px; padding-inline: 9px; }
+  #wolf-atlas .wi-data td small { display: block; margin: 0; }
+  #wolf-atlas .wi-outline { grid-template-columns: 1fr; }
+  #wolf-atlas .wi-feature .wi-list { grid-template-columns: 100px minmax(0,1fr); }
+  #wolf-atlas .wi-feature .wi-data :is(th,td) { padding: 6px 9px; font-size: 12px; }
+}
+@container spread (max-width:590px) {
+  #wolf-atlas .wi-feature .wi-data thead {
+    position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+  }
+  #wolf-atlas .wi-feature .wi-data :is(table,tbody) { display: block; }
+  #wolf-atlas .wi-feature .wi-data tbody tr {
+    display: grid; padding: 8px 10px; gap: 3px 9px; grid-template-columns: minmax(0,1fr) auto;
+  }
+  #wolf-atlas .wi-feature .wi-data tbody tr:first-child { border-top: 0; }
+  #wolf-atlas .wi-feature .wi-data tbody :is(th,td) { padding: 0; width: auto; grid-column: 1 / -1; }
+  #wolf-atlas .wi-feature .wi-origins th { font-size: 13px; }
+  #wolf-atlas .wi-feature .wi-inputs tbody th { grid-column: 1; }
+  #wolf-atlas .wi-feature .wi-inputs tbody td:last-child {
+    grid-area: 1 / 2; max-width: 42cqw; color: var(--wm-ink); font-weight: 550;
+  }
+  #wolf-atlas .wi-feature .wi-inputs td:nth-child(2)::before { content: "字段　"; color: var(--wm-quiet); }
+  #wolf-atlas .wi-feature .wi-inputs td:nth-child(3):not(:last-child)::before { content: "本地　"; color: var(--wm-quiet); }
+}
+@container spread (max-width:495px) {
+  #wolf-atlas .wi-activity .wi-fold { flex-basis: 100%; }
+  #wolf-atlas .wi-day .wi-requests { display: block; }
+  #wolf-atlas .wi-settings>summary { margin: 1px 0 0; padding-bottom: 1px; }
+  #wolf-atlas .wi-guide .wi-list { grid-template-columns: 1fr; gap: 2px; }
+  #wolf-atlas .wi-list dt:not(:first-child) { margin-top: 7px; }
+  #wolf-atlas .wi-data table { table-layout: fixed; }
+  #wolf-atlas .wi-data :is(th,td) { padding: 6px; }
+  #wolf-atlas .wi-data :is(th,td):first-child { width: 18%; }
+  #wolf-atlas .wi-data :is(th,td):nth-child(2) { width: 44%; }
+  #wolf-atlas .wi-markets :is(th,td):nth-child(2) { width: 32%; }
+  #wolf-atlas .wi-markets :is(th,td):nth-child(3) { width: 26%; }
+  #wolf-atlas .wi-markets :is(th,td):last-child { width: 24%; }
+  #wolf-atlas .wi-markets th span { white-space: nowrap; }
+  #wolf-atlas .wi-day .wi-data td code { overflow-wrap: normal; }
+  #wolf-atlas .wi-picker { max-width: 55%; text-overflow: ellipsis; }
+  #wolf-atlas .wi-feature .wi-calculation>div:first-child { max-width: none; }
+  #wolf-atlas .wi-feature .wi-data tbody td code { overflow-wrap: anywhere; }
+  #wolf-atlas .wi-feature .wi-list { grid-template-columns: 1fr; }
+}
+@container spread (max-width:490px) {
+  #wolf-atlas .wi-feature .wi-step>summary { grid-template-columns: 25px minmax(0,1fr) 16px; }
+}
+@container spread (max-width:375px) {
+  #wolf-atlas .wi-guide .wi-trace .wi-bar small { display: none; }
+  #wolf-atlas .wi-data :is(th,td) { padding: 5px; }
+}

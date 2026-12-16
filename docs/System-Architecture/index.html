@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>系统架构图 · TheWolf</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../Project-Map/assets/map.css">
+  <link rel="stylesheet" href="../guide-assets/reader.css">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+<div id="wolf-atlas" data-doc="System-Architecture">
+  <header class="reader-top"></header>
+  <main id="content" class="paper">
+    <noscript>请开启浏览器 JavaScript，以便直接读取同目录内的文档清单。</noscript>
+    <h1>系统架构图</h1>
+    <p class="lede">从页面到本地服务，再追到保存的事实和来源。选择节点可查看职责、关联方向和代码位置。</p>
+    <div class="line">
+      <nav class="switches" id="diagrams" aria-label="架构图"></nav>
+      <div class="links"><a href="../Architecture-V0.1.md">架构正文</a><a href="../Data-Model-V0.1.md#data-reading">字段目录</a></div>
+    </div>
+    <section class="panel" id="scene" aria-label="交互关系图">
+      <div class="plot-key" id="legend"></div>
+      <div id="plot" class="dotted">
+        <svg id="arrows" aria-hidden="true"></svg>
+        <div id="nodes" role="group" aria-label="选择节点"></div>
+      </div>
+      <div class="info" id="info" aria-live="polite"></div>
+    </section>
+    <div class="links rule" id="context"></div>
+  </main>
+  <footer class="reader-foot"></footer>
+</div>
+<script src="../Project-Map/assets/icons.js"></script>
+
+<script src="../guide-assets/reader.js"></script>
+<script src="diagrams.js"></script>
+</body>
+</html>

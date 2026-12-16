@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>指标口径对照 · TheWolf</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../Project-Map/assets/map.css">
+  <link rel="stylesheet" href="../guide-assets/reader.css">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+<div id="wolf-atlas" data-doc="Metric-Comparison">
+  <header class="reader-top"></header>
+  <main id="content" class="paper">
+    <noscript>请开启浏览器 JavaScript，以便直接读取同目录内的文档清单。</noscript>
+    <h1>指标口径对照</h1>
+    <p class="lede">两个数字看起来很像，先核对统计对象、日期和单位。示例由项目地图的合成记录分别计算，不能当作同一批实际行情相减。</p>
+    <div class="line"><div id="groups" class="switches" role="group" aria-label="选择主题"></div>
+      <a class="pick" href="#custom" id="choose"></a>
+    </div>
+    <div id="topics" role="group" aria-label="常见对照"></div>
+    <section class="panel" id="customise" hidden aria-label="自选两个指标">
+      <div class="pick-search"><label for="query">查找指标</label>
+        <input id="query" type="search" autocomplete="off" placeholder="输入名称、页面、来源或字段">
+        <small id="matches" aria-live="polite"></small>
+      </div>
+      <div class="pick-cols">
+        <label>第一项<select id="left"></select></label>
+        <label>第二项<select id="right"></select></label>
+      </div>
+    </section>
+    <section class="panel" id="matrix" aria-label="逐项对照"></section>
+    <div class="links rule" id="go"></div>
+  </main>
+  <footer class="reader-foot"></footer>
+</div>
+<script src="../Project-Map/assets/icons.js"></script>
+<script src="../Project-Map/data/features.js"></script>
+<script src="../Project-Map/data/sources.js"></script>
+<script src="../Project-Map/data/metrics.js"></script>
+<script src="../Project-Map/assets/links.js"></script>
+<script src="../Project-Map/assets/map.js"></script>
+<script src="../Project-Map/assets/source.js"></script>
+<script src="../Project-Map/assets/guide.js"></script>
+<script src="../Project-Map/assets/metric.js"></script>
+<script src="../guide-assets/reader.js"></script>
+<script src="compare.js"></script>
+</body>
+</html>

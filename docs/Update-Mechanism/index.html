@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>数据更新机制 · TheWolf</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../Project-Map/assets/map.css">
+  <link rel="stylesheet" href="../guide-assets/reader.css">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+<div id="wolf-atlas" data-doc="Update-Mechanism">
+  <header class="reader-top"></header>
+  <main id="content" class="paper">
+    <noscript>请开启浏览器 JavaScript，以便直接读取同目录内的文档清单。</noscript>
+    <h1>数据更新机制</h1>
+    <p class="lede">打开行情页先读本地。只有确认下载、已启用的后台任务或单独执行的采集工具才可能发出外部请求。</p>
+    <div class="line"><h2 id="schedule">一天中的检查时间</h2>
+      <div class="switches" id="calendar" role="group" aria-label="模拟交易日历">
+        <button type="button" aria-pressed="true">交易日</button><button type="button" aria-pressed="false">非交易日</button>
+      </div>
+    </div>
+    <section class="panel dotted" aria-labelledby="schedule">
+      <div class="axis-key"><span>北京时间 · 按先后排列</span><span>条件检查</span><span>日期边界</span></div>
+      <div id="hours" role="group" aria-label="选择时间看条件"></div>
+      <div id="explain" aria-live="polite"></div>
+    </section>
+    <p class="hint" id="schedule-hint"></p>
+    <div class="line"><h2 id="policies">按资料查更新规则</h2>
+      <div class="switches" id="filter" role="group" aria-label="按触发方式筛选"></div>
+    </div>
+    <section class="panel" aria-labelledby="policies">
+      <div class="columns labels" aria-hidden="true"><span>资料与任务</span><span>什么时候触发</span><span>每次处理什么</span><span>请求与额度</span></div>
+      <div id="rules"></div>
+    </section>
+    <p class="hint">一张更新单可以对应零次或多次外部发送。点击表格中的一行可查看首次下载、日常补缺、重试和中断处理。来源详情沿用项目地图。</p>
+    <div class="links rule" id="related"></div>
+  </main>
+  <footer class="reader-foot"></footer>
+</div>
+<script src="../Project-Map/assets/icons.js"></script>
+<script src="../Project-Map/data/sources.js"></script>
+<script src="../guide-assets/reader.js"></script>
+<script src="updates.js"></script>
+</body>
+</html>
