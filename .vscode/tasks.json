@@ -1,0 +1,62 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "TheWolf 前端 5173",
+      "type": "process",
+      "command": "npm",
+      "args": [
+        "--prefix",
+        "apps/desktop",
+        "run",
+        "frontend"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "TheWolf 后端 8000",
+      "type": "process",
+      "command": "npm",
+      "args": [
+        "--prefix",
+        "apps/desktop",
+        "run",
+        "backend"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    },
+    {
+      "label": "TheWolf 前后端一起启动",
+      "type": "process",
+      "command": "npm",
+      "args": [
+        "--prefix",
+        "apps/desktop",
+        "run",
+        "start"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      }
+    }
+  ]
+}

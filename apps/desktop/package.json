@@ -7,6 +7,8 @@
     "start": "node scripts/start_fixed.mjs",
     "start:fixed": "node scripts/start_fixed.mjs",
     "dev": "node scripts/start_fixed.mjs",
+    "frontend": "node scripts/frontend.mjs",
+    "backend": "../../python/.venv/bin/python -B ../../python/run_backend.py",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
