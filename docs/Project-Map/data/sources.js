@@ -1193,8 +1193,8 @@ fundSource({
   policy:[["每次","沪市一基金一统计日。深市按月内缺口分段和分页，手动跨日查询若仅当天未出可单查当天。"],["间隔",fundWait],...fundRetry,["空表","手动单只同步、目标为当天且单日请求合法空表时才可短暂复查。错码错日走校验失败，盘后单没有这项空表复查。"],["按月",fundMonth]],
   trial:{label:"仅算一只基金三天连续份额缺口，深市假设同月一页可容纳。",cases:[["沪市",3,"一个统计日一次。"],["深市",1,"同一个连续缺口一次。"],["深市只差今天",2,"先取一段，合法结果只缺今天，再查今天一次。"],["已齐",0,"按交易日和已存份额跳过。"]],note:"额外页面、网络重试、当日合法空表的复查、净值和公告另计。"},
   flow:[
-    fundPoint,step("request","补日终份额缺口","send","从本地按月、交易日和字段查缺。沪市逐日、深市按段再分页。名为「规模」的列还要分清单位是份还是金额。",["fundSync","fundShares","fundSzRows"],exception("retry","当日尚未发布","合法空表仅在符合条件的单日当日手动单复查。其他日期继续留缺，不能填零。"+fundMonth,["fundLate","fundSync",...fundSend],"refresh")),
-    step("check","匹配前一交易日和折算","check","原始差等于当日份额减前一交易日份额。比较前先核对两日的挂牌类别、统计范围和单位，再按已知折算比例调整前日基数。",["fundScope","fundDaily","fundConversion"],exception("uncertain","未确认或疑似折算","普通无疑点时单只页允许暂按 1 估算并标注。只有计划、比例冲突、疑似反向跳变等情况保留缺口。观察池只用已核实口径。",["fundConversion","fundReviewUI"])),
+    fundPoint,step("request","补日终份额缺口","send","只按单只记录逐月、逐交易日和字段查缺。旧池已有同日同值时，首次取得的单只份额仍要保存。沪市逐日、深市按段再分页。名为「规模」的列还要分清单位是份还是金额。",["fundFactRows","fundSync","fundShares","fundSzRows"],exception("retry","当日尚未发布","合法空表仅在符合条件的单日当日手动单复查。其他日期继续留缺，不能填零。"+fundMonth,["fundLate","fundSync",...fundSend],"refresh")),
+    step("check","匹配前一交易日和折算","check","原始差等于当日份额减前一交易日份额。比较前先核对两日的挂牌类别、统计范围和单位，再按已知折算比例调整前日基数。单只详情和下载回执按实际份额日期另核对普通日、折算及尾差凭据。",["fundScope","fundDaily","fundConversion","fundEvidence"],exception("uncertain","未确认或疑似折算","普通无疑点时单只页允许暂按 1 估算并标注。只有计划、比例冲突、疑似反向跳变等情况保留缺口。观察池只用已核实口径。",["fundConversion","fundReviewUI"])),
     step("save","保留原值和依据","db","份额、净值、公告范围和事件原件各有版本。估算申赎金额是本地计算值。",["fundSaveBatch","fundGaps"]),
     step("read","计算日值与区间小计","calc","可比份额差乘当日原始单位净值。5、20、60 日分别核算，完整 n 日需 n+1 个份额基点。单只页只合计币种、范围一致的有效日，标明小计、有效天数和估算日。真实零值计入。",["fundFlowTotals","fundDaily","fundShareUI"])
   ]
@@ -1383,7 +1383,7 @@ function poolGuide(data) {
     exchange:"本地观察池",note:"示例成员、数值和版本均为合成数据，不能据此判断真实资金方向。",...data});
 }
 const poolVersionStep = step("window","锁定名单与日值版本","calendar","按成员核对覆盖期、上市日、交易日与可知日。当前目录缺少成员时按固定名单的交易所和代码定位，不依赖自选或浏览记录。档案也缺上市日时，核对发布中的上市日凭据。净值按归属日判断，上市前净值不能触发切换或重建覆盖。非负份额、正净值或有效收盘可触发切换，沪市只认日 K 收盘。仅有档案、公告或基准时沿用原发布，已清空的行情不恢复。成员事实序号与指纹、目录版本和公告覆盖共同决定版本。历史更正同样会使缓存失效。",["poolVersion","fundProfileVersion","poolListing","poolDay","poolStore"]);
-const poolRequest = step("request","同一版本读取成员日值","db","在同一读事务核对成员身份与版本，释放读锁后校验。已切换的成员只读单只日值，原发布中晚到的份额不能补缺或覆盖新值。观察池也不另建行情副本。",["poolVersion","poolData","poolClient"],exception("retry","版本冲突或缺值","版本变更重新读当前快照。资料不足保留当日缺口和原因，不沿用前一日，不自动触发网络取数。",["poolData","poolRead"],"refresh"));
+const poolRequest = step("request","同一版本读取成员日值","db","在同一读事务核对成员身份与版本，释放读锁后校验。切换前可展示原发布，切换后单只详情和观察池只读单只日值。旧池晚到的份额不能补缺或覆盖新值。观察池也不另建行情副本。",["poolVersion","poolData","fundFallback","fundRead","poolClient"],exception("retry","版本冲突或缺值","版本变更重新读当前快照。资料不足保留当日缺口和原因，不沿用前一日，不自动触发网络取数。",["poolData","poolRead"],"refresh"));
 poolGuide({
   id:"pool-member",feature:"fund-flows/member",related:["fund-flows/flow"],title:"单只走势与净流入",code:"成员日值",
   refs:{daily:"R21b / R21c",adjust:"R11 / R21h"},see:["etf-shares","etf-nav","etf-quotes","pool-events","pool-flow","pool-context","pool-batch"],
@@ -1553,7 +1553,7 @@ const consoleScope = "GET /api/data-console/preview?kinds=price,shares,finance&p
 const consoleUsage = stockRecord("usage","逐证书用量","mairui-certificate:{证书标识}:{北京时间日期}","证书标识由本机服务按实际证书区分，界面只收到别名、所属账号标识、上限和计数。不记录或展示私有证书原文。",["quotaLocal","stockLimit"]);
 const consoleLegacy = stockRecord("legacy","旧账预留","mairui-used:{北京时间日期}","原有不能归属到某张证书的日用量，单列并在实际发送前预留。既不摊派，也不重复计入各证书已用。",["quotaOld","stockLimit"]);
 const consoleRunRecord = stockRecord("run","原任务","console-run:{请求号}","保存发起时刻、意图、范围、标题与任务证书标识。按时间从新到旧，重复同号同意图查回原单，不重复受理。",["consoleRuns","consoleStart"]);
-const consoleItemRecord = stockRecord("item","任务分项","console-item:{请求号}:{标的}:{资料种类}","每只标的每类资料一项，核对确认窗口、完成分表、已补日期、复用数、状态和实际使用的麦蕊次数。",["consoleItems","consoleResults"]);
+const consoleItemRecord = stockRecord("item","任务分项","console-item:{请求号}:{标的}:{资料种类}","每只标的每类资料一项。新分项以 asset_kind 固定股票或 ETF 身份，kind 表示资料种类。核对确认窗口、完成分表、已补日期、复用数、状态和实际使用的麦蕊次数。",["consoleItems","consoleResults"]);
 const consoleReadRule = "页面只读本机服务。盘点先锁定同一批版本和已有任务，释放读锁后核对覆盖。合成示例不访问实际目录、证书文件或工作库。";
 const consoleProof = "按 stock-lookup-v1 域与业务键在 state 取版本引用，再由 document、node、node_edge 还原。ETF 日值另从 etf_query_fact 和覆盖回执核对。界面计数、计划和预计余量是派生结果。";
 const consolePoll = "前台可见时，任务更新间隔从 1.6 秒起，无变化逐步延长，最长 15 秒。空闲时每 15 秒读，磁盘未就绪时每 3 秒读，读取失败约 5 秒后再查。";
@@ -1563,7 +1563,7 @@ function consoleGuide(id,title,code,data) {
 }
 const inventoryStore = record("stock","个股缓存","state → document · api-prices / price-segment / api-finance","按证券和当前口径核对已发布日线、已核分段、交易所股本、财报与公告版本。日期集合去重，saved_at 取可验证的最近入库时刻。",["consoleStocks","consoleInputs"]);
 const inventoryFund = record("fund","ETF 缓存","etf_query_fact · etf_query_segment · etf_query_gap","按基金和本次盘点的 ordinal 上限查已存事实。交易日、披露回执和已知报告期分别确定缺口。还需核对原件完整性。",["consoleFunds","consoleInputs","fundSaveBatch"]);
-const consoleFix = step("window","固定本次盘点范围","db","在同一读事务固定目录、任务、用量和资料版本，以及 ETF 事实追加序号上限和月回执。分批核实后再按各自的日期条件统计。",["consoleInputs","consoleRead"]);
+const consoleFix = step("window","固定本次盘点范围","db","在同一读事务固定目录、任务、用量和资料版本，以及 ETF 事实追加序号上限和月回执。旧池可以证明本地有缓存，不能证明单只资料已齐。",["consoleInputs","consoleRead"]);
 consoleGuide("inventory","缓存清单与本机占用","本地盘点",{
   see:["preview","history","runs","quota","catalog","fund-list"],
   calls:[
@@ -1588,7 +1588,7 @@ consoleGuide("inventory","缓存清单与本机占用","本地盘点",{
   trial:{label:"统计本地页面打开后的外部取数。",cases:[["首次盘点",0,"先看 quick，再读完整清单。"],["筛选或展开",0,"浏览器过滤本地结果。"]],note:"本地服务读取和外部行情请求分开计数。"},
   flow:[consoleFix,
     step("request","先读已核实的首批","send","完整清单未就绪时，inventory_pending 表示需要接着读取。总计和批量操作等完整结果返回后启用。",["consoleClient","consoleRead","consoleListUI"],exception("retry","读取中断","可见状态下读取失败稍后再查。磁盘尚未盘点成功的读数留空。不能从几条先返回的行推算全量。",["consoleUI","consoleDisk"],"refresh")),
-    step("check","按资料类型分别找缺口","check","股票核行情、同日股本和已知披露期。ETF 日行情检查四价量额，份额按交易日，净值参考实际披露回执及目标日，组合查已知报告。",["consoleStocks","consoleFunds"],exception("unknown","日历或原件待核","只限制依赖未核日历或异常原件的项目，保留可用缓存和错误原因。不能用当前时间推算应披露的所有报告。",["consoleFunds","consoleSelect"])),
+    step("check","按资料类型分别找缺口","check","股票核行情、同日股本和已知披露期。现行分段核对上市和停牌凭据，旧格式只有日值时按实际保存区间盘点。ETF 日行情检查四价量额，份额按交易日，净值参考实际披露回执及目标日，组合查已知报告。",["consoleStocks","stockCalendarEvidence","consoleFunds"],exception("unknown","日历或原件待核","只限制依赖未核日历或异常原件的项目，保留可用缓存和错误原因。不能用当前时间推算应披露的所有报告。",["consoleFunds","consoleSelect"])),
     step("disk","读取最近磁盘占用","db","服务按配置盘点普通文件，排除重复项。显示十进制 GB 和相对 150 GB 软上限的进度，不触发清理。",["consoleDisk","consoleSize","consoleUI"]),
     step("read","显示数量和待补明细","list","至少有一种已存资料才进入缓存口径。待处理按标的，待补按资料种类，展开后按实际缺日或报告期查看。",["consoleInventory","consoleKindsUI","consoleListUI"])
   ]
@@ -1614,10 +1614,10 @@ consoleGuide("preview","更新预览与预计请求","预览范围",{
     {...record("scope","即时预览","DataConsole._plan_items → preview_id","本机即时生成，预览不创建任务也不扣额。先对目录和资料版本核查，提交时再比对，只有受理才按请求号保存记录。",["consoleSelect","consolePlan","consoleStable"]),tag:"即时计算"},
     stockRecord("finance","分表状态","api-mairui:{证券}:… · console-item:{请求号}:{证券}:finance","结合已存分表及已完成项，按披露更正和计划限制生成 allowed_tables 与起点。",["finRequest","consolePlan"]),consoleUsage
   ],
-  policy:[["范围","单只默认选择适用资料，批量默认行情和份额。可以加选财报、净值、持仓。仅有目录的标的不进入批量。"],["重读","勾选改变时重新预览。服务忙、存储暂不可用或临时读取错误时从 1.6 秒起翻倍等待，最多 15 秒。预览超时 180 秒。"],["版本","最终事务核对 data_version。变化时重算盘点一次，再变化则提示稍后重读。"]],
+  policy:[["范围","单只默认选择适用资料，批量默认行情和份额。可以加选财报、净值、持仓。仅有目录的标的不进入批量。已从当前挂牌目录移除的 ETF 保留本地缓存，在预览里标明跳过。"],["重读","勾选改变时重新预览。服务忙、存储暂不可用或临时读取错误时从 1.6 秒起翻倍等待，最多 15 秒。预览超时 180 秒。"],["版本","最终事务核对 data_version。变化时重算盘点一次，再变化则提示稍后重读。"]],
   trial:{label:"试算计划中预计麦蕊请求数，预览本身消耗为 0。",cases:[["只选行情",0,"没有麦蕊财报分表。"],["三张待取",3,"一只股票尚有三张分表，其他项目不计麦蕊。"],["已完成两张",1,"同样的计划只剩一张待取。"]],note:"次数只用于估算。失败重试按实际发送另计。"},
   flow:[consoleFix,
-    step("request","按勾选生成本地预览","send","按缓存和适用的资料筛选。检查依赖的日历和完整性后，选择标的与资料组合，计算日常或历史范围。",["consoleSelect","consolePreview","consolePlan"],exception("retry","盘点并发变化","先在事务外完成昂贵的覆盖检查。最终核对期间若有其他连接提交，重算盘点一次。仍在变化则停止并要求重读。",["consoleStable","consoleUI"],"refresh")),
+    step("request","按勾选生成本地预览","send","按缓存和适用的资料筛选。跳过已移出挂牌目录的 ETF，用 scope_notes 说明原因，其余标的照常办理。检查依赖的日历和完整性后，选择标的与资料组合，计算日常或历史范围。",["consoleSelect","consolePreview","consolePlan"],exception("retry","盘点并发变化","先在事务外完成昂贵的覆盖检查。最终核对期间若有其他连接提交，重算盘点一次。仍在变化则停止并要求重读。",["consoleStable","consoleUI"],"refresh")),
     step("calculate","按剩余分表估算","calc","标的按身份去重，资料按组合计，麦蕊只计财报允许的剩余分表。预览不扣额。",["consolePlan","finRequest"]),
     step("confirm","受理前再核原范围","filecheck","逐项复核日期、缺日、财报版本、基金范围、所选证书和预计量。只有符合原预览才可进入更新队列。",["consoleStart","consoleStable"],exception("expired","预览失效","范围或证书变化时重新显示明细，不能沿用旧预览或自动扩大范围。没有合适资料项时不能开始。",["consoleStart","consolePlanUI"])),
     step("read","区分估计和实际使用","chart","页面分别列标的数、预估麦蕊次数与该证书可用量。旧账另预留；余量不够只影响相关财报，其他来源独立更新。",["consolePlanUI","stockLimit"])
@@ -1650,7 +1650,7 @@ consoleGuide("history","日常补缺与补齐历史","行情窗口",{
   policy:[["范围","daily 只接续近期，history 单独选择和预览。控制台的行情与份额范围分别记录，不能扩大到预览之外。"],["发送","预览不访问外部。建单后各市场按原渠道分批，不设新的统一间隔。沪市按适配器的窗口，深市股票用 tab1、基金用 tab2，份额另取。"],["失败","日历、原件或口径不明时保留已核实内容，记录待补原因。先保存已核实行，缺少当日股本单独等待。"]],
   trial:{label:"假设本例深市股票日期都在现行表，缺口互相独立且各自一页。只计日行情。",cases:[["只看预览",0,"仅在本机计算窗口。"],["日常",1,"12 月 11 日至 14 日可在五个自然日内一次查完。"],["补齐历史",2,"再单独取 12 月 3 日的早期缺口。"]],note:"示例不含查分界、分页、股本、失败重试。各所规则见对应资料。"},
   flow:[consoleFix,
-    step("request","按范围生成缺日表","calendar","股票使用最近已存行情与分段，基金日线和份额各按自身覆盖。日常模式下基金的上一条若仍缺字段，从该日重新核对。",["consoleWindows","stockWindows"],exception("retry","日历或版本无法核对","跳过受影响项并保留说明。预览前后的日期、缺口或证书发生实质变化时不能使用旧计划。",["consoleSelect","consoleStable"])),
+    step("request","按范围生成缺日表","calendar","股票从发布、同来源首个分段和本版补缺记录核对上市日及停牌凭据。基金日线和份额各按单只覆盖。日常模式下基金的上一条若仍缺字段，从该日重新核对。",["consoleWindows","stockWindows","stockCalendarEvidence","fundFactRows"],exception("retry","日历或版本无法核对","跳过受影响项并保留说明。预览前后的日期、缺口或证书发生实质变化时不能使用旧计划。",["consoleSelect","consoleStable"])),
     step("check","只在确认日期内补取","check","按原口径排除已核实日期、上市前和有证据的停牌。控制台 ETF 分开保存净值、持仓与行情。深市行情有有效前收时一并保存，缺前收不重复下载。",["consoleDaily","consoleEtf","stockWindows"],exception("capital","当日股本待发布","优先保存有效行情。已确认同一证券的股本暂时落后时，同批先办其他资料，再按当日允许的时间单独复查股本。",["jobRecheck","consoleQueue","consoleDaily"],"time","violet")),
     step("save","分段保存，核齐发布","db","股票分段和价格发布版独立。历史尚有空档时可以已完成本次计划内的日期。ETF 将有效事实和覆盖回执按批保留。",["stockProgress","consoleDaily","fundSaveBatch"]),
     step("read","分别列实补和复用","list","本单结果以实际保存日期和复用量为准。先前遗漏的交易日继续保留在清单中，不能用本单成功证明全部历史已齐。",["consoleResults","consoleScopeUI","consoleRunUI"])
@@ -1681,7 +1681,7 @@ consoleGuide("runs","更新记录和可重试项","任务状态",{
   trial:{label:"只数本地订单新建次数。",cases:[["首次受理",1,"创建一笔任务，分两项办理。"],["同号查回",0,"找到原回执，不产生新单。"],["重试失败项",1,"新单只引用仍可重试的原失败项。"]],note:"实际对外发送按分项另计。"},
   flow:[
     step("window","核实请求与预览","filecheck","查原请求，再核执行范围。若已有其他任务或范围不符，不能并行重建同一批。受理后保存订单与各分项。",["consoleStart","consoleItems"],exception("uncertain","回执未确认","客户端先查任务记录。写入结果未知时保留原请求号，先核对原单，不能无条件更换请求号。",["consoleSend","consoleClient"])),
-    step("request","排队逐项执行","send","同一批先行情、份额、净值，再办财报和持仓。委托已确认渠道，项目分开记结果。仅股本尚未发布的分项进入等待队列。",["consoleQueue","consoleDaily","consoleEtf"],exception("retry","只重试未完成项","检查最近一次同标的同类别任务。排除已补齐、原范围缺失、结果不明、日历未核和无原证书余量的项。重试不扩大范围，也不改用另一张证书。",["consoleRetry","consoleStart"],"refresh")),
+    step("request","排队逐项执行","send","同一批先行情、份额、净值，再办财报和持仓。执行前复核受理时的类型，ETF 移出挂牌目录后该项停止，不能转股票行情。仅股本尚未发布的分项进入等待队列。",["consoleQueue","consoleExecute","consoleDaily","consoleEtf"],exception("retry","只重试未完成项","检查最近一次同标的同类别任务。排除 ETF 已移出目录、已补齐、原范围缺失、结果不明、日历未核和无原证书余量的项。重试不扩大范围，也不改用另一张证书。",["consoleRetry","consoleStart"],"refresh")),
     step("save","保存分项实际结果","db","记录新增日期、已核实并复用的数量、分项状态、失败原因和实发用量。额度暂停只影响对应麦蕊分项。",["consoleItems","consoleMairui"],exception("stop","任务中断","重开服务后，原排队项标明尚未发送，执行中项标记结果待核。旧任务无足够范围明细时需重新预览。",["consoleRuns","consoleRetry"])),
     step("read","汇总已处理和实际次数","list","更新中只表示还有排队或执行中的项目。已处理数量包含失败、暂停，整批是否还有未完成项需看各项状态。",["consoleResults","consoleRunUI"])
   ]
