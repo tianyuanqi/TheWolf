@@ -24,7 +24,7 @@ from .repository import Loaded, Repository
 @dataclass(frozen=True)
 class Selection:
     revision: str
-    members: dict[str, str]
+    members: dict[str, tuple[dict, str | None]]
     notices: dict[str, list]
     complete_pool: bool
     daily_bounds: tuple[str, str] | None
@@ -78,6 +78,14 @@ def version(c: Connection, published: dict | None, today: str) -> dict | None:
     return dict(published, daily_revision=fixed.revision)
 
 
+def _published_listings(docs: Documents, manifest: dict) -> dict[str, str]:
+    """只读已发布的上市日凭据。成员启用日不能代替上市日。"""
+    fields = docs.fields(docs.reference(manifest["evidence_ref"]).node_id)
+    if "listings" not in fields:
+        return {}
+    return {row["member_id"]: row["listed_on"] for row in docs.decode(fields["listings"])}
+
+
 def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
     """冻结已发布的成员与各自追加序号。旧日期更正也能使页面缓存失效。"""
     if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
@@ -89,7 +97,8 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
     manifest = docs.get(snapshot)
     config = Configuration.parse(docs.get(manifest["configuration_ref"]))
     pool, _ = config.selected(manifest["selection_at"])
-    exchanges = {"上海证券交易所": ".SH", "深圳证券交易所": ".SZ"}
+    exchanges = {"上海证券交易所": "SH", "深圳证券交易所": "SZ"}
+    listings = None
     members, heads, notices = {}, {}, {}
     starts, ends = [], []
     start = None if metadata_only else c.execute(
@@ -101,18 +110,32 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
         if "as_of" in fields:
             catalog_day = docs.decode(fields["as_of"])
         if catalog_day and catalog_day <= today:
-            wanted = {m.code + exchanges[m.exchange] for m in pool.members if m.exchange in exchanges}
+            wanted = {m.code + "." + exchanges[m.exchange] for m in pool.members if m.exchange in exchanges}
             funds = {f["id"]: f for f in docs.matching_items(fields["funds"], "id", wanted)}
     for member in pool.members:
         if member.exchange not in exchanges:
             continue
-        sid = member.code + exchanges[member.exchange]
+        market = exchanges[member.exchange]
+        sid = member.code + "." + market
+        fund = funds.get(sid)
+        if fund and (fund["code"] != member.code or fund["market"] != market):
+            raise FlowError("etf_unknown_member")
         rows = c.execute("""SELECT as_of,public_day,payload FROM etf_query_fact
             WHERE fund=? AND kind='profile' AND as_of<=? AND public_day<=?
             AND json_extract(payload,'$.listed') IS NOT NULL ORDER BY ordinal""", (sid, today, today))
         profiles = ((on, public, json.loads(payload)) for on, public, payload in rows)
-        identity, _ = visible_profile(funds.get(sid, {}), catalog_day, profiles, today)
+        identity, _ = visible_profile(fund or {}, catalog_day, profiles, today)
         listed = identity.get("listed")
+        identity_day = catalog_day
+        if fund is None:
+            # 目录只含当前挂牌基金。固定池的身份不依赖收藏、浏览记录或股票换码。
+            fund = dict(id=sid, code=member.code, market=market, name=member.name)
+            identity_day = instant(manifest["selection_at"]).astimezone(SHANGHAI).date().isoformat()
+            if not listed and identity_day <= today:
+                if listings is None:
+                    listings = _published_listings(docs, manifest)
+                listed = listings.get(member.id)
+                fund["listed_on"] = listed
         first = _daily_date(c, sid, start, today, listed=listed)
         if not first:
             continue
@@ -122,7 +145,7 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
         head = c.execute("SELECT ordinal,fingerprint FROM etf_query_fact WHERE fund=? "
                          "AND public_day<=? ORDER BY ordinal DESC LIMIT 1", (sid, today)).fetchone()
         if head:
-            members[member.id] = sid
+            members[member.id] = (fund, identity_day)
             notices[sid] = sorted(notice_coverage(checkpoints(c, sid)))
             heads[sid] = tuple(head)
     if not heads:
@@ -155,21 +178,17 @@ def load(repository: Repository, store: StockRepository, snapshot: str, revision
         fixed = selection(c, snapshot, today)
         if fixed is None or fixed.revision != revision:
             raise FlowError("etf_snapshot_changed")
-        catalog, funds = store.etf_catalog(c)
         bounds = fixed.daily_bounds or c.execute("SELECT coverage_start FROM publication WHERE id=?", (snapshot,)).fetchone()
-        for member_id, sid in fixed.members.items():
-            fund = funds.get(sid) or store.identity(c, sid)
-            if fund["id"] != sid or fund["code"] + "." + fund["market"] != sid:
-                raise FlowError("etf_unknown_member")
-            read = load_fact_rows(store, c, sid, today, review_saved_indexes=True, daily_from=bounds[0])
-            pending[member_id] = (fund, read)
+        for member_id, (fund, identity_day) in fixed.members.items():
+            read = load_fact_rows(store, c, fund["id"], today, review_saved_indexes=True, daily_from=bounds[0])
+            pending[member_id] = (fund, identity_day, read)
     # 全池共用时只需名单、规则及准入凭据，不再解码整份旧行情。
     base = repository.load(snapshot, verify=False, metadata_only=fixed.complete_pool or fixed.daily_bounds is not None)
     shared, projected = {}, {}
     latest = "" if fixed.daily_bounds else base.manifest["end"]
-    for member_id, (fund, read) in pending.items():
+    for member_id, (fund, identity_day, read) in pending.items():
         facts = list(display_facts(read(), fund["id"], today))
-        ctx = prepare_daily(fund, catalog.get("as_of"), facts, today=date.fromisoformat(today),
+        ctx = prepare_daily(fund, identity_day, facts, today=date.fromisoformat(today),
                             cutoff=today, estimates=True, dated_metrics=True,
                             # 只取份额变化与原值，不计算现金分红再投资收益。
                             notice_segments=fixed.notices[fund["id"]])

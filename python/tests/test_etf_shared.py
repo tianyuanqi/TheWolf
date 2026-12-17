@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
+from uuid import uuid4
 
 from etf_flow_fixture import configuration, stored_sample, END, AT
 from pmi.market_data.etf_flow import shared, view
@@ -76,26 +77,8 @@ class SharedTests(TestCase):
 
     def test_clear_keeps_admissions_and_only_new_daily_values_are_displayed(self):
         from pmi.market_data.storage import state
-        temp = TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        root = Path(temp.name).resolve()
-        stock = StockRepository(initialize(root))
-        store = Store(root)
-        store.initialize()
-        repo = Repository(store)
-        raw = configuration("multiple")
-        for pool in raw["pool_versions"]:
-            for member in pool["members"]:
-                if member["id"] == "lab-fund-a":
-                    member["code"] = FUND["code"]
-        with store.writer(), patch("etf_flow_fixture.configuration", return_value=raw):
-            config, inputs, evidence, dates = stored_sample(store, "multiple")
-            snapshot = repo.publish(config, evidence, inputs, end=END, selection_at=AT,
-                                    operation_key=digest("test"), expected=None)
-        today = AT[:10]
+        stock, repo, snapshot, dates, today = self.published_pool("multiple")
         with stock.transaction() as c:
-            stock.ensure_domain(c)
-            stock.write(c, "etf-catalog", dict(as_of=today, funds=[dict(FUND, listed_on=dates[0])]))
             state.write(c, "etf", "pool-metadata", snapshot, immutable=True)
             c.execute("DELETE FROM current_row WHERE domain_id='etf'")
             c.execute("DELETE FROM current_publication WHERE domain_id='etf'")
@@ -110,9 +93,11 @@ class SharedTests(TestCase):
                                           for on in dates[-4:-1]], today)
             version = shared.version(c, None, today)
         self.assertEqual(version["source_coverage"], dict(start=dates[-4], end=dates[-2]))
-        self.assertIsNone(store.current_id())
-        self.assertEqual({a.member_id for a in repo.load(snapshot).admissions},
-                         {member.id for member in config.pools[-1].members})
+        self.assertIsNone(repo.store.current_id())
+        loaded = repo.load(snapshot)
+        self.assertEqual(len(loaded.config.pools[-1].members), 5)
+        self.assertEqual({a.member_id for a in loaded.admissions},
+                         {member.id for member in loaded.config.pools[-1].members})
         current = shared.load(repo, stock, snapshot, version["daily_revision"], AT, None)
         self.assertFalse(current[0].inputs)
         actual = view.build(repo, snapshot, mode="current", period=20, end=None, group=None, server_day=today, shared=current)
@@ -145,7 +130,7 @@ class SharedTests(TestCase):
                 self.assertEqual(shared._daily_date(c, sid, None, published, latest=True), published)
                 self.assertEqual(shared._daily_date(c, sid, None, published), nav_day)
 
-    def published_pool(self):
+    def published_pool(self, name="single"):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -153,10 +138,13 @@ class SharedTests(TestCase):
         store = Store(root)
         store.initialize()
         repo = Repository(store)
-        raw = configuration()
-        raw['pool_versions'][0]['members'][0]['code'] = FUND['code']
+        raw = configuration(name)
+        for pool in raw["pool_versions"]:
+            for member in pool["members"]:
+                if member["id"] == "lab-fund-a":
+                    member["code"] = FUND["code"]
         with store.writer(), patch('etf_flow_fixture.configuration', return_value=raw):
-            config, inputs, evidence, dates = stored_sample(store)
+            config, inputs, evidence, dates = stored_sample(store, name)
             snapshot = repo.publish(config, evidence, inputs, end=END, selection_at=AT,
                                     operation_key=digest('test'), expected=None)
         today = AT[:10]
@@ -164,6 +152,55 @@ class SharedTests(TestCase):
             stock.ensure_domain(c)
             stock.write(c, 'etf-catalog', dict(as_of=today, funds=[dict(FUND, listed_on=dates[0])]))
         return stock, repo, snapshot, dates, today
+
+    def switched_view(self, stock, repo, snapshot, dates, today):
+        published = dict(publication_id=snapshot, source_coverage=dict(start=dates[0], end=END))
+        with stock.db.read() as c:
+            revision = shared.version(c, published, today)["daily_revision"]
+        current = shared.load(repo, stock, snapshot, revision, AT, None)
+        return view.build(repo, snapshot, mode="current", period=20, end=None, group=None,
+                          server_day=today, shared=current)
+
+    def test_removed_member_uses_published_identity_regardless_of_favorites(self):
+        pool = self.published_pool("multiple")
+        stock, _, _, dates, today = pool
+        sid = FUND["id"]
+        with stock.transaction() as c:
+            append_facts(c, sid, [fact("daily", on, dict(shares=100+i, nav=2))
+                                  for i, on in enumerate(dates[-2:])], today)
+        before = self.switched_view(*pool)
+        stock.set_favorite(sid, True, str(uuid4()))
+        with stock.transaction() as c:
+            stock.write(c, "etf-catalog", dict(as_of=today, funds=[dict(
+                FUND, id=FUND["code"] + ".SZ", market="SZ", listed_on=today)]))
+        favorite = self.switched_view(*pool)
+        stock.set_favorite(sid, False, str(uuid4()))
+        removed = self.switched_view(*pool)
+        self.assertEqual(len(removed["members"]), 5)
+        self.assertEqual(removed["input_version"], favorite["input_version"])
+        self.assertNotEqual(removed["input_version"], before["input_version"])
+        for result in (favorite, removed):
+            self.assertEqual([m["metrics"] for m in result["members"]], [m["metrics"] for m in before["members"]])
+            self.assertEqual(result["members"][0]["metrics"]["amount"], "2")
+
+    def test_removed_member_keeps_published_listing_after_clear(self):
+        from pmi.market_data.etf_flow.calendar import preceding_window
+        from pmi.market_data.storage import state
+
+        stock, repo, snapshot, dates, today = self.published_pool()
+        before, listed = preceding_window(dates[0], 2)
+        with stock.transaction() as c:
+            state.write(c, "etf", "pool-metadata", snapshot, immutable=True)
+            c.execute("DELETE FROM current_row WHERE domain_id='etf'")
+            c.execute("DELETE FROM current_publication WHERE domain_id='etf'")
+            stock.write(c, "etf-catalog", dict(as_of=today, funds=[]))
+            append_facts(c, FUND["id"], [fact("daily", before, {"nav": "1.12"})], today)
+            self.assertIsNone(shared.version(c, None, today))
+            append_facts(c, FUND["id"], [fact("daily", listed, {"nav": "1.15"})], today)
+            version = shared.version(c, None, today)
+        self.assertEqual(version["source_coverage"], {"start": listed, "end": listed})
+        current = shared.load(repo, stock, snapshot, version["daily_revision"], AT, None)
+        self.assertEqual(current[0].calculator.metrics("lab-fund-a", listed)["nav"], "1.15")
 
     def test_only_visible_daily_values_replace_a_published_member(self):
         """档案和公告先到、场内行情中断时仍读原发布。日值接入后不混用旧字段。"""
