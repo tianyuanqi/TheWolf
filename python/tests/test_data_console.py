@@ -1296,6 +1296,27 @@ class DataConsoleTest(unittest.TestCase):
                     saved += save_batch(store, c, sid, batch, rows, stamp)[0]
             self.assertEqual(saved, expected)
 
+    def test_new_etf_job_uses_configured_years_instead_of_saved_start(self):
+        from pmi.market_data import history_config
+
+        sid, _ = self.sz_fund_price()
+        store, downloads = self.lookup.store, self.lookup.etf_downloads
+        with store.transaction() as c:
+            catalog = store.read(c, "etf-catalog")
+            fund = next(item for item in catalog["funds"] if item["id"] == sid)
+            fund.update(established="2010-02-01", listed_on="2010-02-08")
+            store.write(c, "etf-catalog", catalog)
+        for years in (3, 5, 10):
+            with (self.subTest(years=years), patch.object(history_config, "HISTORY_YEARS", years),
+                  patch.object(downloads, "clock", return_value=NOW), patch.object(downloads.pool, "submit") as submit):
+                with store.transaction() as c:
+                    store.write(c, "etf-job:" + sid, dict(start="2021-12-02", end="2026-12-02", active=False, request="old"))
+                downloads.start(sid, str(uuid4()))
+                submit.assert_called_once()
+                with store.db.read() as c:
+                    job = store.read(c, "etf-job:" + sid)
+                self.assertEqual((job["start"], job["end"]), (f"{2026 - years}-12-03", TODAY))
+
     def test_selected_etf_material_preserves_other_fields_and_recovers(self):
         calls = []
 
