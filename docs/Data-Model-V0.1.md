@@ -282,7 +282,7 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 [单只事实表](../python/src/pmi/market_data/etf_query/download.py)以 `ordinal` 为主键，`fund` 与 `fingerprint` 组合唯一。按 `kind` 区分事实，`as_of` 与 `public_day` 分别表示资料归属日和可知日。读数还要核对 `source`、`payload` 和可用的 `original_id`。例如份额、净值和公告证据可来自不同记录。
 
-[观察池读取器](../python/src/pmi/market_data/etf_flow/shared.py)能复用单只基金资料。选择时还要核对成员范围、实际交易日、普通日或折算依据、同日净值和输入版本。`share_review` 等记录与可复核的本地回执提供核验依据。单只查询中标注的暂估值不能直接充当观察池的已核日值。对照[单日申赎](Metric-Comparison/index.html#flow)和[区间有效性](Metric-Comparison/index.html#five)。
+[观察池读取器](../python/src/pmi/market_data/etf_flow/shared.py)能复用单只基金资料。选择时按可见的目录和档案核对上市日，上市前净值保留在单只事实表中，不触发切换，也不计入清空后重建的覆盖范围。计算时还要核对成员范围、实际交易日、普通日或折算依据、同日净值和输入版本。`share_review` 等记录与可复核的本地回执提供核验依据。单只查询中标注的暂估值不能直接充当观察池的已核日值。对照[单日申赎](Metric-Comparison/index.html#flow)和[区间有效性](Metric-Comparison/index.html#five)。
 
 <a id="index-data"></a>
 

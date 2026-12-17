@@ -12,7 +12,7 @@ from ..close_results import price_download_summary
 from .history import PRICE_FIELDS, trading_dates
 from pmi.market_data.etf_flow.model import FlowError
 from pmi.market_data.stock_lookup.sources import SHANGHAI, StockError, day
-from .identity import public_identity, money_market
+from .identity import public_identity, money_market, visible_profile
 from .performance import MISSING_RETURN_SERIES, date_issues, apply_currencies, calculate, currency_code, daily_rows, missing_currency, number, percent
 
 
@@ -284,26 +284,7 @@ def prepare_daily(fund: dict, catalog_day: str | None, facts: list[dict], *, tod
     ordinary_notices = set()
     reviews = []
     nav_sources = {}
-    identity = dict(code=fund["code"], exchange={"SH": "上海证券交易所", "SZ": "深圳证券交易所"}[market])
-    profile_dates = {}
-    unit_history = []
-
-    def update_profile(values, effective, published):
-        if values.get("currency") or values.get("trade_currency"):
-            unit_history.append((effective, published, values))
-        for field, value in values.items():
-            if (
-                value is not None
-                and value != ""
-                and (effective, published) >= profile_dates.get(field, ("", ""))
-            ):
-                identity[field] = value
-                profile_dates[field] = effective, published
-
-    if catalog_day and catalog_day <= cutoff:
-        update_profile(
-            {**fund, "listed": fund.get("listed_on") or fund.get("listed")}, catalog_day, catalog_day
-        )
+    profiles = []
     for fact in sorted(facts, key=lambda r: r["public"]):
         on, public, kind = fact["date"], fact["public"], fact["kind"]
         if not public or public > today.isoformat():
@@ -348,7 +329,7 @@ def prepare_daily(fund: dict, catalog_day: str | None, facts: list[dict], *, tod
             event_key = fact["source"] if estimates and data.get("type") == "dividend" else data.get("type")
             events[on][data.get("id") or event_key or fact["source"]] = data
         elif kind == "profile":
-            update_profile(data, on, public)
+            profiles.append((on, public, data))
         elif kind == "portfolio":
             portfolios.append(fact)
         elif kind == "holders":
@@ -360,6 +341,9 @@ def prepare_daily(fund: dict, catalog_day: str | None, facts: list[dict], *, tod
             notices[(public, url, data.get("title"))] = dict(
                 date=on, public=public, source=url, title=data["title"]
             )
+    identity, unit_history = visible_profile(fund, catalog_day, profiles, cutoff)
+    identity.setdefault("code", fund["code"])
+    identity.setdefault("exchange", {"SH": "上海证券交易所", "SZ": "深圳证券交易所"}[market])
     market_fields = ("close", "nav", "shares", "volume", "amount")
     if estimates:
         market_fields += ("total_return_index",)

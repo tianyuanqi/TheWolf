@@ -11,6 +11,7 @@ from ..etf_query.download import load_fact_rows
 from ..etf_query.fact_selection import display_facts
 from ..etf_query.performance import daily_rows, number
 from ..etf_query.history import checkpoints, trading_dates
+from ..etf_query.identity import visible_profile
 from ..etf_query.view import notice_coverage, prepare_daily
 from ..stock_lookup.repository import StockRepository
 from ..storage.documents import Documents
@@ -29,16 +30,18 @@ class Selection:
     daily_bounds: tuple[str, str] | None
 
 
-def _daily_date(c: Connection, sid: str, first: str | None, today: str, *, latest=False) -> str | None:
+def _daily_date(c: Connection, sid: str, first: str | None, today: str, *, listed=None, latest=False) -> str | None:
     """已有覆盖期只需一条有效日值。清空后从两端找边界，不逐条解码多年的行情。"""
+    lower = max(first or "", listed or "")
     query = """SELECT kind,CASE WHEN kind='pcf' THEN json_extract(payload,'$.nav_date')
                                 ELSE as_of END AS value_day,payload FROM etf_query_fact
         WHERE fund=? AND kind IN ('daily','manager_nav','exchange_nav','pcf','kline')
         AND as_of BETWEEN ? AND ? AND public_day<=?"""
     if first is None:
         query += " ORDER BY value_day DESC" if latest else " ORDER BY value_day"
-    for kind, on, payload in c.execute(query, (sid, first or "", today, today)):
-        if not isinstance(on, str) or not (first or "") <= on <= today:
+    for kind, on, payload in c.execute(query, (sid, lower, today, today)):
+        # 申赎清单可能在上市后发布，净值归属日仍在上市前。
+        if not isinstance(on, str) or not lower <= on <= today:
             continue
         data = json.loads(payload)
         # 与 display_facts 和 daily_rows 一致。沪市只认日 K 收盘，零份额也是有效读数。
@@ -91,16 +94,31 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
     starts, ends = [], []
     start = None if metadata_only else c.execute(
         "SELECT coverage_start FROM publication WHERE id=?", (snapshot,)).fetchone()[0]
+    catalog = c.execute("SELECT revision FROM state WHERE domain_id='stock-lookup-v1' AND key='etf-catalog'").fetchone()
+    catalog_day, funds = None, {}
+    if catalog:
+        fields = docs.fields(docs.reference(catalog[0]).node_id)
+        if "as_of" in fields:
+            catalog_day = docs.decode(fields["as_of"])
+        if catalog_day and catalog_day <= today:
+            wanted = {m.code + exchanges[m.exchange] for m in pool.members if m.exchange in exchanges}
+            funds = {f["id"]: f for f in docs.matching_items(fields["funds"], "id", wanted)}
     for member in pool.members:
         if member.exchange not in exchanges:
             continue
         sid = member.code + exchanges[member.exchange]
-        first = _daily_date(c, sid, start, today)
+        rows = c.execute("""SELECT as_of,public_day,payload FROM etf_query_fact
+            WHERE fund=? AND kind='profile' AND as_of<=? AND public_day<=?
+            AND json_extract(payload,'$.listed') IS NOT NULL ORDER BY ordinal""", (sid, today, today))
+        profiles = ((on, public, json.loads(payload)) for on, public, payload in rows)
+        identity, _ = visible_profile(funds.get(sid, {}), catalog_day, profiles, today)
+        listed = identity.get("listed")
+        first = _daily_date(c, sid, start, today, listed=listed)
         if not first:
             continue
         if metadata_only:
             starts.append(first)
-            ends.append(_daily_date(c, sid, None, today, latest=True))
+            ends.append(_daily_date(c, sid, None, today, listed=listed, latest=True))
         head = c.execute("SELECT ordinal,fingerprint FROM etf_query_fact WHERE fund=? "
                          "AND public_day<=? ORDER BY ordinal DESC LIMIT 1", (sid, today)).fetchone()
         if head:
@@ -109,7 +127,6 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
             heads[sid] = tuple(head)
     if not heads:
         return None
-    catalog = c.execute("SELECT revision FROM state WHERE domain_id='stock-lookup-v1' AND key='etf-catalog'").fetchone()
     bounds = (min(starts), max(ends)) if metadata_only else None
     return Selection(digest([snapshot, today, catalog[0] if catalog else None, heads, notices, bounds]),
                      members, notices, len(members) == len(pool.members), bounds)

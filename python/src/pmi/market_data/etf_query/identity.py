@@ -49,6 +49,21 @@ def display_name(fund: dict) -> str:
     return company + topic + "ETF"
 
 
+def visible_profile(fund: dict, catalog_day: str | None, profiles, cutoff: str) -> tuple[dict, list]:
+    """目录和已披露档案逐字段合并。生效日晚者优先，同日按披露和入库顺序更正。"""
+    versions = []
+    if catalog_day and catalog_day <= cutoff:
+        values = dict(fund, listed=fund.get("listed_on") or fund.get("listed"))
+        versions.append((catalog_day, catalog_day, values))
+    versions.extend((on, public, data) for on, public, data in profiles if on <= cutoff and public <= cutoff)
+    identity, units = {}, []
+    for on, public, data in sorted(versions, key=lambda row: row[:2]):
+        identity.update((key, value) for key, value in data.items() if value is not None and value != "")
+        if data.get("currency") or data.get("trade_currency"):
+            units.append((on, public, data))
+    return identity, units
+
+
 def public_identity(fund: dict) -> dict:
     """只把稳定的证券身份返回给共用查询协议，其余原值留在基金档案。"""
     return {key: fund[key] for key in ("id", "code", "market")} | {
