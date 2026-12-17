@@ -12,7 +12,8 @@ from pathlib import Path
 from threading import Event, Lock, RLock, Thread
 from time import monotonic, time
 
-from .data_console_inventory import CALENDAR_PENDING, INTEGRITY_PENDING, ETF_FIELDS, ETF_KINDS, STOCK_KINDS, InventoryInputs, etf_materials, inventory, storage_bytes
+from .data_console_inventory import (CALENDAR_PENDING, INTEGRITY_PENDING, ETF_FIELDS, ETF_KINDS, ETF_UNAVAILABLE,
+                                     STOCK_KINDS, InventoryInputs, etf_materials, inventory, storage_bytes)
 from .etf_flow.model import FlowError
 from .etf_query.history import trading_dates, window
 from .etf_query.fact_selection import display_facts
@@ -213,6 +214,7 @@ class DataConsole:
             asset = assets.get(item["asset"])
             if (item.get("uncertain") or item.get("requires_preview") or item["status"] not in UNFINISHED
                     or not asset or not asset["cached"]
+                    or item["asset"] in inputs.unlisted_funds or item.get("asset_kind", asset["kind"]) != asset["kind"]
                     or latest[pair]["run"] != run["id"]):
                 continue
             coverage = asset["materials"].get(item["kind"], {})
@@ -319,10 +321,14 @@ class DataConsole:
     def _plan_items(self, c, rows, sid, kinds, now, current, latest, scope):
         """预览与受理共用同一读时点的明细，签名包含无行情窗口的资料。"""
         today = now.date().isoformat()
-        pairs = sorted(selection(rows, sid, kinds, now), key=lambda pair: (pair[0]["id"], pair[1]))
-        windows = self._price_windows(c, pairs, now, scope)
-        selected, costs = [], 0
         funds = self.store.etf_catalog(c)[1]
+        # 本地缓存仍可查阅。失去挂牌身份的基金不进入本次更新，其他标的照常预览。
+        requested = selection(rows, sid, kinds, now)
+        skipped = {asset["id"] for asset, _ in requested if asset["kind"] == "etf" and asset["id"] not in funds}
+        pairs = sorted((pair for pair in requested if pair[0]["id"] not in skipped),
+                       key=lambda pair: (pair[0]["id"], pair[1]))
+        windows = self._price_windows(c, pairs, funds, now, scope)
+        selected, costs = [], 0
         for asset, kind in pairs:
             key = asset["id"]
             detail = {}
@@ -346,10 +352,10 @@ class DataConsole:
                                              gaps=sorted(part.get("gaps", ())), latest=part.get("last"))
             selected.append((asset, kind, detail))
         cert = current if "finance" in kinds else None
-        message = [sid, sorted(set(kinds)), scope, cert.key if cert else None, costs,
-                   [(asset["id"], kind, detail) for asset, kind, detail in selected]]
+        message = [sid, sorted(set(kinds)), scope, cert.key if cert else None, costs, sorted(skipped),
+                   [(asset["id"], asset["kind"], kind, detail) for asset, kind, detail in selected]]
         signature = hmac.digest(self.preview_key, json.dumps(message, sort_keys=True).encode(), "sha256").hex()
-        notes = []
+        notes = [f"{key} · {ETF_UNAVAILABLE}" for key in sorted(skipped)]
         names = dict(income="利润表", capital="股本", balance="资产负债表", cashflow="现金流量表",
                      pershareindex="每股指标", dividends="分红")
         for asset, kind, detail in selected:
@@ -366,9 +372,8 @@ class DataConsole:
                      price_windows=list(windows.values()), preview_id=signature)
         return value, selected
 
-    def _price_windows(self, c, pairs, now, scope):
+    def _price_windows(self, c, pairs, funds, now, scope):
         windows = {}
-        funds = self.store.etf_catalog(c)[1]
         fund_windows = {}
         for asset, kind in pairs:
             sid = asset["id"]
@@ -379,7 +384,7 @@ class DataConsole:
             else:
                 coverage = asset["materials"].get(kind, {})
                 if sid not in fund_windows:
-                    fund = funds.get(sid, {})
+                    fund = funds[sid]
                     inception = max(fund.get("listed_on") or "", fund.get("established") or "")
                     fund_windows[sid] = window(now, inception or None)
                 first, target = fund_windows[sid]
@@ -482,7 +487,8 @@ class DataConsole:
                 pending = []
                 for asset, kind, prior in selected:
                     sid = asset["id"]
-                    item = dict(run=request_id, asset=sid, name=asset["name"], kind=kind, status="queued",
+                    item = dict(run=request_id, asset=sid, asset_kind=asset["kind"], name=asset["name"],
+                                kind=kind, status="queued",
                                 note="", used=0, dates=[], gaps=asset["materials"].get(kind, {}).get("gaps", []),
                                 completed_tables=prior.get("completed_tables", []),
                                 finance_cutoff=prior.get("finance_cutoff", today))
@@ -603,12 +609,16 @@ class DataConsole:
             sid = item["asset"]
             with self.store.db.read() as c:
                 fund = self.store.etf_catalog(c)[1].get(sid)
-            if fund is not None:
+            # 行情是股票和 ETF 共用的项目名。受理后目录变化也不能更换采集通道。
+            if item["asset_kind"] == "etf":
+                if fund is None:
+                    item["requires_preview"] = True
+                    raise StockError("console_etf_unavailable", ETF_UNAVAILABLE)
                 self._update_etf(item, fund, now)
-            elif item["kind"] in STOCK_KINDS:
+            elif fund is None and item["kind"] in STOCK_KINDS:
                 self._update_stock(item, certificate, now)
             else:
-                raise StockError("console_etf_unavailable", "这只基金已不在当前挂牌目录，保留本地资料")
+                raise StockError("console_plan_changed", "标的类型已变化，请重新预览")
         except CommitUncertain:
             # 已发出请求但事务结果未知。由整批收尾读取持久状态，不能直接再发。
             raise

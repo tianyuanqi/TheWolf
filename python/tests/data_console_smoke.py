@@ -12,6 +12,7 @@ from unittest.mock import patch
 from overview_performance import opened, port, process, network_guard
 from pmi.api import create_app
 from pmi.market_data import run_log
+from pmi.market_data.etf_query.download import append_facts
 from pmi.market_data.etf_query.official import Batch, fact
 from pmi.market_data.stock_lookup import StockSource
 from pmi.service_config import ServiceConfig
@@ -158,6 +159,9 @@ def check(root, publication):
         closing.seed_console(stock)
     else:
         populate(stock)
+        # 旧资料仍在，当前目录已经没有这只基金。预览时应单独跳过。
+        with stock.store.transaction() as c:
+            append_facts(c, "519999.SH", [fact("daily", TODAY, TODAY, URL, {"shares": 500})], TODAY)
     stock.close()
     (root / "base.json").write_text(json.dumps(configuration.public_descriptor()))
     env = {key: value for key, value in os.environ.items() if not key.startswith("WOLF_")

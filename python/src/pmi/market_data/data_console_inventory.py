@@ -27,6 +27,7 @@ from .storage.documents import Documents
 
 INTEGRITY_PENDING = "ETF 本地资料完整性校验失败，请先核对原件和版本记录"
 CALENDAR_PENDING = "已有本地资料，交易日历待核"
+ETF_UNAVAILABLE = "已不在当前挂牌目录，保留本地资料，跳过更新"
 STOCK_KINDS = ("price", "finance")
 ETF_KINDS = ("price", "shares", "nav", "holdings")
 ETF_FIELDS = {"price": PRICE_FIELDS, "shares": ("shares",), "nav": ("nav",)}
@@ -60,7 +61,8 @@ def directory(store, c, refs):
     catalog = store.catalog_data(c)
     aliases = catalog.get("aliases", {})
     stocks = {row["id"]: row for row in catalog["stocks"]}
-    funds = dict(store.etf_catalog(c)[1])
+    listed = store.etf_catalog(c)[1]
+    funds = dict(listed)
     members = legacy.members(c)
     for sid, entry in members.items():
         funds.setdefault(sid, dict(entry, id=sid, code=sid[:6], market=sid[-2:], name=entry["name"]))
@@ -88,7 +90,7 @@ def directory(store, c, refs):
         etf_saved.update(row[0] for row in c.execute("SELECT DISTINCT fund FROM etf_query_fact"))
     for sid in etf_saved - funds.keys():
         funds[sid] = dict(id=sid, code=sid[:6], market=sid[-2:], name=sid)
-    return stocks, funds, stock_saved, etf_saved, segments, capital
+    return stocks, funds, stock_saved, etf_saved, etf_saved - listed.keys(), segments, capital
 
 
 def _segment_coverage(c, refs: list[str]) -> dict:
@@ -163,7 +165,7 @@ class InventoryInputs:
         self.selected_sid = selected_sid
         self.disclosure_times: set[datetime] = set()
         self.refs = dict(c.execute("SELECT key,revision FROM state WHERE domain_id=?", (DOMAIN,)))
-        (self.stocks, self.funds, self.stock_saved, self.etf_saved,
+        (self.stocks, self.funds, self.stock_saved, self.etf_saved, self.unlisted_funds,
          self.segments, self.capital) = directory(store, c, self.refs)
         # 首屏只解码最靠前的候选资料。清单次序与全部核对完成后的排序一致。
         if first_batch:
@@ -511,5 +513,8 @@ def inventory(store: InventoryInputs, moment, *, stop=None):
                     asset.update(cached=True, materials={key: material(issue=INTEGRITY_PENDING) for key in ETF_KINDS})
                 except (StockError, ValueError):
                     asset["materials"] = {"price": material(issue="本地覆盖暂无法核对")}
+                if sid in store.unlisted_funds:
+                    for part in asset["materials"].values():
+                        part["issue"] = "；".join(filter(None, (ETF_UNAVAILABLE, part["issue"])))
             assets.append(asset)
     return sorted(assets, key=lambda asset: (not asset["cached"], asset["id"]))

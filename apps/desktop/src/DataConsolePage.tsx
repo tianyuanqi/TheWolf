@@ -283,6 +283,8 @@ export function DataConsolePage({ connection }: { connection?: ApiClient }) {
     ...(selectedAsset?.kind !== "stock" ? (["nav", "holdings"] as const).map(kind => ({ name: labels[kind], kinds: [kind] })) : []),
   ];
   const showScope = scopeOpen || changed || plan?.scope === "history";
+  // 只选行情和份额时，日期另列，范围说明只包含跳过的标的。
+  const showSkipped = estimate?.items === 0 || plan?.kinds.every(kind => kind === "price" || kind === "shares");
   const shortfall = !!estimate?.estimated && (!estimate.certificate || estimate.estimated > estimate.certificate.remaining - estimate.legacy_used);
   return <main className="dc-content" id="dc-main" tabIndex={-1} aria-busy={!complete}>
     <Symbols/>
@@ -399,8 +401,9 @@ export function DataConsolePage({ connection }: { connection?: ApiClient }) {
               {plan.id && row.missing.length <= 10 && row.missing.length > 0 && <small>{row.missing.join("、")}</small>}
             </li>)}</ul>
           </details> : null}
-          {showScope && !!estimate?.scope_notes?.length && <details className="dc-plan-note" open={Boolean(plan.id || changed)}>
-            <summary>财报、净值和持仓范围</summary>
+          {(showScope || showSkipped) && !!estimate?.scope_notes?.length &&
+            <details className="dc-plan-note" open={Boolean(plan.id || changed || showSkipped)}>
+            <summary>更新范围与跳过说明</summary>
             <ul>{estimate.scope_notes.map(line => <li key={line}>{line}</li>)}</ul>
           </details>}
           <div className="dc-estimate" aria-live="polite">
@@ -414,6 +417,7 @@ export function DataConsolePage({ connection }: { connection?: ApiClient }) {
             {changed && estimate && "预览范围已变化，请核对本次明细。"}
             {shortfall ? estimate?.certificate ? "预计请求超过本次证书的余量。用完后暂停麦蕊项目，其他来源继续更新。"
               : "尚未配置更新用的麦蕊证书。其他来源仍可更新。"
+              : estimate?.items === 0 ? "当前选择没有可更新的资料。"
               : !changed && estimate ? plan.id ? "只更新当前标的。已齐备的行情直接复用。" : "按勾选的资料更新适用的已缓存标的。清单筛选只影响查看。" : null}
           </p>
           <div className="dc-dialog-actions">

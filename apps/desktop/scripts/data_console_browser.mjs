@@ -99,6 +99,12 @@ async function checkConsole() {
   assert.equal(await dialog.getByText("更早待补", { exact: false }).count(), 0);
   await dialog.getByRole("button", { name: "取消" }).click();
 
+  await page.getByRole("button", { name: "更新519999.SH", exact: true }).click();
+  await dialog.getByText(/519999\.SH.*不在当前挂牌目录/).waitFor();
+  await dialog.getByText("0 只", { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("button", {name: "开始更新"}).isDisabled(), true);
+  await dialog.getByRole("button", { name: "取消" }).click();
+
   const fund = page.getByRole("row").filter({ hasText: "临江科技ETF" });
   await fund.getByRole("button", { name: "待补 2 项" }).click();
   await dialog.locator(".dc-gap-table li").filter({hasText:"2026 三季报"}).getByText("2026-09-30").waitFor();
@@ -109,10 +115,13 @@ async function checkConsole() {
   await page.getByRole("button", { name: "更新全部已缓存标的", exact: true }).click();
   await dialog.getByText("8 只", { exact: true }).waitFor();
   await dialog.getByText("0 次", { exact: true }).waitFor();
+  await dialog.getByText(/519999\.SH.*不在当前挂牌目录/).waitFor();
+  assert.equal(await dialog.getByRole("button", { name: "开始更新" }).isEnabled(), true);
   await dialog.getByRole("checkbox", {name:"股票财报", exact:true}).check();
   await dialog.getByText("26 次", { exact: true }).waitFor();
   await dialog.getByRole("button", {name:"股票财报范围"}).click();
-  await dialog.getByText("财报、净值和持仓范围", { exact: true }).click();
+  await dialog.getByText("更新范围与跳过说明", { exact: true }).click();
+  await dialog.getByText(/519999\.SH.*不在当前挂牌目录/).waitFor();
   await dialog.getByText(/长风电池 .*财报截至 2026-12-03 .*每股指标.*分红/).waitFor();
   await dialog.getByText("24 次", { exact: true }).waitFor();
   await dialog.getByText(/预计请求超过本次证书的余量/).waitFor();

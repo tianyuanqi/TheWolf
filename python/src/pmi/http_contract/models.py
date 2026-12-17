@@ -4420,7 +4420,8 @@ class DataConsolePreview(BaseModel):
         extra='forbid',
     )
     scope_notes: list[StrictStr] | None = Field(
-        None, description='console-scope-v1 客户端可见的财报分表、净值及持仓确认明细'
+        None,
+        description='console-scope-v1 客户端可见的更新范围说明，包括财报分表、净值、持仓及不在当前挂牌目录的 ETF 跳过原因',
     )
     price_windows: list[DataConsolePriceWindow] | None = None
     assets: StrictInt

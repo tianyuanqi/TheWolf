@@ -10,13 +10,13 @@
     "requirements.lock": "a49693eaa30a0f925f2c3f258b8847bb13bad39e6afb9d63b7c6f862b60d1e10"
   },
   "outputs": {
-    "http.d.ts": "a99ad786e903dfc4f416451d9393529fdf275ad205e219cdf5b9d8600bb744dd",
-    "http_dto.py": "9379f2659c08f7c01999f9ce105022bb552e61f802944c0e928ebe01442695e2",
-    "openapi.resource": "fa536e9e9de7b73946bb4e7c4b02c138fc93b4ac19a204c4082621349ece60ba",
-    "operations.json": "ed0d6a340c3c7c7cbe8d9b5a1f849568558a0e5d639da6de1bbe9979541ded03",
-    "schemas.json": "b569e19cb0a2ba210cc4d2310605486cedf388374220a8c90f37a03da935d3de",
+    "http.d.ts": "5878655c4ff3b06276abe2ea4a793f0d9bc01e0cabf8abea3cda551ee5ea2c12",
+    "http_dto.py": "7c36b002185ec16a2b547008fa511f9f943ea4648aaf42658626490f95545a57",
+    "openapi.resource": "e8db2d8ff3f7402a7a536d0c99fe52084a7fc8d2df66aa5f4762300627cd953f",
+    "operations.json": "fb9190aea84e3518d800ad5b26c1de9b53392b1807e2399fac25058ce68c6175",
+    "schemas.json": "3d51d551004b7aed25b737b50c41b28de00417f01e31913a53b3d5f08e90d344",
     "validators.d.mts": "d476e114130ed3429f9012fd38df808fe83a1380f2cf7fcf720e691a6490b3a4",
-    "validators.mjs": "9006b496b2008cc0e8880366c7e07089f9d4ddebbb57115fb64c52f3c0bfed5d"
+    "validators.mjs": "1b764dfdac0c01a512e4d0ee536b14aacaa9b808406ed4b7707fc0cb596a2a22"
   },
   "product_runtime_integrated_operations": [
     "GET /api/data-console",
@@ -128,6 +128,6 @@
     "openapi-spec-validator": "0.8.5",
     "pydantic": "2.13.5"
   },
-  "source_sha256": "fa536e9e9de7b73946bb4e7c4b02c138fc93b4ac19a204c4082621349ece60ba",
+  "source_sha256": "e8db2d8ff3f7402a7a536d0c99fe52084a7fc8d2df66aa5f4762300627cd953f",
   "source_version": "4.0.0"
 }

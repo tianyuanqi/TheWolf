@@ -917,6 +917,67 @@ class DataConsoleTest(unittest.TestCase):
             sleep(0.025)
         self.fail("隔离任务未退出")
 
+    def remove_fund(self, sid):
+        """模拟新一期目录不再包含该 ETF，保留单只资料及已受理的任务。"""
+        store = self.lookup.store
+        with store.transaction() as c:
+            catalog = store.read(c, "etf-catalog")
+            remaining = [row for row in catalog["funds"] if row["id"] != sid]
+            store.write(c, "etf-catalog", dict(catalog, funds=remaining, as_of=TODAY))
+
+    def test_removed_fund_skipped_in_single_and_mixed_batch_previews(self):
+        sid = FUNDS[0]
+        kinds = ["price", "shares", "nav", "holdings"]
+        before = self.console.preview(None, kinds)
+        self.remove_fund(sid)
+        saved = next(row for row in self.console.snapshot()["assets"] if row["id"] == sid)
+        self.assertEqual((saved["kind"], saved["cached"], saved["materials"]["nav"]["count"]), ("etf", True, 3))
+        for selected in (None, sid):
+            plan = self.console.preview(selected, kinds)
+            self.assertEqual(plan["items"], before["items"] - 4 if not selected else 0)
+            self.assertFalse(any(w["asset"] == sid for w in plan["price_windows"]))
+            self.assertEqual(sum(sid in note and "挂牌目录" in note for note in plan["scope_notes"]), 1)
+        with self.assertRaises(StockError) as stale:
+            self.console.start(str(uuid4()), dict(asset=None, kinds=kinds, preview_id=before["preview_id"]))
+        self.assertEqual(stale.exception.code, "console_plan_changed")
+        with patch.object(self.console, "_update_etf") as update:
+            update.side_effect = lambda item, fund, now: item.update(status="current")
+            batch = self._wait(self._start(None, ["nav", "holdings"]))
+        self.assertCountEqual([(it["asset"], it["kind"]) for it in batch["items"]],
+                              [(fund, kind) for fund in FUNDS[1:3] for kind in ("nav", "holdings")])
+        self.assertEqual(update.call_count, 4)
+
+    def test_accepted_fund_price_never_falls_through_to_stock_when_removed(self):
+        sid = FUNDS[0]
+        execute = self.console._execute_item
+
+        def removed_during_batch(item, certificate, now):
+            self.remove_fund(sid)
+            execute(item, certificate, now)
+
+        with (patch.object(self.console, "_execute_item", side_effect=removed_during_batch),
+              patch.object(self.console, "_update_stock") as stock,
+              patch.object(self.console, "_update_etf") as etf):
+            run = self._wait(self._start(sid, ["price"]))
+        stock.assert_not_called()
+        etf.assert_not_called()
+        item, = run["items"]
+        self.assertEqual(item["status"], "failed")
+        self.assertIn("挂牌目录", item["note"])
+        self.assertFalse(run["retry"])
+        self.assertEqual(self.console.preview(sid, ["price"])["items"], 0)
+
+    def test_removed_fund_price_cannot_retry_a_previously_failed_job(self):
+        sid = FUNDS[0]
+        with patch.object(self.console, "_update_etf", side_effect=StockError("fixture", "隔离失败")):
+            failed = self._wait(self._start(sid, ["price"]))
+        self.assertTrue(failed["retry"])
+        self.remove_fund(sid)
+        self.assertFalse(self.console.snapshot()["runs"][0]["retry"])
+        with self.assertRaises(StockError) as unavailable:
+            self.console.start(str(uuid4()), dict(retry=failed["id"]))
+        self.assertEqual(unavailable.exception.code, "console_empty")
+
     def test_stock_price_is_saved_when_same_day_capital_is_missing(self):
         sid = STOCKS[0]
         quote = {"data": {"rows": [{"date": TODAY, "close": "4"}]}, "through": TODAY}

@@ -37938,6 +37938,6 @@
       "source_pointer": "#/paths/~1api~1stocks~1{stock_id}~1etf-download/options"
     }
   ],
-  "source_sha256": "fa536e9e9de7b73946bb4e7c4b02c138fc93b4ac19a204c4082621349ece60ba",
+  "source_sha256": "e8db2d8ff3f7402a7a536d0c99fe52084a7fc8d2df66aa5f4762300627cd953f",
   "source_version": "4.0.0"
 }
