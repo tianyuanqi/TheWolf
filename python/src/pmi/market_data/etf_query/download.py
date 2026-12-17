@@ -129,13 +129,13 @@ def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_
     originals = {}
     checked = set()
     reviews, notices, dividends = [], [], []
-    price_pages = {}
+    prices = []
     locator = pcf_locator(sid) if include_local_pcf and sid.endswith(".SH") else None
     for ordinal, k, d, p, u, data, doc in verified_rows(rows):
         row = dict(kind=k, date=d, public=p, source=u, data=data)
         ranked.append((ordinal, row))
-        if restore_prices and k == "daily" and doc and "close" in data and "price_reference" not in data:
-            price_pages.setdefault((u, doc), []).append(row)
+        if restore_prices and k == "daily" and ("close" in data or "price_reference" in data):
+            prices.append((row, doc))
         if review_saved_indexes and k == "share_review" and data.get("basis") == "notices":
             reviews.append((data, doc))
         if review_saved_indexes and k == "notice" and doc:
@@ -147,8 +147,8 @@ def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_
                 originals.setdefault(doc,(ordinal,p))
             elif k == "daily" and "nav_currency" in data:
                 checked.add(doc)
-    if price_pages:
-        restore_sz_price_references(store, sid, price_pages)
+    if prices:
+        restore_sz_price_references(store, sid, prices)
     if notices:
         from .share_review import verify_notice_rows
         # 只核对现有日值所涉及月份。完整标题仍保留，用于查找跨期折算和更正。
@@ -251,6 +251,9 @@ def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str
                         else:
                             # 有可见前版的值已确定；更早旧版不得再抹去本次正式恢复值。
                             versions_decided.add(key)
+                if kind == "daily" and "close" in old_data:
+                    # 往前比较到当前收盘版本为止，不能用更早的前收去重。
+                    versions_decided.add("price_reference")
             elif kind == "kline":
                 ancestor = old_fingerprint
                 if set(old_data) == set(fields) and all(_equal_value(v,old_data[k]) for k,v in fields.items()):
@@ -279,6 +282,9 @@ def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str
                 break
             if not fields or kind == "daily" and all(k in versions_decided for k in fields):
                 break
+        if kind == "daily" and "close" in fields and record["data"].get("price_reference") is not None:
+            # 收盘更正后，即使新版明确给出的参考价数值不变，也须成对保存。
+            fields["price_reference"] = record["data"]["price_reference"]
         if not fields:
             continue
         payload = json.dumps(
@@ -329,6 +335,14 @@ def daily_changes(current: dict, rows: list[dict], observed: str | None = None) 
                 continue
             versions.append((row["public"], len(versions), value))
             updates[name] = value
+        if row["kind"] == "daily" and "close" in updates and "price_reference" not in updates:
+            # 与入库去重相同。缺前收只在内存中标记版本边界，不写入空值。
+            references = current.get(("daily", row["date"], "price_reference"))
+            if references:
+                reference = row["data"].get("price_reference")
+                references.append((row["public"], len(references), reference))
+                if reference is not None:
+                    updates["price_reference"] = reference
         if updates:
             # 独立指数通道须连同身份、币种核验。入库后仍由字段版本去重防止重复保存。
             if row["kind"] == "kline" or benchmark_index(row["source"]):

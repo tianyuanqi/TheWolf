@@ -103,34 +103,56 @@ def _matching_reference(items, close):
     return None
 
 
-def restore_sz_price_references(store, sid: str, pages: dict[tuple[str, str], list[dict]]) -> None:
-    """旧控制台漏存前收时，仅为读取副本补同一原件、同日同收盘的参考价，沿用该行可知日。"""
+def restore_sz_price_references(store, sid: str, prices: list[tuple[dict, str | None]]) -> None:
+    """按可知日、入库顺序为读取副本核对前收。旧版单独补写的前收也必须匹配当时的收盘。"""
+    closes, pages = {}, defaultdict(list)
+    for row, doc in sorted(prices, key=lambda item: item[0]["public"]):
+        on, data = row["date"], row["data"]
+        if "close" in data:
+            closes[on] = data["close"]
+            if "price_reference" in data:
+                continue
+        if not doc:
+            continue
+        # 旧补写可能在同日更正之后才追加。先移出，原表与更正后的收盘匹配再采用。
+        expected = data.pop("price_reference", None)
+        if on in closes:
+            pages[row["source"], doc].append((row, closes[on], expected))
     for (url, doc), facts in pages.items():
         try:
             _, by_day = _saved_price_page(store, sid, url, doc)
         except SOURCE_ERRORS as error:
             run_log.event("validation.failed", kind="price_reference", asset=sid, error=error)
             continue
-        for row in facts:
-            reference = _matching_reference(by_day.get(row["date"], {}), row["data"]["close"])
-            if reference is not None:
-                row["data"] = dict(row["data"], price_reference=reference)
+        for row, close, expected in facts:
+            reference = _matching_reference(by_day.get(row["date"], {}), close)
+            if reference is not None and (expected is None or number(expected) == number(reference)):
+                row["data"]["price_reference"] = reference
 
 
-def saved_sz_price_references(store, sid, missing):
-    """只补已存行情漏读的交易所前收，沿用该原页最初可见的日期。"""
+def saved_sz_price_references(store, sid, missing, *, cutoff="9999-12-31"):
+    """先确定每个交易日可见的最新收盘，再只从该版本的原件补漏读的前收。"""
     if not missing:
         return
     originals = defaultdict(dict)
+    pending = set(missing)
     with store.db.read() as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
             return
         for on, public, url, doc, payload in c.execute("""SELECT as_of,public_day,source,original_id,payload FROM etf_query_fact
-                WHERE fund=? AND kind='daily' AND as_of BETWEEN ? AND ? AND source LIKE ?
-                AND original_id IS NOT NULL ORDER BY public_day,ordinal""",
-                (sid, min(missing), max(missing), SZ + "?%")):
-            if on in missing and (close := json.loads(payload).get("close")) is not None:
-                originals[url, doc].setdefault(on, (public, close))
+                WHERE fund=? AND kind='daily' AND as_of BETWEEN ? AND ? AND public_day<=?
+                ORDER BY public_day DESC,ordinal DESC""", (sid, min(missing), max(missing), cutoff)):
+            if on not in pending:
+                continue
+            data = json.loads(payload)
+            if "close" not in data and "price_reference" not in data:
+                continue
+            # 即使新收盘没有可重放的原件，也不能继续向前借用旧页。
+            pending.remove(on)
+            if doc and url.startswith(SZ + "?") and "price_reference" not in data:
+                originals[url, doc][on] = (public, data["close"])
+            if not pending:
+                break
     for (url, doc), dates in originals.items():
         try:
             raw, by_day = _saved_price_page(store, sid, url, doc)

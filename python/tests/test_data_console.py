@@ -1189,6 +1189,113 @@ class DataConsoleTest(unittest.TestCase):
         self.assertIsNone(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"])
         self.assertEqual(list(saved_sz_price_references(self.lookup.store, sid, {TODAY})), [])
 
+    def test_corrected_sz_close_does_not_inherit_a_restored_reference(self):
+        self._check_sz_correction(legacy=True)
+
+    def test_corrected_sz_close_does_not_inherit_a_stored_reference(self):
+        self._check_sz_correction(legacy=False)
+
+    def _check_sz_correction(self, *, legacy):
+        from pmi.market_data.data_console import selected_etf_records
+        from pmi.market_data.etf_query.download import daily_changes, save_batch
+        from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records, saved_sz_price_references
+
+        sid, original = self.sz_fund_price()
+        store = self.lookup.store
+        fund = dict(id=sid, code=sid[:6], market="SZ")
+        versions = {}
+
+        def save(batch, stamp):
+            rows = selected_etf_records("price", batch)
+            if legacy and batch is original:
+                rows[0]["data"].pop("price_reference")
+            changes = daily_changes(versions, rows, stamp.date().isoformat())
+            with store.transaction() as c:
+                return save_batch(store, c, sid, batch, changes, stamp.isoformat())[0]
+
+        def correct(close, reference):
+            page = json.loads(original.raw)
+            page[0]["data"][0].update(value=close, ref=reference)
+            raw = json.dumps(page).encode()
+            (batch, _), = _sz_records(lambda url: raw, fund, CURRENT, TODAY, TODAY, "2026-12-04")
+            return save(batch, NOW.replace(day=4))
+
+        def quote(on):
+            return read_view(self.lookup, sid, as_of=on, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+
+        self.assertEqual(save(original, NOW), 1)
+        self.assertEqual(correct("1.97", "--"), 1)
+        self.assertEqual(quote(TODAY)["price_change"], 10)
+        corrected = quote("2026-12-04")
+        self.assertEqual((corrected["close"], corrected["price_change"]), (1.97, None))
+        self.assertIn("缺交易所参考价", corrected["price_change_note"])
+        for quick in (True, False):
+            item, = self.lookup.quotes([sid], quick=quick)["items"]
+            self.assertEqual((item["close"], item["change_pct"]), ("1.97", None))
+        self.assertEqual(list(saved_sz_price_references(store, sid, {TODAY})), [])
+        # 新页明确给出同一前收时才可使用。披露日相同的后续更正也要重新核对。
+        self.assertEqual(correct("1.97", "1.80"), 1)
+        self.assertAlmostEqual(quote("2026-12-04")["price_change"], 9.44, places=2)
+        self.assertEqual(correct("1.96", "1.80"), 1)
+        self.assertEqual(correct("1.96", "1.80"), 0)
+        with store.db.read() as c:
+            latest = read_facts(store, c, sid)[-1]["data"]
+        self.assertEqual((latest["close"], latest["price_reference"]), ("1.96", "1.80"))
+        self.assertEqual(correct("1.95", "--"), 1)
+        self.assertIsNone(quote("2026-12-04")["price_change"])
+        self.assertEqual(quote(TODAY)["price_change"], 10)
+
+    def test_late_sz_supplement_from_an_obsolete_page_cannot_change_a_corrected_close(self):
+        """旧版在同一披露日把第一份原件的前收单独补到了更正行之后。"""
+        from pmi.market_data.etf_query.download import save_batch
+        from pmi.market_data.etf_query.szse_daily import saved_sz_price_references
+
+        sid, batch = self.sz_fund_price()
+        store = self.lookup.store
+        original = dict(batch[0]["data"])
+        reference = original.pop("price_reference")
+        with store.transaction() as c:
+            save_batch(store, c, sid, batch, [dict(batch[0], data=original)], NOW.isoformat())
+            append_facts(c, sid, [dict(batch[0], data={"close": "1.97"})], TODAY)
+        self.assertEqual(list(saved_sz_price_references(store, sid, {TODAY})), [])
+        with store.transaction() as c:
+            stale = dict(batch[0], data={"price_reference": reference})
+            self.assertEqual(save_batch(store, c, sid, batch, [stale], NOW.isoformat())[0], 1)
+        quote = read_view(self.lookup, sid, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+        self.assertEqual((quote["close"], quote["price_change"]), (1.97, None))
+        self.assertIsNone(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"])
+
+    def test_manual_sz_backfill_reads_the_corrected_page_only_once(self):
+        from pmi.market_data.etf_query import daily
+        from pmi.market_data.etf_query.download import daily_changes, save_batch
+        from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records
+
+        sid, original = self.sz_fund_price()
+        store = self.lookup.store
+        fund = dict(id=sid, code=sid[:6], market="SZ")
+        page = json.loads(original.raw)
+        page[0]["data"][0]["value"] = "1.97"
+        stamp = NOW.replace(day=4).isoformat()
+        (updated, _), = _sz_records(lambda url: json.dumps(page).encode(), fund, CURRENT, TODAY, TODAY, stamp[:10])
+        with store.transaction() as c:
+            save_batch(store, c, sid, original, list(original), NOW.isoformat())
+            # 新原件也明示 1.80，但旧版按字段去重后只存下了新收盘。
+            save_batch(store, c, sid, updated, [dict(updated[0], data={"close": "1.97"})], stamp)
+        job = dict(start=TODAY, end=TODAY, clicked=stamp)
+        for expected in (1, 0):
+            with store.db.read() as c:
+                old = read_facts(store, c, sid)
+            versions = {}
+            daily_changes(versions, old)
+            saved = 0
+            for batch, _ in daily.sync(store, fund, job, old, Event(), self.fail, TODAY, TODAY, {"price"}):
+                rows = daily_changes(versions, batch, stamp[:10])
+                for row in rows:
+                    self.assertEqual((row["public"], row["data"]), (stamp[:10], {"price_reference": "1.80"}))
+                with store.transaction() as c:
+                    saved += save_batch(store, c, sid, batch, rows, stamp)[0]
+            self.assertEqual(saved, expected)
+
     def test_selected_etf_material_preserves_other_fields_and_recovers(self):
         calls = []
 

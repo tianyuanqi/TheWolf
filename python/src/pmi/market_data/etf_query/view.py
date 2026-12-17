@@ -319,6 +319,9 @@ def prepare_daily(fund: dict, catalog_day: str | None, facts: list[dict], *, tod
         if on > cutoff and kind not in ("event", "notice"):
             continue
         if kind == "daily":
+            # 深市前收只证明对应版本的收盘。份额、净值等独立补值不影响它。
+            if market == "SZ" and "close" in data:
+                daily[on].pop("price_reference", None)
             daily[on].update(data)
             if data.get("events_verified") or data.get("income_verified"):
                 daily[on]["income_checked_on"] = public

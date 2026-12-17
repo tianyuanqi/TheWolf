@@ -195,12 +195,15 @@ def sync(store, fund, job, old, stop, get, start, listed, selections):
     for row in old:
         if row["kind"] == "manager_nav" and (not source or not source.matches(row["source"], sid)):
             continue
-        existing[row["kind"]][row["date"]].update(k for k,v in row["data"].items() if v is not None)
+        fields = existing[row["kind"]][row["date"]]
+        if row["kind"] == "daily" and "close" in row["data"]:
+            fields.discard("price_reference")
+        fields.update(k for k,v in row["data"].items() if v is not None)
     if "price" in selections and sid.endswith(".SZ"):
         missing_refs = {on for on, fields in existing["daily"].items()
                         if listed <= on <= end and "close" in fields and "price_reference" not in fields
                         and (wanted is None or on in wanted)}
-        yield from saved_sz_price_references(store, sid, missing_refs)
+        yield from saved_sz_price_references(store, sid, missing_refs, cutoff=observed)
 
     def checked():
         if stop.is_set():
