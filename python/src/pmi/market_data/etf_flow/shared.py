@@ -12,6 +12,7 @@ from ..etf_query.fact_selection import display_facts
 from ..etf_query.performance import daily_rows, number
 from ..etf_query.history import checkpoints, trading_dates
 from ..etf_query.identity import visible_profile
+from ..etf_query.legacy import adjustment_facts
 from ..etf_query.view import notice_coverage, prepare_daily
 from ..stock_lookup.repository import StockRepository
 from ..storage.documents import Documents
@@ -180,7 +181,9 @@ def load(repository: Repository, store: StockRepository, snapshot: str, revision
             raise FlowError("etf_snapshot_changed")
         bounds = fixed.daily_bounds or c.execute("SELECT coverage_start FROM publication WHERE id=?", (snapshot,)).fetchone()
         for member_id, (fund, identity_day) in fixed.members.items():
-            read = load_fact_rows(store, c, fund["id"], today, review_saved_indexes=True, daily_from=bounds[0])
+            # 单只查询可复用原池行情。观察池切换后只读单只事实，折算依据另从固定发布核对。
+            read = load_fact_rows(store, c, fund["id"], today, legacy_rows=[],
+                                  review_saved_indexes=True, daily_from=bounds[0])
             pending[member_id] = (fund, identity_day, read)
     # 全池共用时只需名单、规则及准入凭据，不再解码整份旧行情。
     base = repository.load(snapshot, verify=False, metadata_only=fixed.complete_pool or fixed.daily_bounds is not None)
@@ -188,13 +191,14 @@ def load(repository: Repository, store: StockRepository, snapshot: str, revision
     latest = "" if fixed.daily_bounds else base.manifest["end"]
     for member_id, (fund, identity_day, read) in pending.items():
         facts = list(display_facts(read(), fund["id"], today))
-        ctx = prepare_daily(fund, identity_day, facts, today=date.fromisoformat(today),
+        share_days = {r["date"] for r in facts if r["kind"] == "daily" and r["data"].get("shares") is not None}
+        splits = adjustment_facts(fund["id"], member_id, base.evidence.raw, share_days)
+        ctx = prepare_daily(fund, identity_day, [*splits, *facts], today=date.fromisoformat(today),
                             cutoff=today, estimates=True, dated_metrics=True,
                             # 只取份额变化与原值，不计算现金分红再投资收益。
                             notice_segments=fixed.notices[fund["id"]])
         projected[member_id] = facts
-        # R11 属于已发布的观察池，不依赖旧行情行，也不扩充单只查询的来源。
-        # 这里只复用已确认的普通区间。实际折算及尾差仍须逐日与计算器核对。
+        # R11 的普通区间只补核验缺口。实际折算仍由计算器逐日核对倍率和尾差。
         ordinary = [dict(basis="pool", start=a.start, end=a.end, status="ordinary")
                     for a in base.evidence.adjustments
                     if a.member_id == member_id and a.kind == "normal" and instant(a.confirmed_at) <= instant(now)]

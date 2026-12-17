@@ -1,4 +1,6 @@
 """单只查询追加或更正后，观察池应读取同一组日值，原快照可独立重放。"""
+from copy import deepcopy
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -7,13 +9,28 @@ from uuid import uuid4
 
 from etf_flow_fixture import configuration, stored_sample, END, AT
 from pmi.market_data.etf_flow import shared, view
-from pmi.market_data.etf_flow.model import FlowError, digest
+from pmi.market_data.etf_flow.model import FlowError, Input, canonical, digest
 from pmi.market_data.etf_flow.repository import Repository
-from pmi.market_data.etf_query.download import append_facts
+from pmi.market_data.etf_flow.sources import SHARES_QUERY, parse, request_for
+from pmi.market_data.etf_query.download import append_facts, save_batch
 from pmi.market_data.stock_lookup.repository import StockRepository
 from pmi.market_data.storage.etf_store import Store
 from sqlite_fixture import initialize
 from test_etf_query_view import FUND, fact
+
+
+def published_shares(store, member, inputs):
+    """合成旧池的上交所份额原件，确保能通过单只查询的主机、代码、单位和日期核验。"""
+    result = []
+    for i, row in enumerate(inputs, start=2000 - len(inputs)):
+        request = request_for(member, "shares", row.date, row.date)
+        raw = canonical(dict(sqlId=SHARES_QUERY, result=[
+            dict(SEC_CODE=member.code, STAT_DATE=row.date, TOT_VOL=str(Decimal(i) / 100))]))
+        parsed = parse(member, request, raw, store.put(raw), AT)
+        data = deepcopy(row.raw)
+        data["fields"]["shares"] = parsed.rows[0].raw["fields"]["shares"]
+        result.append(Input.parse(data))
+    return tuple(result)
 
 
 class SharedTests(TestCase):
@@ -130,7 +147,7 @@ class SharedTests(TestCase):
                 self.assertEqual(shared._daily_date(c, sid, None, published, latest=True), published)
                 self.assertEqual(shared._daily_date(c, sid, None, published), nav_day)
 
-    def published_pool(self, name="single"):
+    def published_pool(self, name="single", *, exchange_shares=False, split=False):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -145,6 +162,17 @@ class SharedTests(TestCase):
                     member["code"] = FUND["code"]
         with store.writer(), patch('etf_flow_fixture.configuration', return_value=raw):
             config, inputs, evidence, dates = stored_sample(store, name)
+            if exchange_shares:
+                inputs = published_shares(store, config.pools[-1].members[0], inputs)
+            if split:
+                from pmi.market_data.etf_flow.evidence import Evidence
+                proof = deepcopy(evidence.raw)
+                source_id = store.put(canonical(dict(test="split", member=proof["adjustments"][0]["member_id"],
+                                                     date=END, factor="2", tail="1")))
+                proof["sources"].append(dict(proof["sources"][0], object_id=source_id, locator="合成折算倍率及尾差"))
+                proof["adjustments"].append(dict(proof["adjustments"][0], kind="adjustment",
+                    start=END, end=END, factor="2", tail="1", source_ids=[source_id], confirmation="合成折算确认"))
+                evidence = Evidence.parse(proof, {m.id for m in config.pools[-1].members})
             snapshot = repo.publish(config, evidence, inputs, end=END, selection_at=AT,
                                     operation_key=digest('test'), expected=None)
         today = AT[:10]
@@ -160,6 +188,56 @@ class SharedTests(TestCase):
         current = shared.load(repo, stock, snapshot, revision, AT, None)
         return view.build(repo, snapshot, mode="current", period=20, end=None, group=None,
                           server_day=today, shared=current)
+
+    def test_switched_member_never_borrows_or_overwrites_shares_from_the_published_pool(self):
+        from pmi.market_data.etf_query import legacy
+        from pmi.market_data.etf_query.daily import sh_share
+
+        pool = self.published_pool(exchange_shares=True)
+        stock, repo, snapshot, dates, today = pool
+        sid = FUND["id"]
+        with stock.transaction() as c:
+            old = [r for r in legacy.facts(c, sid) if "shares" in r["data"]]
+            self.assertEqual([Decimal(r["data"]["shares"]) for r in old[-2:]], [199800, 199900])
+            append_facts(c, sid, [fact("daily", on, {"nav": "2"}) for on in dates], today)
+        only_nav = self.switched_view(*pool)
+        member = only_nav["members"][0]
+        self.assertEqual([s["field"] for s in member["daily_sources"]], ["nav"])
+        self.assertIsNone(member["metrics"]["shares"])
+        self.assertIsNone(member["metrics"]["amount"])
+        self.assertIsNone(only_nav["summary"]["amount_5"])
+        self.assertEqual(only_nav["summary"]["evaluation"]["valid_count"], 0)
+
+        # 原发布的取得日晚一天。它也不能覆盖单只表已核实的下降方向。
+        with stock.transaction() as c:
+            for on, value in zip(dates[-2:], ("19.98", "19.97")):
+                raw = canonical(dict(sqlId=SHARES_QUERY, result=[
+                    dict(SEC_CODE=FUND["code"], STAT_DATE=on, TOT_VOL=value)]))
+                batch = sh_share(lambda url: raw, FUND["code"], on, END)
+                save_batch(stock, c, sid, batch, batch, END + "T19:00:00+08:00")
+        current = self.switched_view(*pool)
+        member = current["members"][0]
+        self.assertEqual([Decimal(member["metrics"][k]) for k in ("shares", "delta", "amount")],
+                         [199700, -100, -200])
+        self.assertEqual({s["field"]: s["public_day"] for s in member["daily_sources"]},
+                         {"shares": END, "nav": END})
+        self.assertIsNone(current["summary"]["amount_5"])
+        replay = view.build(repo, snapshot, mode="current", period=20, end=None, group=None, server_day=today)
+        self.assertEqual(Decimal(replay["members"][0]["metrics"]["amount"]), 100)
+
+    def test_switched_shares_use_confirmed_split_and_tail_but_reject_conflict(self):
+        pool = self.published_pool(exchange_shares=True, split=True)
+        stock, _, _, dates, today = pool
+        with stock.transaction() as c:
+            append_facts(c, FUND["id"], [fact("daily", on, dict(shares=value, nav=2), public=today)
+                                        for on, value in zip(dates[-2:], (100, 205))], today)
+        metrics = self.switched_view(*pool)["members"][0]["metrics"]
+        self.assertEqual((metrics["comparable_previous"], metrics["delta"], metrics["amount"]), ("201", "4", "8"))
+        with stock.transaction() as c:
+            append_facts(c, FUND["id"], [fact("event", END, {"type": "split", "factor": "3"}, public=today)], today)
+        conflict = self.switched_view(*pool)["members"][0]["metrics"]
+        self.assertIsNone(conflict["amount"])
+        self.assertEqual(conflict["reason"], "adjustment_unverified")
 
     def test_removed_member_uses_published_identity_regardless_of_favorites(self):
         pool = self.published_pool("multiple")

@@ -75,6 +75,50 @@ def reports(c, sid: str) -> list[dict]:
     return result
 
 
+def adjustment_facts(sid: str, member_id: str, evidence: dict, trade_days: set[str], *,
+                     include_normal: bool = False) -> list[dict]:
+    """按沪市已确认凭据取折算倍率和尾差，日期由调用方的当前日值决定。"""
+    if not sid.endswith(".SH") or not trade_days:
+        return []
+    result = []
+    sources = {s["object_id"]: s for s in evidence["sources"]}
+    for adjustment in evidence["adjustments"]:
+        if adjustment["member_id"] != member_id or adjustment["kind"] not in ("normal", "adjustment"):
+            continue
+        if adjustment["kind"] == "normal" and not include_normal:
+            continue
+        if adjustment["kind"] == "adjustment" and adjustment["start"] != adjustment["end"]:
+            continue
+        proofs = [sources.get(key, {}) for key in adjustment["source_ids"]]
+        if not proofs or not all(
+            s.get("url", "").startswith(
+                ("https://www.sse.com.cn/", "https://query.sse.com.cn/", "https://static.sse.com.cn/")
+            )
+            for s in proofs
+        ):
+            continue
+        known = max(
+            datetime.fromisoformat(stamp).astimezone(SHANGHAI).date().isoformat()
+            for stamp in [
+                adjustment["confirmed_at"],
+                *(s.get("published_at") or s["retrieved_at"] for s in proofs),
+            ]
+        )
+        days = trade_days & {adjustment["start"]} if adjustment["kind"] == "adjustment" else trade_days
+        for on in sorted(days):
+            if adjustment["start"] <= on <= adjustment["end"]:
+                result.append(
+                    dict(
+                        kind="daily",
+                        date=on,
+                        public=known,
+                        source=proofs[0]["url"],
+                        data=dict(share_factor=adjustment["factor"], share_tail=adjustment["tail"]),
+                    )
+                )
+    return result
+
+
 def facts(c, sid: str) -> list[dict]:
     """通过当前发布选行，并逐项核对官方主机、交易代码、单位与归属日。"""
     ctx = _context(c)
@@ -120,39 +164,7 @@ def facts(c, sid: str) -> list[dict]:
                 data=data,
             )
         )
-    sources = {s["object_id"]: s for s in evi["sources"]}
-    trade_days = {f["date"] for f in result}
-    for adjustment in evi["adjustments"]:
-        if adjustment["member_id"] != member["id"] or adjustment["kind"] not in ("normal", "adjustment"):
-            continue
-        if adjustment["kind"] == "adjustment" and adjustment["start"] != adjustment["end"]:
-            continue
-        proofs = [sources.get(key, {}) for key in adjustment["source_ids"]]
-        if not proofs or not all(
-            s.get("url", "").startswith(
-                ("https://www.sse.com.cn/", "https://query.sse.com.cn/", "https://static.sse.com.cn/")
-            )
-            for s in proofs
-        ):
-            continue
-        known = max(
-            datetime.fromisoformat(stamp).astimezone(SHANGHAI).date().isoformat()
-            for stamp in [
-                adjustment["confirmed_at"],
-                *(s.get("published_at") or s["retrieved_at"] for s in proofs),
-            ]
-        )
-        for on in sorted(trade_days):
-            if adjustment["start"] <= on <= adjustment["end"]:
-                result.append(
-                    dict(
-                        kind="daily",
-                        date=on,
-                        public=known,
-                        source=proofs[0]["url"],
-                        data=dict(share_factor=adjustment["factor"], share_tail=adjustment["tail"]),
-                    )
-                )
+    result.extend(adjustment_facts(sid, member["id"], evi, {r["date"] for r in result}, include_normal=True))
     for record in reports(c, sid):
         term = record["holder"]
         value = term.get("institution") or {}
