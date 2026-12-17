@@ -99,7 +99,12 @@ class SharedTests(TestCase):
             state.write(c, "etf", "pool-metadata", snapshot, immutable=True)
             c.execute("DELETE FROM current_row WHERE domain_id='etf'")
             c.execute("DELETE FROM current_publication WHERE domain_id='etf'")
-            append_facts(c, FUND["id"], [fact("profile", today, {"tracking_index": "虚构指数甲"})], today)
+            append_facts(c, FUND["id"], [
+                fact("profile", today, {"tracking_index": "虚构指数甲"}),
+                fact("daily", END, {"benchmark": 110, "close": 2}),
+                fact("daily", END, {"shares": -1, "nav": "0"}),
+                fact("daily", "2015-12-31", {"nav": "1.20"}),  # 核准日历之前的旧值。
+            ], today)
             self.assertIsNone(shared.version(c, None, today))
             append_facts(c, FUND["id"], [fact("daily", on, dict(shares=100, close=2, nav=2, events_verified=True))
                                           for on in dates[-4:-1]], today)
@@ -119,8 +124,27 @@ class SharedTests(TestCase):
         self.assertTrue(all(m["close"] is None for m in metrics.values()))
         self.assertTrue(all(m["shares"] is None and m["nav"] is None for k, m in metrics.items() if k != "lab-fund-a"))
 
+    def test_sz_clear_bounds_use_nav_date_and_valid_close_only(self):
+        from pmi.market_data.etf_query.pcf import FILES
 
-    def test_revision_and_coverage(self):
+        sid, nav_day, published = "159001.SZ", "2026-11-03", "2026-11-04"
+        pcf = dict(fact("pcf", published, {"nav_date": nav_day, "nav": "1.25"}),
+                   source=FILES + "/files/text/etf/ETF15900120261104.txt")
+        with TemporaryDirectory() as name:
+            stock = StockRepository(initialize(Path(name).resolve()))
+            with stock.transaction() as c:
+                stock.ensure_domain(c)
+                append_facts(c, sid, [pcf], published)
+                self.assertIsNone(shared._daily_date(c, sid, None, nav_day))
+                self.assertEqual(shared._daily_date(c, sid, None, published), nav_day)
+                self.assertIsNone(shared._daily_date(c, sid, published, published))
+                daily = dict(fact("daily", published, {"close": "1.30"}), source="https://www.szse.cn/test")
+                append_facts(c, sid, [daily], published)
+                self.assertEqual(shared._daily_date(c, sid, published, published), published)
+                self.assertEqual(shared._daily_date(c, sid, None, published, latest=True), published)
+                self.assertEqual(shared._daily_date(c, sid, None, published), nav_day)
+
+    def published_pool(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
@@ -138,6 +162,45 @@ class SharedTests(TestCase):
         with stock.transaction() as c:
             stock.ensure_domain(c)
             stock.write(c, 'etf-catalog', dict(as_of=today, funds=[dict(FUND, listed_on=dates[0])]))
+        return stock, repo, snapshot, dates, today
+
+    def test_only_visible_daily_values_replace_a_published_member(self):
+        """档案和公告先到、场内行情中断时仍读原发布。日值接入后不混用旧字段。"""
+        stock, repo, snapshot, dates, today = self.published_pool()
+        published = dict(publication_id=snapshot, source_coverage=dict(start=dates[0], end=END))
+
+        def render():
+            with stock.db.read() as c:
+                version = shared.version(c, published, today)
+            revision = version.get("daily_revision")
+            current = shared.load(repo, stock, snapshot, revision, AT, None) if revision else None
+            return view.build(repo, snapshot, mode="current", period=20, end=None, group=None,
+                              server_day=today, shared=current)
+
+        before = render()
+        self.assertEqual(before["summary"]["evaluation"]["valid_count"], 1)
+        with stock.transaction() as c:
+            append_facts(c, FUND["id"], [
+                fact("profile", today, {"tracking_index": "合成指数"}),
+                fact("notice", END, {"title": "合成公告"}, public=today),
+                fact("daily", END, {"benchmark": 110}),
+                fact("daily", "2023-01-03", {"nav": 1}),
+                fact("daily", "2026-11-01", {"nav": 1}),  # 周日不进入交易日序列。
+            ], today)
+            append_facts(c, FUND["id"], [fact("daily", END, {"shares": 200}, public="2026-11-06")], "2026-11-06")
+        actual = render()
+        self.assertEqual(actual["summary"], before["summary"])
+        self.assertEqual(actual["members"][0]["metrics"], before["members"][0]["metrics"])
+        with stock.transaction() as c:
+            append_facts(c, FUND["id"], [fact("daily", END, {"shares": 100})], today)
+        metrics = render()["members"][0]["metrics"]
+        self.assertEqual(metrics["shares"], "100")
+        self.assertIsNone(metrics["nav"])
+        self.assertIsNone(metrics["close"])
+
+    def test_revision_and_coverage(self):
+        stock, repo, snapshot, dates, today = self.published_pool()
+        with stock.transaction() as c:
             append_facts(c, FUND['id'], [
                 *[fact('daily', on, dict(shares=100, nav=2, close=2, events_verified=True)) for on in dates[-4:]],
                 fact('daily', today, dict(shares=105, close=2, events_verified=True))], today)

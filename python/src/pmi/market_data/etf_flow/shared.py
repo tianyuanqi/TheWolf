@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
+import json
 from sqlite3 import Connection
 from urllib.parse import urlsplit
 
 from ..etf_query.download import load_fact_rows
 from ..etf_query.fact_selection import display_facts
-from ..etf_query.performance import daily_rows
-from ..etf_query.history import checkpoints
+from ..etf_query.performance import daily_rows, number
+from ..etf_query.history import checkpoints, trading_dates
 from ..etf_query.view import notice_coverage, prepare_daily
 from ..stock_lookup.repository import StockRepository
 from ..storage.documents import Documents
@@ -26,6 +27,33 @@ class Selection:
     notices: dict[str, list]
     complete_pool: bool
     daily_bounds: tuple[str, str] | None
+
+
+def _daily_date(c: Connection, sid: str, first: str | None, today: str, *, latest=False) -> str | None:
+    """已有覆盖期只需一条有效日值。清空后从两端找边界，不逐条解码多年的行情。"""
+    query = """SELECT kind,CASE WHEN kind='pcf' THEN json_extract(payload,'$.nav_date')
+                                ELSE as_of END AS value_day,payload FROM etf_query_fact
+        WHERE fund=? AND kind IN ('daily','manager_nav','exchange_nav','pcf','kline')
+        AND as_of BETWEEN ? AND ? AND public_day<=?"""
+    if first is None:
+        query += " ORDER BY value_day DESC" if latest else " ORDER BY value_day"
+    for kind, on, payload in c.execute(query, (sid, first or "", today, today)):
+        if not isinstance(on, str) or not (first or "") <= on <= today:
+            continue
+        data = json.loads(payload)
+        # 与 display_facts 和 daily_rows 一致。沪市只认日 K 收盘，零份额也是有效读数。
+        shares = number(data.get("shares")) if kind == "daily" else None
+        price_source = kind == "kline" or (kind == "daily" and sid.endswith(".SZ"))
+        if ((shares is None or shares < 0) and number(data.get("nav"), positive=True) is None
+                and (not price_source or number(data.get("close"), positive=True) is None)):
+            continue
+        try:
+            if trading_dates(on, on):
+                return on
+        except FlowError as exc:
+            if exc.code != "etf_calendar_uncovered":
+                raise
+    return None
 
 
 def version(c: Connection, published: dict | None, today: str) -> dict | None:
@@ -61,18 +89,18 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
     exchanges = {"上海证券交易所": ".SH", "深圳证券交易所": ".SZ"}
     members, heads, notices = {}, {}, {}
     starts, ends = [], []
+    start = None if metadata_only else c.execute(
+        "SELECT coverage_start FROM publication WHERE id=?", (snapshot,)).fetchone()[0]
     for member in pool.members:
         if member.exchange not in exchanges:
             continue
         sid = member.code + exchanges[member.exchange]
+        first = _daily_date(c, sid, start, today)
+        if not first:
+            continue
         if metadata_only:
-            first, last = c.execute("""SELECT min(as_of), max(as_of) FROM etf_query_fact
-                WHERE fund=? AND public_day<=? AND as_of<=?
-                AND kind IN ('daily','kline','manager_nav','exchange_nav','pcf')""", (sid, today, today)).fetchone()
-            if not first:
-                continue
             starts.append(first)
-            ends.append(last)
+            ends.append(_daily_date(c, sid, None, today, latest=True))
         head = c.execute("SELECT ordinal,fingerprint FROM etf_query_fact WHERE fund=? "
                          "AND public_day<=? ORDER BY ordinal DESC LIMIT 1", (sid, today)).fetchone()
         if head:
