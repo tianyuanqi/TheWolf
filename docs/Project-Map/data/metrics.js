@@ -323,7 +323,7 @@ readings("etf-nav","stock-query/etf-quotes",etfApi,["fundNavUI","fundDisplay","f
     ["fund-nav-"+key,name+"净值","nav_history.rows[i].nav",key,"元/份","仅在当日选中"+name+"记录时，按净值归属日显示每份原始净值。清单日和净值归属日分开。","正式管理人优先，其次深市 1833。清单等补充记录须可见且同一份额。",null,4])
 ]);
 readings("etf-shares","stock-query/etf-shares",etfApi,fundFlowPath,[
-  ["fund-flow","当日净申赎估算","latest_rows.flow.flow","shares prior etf-nav:nav etf-review:total","万元","（当日万份数 − 前日万份数 × 折算比例）× 当日每份净值。本例完整回执无事项且无风险，比例为 1。单只页允许暂估的日期会另标。",noFlow,sameDayFlow,2,{equation:(s,p,n)=>"("+s+" − "+p+" × 1) × "+n}],
+  ["fund-flow","当日净申赎估算","latest_rows.flow.flow","shares prior etf-nav:nav etf-review:total","万元","（当日万份数 − 前日万份数 × 折算比例）× 当日每份净值。本例完整回执无事项且无风险，比例为 1。单只页允许暂估的日期会另标。疑似折算的反向跳变不能按普通日倍率 1 计算。",noFlow,sameDayFlow,2,{equation:(s,p,n)=>"("+s+" − "+p+" × 1) × "+n}],
   ["fund-shares","日终总份额","latest_rows.shares.shares","shares","亿份","上交所 TOT_VOL 乘一万转为份，再按量级显示为亿份。","切换后只用单只份额，旧池数据不能补缺或覆盖新值。当天没有记录就显示资料日期或缺失，不能当作零。",toYiFromWan],
   ["fund-raw","原始份额差","latest_rows.shares.raw_change","shares prior","万份","同单位同范围的当日份额减去前一交易日份额，尚未消除折算影响。","缺相邻份额或范围待核时留空。",(s,p)=>s-p],
   ["fund-change","可比份额差","latest_rows.shares.change","shares prior etf-review:total","万份","先把前日份额按实际折算比例换成今日口径，再从今日份额扣除。本例完整零条回执、无其他异常，比例取 1。",noFlow,(s,p)=>s-p],
@@ -460,7 +460,7 @@ readings("inventory","data-console/inventory",localSnapshot,["consoleListUI","co
   ["catalog-only","仅有目录","assets.length − cached.length","all stocks funds","只","整份标的列表数量减去已缓存股票和基金数量。",pendingInventory,(n,s,f)=>n-s-f,0],
   ["inventory-pending","待处理标的","cached.filter(pending).length","pending","只","每只已缓存标的，只要任一资料种类有缺日、缺期或问题就计一次。",pendingInventory,null,0],
   ["material-count","待补项目","materials → missing.length","types","项","同一标的按资料种类统计 gaps 或 issue 有值的项目。例中缺三天行情，只算一个种类。","额度暂停和最近更新失败会优先展示相应状态。",null,0,{links:["consoleKindsUI","consoleStocks","consoleFunds"]}],
-  ["cache-through","行情缓存末日","assets[].materials.price.last","last","","取已观测日期的最大值，并非最后一次入库的时间。","中间缺日要展开明细，只有目录时没有覆盖区间。",null,null],
+  ["cache-through","行情缓存末日","assets[].materials.price.last","last","","取已观测日期的最大值。现行股票行情取同口径发布和分段中的实存日期，旧回执和未完成记录不能单独推进末日。入库时间另列。","中间缺日要展开明细，只有目录时没有覆盖区间。",null,null],
   ["disk-total","本地数据占用","disk_bytes / 1 000 000 000","bytes","GB","本机最近盘点的字节数除以十亿，保留一位小数。150 GB 是软上限，用于显示占用比例。","未完成盘点时显示占位，不能当作零占用。",b=>b/1e9,1,{links:["consoleUI","consoleDisk","consoleSize"]}]
 ]);
 readings("preview","data-console/preview",consoleScope,["consolePlanUI","consoleSelect","consolePlan","consolePreview"],[
@@ -473,7 +473,7 @@ const missingWindow = "排除有依据的上市前日期和停牌日。交易日
 readings("history","data-console/history",scopePath+"daily",["consoleScopeUI","consoleWindows","stockWindows"],[
   ["history-daily","本次待补","price_windows[].missing.length","missing","日","取确认的日常范围内缺失的交易日期数组长度。本例 12 月 11 日和 14 日共两日。",missingWindow,null,0],
   ["history-early","更早待补","price_windows[].earlier","full missing","日","同一盘点时刻、同一资料的历史缺口总数减本次缺口数。更早的日期不会随本次提交自动补取。",missingWindow,(all,n)=>all-n,0],
-  ["history-all","历史待补","price_windows[].missing.length","full","日","另选补齐历史后，按所选资料的完整窗口统计未覆盖日期。",missingWindow,null,0,{api:scopePath+"history"}],
+  ["history-all","历史待补","price_windows[].missing.length","full","日","另选补齐历史后，按所选资料的完整窗口统计未覆盖日期。股票只在旧回执或未完成记录中出现的日值仍待补。",missingWindow,null,0,{api:scopePath+"history"}],
   ["history-start","日常起点","price_windows[].first","first inventory:last","","本例股票按已存末日接续，起点不得晚于目标收盘日，也不能越过已核实的历史起点。",missingWindow,null,null],
   ["history-reuse","复用已核实行情","runs[].items[].reused","reused","日","按本次核对的窗口统计有效复用量。原观察池的展示值不抵扣单只资料缺口。零表示本例无需复用，页面只在大于零时显示该行。","未执行的计划不能从预计数推断已复用天数。",null,0,{api:localSnapshot,links:["consoleRunUI","consoleDaily","consoleResults"]}]
 ]);

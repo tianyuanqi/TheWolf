@@ -99,7 +99,7 @@
 | 页面内容 | 本地定位 | 选取条件 |
 |---|---|---|
 | 搜索、自选和最近浏览 | `catalog`、`favorites`、`recent` | 核对市场与证券身份。目录入选、个人收藏和已下载资料分开 |
-| 日行情和量额 | `api-prices`、`price-segment`、`price-gap` | 按证券、行情口径与交易日选已发布结果或可用分段。已存、缺口与整段齐备分别判断 |
+| 日行情和量额 | `api-prices`、`price-segment`、`price-gap` | 按证券、行情口径与交易日选已发布结果或可用分段。现行 `price-gap` 记录未完成进度，同版同口径的上市及停牌凭据可核对日历，摘要或旧回执中的日期不能代替行情分段 |
 | 当日股本与市值 | `api-total-shares:{证券}:{日期}` 和同日未复权收盘 | 按交易所原始单位换为股。已核实的当日可以独立使用，不能从上一日补股本。见[市值溯源](Project-Map/index.html#metric/stock-cap/display) |
 | 财务与估值 | `api-mairui`、`api-finance`、`api-finance-observations`、`api-finance-results`、`api-links` | 核对报告期、披露时间和输入版本。收盘回看使用当时可知的材料，行业表的来源值单列 |
 | 经营与行业 | `api-f10-business`、`api-business` 和[同行共享资料](Architecture-V0.1.md#stock-query-peer-data-path) | 分项按报告期、维度取值。行业对比按行业和行情日或报告期选批次，不用个股页重算值替换 |
@@ -282,7 +282,7 @@ Tushare已因积分门槛排除；以下仅保留此前的口径比较记录，�
 
 [单只事实表](../python/src/pmi/market_data/etf_query/download.py)以 `ordinal` 为主键，`fund` 与 `fingerprint` 组合唯一。按 `kind` 区分事实，`as_of` 与 `public_day` 分别表示资料归属日和可知日。读数还要核对 `source`、`payload` 和可用的 `original_id`。例如份额、净值和公告证据可来自不同记录。
 
-[观察池读取器](../python/src/pmi/market_data/etf_flow/shared.py)能复用单只基金资料。成员身份按发布名单的交易所和代码确定。选择时按可见的目录和档案核对上市日。目录缺少该成员且档案没有上市日时，读发布凭据 `listings`，不用启用日代替。上市前净值保留在单只事实表中，不触发切换，也不计入清空后重建的覆盖范围。单只详情与观察池采用相同切换条件。切换前原发布可供展示，切换后两页只用单只日值。原发布仍提供准入、普通日与折算凭据。查缺、去重及下载明细只统计单只表中的事实。计算时还要核对成员范围、实际交易日、普通日或折算依据、同日净值和输入版本。`share_review` 等记录与可复核的本地回执提供核验依据。单只查询中标注的暂估值不能直接充当观察池的已核日值。对照[单日申赎](Metric-Comparison/index.html#flow)和[区间有效性](Metric-Comparison/index.html#five)。
+[观察池读取器](../python/src/pmi/market_data/etf_flow/shared.py)能复用单只基金资料。成员身份按发布名单的交易所和代码确定。选择时按可见的目录和档案核对上市日。目录缺少该成员且档案没有上市日时，读发布凭据 `listings`，不用启用日代替。上市前净值保留在单只事实表中，不触发切换，也不计入清空后重建的覆盖范围。单只详情与观察池采用相同切换条件。切换前原发布可供展示，切换后两页只用单只日值。原发布仍提供准入、普通日与折算凭据。普通日标记与具体折算倍率分开读取，前者不能覆盖后者，也不能排除疑似折算。查缺、去重及下载明细只统计单只表中的事实。计算时还要核对成员范围、实际交易日、普通日或折算依据、同日净值和输入版本。`share_review` 等记录与可复核的本地回执提供核验依据。单只查询中标注的暂估值不能直接充当观察池的已核日值。对照[单日申赎](Metric-Comparison/index.html#flow)和[区间有效性](Metric-Comparison/index.html#five)。
 
 <a id="index-data"></a>
 

@@ -88,7 +88,7 @@ PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_h
 node apps/desktop/scripts/browser_entry_cache.mjs
 ```
 
-单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎、详情页和观察池日值切换。观察池用例还检查旧份额隔离、折算与尾差，以及目录移除成员后取消自选的情况。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
+单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎、详情页和观察池日值切换。观察池用例还检查旧份额隔离、折算与尾差，以及目录移除成员后取消自选的情况。份额与净值反向跳变时，同时核对详情、观察池与下载回执。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
 
 ```bash
 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_etf_query_catalog test_etf_history_sync test_etf_query_download test_etf_manager_nav test_etf_query_events test_etf_query_share_flow test_etf_query_view test_etf_price_change test_etf_shared
@@ -229,7 +229,7 @@ PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.etf_query.ca
 
 首次仅导入沪深两市时，使用[本地导入工具](tools/migrations/seed_sh_sz_catalog.py)，不启用日更。按同一资料日期提供前两份文件，`--sh-count`、`--sz-count` 分别填写经交易所统计核对的普通A股数。参数说明：`PYTHONPATH=python/src python/.venv/bin/python tools/migrations/seed_sh_sz_catalog.py --help`。已有其他目录批次时工具拒绝覆盖。
 
-从仓库根运行以下隔离检查，核对个股分段收盘、后续订单失败、同日股本和历史回看。
+从仓库根运行以下隔离检查，核对个股分段收盘、后续订单失败、同日股本和历史回看。旧来源、下载回执与未完成记录共存时，对照控制台清单、日常预览和历史预览中的缺日。
 
 ```bash
 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_stock_structured_page test_etf_stock_close_update

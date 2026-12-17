@@ -1194,7 +1194,7 @@ fundSource({
   trial:{label:"仅算一只基金三天连续份额缺口，深市假设同月一页可容纳。",cases:[["沪市",3,"一个统计日一次。"],["深市",1,"同一个连续缺口一次。"],["深市只差今天",2,"先取一段，合法结果只缺今天，再查今天一次。"],["已齐",0,"按交易日和已存份额跳过。"]],note:"额外页面、网络重试、当日合法空表的复查、净值和公告另计。"},
   flow:[
     fundPoint,step("request","补日终份额缺口","send","只按单只记录逐月、逐交易日和字段查缺。旧池已有同日同值时，首次取得的单只份额仍要保存。沪市逐日、深市按段再分页。名为「规模」的列还要分清单位是份还是金额。",["fundFactRows","fundSync","fundShares","fundSzRows"],exception("retry","当日尚未发布","合法空表仅在符合条件的单日当日手动单复查。其他日期继续留缺，不能填零。"+fundMonth,["fundLate","fundSync",...fundSend],"refresh")),
-    step("check","匹配前一交易日和折算","check","原始差等于当日份额减前一交易日份额。比较前先核对两日的挂牌类别、统计范围和单位，再按已知折算比例调整前日基数。单只详情和下载回执按实际份额日期另核对普通日、折算及尾差凭据。",["fundScope","fundDaily","fundConversion","fundEvidence"],exception("uncertain","未确认或疑似折算","普通无疑点时单只页允许暂按 1 估算并标注。只有计划、比例冲突、疑似反向跳变等情况保留缺口。观察池只用已核实口径。",["fundConversion","fundReviewUI"])),
+    step("check","匹配前一交易日和折算","check","原始差等于当日份额减前一交易日份额。比较前先核对两日的挂牌类别、统计范围和单位，再按已知折算比例调整前日基数。单只详情和下载回执按实际份额日期核对凭据。普通区间和单日折算分开读取，普通日证明不能覆盖实际倍率及尾差。",["fundScope","fundDaily","fundConversion","fundEvidence","poolSplitFacts"],exception("uncertain","未确认或疑似折算","普通无疑点时单只页允许暂按 1 估算并标注。只有计划、比例冲突、疑似反向跳变等情况保留缺口。观察池只用已核实口径。",["fundConversion","fundReviewUI"])),
     step("save","保留原值和依据","db","份额、净值、公告范围和事件原件各有版本。估算申赎金额是本地计算值。",["fundSaveBatch","fundGaps"]),
     step("read","计算日值与区间小计","calc","可比份额差乘当日原始单位净值。5、20、60 日分别核算，完整 n 日需 n+1 个份额基点。单只页只合计币种、范围一致的有效日，标明小计、有效天数和估算日。真实零值计入。",["fundFlowTotals","fundDaily","fundShareUI"])
   ]
@@ -1237,7 +1237,7 @@ fundSource({
     step("request","读齐目录与相关正文","send","逐页核证券、日期、条数和链接，保留完整零条页。抽取相应的定期报告、产品文件、折算及分红正文。",["fundIndex","fundNotices"],exception("retry","页不全或文件失败","保留已存页、待取文件和未决区间。已核实的零条页可以使用，读取失败或缺页不能视作零条。",["fundNotices","fundTask","stockNet"],"refresh")),
     step("check","比对计划、结果和更正","check","按生效日匹配实际结果。取消和更正先核对原安排。相邻份额之间多日发生事件时按生效日连乘，每个生效日只接受唯一正比例。",["fundEvent","fundConversion","fundContext"],exception("risk","疑点留空","折算计划未落地、日期不明、比例冲突或反向跳变待查时不算。反向跳变检查同时看净值变动至少 25%、份额变化方向相反，二者比值乘积距 1 不超过 15%。",["fundDaily","fundConversion"])),
     step("save","绑定回执和事件原件","db","同一个区间、版本的全套分页与原件一起核对。保留普通区间、未决原因、分红复核状态及已更正的事件。",["fundNotices","fundSaveBatch"]),
-    step("read","区分已核实与暂估","calc","单只页缺少普通日证据但无已知风险时可标暂按 1 估算。观察池还需完整核实。后见资料不得提前成为历史当时可见事实。",["fundReview","fundConversion","fundReviewUI"])
+    step("read","区分已核实与暂估","calc","单只页缺少普通日证据但无已知风险时可标暂按 1 估算。观察池还需完整核实。份额和净值反向跳变待核时，普通日证明不能消除疑点，回执不增加已核实天数。后见资料不得提前成为历史当时可见事实。",["fundReview","fundConversion","fundReviewUI"])
   ]
 });
 
@@ -1409,7 +1409,7 @@ poolGuide({
     column("tail","普通日尾差","adjustment.tail",0,"份","adjust","factor","本例已确认无尾差。真实折算按证据调整，不把未知默认成零。")
   ],stores:[poolMemberRecord,poolAdjustmentRecord,poolSnapshot],
   flow:[poolVersionStep,poolRequest,
-    step("check","校准相邻日份额","check","共用日值需 conversion_status 为 verified。存在调整时核对前日份额 × 倍率，再加核实尾差。无调整时只允许已核实、可比差等于原始差的普通日。",["poolMember","poolData","fundConversion"],exception("wait","未确认或缺净值","无份额、无前一交易日、折算未核实、调整后为负、缺人民币净值分别提示。暂按比例 1 的单只读数不能当成已核实。",["poolMember"])),
+    step("check","校准相邻日份额","check","共用日值需 conversion_status 为 verified。存在调整时核对前日份额 × 倍率，再加核实尾差。无调整时只允许已核实、可比差等于原始差的普通日。反向跳变未查明时不计金额。",["poolMember","poolData","fundConversion"],exception("wait","未确认或缺净值","无份额、无前一交易日、折算未核实、调整后为负、缺人民币净值分别提示。暂按比例 1 的单只读数不能当成已核实。",["poolMember"])),
     step("compute","计算金额和成交占比","calc","当日份额减可比前份额，再乘单位净值。成交占比另用成交额除以日终份额与净值之积。无法区分机构与个人。",["poolMember"]),
     step("read","单只逐日与累计","chart","观察池单只按最近 5、20、60 个实际交易日求和，缺任何一日金额就不报完整累计。它与单只查询页标出的部分小计口径不同。",["poolTotals","poolMemberUI"])
   ]
@@ -1561,7 +1561,7 @@ function consoleGuide(id,title,code,data) {
   return registerSource({id,feature:"data-console/"+id,title,code,exchange:"本机服务",local:true,refs:{},
     read:consoleReadRule,evidence:consoleProof,note:"以下是本地接口的合成结果，所有数目和名称只为说明算法。",...data});
 }
-const inventoryStore = record("stock","个股缓存","state → document · api-prices / price-segment / api-finance","按证券和当前口径核对已发布日线、已核分段、交易所股本、财报与公告版本。日期集合去重，saved_at 取可验证的最近入库时刻。",["consoleStocks","consoleInputs"]);
+const inventoryStore = record("stock","个股缓存","state → document · api-prices / price-segment / price-gap / api-finance","按证券和当前口径核对已发布日线、已核分段、交易所股本、财报与公告版本。旧回执与补缺记录不能代替现行行情日值。日期集合去重，saved_at 取可验证的最近入库时刻。",["consoleStocks","consoleInputs"]);
 const inventoryFund = record("fund","ETF 缓存","etf_query_fact · etf_query_segment · etf_query_gap","按基金和本次盘点的 ordinal 上限查已存事实。交易日、披露回执和已知报告期分别确定缺口。还需核对原件完整性。",["consoleFunds","consoleInputs","fundSaveBatch"]);
 const consoleFix = step("window","固定本次盘点范围","db","在同一读事务固定目录、任务、用量和资料版本，以及 ETF 事实追加序号上限和月回执。旧池可以证明本地有缓存，不能证明单只资料已齐。",["consoleInputs","consoleRead"]);
 consoleGuide("inventory","缓存清单与本机占用","本地盘点",{
@@ -1588,7 +1588,7 @@ consoleGuide("inventory","缓存清单与本机占用","本地盘点",{
   trial:{label:"统计本地页面打开后的外部取数。",cases:[["首次盘点",0,"先看 quick，再读完整清单。"],["筛选或展开",0,"浏览器过滤本地结果。"]],note:"本地服务读取和外部行情请求分开计数。"},
   flow:[consoleFix,
     step("request","先读已核实的首批","send","完整清单未就绪时，inventory_pending 表示需要接着读取。总计和批量操作等完整结果返回后启用。",["consoleClient","consoleRead","consoleListUI"],exception("retry","读取中断","可见状态下读取失败稍后再查。磁盘尚未盘点成功的读数留空。不能从几条先返回的行推算全量。",["consoleUI","consoleDisk"],"refresh")),
-    step("check","按资料类型分别找缺口","check","股票核行情、同日股本和已知披露期。现行分段核对上市和停牌凭据，旧格式只有日值时按实际保存区间盘点。ETF 日行情检查四价量额，份额按交易日，净值参考实际披露回执及目标日，组合查已知报告。",["consoleStocks","stockCalendarEvidence","consoleFunds"],exception("unknown","日历或原件待核","只限制依赖未核日历或异常原件的项目，保留可用缓存和错误原因。不能用当前时间推算应披露的所有报告。",["consoleFunds","consoleSelect"])),
+    step("check","按资料类型分别找缺口","check","股票核行情、同日股本和已知披露期。现行股票行情只统计同口径的发布日值和实存分段。补缺记录可提供经核实的上市和停牌凭据，不能单独补足日值。旧格式只有日值时按实际保存区间盘点。ETF 日行情检查四价量额，份额按交易日，净值参考实际披露回执及目标日，组合查已知报告。",["consoleStocks","stockCalendarEvidence","consoleFunds"],exception("unknown","日历或原件待核","只限制依赖未核日历或异常原件的项目，保留可用缓存和错误原因。不能用当前时间推算应披露的所有报告。",["consoleFunds","consoleSelect"])),
     step("disk","读取最近磁盘占用","db","服务按配置盘点普通文件，排除重复项。显示十进制 GB 和相对 150 GB 软上限的进度，不触发清理。",["consoleDisk","consoleSize","consoleUI"]),
     step("read","显示数量和待补明细","list","至少有一种已存资料才进入缓存口径。待处理按标的，待补按资料种类，展开后按实际缺日或报告期查看。",["consoleInventory","consoleKindsUI","consoleListUI"])
   ]
@@ -1650,7 +1650,7 @@ consoleGuide("history","日常补缺与补齐历史","行情窗口",{
   policy:[["范围","daily 只接续近期，history 单独选择和预览。控制台的行情与份额范围分别记录，不能扩大到预览之外。"],["发送","预览不访问外部。建单后各市场按原渠道分批，不设新的统一间隔。沪市按适配器的窗口，深市股票用 tab1、基金用 tab2，份额另取。"],["失败","日历、原件或口径不明时保留已核实内容，记录待补原因。先保存已核实行，缺少当日股本单独等待。"]],
   trial:{label:"假设本例深市股票日期都在现行表，缺口互相独立且各自一页。只计日行情。",cases:[["只看预览",0,"仅在本机计算窗口。"],["日常",1,"12 月 11 日至 14 日可在五个自然日内一次查完。"],["补齐历史",2,"再单独取 12 月 3 日的早期缺口。"]],note:"示例不含查分界、分页、股本、失败重试。各所规则见对应资料。"},
   flow:[consoleFix,
-    step("request","按范围生成缺日表","calendar","股票从发布、同来源首个分段和本版补缺记录核对上市日及停牌凭据。基金日线和份额各按单只覆盖。日常模式下基金的上一条若仍缺字段，从该日重新核对。",["consoleWindows","stockWindows","stockCalendarEvidence","fundFactRows"],exception("retry","日历或版本无法核对","跳过受影响项并保留说明。预览前后的日期、缺口或证书发生实质变化时不能使用旧计划。",["consoleSelect","consoleStable"])),
+    step("request","按范围生成缺日表","calendar","股票从发布、同来源首个分段和本版补缺记录核对上市日及停牌凭据。只出现在旧回执或未完成记录里的日期仍待补。基金日线和份额各按单只覆盖。日常模式下基金的上一条若仍缺字段，从该日重新核对。",["consoleWindows","stockWindows","stockCalendarEvidence","fundFactRows"],exception("retry","日历或版本无法核对","跳过受影响项并保留说明。预览前后的日期、缺口或证书发生实质变化时不能使用旧计划。",["consoleSelect","consoleStable"])),
     step("check","只在确认日期内补取","check","按原口径排除已核实日期、上市前和有证据的停牌。控制台 ETF 分开保存净值、持仓与行情。深市行情有有效前收时一并保存，缺前收不重复下载。",["consoleDaily","consoleEtf","stockWindows"],exception("capital","当日股本待发布","优先保存有效行情。已确认同一证券的股本暂时落后时，同批先办其他资料，再按当日允许的时间单独复查股本。",["jobRecheck","consoleQueue","consoleDaily"],"time","violet")),
     step("save","分段保存，核齐发布","db","股票分段和价格发布版独立。历史尚有空档时可以已完成本次计划内的日期。ETF 将有效事实和覆盖回执按批保留。",["stockProgress","consoleDaily","fundSaveBatch"]),
     step("read","分别列实补和复用","list","本单结果以实际保存日期和复用量为准。先前遗漏的交易日继续保留在清单中，不能用本单成功证明全部历史已齐。",["consoleResults","consoleScopeUI","consoleRunUI"])
