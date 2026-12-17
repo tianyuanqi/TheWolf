@@ -898,6 +898,9 @@ def selected_etf_records(kind, batch):
         elif kind in ETF_FIELDS and row["kind"] == "daily":
             fields = row["data"]
             names = set(ETF_FIELDS[kind])
+            # 前收属于场内行情，也可能由旧报表单独补回。未披露前收不应让六项日行情反复下载。
+            if kind == "price":
+                names.add("price_reference")
             if kind in ("price", "nav") and fields.keys() & names:
                 names.add("trade_currency" if kind == "price" else "nav_currency")
             chosen = {key: value for key, value in fields.items() if key in names}

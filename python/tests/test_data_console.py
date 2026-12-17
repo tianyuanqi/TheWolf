@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 import json
 from pathlib import Path
@@ -1100,6 +1101,93 @@ class DataConsoleTest(unittest.TestCase):
         with self.lookup.store.db.read() as c:
             rows = read_facts(self.lookup.store, c, sid)
         self.assertFalse(any(r["date"] == TODAY and r["data"].get("shares") is not None for r in rows))
+
+    def sz_fund_price(self):
+        """构造除息日前后两天。交易所参考价与上个交易日原收盘不同。"""
+        from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records
+
+        yesterday, sid = "2026-12-02", "159000.SZ"
+        fund = dict(id=sid, code=sid[:6], market="SZ", name="合成基金", listed_on=yesterday)
+        cols = dict(code="证券代码", on="交易日期", o="开盘", h="最高", l="最低", value="今收",
+                    v="成交量(份)", a="成交额(元)", ref="前收(元)")
+        meta = dict(tabkey="tab2", catalogid=CURRENT, pageno=1, recordcount=1, pagecount=1, cols=cols)
+        row = dict(code=fund["code"], on=TODAY, o="1.90", h="2.00", l="1.89", value="1.98",
+                   v="100", a="194", ref="1.80")
+        raw = json.dumps([dict(metadata=meta, data=[row])]).encode()
+        (batch, _), = _sz_records(lambda url: raw, fund, CURRENT, TODAY, TODAY, TODAY)
+        url = batch[0]["source"]
+        with self.lookup.store.transaction() as c:
+            catalog = self.lookup.store.read(c, "etf-catalog")
+            catalog["funds"].append(fund)
+            self.lookup.store.write(c, "etf-catalog", catalog)
+            append_facts(c, sid, [
+                fact("daily", yesterday, yesterday, url, dict(open="2", high="2", low="2", close="2",
+                                                            volume=100, amount=200, trade_currency="CNY")),
+                fact("event", TODAY, yesterday, url, {"type": "dividend"}),
+            ], TODAY)
+        return sid, batch
+
+    def test_console_preserves_sz_price_reference_for_detail_and_watchlist(self):
+        from pmi.market_data.data_console import selected_etf_records
+
+        sid, batch = self.sz_fund_price()
+        with patch.object(self.lookup.etf_downloads.provider, "collect", return_value=[(batch, "")]) as collect:
+            item, = self._wait(self._start(sid, ["price"]))["items"]
+            self.assertEqual((item["status"], item["dates"]), ("updated", [TODAY]))
+            self.assertEqual(self._wait(self._start(sid, ["price"]))["items"][0]["status"], "current")
+            collect.assert_called_once()
+        with self.lookup.store.db.read() as c:
+            rows = read_facts(self.lookup.store, c, sid)
+        saved, = [r for r in rows if r["kind"] == "daily" and r["date"] == TODAY]
+        self.assertEqual(saved["data"], batch[0]["data"])
+        self.assertEqual(Decimal(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"]), 10)
+        quote = read_view(self.lookup, sid, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+        self.assertEqual((quote["price_change"], quote["price_change_note"]), (10, "较交易所参考价 1.80"))
+        reference = dict(batch[0], data={"price_reference": "1.80"})
+        self.assertEqual(selected_etf_records("price", [reference]), [reference])
+        for kind in ("nav", "shares"):
+            self.assertEqual(selected_etf_records(kind, batch), [])
+
+    def test_old_sz_price_uses_only_its_own_visible_original_without_writing(self):
+        from pmi.market_data.etf_query.download import save_batch
+        from pmi.market_data.etf_query.szse_daily import saved_sz_price_references
+
+        sid, batch = self.sz_fund_price()
+        old = dict(batch[0]["data"])
+        old.pop("price_reference")
+        with self.lookup.store.transaction() as c:
+            save_batch(self.lookup.store, c, sid, batch, [dict(batch[0], data=old)], NOW.isoformat())
+        (recovered, _), = saved_sz_price_references(self.lookup.store, sid, {TODAY})
+        self.assertEqual(recovered[0]["data"], {"price_reference": "1.80"})
+        with patch.object(self.lookup.etf_downloads.provider, "collect", side_effect=AssertionError("仅回看原件")):
+            self.assertEqual(Decimal(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"]), 10)
+            def quote(on):
+                return read_view(self.lookup, sid, as_of=on, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+            self.assertEqual(quote("2026-12-02")["close"], 2)
+            self.assertEqual(quote(TODAY)["price_change"], 10)
+            with self.lookup.store.db.read() as c:
+                rows = read_facts(self.lookup.store, c, sid)
+                self.assertFalse(any("price_reference" in row["data"] for row in rows))
+            with self.lookup.store.transaction() as c:
+                append_facts(c, sid, [dict(batch[0], public="2026-12-04", data={"price_reference": "2"})],
+                             "2026-12-04")
+            self.assertEqual(quote("2026-12-04")["price_change"], -1)
+            self.assertEqual(quote(TODAY)["price_change"], 10)
+
+    def test_old_sz_price_cannot_borrow_reference_from_a_different_close(self):
+        from pmi.market_data.etf_query.download import save_batch
+        from pmi.market_data.etf_query.szse_daily import saved_sz_price_references
+
+        sid, batch = self.sz_fund_price()
+        old = dict(batch[0]["data"], close="1.97")
+        old.pop("price_reference")
+        with self.lookup.store.transaction() as c:
+            save_batch(self.lookup.store, c, sid, batch, [dict(batch[0], data=old)], NOW.isoformat())
+        quote = read_view(self.lookup, sid, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+        self.assertEqual(quote["close"], 1.97)
+        self.assertIsNone(quote["price_change"])
+        self.assertIsNone(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"])
+        self.assertEqual(list(saved_sz_price_references(self.lookup.store, sid, {TODAY})), [])
 
     def test_selected_etf_material_preserves_other_fields_and_recovers(self):
         calls = []

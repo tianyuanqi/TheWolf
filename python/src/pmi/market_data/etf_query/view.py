@@ -637,7 +637,7 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
             fund = saved
         # 最新页可从原索引复核旧回执。回看过去时沿用当时已保存的核验结论。
         latest = not cutoff or cutoff == datetime.now(SHANGHAI).date().isoformat()
-        load_rows = load_fact_rows(service.store, c, sid, review_saved_indexes=latest)
+        load_rows = load_fact_rows(service.store, c, sid, review_saved_indexes=latest, restore_prices=True)
         job = service.store.read(c, "etf-job:" + sid) or {}
         segments = checkpoints(c, sid) if (selection.get("estimates") or manager_coverage or availability) else {}
         if selection.get("estimates"):

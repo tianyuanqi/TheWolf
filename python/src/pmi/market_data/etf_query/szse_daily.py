@@ -5,12 +5,15 @@ import json
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from .. import run_log
 from ..szse_archive import ARCHIVE, CURRENT, HISTORY as SZ, ReportRouteMismatch, declared_boundary
 from ..storage.originals import Originals
 from ..storage.database import now
 from .reports import numeric
-from .performance import currency_code
+from .performance import currency_code, number
 from .receipts import Batch, SOURCE_ERRORS, fact, _amount, _date
+
+_CLOSE_LABELS = ("收盘价(元)", "今收(元)", "收盘(元)", "今收")
 
 
 def _clean(text):
@@ -51,7 +54,7 @@ def _sz_rows(raw, code, catalog, page, *, query_period=None):
         labels = set(cols.values())
         if (not labels.intersection(("交易日期", "交易日", "日期")) or
                 not labels.intersection(("基金代码", "证券代码", "交易代码", "代码")) or
-                not labels.intersection(("收盘价(元)", "今收(元)", "收盘(元)", "今收"))):
+                not labels.intersection(_CLOSE_LABELS)):
             raise ValueError("深交所基金行情归档分界缺少对应行情表头")
     return cols, rows, n, pages, boundary
 
@@ -75,6 +78,45 @@ def _sz_price_reference(items):
     return None
 
 
+def _saved_price_page(store, sid: str, url: str, doc: str):
+    """只重放对应基金的深交所行情页，按归属日期唯一定位原行。"""
+    query = parse_qs(urlsplit(url).query)
+    if (not url.startswith(SZ + "?") or query.get("CATALOGID") not in ([CURRENT], [ARCHIVE])
+            or query.get("TABKEY") != ["tab2"] or query.get("txtDMorJC") != [sid[:6]]):
+        return None, {}
+    raw = Originals(store.db).get(doc)
+    cols, rows, _, _, _ = _sz_rows(raw, sid[:6], query["CATALOGID"][0], int(query["PAGENO"][0]))
+    by_day = {}
+    for row in rows:
+        on, items = _sz_items(row, cols, sid[:6])
+        if on in by_day:
+            raise ValueError("深交所基金行情同页日期重复")
+        by_day[on] = items
+    return raw, by_day
+
+
+def _matching_reference(items, close):
+    """当前展示和手动补缺都须对得上原表收盘，不能只凭日期补前收。"""
+    closes = [_amount(items[label], positive=True) for label in _CLOSE_LABELS if label in items]
+    if len(closes) == 1 and closes[0] is not None and number(closes[0]) == number(close):
+        return _sz_price_reference(items)
+    return None
+
+
+def restore_sz_price_references(store, sid: str, pages: dict[tuple[str, str], list[dict]]) -> None:
+    """旧控制台漏存前收时，仅为读取副本补同一原件、同日同收盘的参考价，沿用该行可知日。"""
+    for (url, doc), facts in pages.items():
+        try:
+            _, by_day = _saved_price_page(store, sid, url, doc)
+        except SOURCE_ERRORS as error:
+            run_log.event("validation.failed", kind="price_reference", asset=sid, error=error)
+            continue
+        for row in facts:
+            reference = _matching_reference(by_day.get(row["date"], {}), row["data"]["close"])
+            if reference is not None:
+                row["data"] = dict(row["data"], price_reference=reference)
+
+
 def saved_sz_price_references(store, sid, missing):
     """只补已存行情漏读的交易所前收，沿用该原页最初可见的日期。"""
     if not missing:
@@ -83,25 +125,19 @@ def saved_sz_price_references(store, sid, missing):
     with store.db.read() as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
             return
-        for on, public, url, doc in c.execute("""SELECT as_of,public_day,source,original_id FROM etf_query_fact
+        for on, public, url, doc, payload in c.execute("""SELECT as_of,public_day,source,original_id,payload FROM etf_query_fact
                 WHERE fund=? AND kind='daily' AND as_of BETWEEN ? AND ? AND source LIKE ?
                 AND original_id IS NOT NULL ORDER BY public_day,ordinal""",
                 (sid, min(missing), max(missing), SZ + "?%")):
-            if on in missing:
-                originals[url, doc].setdefault(on, public)
+            if on in missing and (close := json.loads(payload).get("close")) is not None:
+                originals[url, doc].setdefault(on, (public, close))
     for (url, doc), dates in originals.items():
-        query = parse_qs(urlsplit(url).query)
-        if (query.get("CATALOGID") not in ([CURRENT], [ARCHIVE]) or query.get("TABKEY") != ["tab2"]
-                or query.get("txtDMorJC") != [sid[:6]]):
-            continue
         try:
-            raw = Originals(store.db).get(doc)
-            cols, rows, _, _, _ = _sz_rows(raw, sid[:6], query["CATALOGID"][0], int(query["PAGENO"][0]))
+            raw, by_day = _saved_price_page(store, sid, url, doc)
             recovered = Batch([], raw)
-            for row in rows:
-                on, items = _sz_items(row, cols, sid[:6])
-                if on in dates and (value := _sz_price_reference(items)) is not None:
-                    recovered.append(fact("daily", on, dates[on], url, {"price_reference": value}))
+            for on, (public, close) in dates.items():
+                if (value := _matching_reference(by_day.get(on, {}), close)) is not None:
+                    recovered.append(fact("daily", on, public, url, {"price_reference": value}))
             if recovered:
                 yield recovered, ""
         except SOURCE_ERRORS as error:
@@ -166,7 +202,7 @@ def _sz_records(get, fund, catalog, start, end, clicked, *, route=None):
                     key, factor = "nav", 1
                 if catalog in (ARCHIVE, CURRENT) and label in ("开盘", "最高", "最低"):
                     key, factor = {"开盘":"open", "最高":"high", "最低":"low"}[label], 1
-                if label in ("收盘价(元)", "今收(元)", "收盘(元)") or catalog in (ARCHIVE,CURRENT) and label=="今收":
+                if label in _CLOSE_LABELS and (label != "今收" or catalog in (ARCHIVE, CURRENT)):
                     key, factor = "close", 1
                 if label in ("基金份额(万份)", "总份额(万份)", "基金总份额(万份)", "期末份额(万份)", "份额(万份)", "规模(万份)", "基金规模(万份)"):
                     key, factor = "shares", 10000

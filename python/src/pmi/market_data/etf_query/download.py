@@ -25,6 +25,7 @@ from .official import OfficialSources, benchmark_index, pcf_locator, pcf_rows
 from . import legacy
 from ..szse_archive import save_boundary
 from .receipts import Batch
+from .szse_daily import restore_sz_price_references
 
 LOG = logging.getLogger(__name__)
 RETRY_CODES = {"request_failed", "save_failed", "interrupted"}
@@ -92,7 +93,7 @@ class FactRead:
 
 
 def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_saved_indexes=False,
-                   legacy_rows=None, through=None, daily_from: str | None = None):
+                   legacy_rows=None, through=None, daily_from: str | None = None, restore_prices=False):
     """在同一事务固定输入，解析和校验留到释放读锁后。盘点按最初固定的追加序号取行。"""
     if legacy_rows is None:
         legacy_rows = legacy.facts(c, sid)
@@ -118,19 +119,23 @@ def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_
         cleared = store.read(c, "etf-pcf-cleared-through:" + sid) or 0
         if type(cleared) is not int or cleared < 0:
             raise ValueError("invalid_pcf_boundary")
-    return FactRead(lambda: _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared),
+    return FactRead(lambda: _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes,
+                                            cleared, restore_prices and sid.endswith(".SZ")),
                     rows, existing, cleared)
 
 
-def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared):
+def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared, restore_prices):
     ranked = [(-1,row) for row in existing]
     originals = {}
     checked = set()
     reviews, notices, dividends = [], [], []
+    price_pages = {}
     locator = pcf_locator(sid) if include_local_pcf and sid.endswith(".SH") else None
     for ordinal, k, d, p, u, data, doc in verified_rows(rows):
         row = dict(kind=k, date=d, public=p, source=u, data=data)
         ranked.append((ordinal, row))
+        if restore_prices and k == "daily" and doc and "close" in data and "price_reference" not in data:
+            price_pages.setdefault((u, doc), []).append(row)
         if review_saved_indexes and k == "share_review" and data.get("basis") == "notices":
             reviews.append((data, doc))
         if review_saved_indexes and k == "notice" and doc:
@@ -142,6 +147,8 @@ def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_
                 originals.setdefault(doc,(ordinal,p))
             elif k == "daily" and "nav_currency" in data:
                 checked.add(doc)
+    if price_pages:
+        restore_sz_price_references(store, sid, price_pages)
     if notices:
         from .share_review import verify_notice_rows
         # 只核对现有日值所涉及月份。完整标题仍保留，用于查找跨期折算和更正。
