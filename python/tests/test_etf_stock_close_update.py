@@ -429,6 +429,47 @@ class CloseDataTests(unittest.TestCase):
                 self.assertEqual(history, (start, "2026-11-25", expected, len(expected)))
                 self.assertEqual(price_fill_dates(app.store, c, sid, self.clock, "daily")[2], ())
 
+    def test_first_segment_sets_calendar_before_gap_summary_but_needs_evidence(self):
+        app = self.stock_app()
+        sid, listed, target = "001234.SZ", "2026-11-20", "2026-11-25"
+        app.console.clock = lambda: self.clock
+        key = f"price-segment:{sid}:{REPORT_BASIS}:{target}:{target}"
+        history = dict(listed_on=listed, suspensions=[dict(date="2026-11-23", evidence="合成停牌公告")])
+        for evidence in ({}, history, dict(history, listing_evidence="合成上市依据")):
+            with self.subTest(evidence=evidence):
+                segment = dict(first=listed, target=target, history=evidence, rows=[dict(date=target)])
+                with app.store.transaction() as c:
+                    app.store.write(c, key, segment)
+                window, = app.console.preview(sid, ["price"], "history")["price_windows"]
+                self.assertEqual("2026-11-23" in window["missing"], "suspensions" not in evidence)
+                inventory = next(a for a in app.console.snapshot()["assets"] if a["id"] == sid)
+                self.assertEqual(inventory["materials"]["price"]["gaps"], window["missing"])
+                if "listing_evidence" not in evidence:
+                    self.assertLess(window["first"], listed)
+                    continue
+                self.assertEqual((window["first"], window["missing"]), (listed, [listed, "2026-11-24"]))
+
+    def test_only_current_gap_version_can_supply_listing_and_suspension(self):
+        app = self.stock_app()
+        sid, listed, target = "001234.SZ", "2026-11-20", "2026-11-25"
+        app.console.clock = lambda: self.clock
+        quote = self.old_prices(app, sid, REPORT_BASIS, [target], None, "深交所官网个股日行情")
+        for base, basis in (("旧版", REPORT_BASIS), (quote["version"], DAY_K_BASIS),
+                            (quote["version"], REPORT_BASIS)):
+            with self.subTest(base=base, basis=basis):
+                pending = dict(quote["data"], listed_on=listed, listing_evidence="合成上市凭据",
+                               suspensions=[dict(date="2026-11-23", evidence="合成停牌凭据")], turnover_basis=basis)
+                with app.store.transaction() as c:
+                    app.store.write(c, "price-gap:" + sid, dict(base=base, data=pending, missing=[listed]))
+                window, = app.console.preview(sid, ["price"], "history")["price_windows"]
+                asset = next(a for a in app.console.snapshot()["assets"] if a["id"] == sid)
+                self.assertEqual(asset["materials"]["price"]["gaps"], window["missing"])
+                if base == quote["version"] and basis == REPORT_BASIS:
+                    self.assertEqual((window["first"], window["missing"]), (listed, [listed, "2026-11-24"]))
+                else:
+                    self.assertLess(window["first"], listed)
+                    self.assertIn("2026-11-23", window["missing"])
+
     def test_console_recent_window_starts_after_legacy_rows_and_reports_reused_days(self):
         app = self.stock_app()
         sid = "001234.SZ"

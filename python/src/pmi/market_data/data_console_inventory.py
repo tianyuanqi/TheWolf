@@ -17,7 +17,8 @@ from .etf_query.download import RETRY_CODES, issue_text, load_fact_rows, window
 from .etf_query.identity import public_identity
 from .stock_lookup.finance_results import financial_gaps, missing_fields, published_finance, released_inputs
 from .stock_lookup.peer_quotes import latest_closed
-from .stock_lookup.price_update import PRICE_BASES, price_segment_prefix, quote_basis
+from .stock_lookup.price_update import (PRICE_BASES, price_calendar_evidence, price_segment_prefix,
+                                        quote_basis, segment_history)
 from .stock_lookup.repository import DOMAIN
 from .stock_lookup.exchange_capital import capital_acquired, checked_capital, issued_figure
 from .storage.originals import Originals
@@ -79,7 +80,7 @@ def directory(store, c, refs):
         saved = tail.partition(":")[0]
         sid = aliases.get(saved, saved)
         if prefix == "price-segment" and key.startswith(price_segment_prefix(saved)):
-            segments.setdefault(saved, []).append(revision)
+            segments.setdefault(saved, []).append((key, revision))
         elif prefix == "api-total-shares":
             capital[saved] = max(capital.get(saved, ""), key.rsplit(":", 1)[-1])
         stock_saved.setdefault(sid, set()).add(saved)
@@ -94,7 +95,7 @@ def directory(store, c, refs):
 
 
 def _segment_coverage(c, refs: list[str]) -> dict:
-    """只取每条已保存行情的交易日和分段保存时间。不能用区间两端推断中间已经齐备。"""
+    """取首段的日历凭据、实际交易日和分段保存时间。不能用区间两端推断中间已经齐备。"""
     days, stamps = set(), set()
     pending = iter(dict.fromkeys(refs))
     while group := tuple(islice(pending, 400)):
@@ -127,7 +128,7 @@ def _segment_coverage(c, refs: list[str]) -> dict:
                 days.update(r["date"] for r in segment["rows"])
                 if segment.get("saved_at"):
                     stamps.add(segment["saved_at"])
-    return dict(days=sorted(days), stamps=sorted(stamps))
+    return dict(days=sorted(days), stamps=sorted(stamps), origin=segment_history(c, refs[0]))
 
 
 def _finance_stamps(c, ref: str) -> set[str]:
@@ -228,9 +229,10 @@ class InventoryInputs:
         return set(self._documents.get(("finance-stamps", ref), load)["stamps"])
 
     def price_segments(self, sid):
-        refs = self.segments.get(sid)
-        if not refs:
-            return {"days": (), "stamps": ()}
+        segments = self.segments.get(sid)
+        if not segments:
+            return {"days": (), "stamps": (), "origin": None}
+        refs = [revision for _, revision in sorted(segments)]
 
         def load():
             with self.db.read(purpose="console_documents") as c:
@@ -268,6 +270,8 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
     known_reports = set()
     stamps = []
     price_data = {}
+    has_history = False
+    listed, suspended = None, set()
     price_missing = set()
     issues = {}
     extra = False
@@ -294,7 +298,12 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
         if progress and progress.get("base") == quote.get("version"):
             rows.update(r["date"] for r in progress["data"]["rows"])
             price_missing.update(progress["missing"])
+            has_history |= bool(progress["data"].get("stock_id"))
         segments = store.price_segments(saved)
+        has_history |= segments["origin"] is not None
+        first_listed, excluded = price_calendar_evidence(saved, quote, progress, segments["origin"])
+        listed = first_listed or listed
+        suspended.update(excluded)
         rows.update(segments["days"])
         stamps.extend(segments["stamps"])
         job = entry.get("api-job:") or {}
@@ -363,17 +372,17 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
             target = None
     if rows and target:
         first = price_start(target)
-        if price_data.get("listed_on") and price_data.get("listing_evidence"):
-            first = max(first, date.fromisoformat(price_data["listed_on"]))
-        elif not price_data.get("stock_id"):
+        if listed:
+            first = max(first, date.fromisoformat(listed))
+        elif not has_history and not price_data.get("stock_id"):
+            # 旧格式只有日值，盘点沿用实际覆盖。现行分段不能以首条行情代替上市凭据。
             first = max(first, min(date.fromisoformat(min(rows)), target))
         # 保留旧记录的实际覆盖。缩短年限后不再把历史任务的范围外缺日列入新单。
-        price_missing = {on for on in price_missing if str(first) <= on <= str(target)}
+        price_missing = {on for on in price_missing if str(first) <= on <= str(target) and on not in suspended}
         dates = exchange_sessions(sid[-2:], first, target)
         if dates is None:
             issues["price"] = CALENDAR_PENDING
             dates = ()
-        suspended = {r["date"] for r in price_data.get("suspensions", ()) if r.get("evidence")}
         price_missing.update(set(dates) - suspended)
     elif rows:
         issues["price"] = CALENDAR_PENDING

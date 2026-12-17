@@ -181,6 +181,26 @@ def read_price_progress(store, conn, ids, price_id, quote, job, *, historical=Fa
                 note=note, missing=missing, target=target)
 
 
+def segment_history(conn: sqlite3.Connection, revision: str) -> dict | None:
+    """只读分段的日历资料。旧版缺少 history，与新版仍未取得上市凭据的空字典分开。"""
+    docs = Documents(conn)
+    fields = docs.fields(docs.reference(revision).node_id)
+    return docs.decode(fields["history"]) if "history" in fields else None
+
+
+def price_calendar_evidence(sid: str, quote: dict, progress: dict, origin: dict | None) -> tuple[str | None, set[str]]:
+    """盘点和预览共用正式发布、同版缺口及当前口径分段中有依据的上市日和停牌日。"""
+    data = quote.get("data", {})
+    sources = [data, origin or {}]
+    pending = progress.get("data", {})
+    if progress.get("base") == quote.get("version") and current_price_data(pending, sid):
+        sources.append(pending)
+    listed = next((item["listed_on"] for item in sources
+                   if item.get("listed_on") and item.get("listing_evidence")), None)
+    suspended = {row["date"] for item in sources for row in item.get("suspensions", ()) if row.get("evidence")}
+    return listed, suspended
+
+
 def price_fill_dates(store, conn, sid, now, scope):
     """以当前来源计算缺日。旧行情可以提供最近交易日的起点。"""
     market = sid[-2:]
@@ -188,16 +208,21 @@ def price_fill_dates(store, conn, sid, now, scope):
     quote = store.read(conn, "api-prices:" + sid) or {}
     data = quote.get("data", {})
     known_rows = {row["date"] for row in data.get("rows", ())}
-    suspended = {row["date"] for row in data.get("suspensions", ()) if row.get("evidence")}
     basis = PRICE_BASES[market]
+    prefix = price_segment_prefix(sid)
+    # 与 ExchangeInputs.saved_price_origin 一样取同股、同来源的首段。中断时可能还没有整单摘要。
+    first_segment = conn.execute("SELECT revision FROM state WHERE domain_id=? AND key GLOB ? ORDER BY key LIMIT 1",
+                                 (DOMAIN, prefix + "*")).fetchone()
+    origin = segment_history(conn, first_segment[0]) if first_segment else None
+    progress = store.read(conn, "price-gap:" + sid) or {}
+    listed, suspended = price_calendar_evidence(sid, quote, progress, origin)
     history_first = price_start(target)
-    if data.get("listed_on") and data.get("listing_evidence"):
-        history_first = max(history_first, day(data["listed_on"]))
+    if listed:
+        history_first = max(history_first, day(listed))
     first = history_first
     if scope == "daily":
         # 单股切换口径后从旧缓存的下一日起积累。已到目标日时也可核对目标日。
         latest = max(known_rows, default=None)
-        prefix = f"price-segment:{sid}:{basis}:"
         for (key,) in conn.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ? ORDER BY key DESC",
                                    (DOMAIN, prefix + "*")):
             if latest is None or key.rsplit(":", 1)[-1] > latest:
@@ -211,7 +236,6 @@ def price_fill_dates(store, conn, sid, now, scope):
     history_dates = set(exchange_sessions(market, history_first, target) or ()) - suspended
     unresolved = history_dates - observed
     if unresolved:
-        prefix = f"price-segment:{sid}:{basis}:"
         for (key,) in conn.execute("SELECT key FROM state WHERE domain_id=? AND key GLOB ? ORDER BY key",
                                    (DOMAIN, prefix + "*")):
             start, end = key[len(prefix):].split(":")

@@ -139,6 +139,15 @@ class ShenzhenClosingCapitalTest(TestCase):
                 with app.store.db.read() as c:
                     self.assertIsNone(app.store.read(c, "api-prices:" + SID))
                     self.assertEqual(app.store.read(c, "price-gap:" + SID)["missing"], [missing])
+                # 首次下载中断时，整段尚未发布，但上市日期及其依据已经随分段保存。
+                app.console.clock = lambda: NOW
+                price = next(a for a in app.console.snapshot()["assets"] if a["id"] == SID)["materials"]["price"]
+                self.assertEqual(price["gaps"], [missing])
+                history, = app.console.preview(SID, ["price"], "history")["price_windows"]
+                daily, = app.console.preview(SID, ["price"], "daily")["price_windows"]
+                self.assertEqual((history["first"], history["last"], len(history["missing"])), (listed, TODAY, 1))
+                self.assertEqual(history["missing"], [missing])
+                self.assertEqual((daily["missing"], daily["earlier"]), ([], 1))
                 calls.clear()
                 fill = True
                 app.start(SID, str(uuid4()), app.details(SID)["plan_id"])
