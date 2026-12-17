@@ -176,7 +176,8 @@ class SharedTests(TestCase):
                 source_id = store.put(canonical(dict(test="split", member=proof["adjustments"][0]["member_id"],
                                                      date=END, factor="2", tail="1")))
                 proof["sources"].append(dict(proof["sources"][0], object_id=source_id, locator="合成折算倍率及尾差"))
-                proof["adjustments"].append(dict(proof["adjustments"][0], kind="adjustment",
+                # 精确凭据和普通区间同时覆盖末日，普通区间放在后面也不能覆盖倍率。
+                proof["adjustments"].insert(0, dict(proof["adjustments"][0], kind="adjustment",
                     start=END, end=END, factor="2", tail="1", source_ids=[source_id], confirmation="合成折算确认"))
                 evidence = Evidence.parse(proof, {m.id for m in config.pools[-1].members})
             snapshot = repo.publish(config, evidence, inputs, end=END, selection_at=AT,
@@ -240,6 +241,44 @@ class SharedTests(TestCase):
         self.assertEqual((detail["date"], detail["shares"], detail["change"], detail["flow"],
                           detail["conversion_status"]), (END, 199700, -100, -200, "verified"))
         self.assertEqual([Decimal(member[k]) for k in ("shares", "delta", "amount")], [199700, -100, -200])
+
+    def test_ordinary_pool_proof_cannot_clear_a_split_warning_in_detail_or_receipt(self):
+        pool = self.published_pool(exchange_shares=True)
+        stock, _, _, dates, today = pool
+        app = self.share_app(pool)
+        sid = FUND["id"]
+        with stock.transaction() as c:
+            append_facts(c, sid, [
+                fact("daily", dates[-2], dict(shares=1000000, nav="2")),
+                fact("daily", END, dict(shares=2000000, nav="1")),
+            ], today)
+
+        # 仅屏蔽外部来源，使用正式下载流程核对本地事实、折算和回执。
+        with (patch.object(app.etf_downloads.provider, "_collect", return_value=()),
+              patch("pmi.market_data.etf_query.benchmark.history", return_value=())):
+            app.download_etf(sid, str(uuid4()))
+            deadline = monotonic() + 10
+            while app.etf_downloads.status(sid)["active"]:
+                if monotonic() >= deadline:
+                    self.fail("本地折算核对未结束")
+                sleep(.025)
+        job = app.etf_downloads.status(sid)
+        member = self.switched_view(*pool)["members"][0]["metrics"]
+        self.assertEqual((member["amount"], member["reason"]), (None, "adjustment_unverified"))
+        detail = app.read_etf(sid, as_of=today, estimates=True, dated_metrics=True, availability=True)
+        row = detail["latest_rows"]["shares"]
+        self.assertEqual((row["raw_change"], row["size"]), (1000000, 2000000))
+        with self.subTest(entry="detail"):
+            self.assertEqual((row["change"], row["flow"], row["conversion_status"]), (None, None, "uncertain"))
+            self.assertIn("反向跳变", row["flow_issue"])
+            self.assertNotIn("flow", detail["latest_rows"])
+            self.assertTrue(all(t["value"] is None for t in detail["totals"]))
+        with self.subTest(entry="receipt"):
+            self.assertIn("相邻份额可比较 1 日，折算已核实 0 日", job["note"])
+            self.assertIn("折算依据齐备 0/2 日", job["note"])
+            issues = [i for i in job["result"]["issues"] if i["kind"] == "share_review"]
+            self.assertEqual([(i["first"], i["last"]) for i in issues], [(END, END)])
+            self.assertIn("反向跳变", issues[0]["reason"])
 
     def test_old_shares_do_not_fill_console_or_single_download_gaps(self):
         from pmi.market_data.etf_query import daily
@@ -348,13 +387,21 @@ class SharedTests(TestCase):
     def test_switched_shares_use_confirmed_split_and_tail_but_reject_conflict(self):
         pool = self.published_pool(exchange_shares=True, split=True)
         stock, _, _, dates, today = pool
+        app = self.share_app(pool)
+
+        def detail():
+            return app.read_etf(FUND["id"], as_of=today, estimates=True, dated_metrics=True)["latest_rows"]["shares"]
+
         with stock.transaction() as c:
-            append_facts(c, FUND["id"], [fact("daily", on, dict(shares=value, nav=2), public=today)
-                                        for on, value in zip(dates[-2:], (100, 205))], today)
+            append_facts(c, FUND["id"], [fact("daily", dates[-2], dict(shares=100, nav=4), public=today),
+                                         fact("daily", END, dict(shares=205, nav=2), public=today)], today)
+        checked = detail()
+        self.assertEqual((checked["change"], checked["flow"], checked["conversion_status"]), (5, 10, "verified"))
         metrics = self.switched_view(*pool)["members"][0]["metrics"]
         self.assertEqual((metrics["comparable_previous"], metrics["delta"], metrics["amount"]), ("201", "4", "8"))
         with stock.transaction() as c:
             append_facts(c, FUND["id"], [fact("event", END, {"type": "split", "factor": "3"}, public=today)], today)
+        self.assertIsNone(detail()["flow"])
         conflict = self.switched_view(*pool)["members"][0]["metrics"]
         self.assertIsNone(conflict["amount"])
         self.assertEqual(conflict["reason"], "adjustment_unverified")

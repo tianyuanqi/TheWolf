@@ -106,7 +106,9 @@ def adjustment_facts(sid: str, member_id: str, evidence: dict, trade_days: set[s
                 *(s.get("published_at") or s["retrieved_at"] for s in proofs),
             ]
         )
-        days = trade_days & {adjustment["start"]} if adjustment["kind"] == "adjustment" else trade_days
+        # 普通区间与单日折算可以重叠。单独标记普通依据，不能按读取顺序覆盖具体倍率和尾差。
+        specific = adjustment["kind"] == "adjustment"
+        days = trade_days & {adjustment["start"]} if specific else trade_days
         for on in sorted(days):
             if adjustment["start"] <= on <= adjustment["end"]:
                 result.append(
@@ -115,7 +117,8 @@ def adjustment_facts(sid: str, member_id: str, evidence: dict, trade_days: set[s
                         date=on,
                         public=known,
                         source=proofs[0]["url"],
-                        data=dict(share_factor=adjustment["factor"], share_tail=adjustment["tail"]),
+                        data=(dict(share_factor=adjustment["factor"], share_tail=adjustment["tail"])
+                              if specific else dict(pool_ordinary=True)),
                     )
                 )
     return result

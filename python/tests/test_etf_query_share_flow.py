@@ -436,6 +436,33 @@ class ShareFlowTests(TestCase):
             self.assertTrue(t["valid_days"]>=3)
             self.assertEqual((t["status"],t["value"]),("incompatible",None))
 
+    def test_ordinary_factor_cannot_explain_an_inverse_jump_or_override_a_split(self):
+        first, last = DAYS[-2:]
+        for before, after, nav, unit, factor in ((100, 200, 2, 1, "2"), (200, 100, 1, 2, "0.5")):
+            with self.subTest(factor=factor):
+                rows = [fact("daily", first, dict(shares=before, nav=nav)),
+                        fact("daily", last, dict(shares=after, nav=unit, share_factor="1"))]
+                event = fact("event", last, dict(type="split", factor=factor), public="2026-12-07")
+                report = fact("share_review", first, dict(start=first, end=last, status="checked", basis="report"),
+                              public=last)
+                for estimates in (False, True):
+                    old = view(rows + [report, event], estimates=estimates, as_of=last)["rows"][-1]
+                    self.assertEqual((old["raw_change"], old["change"], old["flow"]), (after - before, None, None))
+                    self.assertIn("反向跳变", old["flow_issue"])
+                actual = view(rows + [event], estimates=True)["rows"][-1]
+                self.assertEqual((actual["change"], actual["flow"], actual["conversion_status"]), (0, 0, "verified"))
+
+    def test_large_subscription_is_allowed_but_ordinary_proof_cannot_hide_partial_pages(self):
+        first, last = DAYS[-2:]
+        rows = [fact("daily", first, dict(shares=100, nav=2)),
+                fact("daily", last, dict(shares=200, nav=2, share_factor=1))]
+        ordinary = view(rows, estimates=True)["rows"][-1]
+        self.assertEqual((ordinary["flow"], ordinary["conversion_status"]), (200, "verified"))
+        partial = period(first, last, page=1, pages=2)
+        pending = view(rows + [partial], estimates=True)["rows"][-1]
+        self.assertEqual((pending["flow"], pending["conversion_status"]), (200, "estimated"))
+        self.assertIsNone(view(rows + [partial])["rows"][-1]["flow"])
+
     def test_estimate_risk_receipts_and_corrections_keep_their_dates(self):
         days=trading_dates("2026-08-27","2026-09-04")
         rows=[fact("daily",on,dict(shares=100 if i<3 else 200,nav=2 if i<3 else 1))

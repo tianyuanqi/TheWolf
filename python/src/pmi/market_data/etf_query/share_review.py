@@ -526,7 +526,7 @@ def conversion(on, item, events, ranges, previous_day=None, *, estimates=False, 
         return legacy, "verified", ""
     if applicable is None:
         applicable = [r for r in ranges if r["start"] <= on <= r["end"]]
-    if any(r["status"] == "checked" and r["basis"] == "report" for r in applicable) and not estimates:
+    if not estimates and not anomaly and any(r["status"] == "checked" and r["basis"] == "report" for r in applicable):
         return Decimal(1), "verified", ""
     first = (date.fromisoformat(previous_day) + timedelta(days=1)).isoformat() if previous_day else on
     pending = next((r for r in exceptions if r.get("pending_from", "9999") <= on
@@ -537,22 +537,21 @@ def conversion(on, item, events, ranges, previous_day=None, *, estimates=False, 
         return None, "uncertain", "份额事件的生效日或转换比例待核"
     if estimates and any(r.get("split_change") and not r.get("located") for r in applicable):
         return None, "uncertain", "报告期内发生份额变动，折算生效日待核"
-    if legacy == 1 or (item.get("events_verified") is True and
-                       all(e.get("type") in ("dividend", "split") for e in events)):
-        return Decimal(1), "verified", ""
-    if estimates and anomaly:
+    if anomaly:
         return None, "uncertain", "净值和份额同时出现反向跳变，折算待核"
+    if item.get("events_verified") is True and all(e.get("type") in ("dividend", "split") for e in events):
+        return Decimal(1), "verified", ""
     if any(r["status"] == "checked" or r["status"] == "unresolved" and r.get("unclassified_dates")
            and not any(first <= d <= on for d in r["unclassified_dates"]) for r in applicable):
+        return Decimal(1), "verified", ""
+    # 详情、回执和观察池的普通依据（含旧版倍率 1）只补缺口，不能覆盖异常、未决事项或漏页。
+    ordinary = legacy == 1 or item.get("pool_ordinary") is True or any(r["status"] == "ordinary" for r in applicable)
+    if ordinary and not any(r["status"] in ("partial", "unresolved", "failed") for r in applicable):
         return Decimal(1), "verified", ""
     if estimates:
         if any(r["status"] == "unresolved" and not (r.get("unclassified_dates") or r.get("pending_from") or r.get("located"))
                for r in applicable):
             return None, "uncertain", "份额折算事项的日期或比例待核"
-        # 普通份额的独立证据只补缺口。事件、异常跳变、未决事项和不完整分页优先。
-        if (any(r["status"] == "ordinary" for r in applicable)
-                and not any(r["status"] in ("partial", "unresolved", "failed") for r in applicable)):
-            return Decimal(1), "verified", ""
         return Decimal(1), "estimated", ""
     if applicable:
         reason = {"failed":"公告请求失败或分页校验失败", "partial":"公告分页不完整", "unresolved":"公告内容待核"}
