@@ -706,7 +706,11 @@ class OfficialSources:
                 catalog_day = store.etf_catalog(c)[0].get("as_of")
                 notices = notice_coverage(checkpoints(c, sid))
                 documents = payout_documents(c, sid, cutoff)
-            ctx = prepare_daily(fund, catalog_day, visible, today=date.fromisoformat(cutoff), cutoff=cutoff,
+                share_days = {on for on, values in fields.items() if "shares" in values}
+                adjustments = legacy.confirmed_adjustments(c, sid, share_days)
+            # 折算只用于核对最后的回执。它不能参与采集去重或证明旧池份额已下载。
+            reviewed = sorted([*adjustments, *visible], key=lambda row: row["public"]) if adjustments else visible
+            ctx = prepare_daily(fund, catalog_day, reviewed, today=date.fromisoformat(cutoff), cutoff=cutoff,
                                 estimates=True, dated_metrics=True, notice_segments=notices,
                                 payout_limits=payout_bounds(visible, documents=documents, database=store.db))
             rows = daily_rows(ctx.sessions, ctx.daily, ctx.event_rows, ctx.flow_calendar, ctx.ranges,

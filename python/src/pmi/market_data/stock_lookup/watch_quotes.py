@@ -40,7 +40,7 @@ def _fund_close(store, sid, fund, catalog_day):
             return None
         # 同日更正及其完整前版一起取出，不把 SQL 排序当作来源核验。
         first = (date.fromisoformat(last) - timedelta(days=14)).isoformat()
-        read = load_fact_rows(store, c, sid, cutoff, daily_from=first, legacy_rows=[], include_local_pcf=False,
+        read = load_fact_rows(store, c, sid, cutoff, daily_from=first, include_local_pcf=False,
                               restore_prices=True)
     facts = list(display_facts(read(), sid, cutoff))
     ctx = prepare_daily(fund, catalog_day, facts, today=today, cutoff=cutoff, estimates=True,

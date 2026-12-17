@@ -174,7 +174,8 @@ class InventoryInputs:
         self.through = 0
         if c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
             self.through = c.execute("SELECT coalesce(max(ordinal),0) FROM etf_query_fact").fetchone()[0]
-        self.fund_inputs = {sid: (legacy.facts(c, sid), checkpoints(c, sid))
+        # 旧池可证明本地留有该基金资料，不能证明单只表已经补齐。
+        self.fund_inputs = {sid: (legacy.known(c, sid), checkpoints(c, sid))
                             for sid in self.etf_saved if not selected_sid or sid == selected_sid}
 
     def documents(self, refs):
@@ -235,20 +236,21 @@ class InventoryInputs:
         return self._documents.get(("segment-coverage", tuple(refs)), load)
 
     def fund_materials(self, sid, fund, moment):
-        old, receipts = self.fund_inputs[sid]
+        known, receipts = self.fund_inputs[sid]
         with self.db.read(purpose="console_fund") as c:
-            load = load_fact_rows(self, c, sid, moment.date().isoformat(), legacy_rows=old, through=self.through)
+            load = load_fact_rows(self, c, sid, moment.date().isoformat(), through=self.through)
         job = self.read(None, "etf-job:" + sid) or {}
         saved = self.read(None, "etf-saved:" + sid)
 
         def calculate():
-            return _fund_coverage(fund, moment, load(), receipts, job, saved)
+            materials, stamp, usable = _fund_coverage(fund, moment, load(), receipts, job, saved)
+            return materials, stamp, usable or known
 
         if len(load.rows) < 500:
             return calculate()
         # 按证据和交易日边界复用，旧行更正、回执补齐和新订单都会使缓存失效。
         key = (sid, history_years(), moment.date(), moment.hour >= 15, load.version(),
-               digest([fund, sorted(receipts.items()), job, saved]))
+               digest([fund, sorted(receipts.items()), job, saved, known]))
         return self._coverage.get(key, calculate)
 
 

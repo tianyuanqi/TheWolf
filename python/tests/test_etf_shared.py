@@ -1,10 +1,13 @@
 """单只查询追加或更正后，观察池应读取同一组日值，原快照可独立重放。"""
 from copy import deepcopy
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from etf_flow_fixture import configuration, stored_sample, END, AT
@@ -13,7 +16,10 @@ from pmi.market_data.etf_flow.model import FlowError, Input, canonical, digest
 from pmi.market_data.etf_flow.repository import Repository
 from pmi.market_data.etf_flow.sources import SHARES_QUERY, parse, request_for
 from pmi.market_data.etf_query.download import append_facts, save_batch
+from pmi.market_data.etf_query.fact_selection import daily_date
 from pmi.market_data.stock_lookup.repository import StockRepository
+from pmi.market_data.stock_lookup.sources import StockSource
+from pmi.market_data.stock_lookup.structured_service import StructuredStockLookup
 from pmi.market_data.storage.etf_store import Store
 from sqlite_fixture import initialize
 from test_etf_query_view import FUND, fact
@@ -137,15 +143,15 @@ class SharedTests(TestCase):
             with stock.transaction() as c:
                 stock.ensure_domain(c)
                 append_facts(c, sid, [pcf], published)
-                self.assertIsNone(shared._daily_date(c, sid, None, nav_day))
-                self.assertEqual(shared._daily_date(c, sid, None, published), nav_day)
-                self.assertIsNone(shared._daily_date(c, sid, published, published))
-                self.assertIsNone(shared._daily_date(c, sid, None, published, listed=published))
+                self.assertIsNone(daily_date(c, sid, None, nav_day))
+                self.assertEqual(daily_date(c, sid, None, published), nav_day)
+                self.assertIsNone(daily_date(c, sid, published, published))
+                self.assertIsNone(daily_date(c, sid, None, published, listed=published))
                 daily = dict(fact("daily", published, {"close": "1.30"}), source="https://www.szse.cn/test")
                 append_facts(c, sid, [daily], published)
-                self.assertEqual(shared._daily_date(c, sid, published, published), published)
-                self.assertEqual(shared._daily_date(c, sid, None, published, latest=True), published)
-                self.assertEqual(shared._daily_date(c, sid, None, published), nav_day)
+                self.assertEqual(daily_date(c, sid, published, published), published)
+                self.assertEqual(daily_date(c, sid, None, published, latest=True), published)
+                self.assertEqual(daily_date(c, sid, None, published), nav_day)
 
     def published_pool(self, name="single", *, exchange_shares=False, split=False):
         temp = TemporaryDirectory()
@@ -189,6 +195,115 @@ class SharedTests(TestCase):
         return view.build(repo, snapshot, mode="current", period=20, end=None, group=None,
                           server_day=today, shared=current)
 
+    def share_app(self, pool):
+        """只开放最后两个交易日，旧池两天都有份额，单只仍需取得自己的原件。"""
+        stock, _, _, dates, today = pool
+        with stock.transaction() as c:
+            stock.write(c, "catalog", dict(stocks=[]))
+            fund = dict(FUND, listed_on=dates[-2], established=dates[-2])
+            stock.write(c, "etf-catalog", dict(as_of=today, funds=[fund]))
+        source = TemporaryDirectory()
+        self.addCleanup(source.cleanup)
+        app = StructuredStockLookup(stock.db, StockSource(Path(source.name).resolve()))
+        self.addCleanup(app.close)
+        app.console.clock = app.etf_downloads.clock = lambda: datetime.fromisoformat(AT)
+        return app
+
+    def test_detail_and_pool_switch_together_without_overwriting_same_day_shares(self):
+        pool = self.published_pool(exchange_shares=True)
+        stock, _, _, dates, today = pool
+        app = self.share_app(pool)
+        sid = FUND["id"]
+
+        def latest(cutoff):
+            return app.read_etf(sid, as_of=cutoff, availability=True, estimates=True,
+                                dated_metrics=True)["latest_rows"]
+
+        # 旧池可供查看，但未补取的两天不能在下载明细或控制台里显示为已下载。
+        before = app.read_etf(sid, availability=True, estimates=True, dated_metrics=True)
+        self.assertEqual(before["latest_rows"]["shares"]["shares"], 199900)
+        self.assertTrue(any("日终份额待补 2 日" in issue for issue in before["issues"]))
+        asset = next(a for a in app.console.snapshot()["assets"] if a["id"] == sid)
+        self.assertTrue(asset["cached"])
+        self.assertEqual(asset["materials"]["shares"]["gaps"], list(dates[-2:]))
+        with stock.transaction() as c:
+            append_facts(c, sid, [fact("daily", dates[-3], dict(nav="2")),
+                                  fact("daily", END, dict(nav="2"), public="2026-11-06")], "2026-11-06")
+        # 上市前净值及当时还看不到的值不会提前切换。历史观察日保留原样。
+        self.assertEqual(latest(today)["shares"]["shares"], 199900)
+        self.assertIsNone(latest("2026-11-06").get("shares"))
+        with stock.transaction() as c:
+            append_facts(c, sid, [fact("daily", on, dict(shares=value, nav="2"))
+                                  for on, value in zip(dates[-2:], (199800, 199700))], today)
+        detail = latest(today)["flow"]
+        member = self.switched_view(*pool)["members"][0]["metrics"]
+        self.assertEqual((detail["date"], detail["shares"], detail["change"], detail["flow"],
+                          detail["conversion_status"]), (END, 199700, -100, -200, "verified"))
+        self.assertEqual([Decimal(member[k]) for k in ("shares", "delta", "amount")], [199700, -100, -200])
+
+    def test_old_shares_do_not_fill_console_or_single_download_gaps(self):
+        from pmi.market_data.etf_query import daily
+
+        for entry in ("console", "single"):
+            with self.subTest(entry=entry):
+                pool = self.published_pool(exchange_shares=True)
+                stock, _, _, dates, today = pool
+                app = self.share_app(pool)
+                sid = FUND["id"]
+                first = dates[-2]
+                with stock.transaction() as c:
+                    append_facts(c, sid, [fact("daily", on, dict(nav="2")) for on in dates[-2:]], today)
+                calls = []
+
+                def get(url):
+                    on = parse_qs(urlsplit(url).query)["STAT_DATE"][0]
+                    calls.append(on)
+                    return canonical(dict(sqlId=SHARES_QUERY, result=[
+                        dict(SEC_CODE=FUND["code"], STAT_DATE=on, TOT_VOL="19.98" if on == first else "19.97")]))
+
+                def collect(store, fund, job, old, stop, _get):
+                    yield from daily.sync(store, fund, job, old, stop, get, job["start"], first, {"shares"})
+
+                def update(scope):
+                    token = str(uuid4())
+                    if entry == "console":
+                        plan = app.console.preview(sid, ["shares"], scope)
+                        app.console.start(token, dict(asset=sid, kinds=["shares"], price_scope=scope,
+                                                      preview_id=plan["preview_id"]))
+                    else:
+                        app.download_etf(sid, token)
+                    deadline = monotonic() + 10
+                    while app.console.active or app.etf_downloads.status(sid)["active"]:
+                        if monotonic() >= deadline:
+                            self.fail("隔离份额更新未结束")
+                        sleep(.025)
+                    if entry == "console":
+                        run = next(r for r in app.console.snapshot()["runs"] if r["id"] == token)
+                        return run["items"][0]
+
+                with (patch.object(app.etf_downloads.provider, "_collect", side_effect=collect),
+                      patch("pmi.market_data.etf_query.benchmark.history", return_value=())):
+                    if entry == "console":
+                        preview, = app.console.preview(sid, ["shares"], "daily")["price_windows"]
+                        self.assertEqual((preview["missing"], preview["earlier"]), ([END], 1))
+                        self.assertEqual(update("daily")["dates"], [END])
+                        self.assertEqual(calls, [END])
+                        self.assertIsNone(self.switched_view(*pool)["members"][0]["metrics"]["amount"])
+                        self.assertEqual(update("history")["dates"], [first])
+                        self.assertEqual(update("history")["status"], "current")
+                    else:
+                        update("history")
+                        self.assertIn("折算已核实 1 日", app.etf_downloads.status(sid)["note"])
+                        update("history")
+                        self.assertEqual(app.etf_downloads.status(sid)["result"]["saved"], 0)
+                self.assertCountEqual(calls, [first, END])
+                with stock.db.read() as c:
+                    saved = c.execute("""SELECT as_of FROM etf_query_fact WHERE fund=? AND kind='daily'
+                        AND json_extract(payload,'$.shares') IS NOT NULL AND original_id IS NOT NULL ORDER BY as_of""",
+                        (sid,)).fetchall()
+                self.assertEqual([row[0] for row in saved], [first, END])
+                self.assertEqual(Decimal(self.switched_view(*pool)["members"][0]["metrics"]["amount"]), -200)
+
     def test_switched_member_never_borrows_or_overwrites_shares_from_the_published_pool(self):
         from pmi.market_data.etf_query import legacy
         from pmi.market_data.etf_query.daily import sh_share
@@ -207,6 +322,9 @@ class SharedTests(TestCase):
         self.assertIsNone(member["metrics"]["amount"])
         self.assertIsNone(only_nav["summary"]["amount_5"])
         self.assertEqual(only_nav["summary"]["evaluation"]["valid_count"], 0)
+        app = StructuredStockLookup(stock.db)
+        self.addCleanup(app.close)
+        self.assertNotIn("shares", app.read_etf(sid, as_of=today, estimates=True, dated_metrics=True)["latest_rows"])
 
         # 原发布的取得日晚一天。它也不能覆盖单只表已核实的下降方向。
         with stock.transaction() as c:
@@ -221,6 +339,8 @@ class SharedTests(TestCase):
                          [199700, -100, -200])
         self.assertEqual({s["field"]: s["public_day"] for s in member["daily_sources"]},
                          {"shares": END, "nav": END})
+        detail = app.read_etf(sid, as_of=today, estimates=True, dated_metrics=True)["latest_rows"]["flow"]
+        self.assertEqual((detail["shares"], detail["flow"], detail["conversion_status"]), (199700, -200, "verified"))
         self.assertIsNone(current["summary"]["amount_5"])
         replay = view.build(repo, snapshot, mode="current", period=20, end=None, group=None, server_day=today)
         self.assertEqual(Decimal(replay["members"][0]["metrics"]["amount"]), 100)

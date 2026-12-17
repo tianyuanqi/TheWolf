@@ -1,7 +1,52 @@
 """按披露时点投影净值、币种与行情，不依赖采集服务。"""
 from decimal import Decimal, InvalidOperation
+import json
+from sqlite3 import Connection
 
-from .history import PRICE_FIELDS
+from ..etf_flow.model import FlowError
+from .history import PRICE_FIELDS, trading_dates
+from .identity import visible_profile
+from .performance import number
+
+
+def visible_listing(c: Connection, sid: str, fund: dict | None, catalog_day: str | None,
+                    today: str) -> str | None:
+    """单只查询和观察池按相同的可知日合并目录与档案中的上市日期。"""
+    rows = c.execute("""SELECT as_of,public_day,payload FROM etf_query_fact
+        WHERE fund=? AND kind='profile' AND as_of<=? AND public_day<=?
+        AND json_extract(payload,'$.listed') IS NOT NULL ORDER BY ordinal""", (sid, today, today))
+    profiles = ((on, public, json.loads(payload)) for on, public, payload in rows)
+    identity, _ = visible_profile(fund or {}, catalog_day, profiles, today)
+    return identity.get("listed")
+
+
+def daily_date(c: Connection, sid: str, first: str | None, today: str, *, listed=None, latest=False) -> str | None:
+    """已有覆盖期只需一条有效日值。清空后从两端找边界，不逐条解码多年的行情。"""
+    lower = max(first or "", listed or "")
+    query = """SELECT kind,CASE WHEN kind='pcf' THEN json_extract(payload,'$.nav_date')
+                                ELSE as_of END AS value_day,payload FROM etf_query_fact
+        WHERE fund=? AND kind IN ('daily','manager_nav','exchange_nav','pcf','kline')
+        AND as_of BETWEEN ? AND ? AND public_day<=?"""
+    if first is None:
+        query += " ORDER BY value_day DESC" if latest else " ORDER BY value_day"
+    for kind, on, payload in c.execute(query, (sid, lower, today, today)):
+        # 申赎清单可能在上市后发布，净值归属日仍在上市前。
+        if not isinstance(on, str) or not lower <= on <= today:
+            continue
+        data = json.loads(payload)
+        # 与 display_facts 和 daily_rows 一致。沪市只认日 K 收盘，零份额也是有效读数。
+        shares = number(data.get("shares")) if kind == "daily" else None
+        price_source = kind == "kline" or (kind == "daily" and sid.endswith(".SZ"))
+        if ((shares is None or shares < 0) and number(data.get("nav"), positive=True) is None
+                and (not price_source or number(data.get("close"), positive=True) is None)):
+            continue
+        try:
+            if trading_dates(on, on):
+                return on
+        except FlowError as exc:
+            if exc.code != "etf_calendar_uncovered":
+                raise
+    return None
 
 
 def _equal_value(lhs, rhs):

@@ -610,10 +610,12 @@ def etf_price_summary(job, projected, materials):
 
 def read_view(service, sid: str, *, manager_coverage=False, availability=False, quick=False, **selection) -> dict:
     """普通读不创建任务或表，目录和日度、披露事实从同一个本地读事务取得。"""
+    from . import legacy
     from .download import load_fact_rows
     from .history import checkpoints
 
     cutoff = selection.get("as_of")
+    today = datetime.now(SHANGHAI).date()
     with service.store.db.read(purpose="etf_detail") as c:
         batch, by_id = service.store.etf_catalog(c)
         fund = by_id.get(sid)
@@ -623,31 +625,33 @@ def read_view(service, sid: str, *, manager_coverage=False, availability=False, 
                 raise StockError("etf_not_found", "所选标的不是本地目录中的 ETF", 404)
             fund = saved
         # 最新页可从原索引复核旧回执。回看过去时沿用当时已保存的核验结论。
-        latest = not cutoff or cutoff == datetime.now(SHANGHAI).date().isoformat()
+        latest = not cutoff or cutoff == today.isoformat()
         load_rows = load_fact_rows(service.store, c, sid, review_saved_indexes=latest, restore_prices=True)
+        previous = legacy.facts(c, sid, fund=by_id.get(sid), catalog_day=batch.get("as_of"),
+                                cutoff=cutoff or today.isoformat())
         job = service.store.read(c, "etf-job:" + sid) or {}
         segments = checkpoints(c, sid) if (selection.get("estimates") or manager_coverage or availability) else {}
         if selection.get("estimates"):
             selection["notice_segments"] = notice_coverage(segments)
-        documents = payout_documents(c, sid, cutoff or datetime.now(SHANGHAI).date().isoformat())
+        documents = payout_documents(c, sid, cutoff or today.isoformat())
     moment = service.etf_downloads.clock().astimezone(SHANGHAI)
     job_status = service.etf_downloads._status(job)
     def calculate():
-        return _materialize(service, sid, selection.copy(), batch, fund, documents, segments, load_rows,
+        return _materialize(service, sid, selection.copy(), batch, fund, documents, segments, load_rows, previous,
                             job, job_status.copy(), moment, manager_coverage, availability, quick=quick)
 
     # 短资料直接计算。历史查询、分页、口径、订单进度、目录及交易日边界分别固定。
     if len(load_rows.rows) < 500 or job_status["active"]:
         return calculate()
     from ..storage.database import digest
-    key = (sid, load_rows.version(), moment.date(), moment.hour >= 15, datetime.now(SHANGHAI).date(),
+    key = (sid, load_rows.version(), moment.date(), moment.hour >= 15, today,
            manager_coverage, availability, digest([selection, fund, batch.get("as_of"), job, job_status,
-                                                    documents, sorted(segments.items())]))
+                                                    documents, previous, sorted(segments.items())]))
     return service.store.etf_views.get(key, calculate,
                                        preview_if=(lambda value: value.get("reports_pending", False)) if quick else None)
 
 
-def _materialize(service, sid, selection, batch, fund, documents, segments, load_rows, job, job_status,
+def _materialize(service, sid, selection, batch, fund, documents, segments, load_rows, previous, job, job_status,
                  moment, manager_coverage, availability, *, quick=False):
     from .fact_selection import display_facts
     from .history import window as history_window
@@ -657,7 +661,7 @@ def _materialize(service, sid, selection, batch, fund, documents, segments, load
     coverage_result, calendar_missing = None, False
     materials = {}
     facts = load_rows()
-    projected = list(display_facts(facts, sid, cutoff))
+    projected = list(display_facts([*previous, *facts] if previous else facts, sid, cutoff))
     nav_coverage = None
     if manager_coverage and not cutoff:
         try:
@@ -674,9 +678,11 @@ def _materialize(service, sid, selection, batch, fund, documents, segments, load
             source = for_company(company)
             coverage_result = dict(company=company, source=source.key if source else None,
                                    start=start, end=end, fields=[item.as_dict() for item in items])
-    if availability and not cutoff and not calendar_missing and (facts or job):
+    if availability and not cutoff and not calendar_missing and (facts or job or previous):
         from ..data_console_inventory import etf_coverage_materials
-        materials = etf_coverage_materials(fund, moment, facts, projected, job, segments, nav_coverage=nav_coverage)
+        # 即使还在展示原发布，下载明细也只统计单只已取得的日值。
+        own = display_facts(facts, sid, cutoff) if previous else projected
+        materials = etf_coverage_materials(fund, moment, facts, own, job, segments, nav_coverage=nav_coverage)
     deferred = set() if quick else None
     if documents:
         from .payouts import payout_bounds

@@ -3,15 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
-import json
 from sqlite3 import Connection
 from urllib.parse import urlsplit
 
 from ..etf_query.download import load_fact_rows
-from ..etf_query.fact_selection import display_facts
-from ..etf_query.performance import daily_rows, number
-from ..etf_query.history import checkpoints, trading_dates
-from ..etf_query.identity import visible_profile
+from ..etf_query.fact_selection import daily_date, display_facts, visible_listing
+from ..etf_query.performance import daily_rows
+from ..etf_query.history import checkpoints
 from ..etf_query.legacy import adjustment_facts
 from ..etf_query.view import notice_coverage, prepare_daily
 from ..stock_lookup.repository import StockRepository
@@ -29,35 +27,6 @@ class Selection:
     notices: dict[str, list]
     complete_pool: bool
     daily_bounds: tuple[str, str] | None
-
-
-def _daily_date(c: Connection, sid: str, first: str | None, today: str, *, listed=None, latest=False) -> str | None:
-    """已有覆盖期只需一条有效日值。清空后从两端找边界，不逐条解码多年的行情。"""
-    lower = max(first or "", listed or "")
-    query = """SELECT kind,CASE WHEN kind='pcf' THEN json_extract(payload,'$.nav_date')
-                                ELSE as_of END AS value_day,payload FROM etf_query_fact
-        WHERE fund=? AND kind IN ('daily','manager_nav','exchange_nav','pcf','kline')
-        AND as_of BETWEEN ? AND ? AND public_day<=?"""
-    if first is None:
-        query += " ORDER BY value_day DESC" if latest else " ORDER BY value_day"
-    for kind, on, payload in c.execute(query, (sid, lower, today, today)):
-        # 申赎清单可能在上市后发布，净值归属日仍在上市前。
-        if not isinstance(on, str) or not lower <= on <= today:
-            continue
-        data = json.loads(payload)
-        # 与 display_facts 和 daily_rows 一致。沪市只认日 K 收盘，零份额也是有效读数。
-        shares = number(data.get("shares")) if kind == "daily" else None
-        price_source = kind == "kline" or (kind == "daily" and sid.endswith(".SZ"))
-        if ((shares is None or shares < 0) and number(data.get("nav"), positive=True) is None
-                and (not price_source or number(data.get("close"), positive=True) is None)):
-            continue
-        try:
-            if trading_dates(on, on):
-                return on
-        except FlowError as exc:
-            if exc.code != "etf_calendar_uncovered":
-                raise
-    return None
 
 
 def version(c: Connection, published: dict | None, today: str) -> dict | None:
@@ -121,12 +90,7 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
         fund = funds.get(sid)
         if fund and (fund["code"] != member.code or fund["market"] != market):
             raise FlowError("etf_unknown_member")
-        rows = c.execute("""SELECT as_of,public_day,payload FROM etf_query_fact
-            WHERE fund=? AND kind='profile' AND as_of<=? AND public_day<=?
-            AND json_extract(payload,'$.listed') IS NOT NULL ORDER BY ordinal""", (sid, today, today))
-        profiles = ((on, public, json.loads(payload)) for on, public, payload in rows)
-        identity, _ = visible_profile(fund or {}, catalog_day, profiles, today)
-        listed = identity.get("listed")
+        listed = visible_listing(c, sid, fund, catalog_day, today)
         identity_day = catalog_day
         if fund is None:
             # 目录只含当前挂牌基金。固定池的身份不依赖收藏、浏览记录或股票换码。
@@ -137,12 +101,12 @@ def selection(c: Connection, snapshot: str, today: str) -> Selection | None:
                     listings = _published_listings(docs, manifest)
                 listed = listings.get(member.id)
                 fund["listed_on"] = listed
-        first = _daily_date(c, sid, start, today, listed=listed)
+        first = daily_date(c, sid, start, today, listed=listed)
         if not first:
             continue
         if metadata_only:
             starts.append(first)
-            ends.append(_daily_date(c, sid, None, today, listed=listed, latest=True))
+            ends.append(daily_date(c, sid, None, today, listed=listed, latest=True))
         head = c.execute("SELECT ordinal,fingerprint FROM etf_query_fact WHERE fund=? "
                          "AND public_day<=? ORDER BY ordinal DESC LIMIT 1", (sid, today)).fetchone()
         if head:
@@ -181,8 +145,8 @@ def load(repository: Repository, store: StockRepository, snapshot: str, revision
             raise FlowError("etf_snapshot_changed")
         bounds = fixed.daily_bounds or c.execute("SELECT coverage_start FROM publication WHERE id=?", (snapshot,)).fetchone()
         for member_id, (fund, identity_day) in fixed.members.items():
-            # 单只查询可复用原池行情。观察池切换后只读单只事实，折算依据另从固定发布核对。
-            read = load_fact_rows(store, c, fund["id"], today, legacy_rows=[],
+            # 切换后两页只用单只日值。折算依据另从固定发布核对。
+            read = load_fact_rows(store, c, fund["id"], today,
                                   review_saved_indexes=True, daily_from=bounds[0])
             pending[member_id] = (fund, identity_day, read)
     # 全池共用时只需名单、规则及准入凭据，不再解码整份旧行情。

@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 from pmi.market_data.stock_lookup.sources import SHANGHAI
 from pmi.market_data.storage.documents import Documents
 from pmi.market_data.storage.etf_store import pool_reference
+from .fact_selection import daily_date, visible_listing
 
 _lock = RLock()
 _cache: dict = {}
@@ -33,7 +34,8 @@ def _context(c):
             }
             if len(_cache) >= 8:
                 _cache.clear()
-            _cache[ref] = (members, evidence)
+            selected = datetime.fromisoformat(manifest["selection_at"]).astimezone(SHANGHAI).date().isoformat()
+            _cache[ref] = (members, evidence, selected)
         return _cache[ref]
 
 
@@ -119,12 +121,18 @@ def adjustment_facts(sid: str, member_id: str, evidence: dict, trade_days: set[s
     return result
 
 
-def facts(c, sid: str) -> list[dict]:
-    """通过当前发布选行，并逐项核对官方主机、交易代码、单位与归属日。"""
+def confirmed_adjustments(c, sid: str, days: set[str]) -> list[dict]:
+    """详情和下载回执只为实际有份额的日期读取倍率、尾差及普通日依据。"""
+    if not days or not sid.endswith(".SH"):
+        return []
     ctx = _context(c)
     if not ctx or sid not in ctx[0]:
         return []
-    member, evi = ctx[0][sid], ctx[1]
+    return adjustment_facts(sid, ctx[0][sid]["id"], ctx[1], days, include_normal=True)
+
+
+def _published_daily(c, sid: str, member: dict) -> list[dict]:
+    """尚未切换时按原发布选行，逐项核对官方主机、交易代码、单位与归属日。"""
     rows = c.execute(
         """SELECT cr.trade_date,cr.metric,m.value,m.unit,u.atom,stamp.atom,pub.atom
         FROM current_row cr JOIN metric_projection p ON p.id=cr.projection_id
@@ -164,7 +172,35 @@ def facts(c, sid: str) -> list[dict]:
                 data=data,
             )
         )
-    result.extend(adjustment_facts(sid, member["id"], evi, {r["date"] for r in result}, include_normal=True))
+    return result
+
+
+def facts(c, sid: str, *, fund: dict | None = None, catalog_day: str | None = None,
+          cutoff: str | None = None) -> list[dict]:
+    """旧池只供详情展示。切换后按单只份额日期取折算依据，报告仍可单独回看。"""
+    ctx = _context(c)
+    if not ctx or sid not in ctx[0]:
+        return []
+    member, evi = ctx[0][sid], ctx[1]
+    switched = False
+    if cutoff and c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
+        snapshot, cleared = pool_reference(c)
+        start = None if cleared else c.execute(
+            "SELECT coverage_start FROM publication WHERE id=?", (snapshot,)).fetchone()[0]
+        listed = visible_listing(c, sid, fund, catalog_day, cutoff)
+        if not listed and ctx[2] <= cutoff and (not fund or not catalog_day or catalog_day > cutoff):
+            listed = next((row["listed_on"] for row in evi.get("listings", ())
+                           if row["member_id"] == member["id"]), None)
+        switched = daily_date(c, sid, start, cutoff, listed=listed) is not None
+    if switched:
+        result = []
+        days = {row[0] for row in c.execute("""SELECT as_of FROM etf_query_fact
+            WHERE fund=? AND kind='daily' AND as_of<=? AND public_day<=?
+            AND json_extract(payload,'$.shares') IS NOT NULL""", (sid, cutoff, cutoff))}
+    else:
+        result = _published_daily(c, sid, member)
+        days = {r["date"] for r in result}
+    result.extend(confirmed_adjustments(c, sid, days))
     for record in reports(c, sid):
         term = record["holder"]
         value = term.get("institution") or {}

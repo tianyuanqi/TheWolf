@@ -77,10 +77,9 @@ def read_facts(store, c, sid: str, as_of: str | None = None, *, include_local_pc
 
 @dataclass(frozen=True)
 class FactRead:
-    """固定 SQL 原始行和旧发布，锁外校验。更正、原件登记或取得时刻变动都使结果失效。"""
+    """固定单只 SQL 原始行，锁外校验。更正、原件登记或取得时刻变动都使结果失效。"""
     load: Callable[[], list[dict]]
     rows: list
-    existing: list
     cleared_pcf_through: int = 0
 
     def __call__(self) -> list[dict]:
@@ -88,19 +87,16 @@ class FactRead:
 
     def version(self) -> str:
         # 不只依赖最大序号，旧行被意外改动时也必须走完整校验。
-        return sha256(json.dumps([self.existing, [tuple(r) for r in self.rows], self.cleared_pcf_through],
+        return sha256(json.dumps([[tuple(r) for r in self.rows], self.cleared_pcf_through],
                                  ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
 def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_saved_indexes=False,
-                   legacy_rows=None, through=None, daily_from: str | None = None, restore_prices=False,
+                   through=None, daily_from: str | None = None, restore_prices=False,
                    rejected_refs: set[int] | None = None):
-    """固定输入后在锁外校验。更新时用 rejected_refs 把错配前收的序号交给入库去重。"""
-    if legacy_rows is None:
-        legacy_rows = legacy.facts(c, sid)
-    existing = [r for r in legacy_rows if as_of is None or r["public"] <= as_of]
+    """只读单只事实。旧池的展示值不能参与缺口判断、采集或新版本去重。"""
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='etf_query_fact'").fetchone():
-        return FactRead(lambda: sorted(existing, key=lambda r: r["public"]), [], existing)
+        return FactRead(list, [])
     where, args = "fund=?", [sid]
     if daily_from:
         # 每条日值链限定在同一类别、同一归属日。保留完整公告、档案和折算依据。
@@ -120,14 +116,14 @@ def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_
         cleared = store.read(c, "etf-pcf-cleared-through:" + sid) or 0
         if type(cleared) is not int or cleared < 0:
             raise ValueError("invalid_pcf_boundary")
-    return FactRead(lambda: _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes,
+    return FactRead(lambda: _verified_facts(store, sid, rows, include_local_pcf, review_saved_indexes,
                                             cleared, restore_prices, rejected_refs),
-                    rows, existing, cleared)
+                    rows, cleared)
 
 
-def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared,
+def _verified_facts(store, sid, rows, include_local_pcf, review_saved_indexes, cleared,
                     restore_prices, rejected_refs):
-    ranked = [(-1,row) for row in existing]
+    ranked = []
     originals = {}
     checked = set()
     reviews, notices, dividends = [], [], []
