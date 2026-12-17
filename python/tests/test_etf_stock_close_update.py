@@ -470,6 +470,85 @@ class CloseDataTests(unittest.TestCase):
                     self.assertLess(window["first"], listed)
                     self.assertIn("2026-11-23", window["missing"])
 
+    def test_pending_summary_never_replaces_a_reusable_price_segment(self):
+        app = self.stock_app()
+        app.console.clock = lambda: self.clock
+        sid = "001234.SZ"
+        listed, gap, target = "2026-11-23", "2026-11-24", "2026-11-25"
+        quote = self.old_prices(app, sid, REPORT_BASIS, [listed], listed, "深交所官网个股日行情")
+        row = quote["data"]["rows"][0]
+
+        def save_segment(c, basis, on):
+            app.store.write(c, f"price-segment:{sid}:{basis}:{on}:{on}",
+                            dict(first=listed, target=target, history={}, rows=[dict(row, date=on)]))
+
+        def check(expected):
+            asset = next(a for a in app.console.snapshot()["assets"] if a["id"] == sid)
+            part = asset["materials"]["price"]
+            history, = app.console.preview(sid, ["price"], "history")["price_windows"]
+            daily, = app.console.preview(sid, ["price"], "daily")["price_windows"]
+            self.assertEqual(history["missing"], expected)
+            self.assertEqual((daily["missing"], daily["earlier"]), ([], len(expected)))
+            self.assertEqual((part["gaps"], part["count"]), (expected, 3 - len(expected)))
+
+        with app.store.transaction() as c:
+            save_segment(c, REPORT_BASIS, target)
+            save_segment(c, DAY_K_BASIS, gap)
+        for basis in (DAY_K_BASIS, REPORT_BASIS):
+            with self.subTest(basis=basis):
+                # 旧来源的分段不可复用。即使摘要声称使用现行来源，也要有对应的已存行情。
+                data = dict(quote["data"], turnover_basis=basis, rows=[row, dict(row, date=gap)])
+                with app.store.transaction() as c:
+                    app.store.write(c, "price-gap:" + sid, dict(base=quote["version"], data=data,
+                                                               missing=[target], target=target))
+                check([gap])
+        with app.store.transaction() as c:
+            save_segment(c, REPORT_BASIS, gap)
+        check([])
+
+    def test_old_receipt_dates_only_describe_legacy_inventory(self):
+        from pmi.market_data.storage.documents import Documents
+
+        app = self.stock_app()
+        app.console.clock = lambda: self.clock
+        sid, listed, gap, target = "001234.SZ", "2026-11-23", "2026-11-24", "2026-11-25"
+
+        def prices():
+            return next(a for a in app.console.snapshot()["assets"] if a["id"] == sid)["materials"]["price"]
+
+        with app.store.transaction() as c:
+            ref = Documents(c).put(dict(evidence=dict(dates=[listed, gap, target])))
+            app.store.write(c, "download:" + sid, dict(receipts=dict(prices=ref), materials=[]))
+        old = prices()
+        self.assertEqual((old["count"], old["gaps"]), (3, []))
+        self.old_prices(app, sid, REPORT_BASIS, [listed, target], listed, "深交所官网个股日行情")
+        current = prices()
+        history, = app.console.preview(sid, ["price"], "history")["price_windows"]
+        self.assertEqual((current["count"], current["gaps"]), (2, [gap]))
+        self.assertEqual(history["missing"], current["gaps"])
+
+    def test_interrupted_prices_can_prove_calendar_but_not_coverage_without_segments(self):
+        app = self.stock_app()
+        app.console.clock = lambda: self.clock
+        sid, listed, target = "001234.SZ", "2026-11-23", "2026-11-25"
+        data = dict(stock_id=sid, kind="prices", price_type="不复权", currency="CNY", volume_unit="股",
+                    amount_unit="元", turnover_basis=REPORT_BASIS, listed_on=listed, listing_evidence="合成上市凭据",
+                    suspensions=[dict(date="2026-11-24", evidence="合成停牌凭据")],
+                    rows=[dict(date=listed, open="10", high="10", low="10", close="10", volume="100", amount="1000")])
+        with app.store.transaction() as c:
+            part = dict(kind="prices", state="failed", note="合成中断")
+            app.store.write(c, "api-job:" + sid, dict(price_day=target, materials=[part]))
+            app.store.write(c, "price-gap:" + sid, dict(base=None, data=data, missing=[target], target=target))
+        asset = next(a for a in app.console.snapshot()["assets"] if a["id"] == sid)
+        self.assertTrue(asset["cached"])
+        price = asset["materials"]["price"]
+        self.assertEqual((price["count"], price["first"], price["last"]), (0, None, None))
+        history, = app.console.preview(sid, ["price"], "history")["price_windows"]
+        daily, = app.console.preview(sid, ["price"], "daily")["price_windows"]
+        self.assertEqual(price["gaps"], [listed, target])
+        self.assertEqual(history["missing"], price["gaps"])
+        self.assertEqual((daily["missing"], daily["earlier"]), ([target], 1))
+
     def test_console_recent_window_starts_after_legacy_rows_and_reports_reused_days(self):
         app = self.stock_app()
         sid = "001234.SZ"

@@ -265,14 +265,16 @@ def material(observed=(), missing=(), issue=""):
 
 
 def stock_materials(store: InventoryInputs, sid, moment, materials):
+    """按实存日值盘点股票。只有旧清单时保留其日期，不能用旧回执替现行行情补缺。"""
     rows = set()
+    legacy_rows = set()
+    legacy_missing = set()
     periods = set()
     known_reports = set()
     stamps = []
     price_data = {}
-    has_history = False
+    structured_prices = False
     listed, suspended = None, set()
-    price_missing = set()
     issues = {}
     extra = False
     today = moment.date().isoformat()
@@ -280,7 +282,11 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
         entry = materials[saved]
         quote = entry.get("api-prices:") or {}
         data = quote.get("data", {})
-        if not data.get("stock_id") or quote_basis(quote) == PRICE_BASES[sid[-2:]]:
+        basis = quote_basis(quote)
+        structured_prices |= bool(data.get("stock_id") or basis)
+        if not data.get("stock_id") and not basis:
+            legacy_rows.update(r["date"] for r in data.get("rows", ()))
+        elif basis == PRICE_BASES[sid[-2:]]:
             rows.update(r["date"] for r in data.get("rows", ()))
         elif data.get("rows"):
             extra = True
@@ -294,13 +300,19 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
             stamp = capital_acquired(latest_capital)
             if stamp:
                 stamps.append(stamp)
+        segments = store.price_segments(saved)
+        structured_prices |= segments["origin"] is not None
         progress = entry.get("price-gap:") or {}
         if progress and progress.get("base") == quote.get("version"):
-            rows.update(r["date"] for r in progress["data"]["rows"])
-            price_missing.update(progress["missing"])
-            has_history |= bool(progress["data"].get("stock_id"))
-        segments = store.price_segments(saved)
-        has_history |= segments["origin"] is not None
+            pending = progress["data"]
+            if data.keys() == pending.keys() == {"rows"} and not quote.get("source") and not progress.get("source"):
+                # 只有发布和补缺都只存日值的旧清单，才沿用原盘点方式。
+                legacy_rows.update(r["date"] for r in pending["rows"])
+                legacy_missing.update(progress["missing"])
+            elif pending.get("rows"):
+                # 未完成摘要只表明有缓存，实际日期由同口径的发布行情和分段提供。
+                structured_prices = True
+                extra = True
         first_listed, excluded = price_calendar_evidence(saved, quote, progress, segments["origin"])
         listed = first_listed or listed
         suspended.update(excluded)
@@ -340,7 +352,7 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
         for kind, ref in old.get("receipts", {}).items():
             evidence = store.documents([ref])[ref].get("evidence", {})
             if kind == "prices":
-                rows.update(evidence.get("dates") or ())
+                legacy_rows.update(evidence.get("dates") or ())
             if kind == "finance":
                 periods.update(evidence.get("finance_versions", {}))
             if kind not in ("prices", "finance"):
@@ -365,16 +377,20 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
             if kind is None and part.get("state") == "ready" and part.get("object_id"):
                 extra = True
         extra |= bool(entry.get("api-f10-business:") or entry.get("api-business:") or saved in store.capital)
-    if rows:
+    if not structured_prices:
+        rows.update(legacy_rows)
+    price_missing = set() if structured_prices else legacy_missing
+    has_prices = bool(rows) or structured_prices
+    if has_prices:
         try:
             target = date.fromisoformat(latest_closed(sid[-2:], moment))
         except StockError:
             target = None
-    if rows and target:
+    if has_prices and target:
         first = price_start(target)
         if listed:
             first = max(first, date.fromisoformat(listed))
-        elif not has_history and not price_data.get("stock_id"):
+        elif not structured_prices:
             # 旧格式只有日值，盘点沿用实际覆盖。现行分段不能以首条行情代替上市凭据。
             first = max(first, min(date.fromisoformat(min(rows)), target))
         # 保留旧记录的实际覆盖。缩短年限后不再把历史任务的范围外缺日列入新单。
@@ -384,7 +400,7 @@ def stock_materials(store: InventoryInputs, sid, moment, materials):
             issues["price"] = CALENDAR_PENDING
             dates = ()
         price_missing.update(set(dates) - suspended)
-    elif rows:
+    elif has_prices:
         issues["price"] = CALENDAR_PENDING
     result = {"price": material(rows, price_missing - rows, issues.get("price", "")),
               "finance": material(periods, known_reports - periods, issues.get("finance", ""))}
