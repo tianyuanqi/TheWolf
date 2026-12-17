@@ -60,6 +60,10 @@ button { background: transparent; }
 .nav-bottom { margin-top: auto; padding: var(--space-6) var(--space-3) 0; color: var(--muted); font-size: var(--text-xs); display: flex; gap: var(--space-2); align-items: center; }
 .main { margin-left: var(--sidebar-width); padding: var(--space-6) var(--space-10) var(--space-10); max-width: calc(var(--content-width) + var(--sidebar-width)); min-height: 100vh; background: var(--surface); }
 .topbar { display: flex; justify-content: space-between; gap: var(--space-4); align-items: center; min-height: var(--control-height); margin-bottom: var(--space-6); }
+/* 标的页模块未到达时也要为侧栏和重新加载入口留出空间。 */
+.sk-shell { margin-left: var(--sidebar-width); }
+.sk-topbar { margin: 0; min-height: var(--space-12); padding: var(--space-2) var(--space-4); background: var(--surface); border-bottom: 1px solid var(--line); }
+.module-load { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-3); padding: var(--space-8) var(--space-4); color: var(--muted); }
 .breadcrumbs { color: var(--muted); font-size: var(--text-sm); display: flex; gap: var(--space-3); align-items: center; }
 .breadcrumbs strong { color: var(--text); font-weight: 500; }
 .top-actions { display: flex; align-items: center; gap: var(--space-5); }
@@ -146,7 +150,7 @@ p { margin: 0; }
   .sidebar { transform: translateX(-100%); width: 208px; }
   .nav-open .sidebar { transform: translateX(0); }
   .nav-open .nav-backdrop { display: block; position: fixed; inset: 0; background: var(--scrim); z-index: 9; border: 0; width: 100%; }
-  .main { margin-left: 0; } .mobile-toggle { display: inline-block; }
+  .main, .sk-shell { margin-left: 0; } .mobile-toggle { display: inline-block; }
   .topbar { flex-wrap: wrap; }
 }
 @media (max-width: 620px) {

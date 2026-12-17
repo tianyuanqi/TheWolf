@@ -3,8 +3,6 @@ body[data-sketch="stock-query-v1"] {
   background: var(--bg);
 }
 /* 全站导航直接使用共享样式，不覆盖宽度、文字、图标或分组。 */
-[data-sketch="stock-query-v1"] .sk-shell { margin-left: var(--sidebar-width); }
-[data-sketch="stock-query-v1"] .sk-topbar { margin: 0; min-height: var(--space-12); padding: var(--space-2) var(--space-4); background: var(--surface); border-bottom: 1px solid var(--line); }
 [data-sketch="stock-query-v1"] .top-actions { gap: var(--space-4); }
 [data-sketch="stock-query-v1"] .sk-workspace { display: grid; grid-template-columns: var(--sk-watch) minmax(0, 1fr); max-width: 1800px; margin: auto; }
 [data-sketch="stock-query-v1"] .sk-watchlist { position: sticky; top: 0; align-self: start; height: 100vh; overflow: auto; border-right: 1px solid var(--line); padding: var(--space-4) var(--space-3); }
@@ -206,9 +204,6 @@ body[data-sketch="stock-query-v1"] {
   [data-sketch="stock-query-v1"] .sk-finance { display: block; }
   [data-sketch="stock-query-v1"] .sk-finance-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   [data-sketch="stock-query-v1"] .sk-finance-chart-heading { margin-top: var(--space-3); }
-}
-@media (max-width: 960px) {
-  [data-sketch="stock-query-v1"] .sk-shell { margin-left: 0; }
 }
 @media (max-width: 640px) {
   [data-sketch="stock-query-v1"] .sk-workspace { grid-template-columns: minmax(0, 1fr); }

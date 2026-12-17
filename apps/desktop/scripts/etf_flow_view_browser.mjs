@@ -48,9 +48,28 @@ try{
  console.log('before-update',JSON.stringify({dialogs:await page.locator('dialog[open]').count(),checks:result.checks}));
  await page.screenshot({path:path.join(root,'before-update.png'),fullPage:true});
  const center=page.locator('#operation-center');
+ // 首次打开更新窗口时让模块断线。用户仍可关闭，重新打开不能自动提交。
+ const openUpdate=app.getByRole('button',{name:'更新数据',exact:true});
+ const dialog=page.getByRole('dialog',{name:'更新数据',exact:true});
+ const moduleUrl=url=>/\/OperationCenter(?:-[\w-]+\.js|\.tsx)$/.test(url.pathname);
+ let posts=0;
+ const countPost=request=>{if(request.method()==='POST') posts++;};
+ page.on('request',countPost);
+ await page.route(moduleUrl,route=>route.abort('connectionreset'));
+ await openUpdate.click();
+ await dialog.getByRole('button',{name:'重新加载'}).waitFor({timeout:8000});
+ await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ await dialog.waitFor({state:'detached'});
+ await page.unroute(moduleUrl);
+ await openUpdate.click();
+ const confirm=center.getByRole('button',{name:'明确发起新检查',exact:true});
+ await confirm.waitFor();
+ assert.equal(posts,0);
+ page.off('request',countPost);
+ result.checks.push('update-dialog-load-recovery-without-submit');
  await Promise.all([
   page.waitForResponse(async r=>/\/api\/etf-flow\/snapshots\/[a-f0-9]+\?/.test(r.url())&&r.status()===200&&(await r.json()).snapshot_id!==old.snapshot_id),
-  (async()=>{await app.getByRole('button',{name:'更新数据',exact:true}).click();console.log('update-open');await center.getByRole('button',{name:'明确发起新检查',exact:true}).click();console.log('update-submitted');await center.getByText('该请求已精确确认完成；其他未知记录仍保留',{exact:true}).waitFor({timeout:30000});})()
+  (async()=>{await confirm.click();console.log('update-submitted');await center.getByText('该请求已精确确认完成；其他未知记录仍保留',{exact:true}).waitFor({timeout:30000});})()
  ]);
  await read(()=>page.keyboard.press('Escape'));
  assert.notEqual(view.snapshot_id,old.snapshot_id);assert.notEqual(view.input_version,old.input_version);assert.equal(view.group_id,group.id);assert.equal(view.summary.evaluation.amount,'50.00');

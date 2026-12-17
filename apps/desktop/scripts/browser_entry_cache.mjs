@@ -1,4 +1,4 @@
-/** 隔离Chrome回归：真实HTTP缓存中的旧首页跳转、恢复及浏览器记录保留。 */
+/** 隔离 Chrome 回归：旧首页缓存、分页面断连恢复及浏览器记录保留。 */
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -12,12 +12,16 @@ const generation = JSON.parse(await readFile(new URL('../../../contracts/generat
 const legacyIndex = await readFile(new URL('../../../design/index.html', import.meta.url), 'utf8');
 const savedEnv = { ...process.env };
 let legacy = true, vite, browser, descriptor;
+let unavailableModule;
 const hits = [], errors = [], external = [];
 const server = createServer((request, response) => {
   hits.push(request.url);
   if (legacy && ['/', '/market/overview.html'].includes(request.url)) {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'max-age=3600' });
     response.end(request.url === '/' ? legacyIndex : '<h1>隔离旧设计稿缓存</h1>');
+  } else if (request.url.split('?')[0] === unavailableModule) {
+    response.writeHead(503, { 'Cache-Control': 'no-store' });
+    response.end();
   } else if (request.url === '/api/session/ready') {
     const { endpoint, connection_mode, run_id, expected_instance_id, ...expected } = descriptor;
     response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store',
@@ -93,6 +97,37 @@ try {
   await page.goto(origin + '/market/overview.html');
   await assertCurrentEntry();
   assert.equal(new URL(page.url()).pathname, '/');
+
+  // 让同一个文档经历首次加载失败、恢复和再次进入。恢复不能丢掉工作区或重发写请求。
+  const navigate = id => page.locator(`#site-nav a[href="/?page=${id}"]`).click();
+  const retry = page.getByRole('alert').getByRole('button', { name: '重新加载' });
+  await page.locator('#theme-toggle').click();
+  const entries = () => hits.filter(path => path === '/').length;
+  const originalEntries = entries();
+  for (const [name, id, selector, action] of [
+    ['StockLookupPage', 'stock-query', '#sk-main', 'return'],
+    ['DataConsolePage', 'data-console', '#dc-main', 'retry'],
+    ['EtfFlowPage', 'fund-flows', '.etf-app', 'online'],
+  ]) {
+    unavailableModule = '/src/' + name + '.tsx';
+    await navigate(id);
+    await retry.waitFor({ timeout: 5000 });
+    assert.equal(await page.locator(selector).count(), 0);
+    unavailableModule = undefined;
+    if (action === 'return') {
+      await navigate('overview');
+      await assertCurrentEntry();
+      await navigate(id);
+    } else if (action === 'retry') await retry.click();
+    else await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.locator(selector).waitFor({ timeout: 8000 });
+    assert.equal(await retry.count(), 0);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('wolf-run'), descriptor.run_id);
+  }
+  assert.equal(entries(), originalEntries);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('entry-cache-operation')), 'keep');
+  console.log('通过：模块首次断连后，可切页返回、点击重新加载或恢复联网重试。');
 
   const stale = '#wolf-run=33333333-3333-4333-8333-333333333333&wolf-instance=' + descriptor.expected_instance_id;
   const earlier = hits.length;

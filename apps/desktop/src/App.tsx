@@ -1,18 +1,41 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
 import { ApiClient, type ConnectionDescriptor } from "./apiClient";
 import { connectionDescriptor, stockQueryEntry } from "./browserHost";
 import { ActionDialog, Workspace, type Page } from "./Workspace";
 import { ProductionOverview } from "./ProductionOverview";
 import { useEtfData, type EtfQuery } from "./useEtfData";
 
-function loadFailed() {
-  return { default: () => <></> };
+function LoadError({ retry }: { retry: () => void }) {
+  useEffect(() => {
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [retry]);
+  return <div className="module-load" role="alert">
+    <span>页面加载失败，请检查本地前端服务。</span>
+    <button type="button" className="outline-button" onClick={retry}>重新加载</button>
+  </div>;
 }
 
-const OperationCenter = lazy(() => import("./OperationCenter").then(m => ({ default: m.OperationCenter }), loadFailed));
-const EtfFlowPage = lazy(() => import("./EtfFlowPage").then(m => ({ default: m.EtfFlowPage }), loadFailed));
-const StockLookupPage = lazy(() => import("./StockLookupPage").then(m => ({ default: m.StockLookupPage }), loadFailed));
-const DataConsolePage = lazy(() => import("./DataConsolePage").then(m => ({ default: m.DataConsolePage }), loadFailed));
+/** lazy 会记住第一次导入的结果。每次进入和重试都单独加载组件，不重放用户操作。 */
+function loadOnDemand<Props extends object>(load: () => Promise<ComponentType<Props>>) {
+  return function OnDemand(props: Props) {
+    const [Content, setContent] = useState(create);
+    function create(): ComponentType<Props> {
+      return lazy(async () => {
+        try { return { default: await load() }; }
+        catch { return { default: () => <LoadError retry={() => setContent(create)} /> }; }
+      });
+    }
+    return <Suspense fallback={<div className="module-load" role="status">正在加载…</div>}>
+      <Content {...props} />
+    </Suspense>;
+  };
+}
+
+const OperationCenter = loadOnDemand(async () => (await import("./OperationCenter")).OperationCenter);
+const EtfFlowPage = loadOnDemand(async () => (await import("./EtfFlowPage")).EtfFlowPage);
+const StockLookupPage = loadOnDemand(async () => (await import("./StockLookupPage")).StockLookupPage);
+const DataConsolePage = loadOnDemand(async () => (await import("./DataConsolePage")).DataConsolePage);
 
 function pageName(value: string): Page {
   return value === "fund-flows" || value === "stock-query" || value === "data-console" ? value : "overview";
@@ -115,17 +138,13 @@ export function App() {
   const onUpdate = (target: string) => { setRequested(target); };
   const reconnect = () => setAttempt(value => value + 1);
   return <Workspace page={page} navigate={navigate}>
-    <Suspense fallback={null}>
-      {requested && <ActionDialog label="更新数据" close={() => setRequested(undefined)}>
-        <button className="outline-button action-close" onClick={() => setRequested(undefined)}>关闭</button>
-        <OperationCenter client={client} requested={requested} onPublished={() => setRefresh(value => value + 1)} reconnect={reconnect} />
-      </ActionDialog>}
-    </Suspense>
-    <Suspense fallback={null}>
+    {requested && <ActionDialog label="更新数据" close={() => setRequested(undefined)}>
+      <button className="outline-button action-close" onClick={() => setRequested(undefined)}>关闭</button>
+      <OperationCenter client={client} requested={requested} onPublished={() => setRefresh(value => value + 1)} reconnect={reconnect} />
+    </ActionDialog>}
     {page === "data-console" ? <DataConsolePage key={client?.instance ?? "connecting"} connection={client} /> : page === "stock-query" ? <StockLookupPage key={client?.instance ?? "connecting"} connection={client}
       homeRequest={homeRequest} /> : page === "fund-flows" ? <EtfFlowPage data={etfData} query={etfQuery} changeQuery={next => setEtfQuery(previous => ({ ...previous, ...next }))}
       reload={() => setEtfReload(value => value + 1)} onUpdate={onUpdate} />
     : <ProductionOverview connectionClient={client} refreshToken={refresh} onUpdate={onUpdate} connectionError={error} />}
-    </Suspense>
   </Workspace>;
 }
