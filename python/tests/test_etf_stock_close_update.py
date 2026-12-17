@@ -268,6 +268,67 @@ class CloseDataTests(unittest.TestCase):
                 self.assertEqual(json.loads(c.execute("SELECT updated_dates FROM data_update_record ORDER BY rowid DESC LIMIT 1").fetchone()[0]),
                                  ["2026-11-27"])
 
+    def test_later_order_cannot_hide_a_verified_close_before_history_is_complete(self):
+        """周三已核实，周二缺日。周四重试、失败和恢复均按实际成交日选价和股本。"""
+        from pmi.market_data.stock_lookup.exchange_capital import METHOD
+
+        app, sid = self.stock_app(), "601232.SH"
+        monday, tuesday, wednesday, thursday = (f"2026-11-{d}" for d in range(23, 27))
+        document = self.root / "listing.json"
+        put(document, {"listing": monday})
+        listing = (day(monday), "https://www.sse.com.cn/test/listing", document)
+        available = {monday: 9, wednesday: 10}
+
+        def fetch(url, limit):
+            params = parse_qs(urlsplit(url).query)
+            start, end = (datetime.strptime(params[k][0], "%Y%m%d").date() for k in ("begin", "end"))
+            rows = [[int(d.replace("-", "")), 10, 11, 9, available[d], 200, 2000]
+                    for d in exchange_sessions("SH", start, end) if d in available]
+            return canonical(dict(code=sid[:6], begin=0, end=len(rows), total=len(rows), kline=rows))
+
+        def check_wednesday():
+            view = app.research(sid)
+            latest = view["prices"]["daily"][-1]
+            self.assertEqual((latest["end"], latest["close"], latest["change"]), (wednesday, "10", None))
+            self.assertEqual((view["valuation"]["date"], view["valuation"]["cap"]), (wednesday, "1234560"))
+            self.assertEqual(app.quotes([sid])["items"], [dict(id=sid, date=wednesday, close="10", change_pct=None)])
+            self.assertEqual(app.research(sid, as_of=wednesday)["valuation"]["date"], monday)
+
+        with (patch.object(StockSource, "read_url", side_effect=fetch),
+              patch("pmi.market_data.stock_lookup.listing.listing_for", return_value=listing)):
+            first = app.prepare_daily_price(sid, self.clock.replace(day=23))
+            with app.store.transaction() as c:
+                publish_prices(app.store, c, sid, first)
+                for on, shares in ((monday, 100000), (wednesday, 123456), (thursday, 200000)):
+                    app.store.write(c, f"api-total-shares:{sid}:{on}", dict(
+                        method=METHOD, stock_id=sid, date=on, shares=shares, proof="合成股本",
+                        sources=[dict(object_id="合成回执")]))
+            with self.assertRaisesRegex(StockError, tuesday):
+                app.prepare_daily_price(sid, self.clock)
+            check_wednesday()
+            self.clock += timedelta(days=1)
+            for phase in ("downloading", "failed"):
+                with self.subTest(phase=phase):
+                    with app.store.transaction() as c:
+                        app.store.write(c, "api-job:" + sid, dict(as_of=thursday, price_day=thursday,
+                            request_id="next", lease=0, materials=[dict(kind="prices", state=phase,
+                            coverage="partial", note="新收盘未取得")]))
+                    if phase == "failed":
+                        with self.assertRaisesRegex(StockError, thursday):
+                            app.prepare_daily_price(sid, self.clock)
+                    self.assertIn(f"目标收盘日 {thursday} 尚无已核实行情", app.details(sid)["reason"])
+                    check_wednesday()
+            # 分段已提交、缺口回执还没写入就中断时，也能用原分段核实周三的收盘。
+            with app.store.transaction() as c:
+                app.store.write(c, "price-gap:" + sid, None)
+            check_wednesday()
+            available.update({tuesday: 10, thursday: 11})
+            updated = app.prepare_daily_price(sid, self.clock)
+            with app.store.transaction() as c:
+                publish_prices(app.store, c, sid, updated)
+            result = app.research(sid)["valuation"]
+            self.assertEqual((result["date"], result["cap"]), (thursday, "2200000"))
+
     def test_shanghai_keeps_first_day_after_three_year_boundary_moves(self):
         """沪市老股第一次取近三年；次日只取一天，三年前已存的第一天仍在库里。"""
         app = self.stock_app()

@@ -146,7 +146,7 @@ class StructuredStockLookup(StockLookup):
                 status = price_status(quote or {}, progress, target or "", job=saved)
                 # 控制台也可推进收盘日。与当前页一样，分段只使用核实过的目标日成交。
                 if not quote or progress and quote_basis(quote) == progress["data"].get("turnover_basis"):
-                    current_close = checked_target(progress, ids, target)
+                    current_close = checked_target(c, progress, ids)
                 if not current_close and quote and quote.get("calendar_checked") and quote.get("data", {}).get("rows"):
                     current_close = quote["data"]["rows"][-1]["date"]
                 if saved or target:

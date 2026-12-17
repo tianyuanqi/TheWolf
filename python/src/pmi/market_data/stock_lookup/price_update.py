@@ -70,22 +70,34 @@ def current_price_data(data, sid):
             and data.get("turnover_basis") == PRICE_BASES[sid[-2:]])
 
 
-def checked_target(progress, ids, order_day):
-    """当前页独立使用已提交的目标日成交。历史缺日不能充当前收或推迟当日市值。"""
+def _saved_target(conn: sqlite3.Connection, sid: str, bar: dict) -> bool:
+    """新缺口回执已覆盖旧单时，只认同股、同口径、同一行情行的原目标日凭据。"""
+    on = bar["date"]
+    keys = conn.execute("SELECT revision FROM state WHERE domain_id=? AND key GLOB ?",
+                        (DOMAIN, price_segment_prefix(sid) + "*:" + on))
+    segments = Documents(conn).get_many([revision for revision, in keys])
+    return any(s.get("target") == on and s["rows"][-1:] == [bar] for s in segments.values())
+
+
+def checked_target(conn: sqlite3.Connection, progress: dict | None, ids) -> str | None:
+    """展示日取已核实的目标日成交。新订单的计划日期只用于交代下载进度。"""
     if not progress:
         return None
     data, target = progress["data"], progress.get("target")
     rows, sid = data.get("rows"), data.get("stock_id")
-    if (not target or target < (order_day or "") or sid not in ids or not current_price_data(data, sid)
-            or not rows or rows[-1]["date"] != target or target in progress["missing"]
-            or any(r["date"] >= target for r in rows[:-1])
-            or any(r["date"] == target and r.get("evidence") for r in data.get("suspensions", ()))):
+    if not isinstance(target, str) or not target or not rows or sid not in ids or not current_price_data(data, sid):
+        return None
+    on = rows[-1].get("date")
+    if (not isinstance(on, str) or on > target or on in progress["missing"]
+            or any(not isinstance(r.get("date"), str) or r["date"] >= on for r in rows[:-1])
+            or any(r["date"] == on and r.get("evidence") for r in data.get("suspensions", ()))):
         return None
     try:
         validate_price_row(rows[-1])
-        stamp = day(target)
-        if Decimal(rows[-1]["volume"]) > 0 and exchange_sessions(sid[-2:], stamp, stamp) == [target]:
-            return target
+        stamp = day(on)
+        if (Decimal(rows[-1]["volume"]) > 0 and exchange_sessions(sid[-2:], stamp, stamp) == [on]
+                and (on == target or _saved_target(conn, sid, rows[-1]))):
+            return on
     except (KeyError, StockError):
         pass
     return None
@@ -135,7 +147,7 @@ def read_price_progress(store, conn, ids, price_id, quote, job, *, historical=Fa
                 rows[on] = row
     if not rows or progress and rows == original and target == progress.get("target"):
         return progress
-    if quote and target not in rows:
+    if quote and target not in rows and max(rows) <= quote.get("through", ""):
         return progress
     first = min([prior.get("coverage_start") or min(rows), *missing, *(s["first"] for s in segments)])
     start = max(first, history.get("listed_on") or first, price_start(day(target)).isoformat())

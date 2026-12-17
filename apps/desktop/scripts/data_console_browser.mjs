@@ -226,14 +226,18 @@ async function checkPublication(root, sid, name, day) {
   assert.equal(await cap.innerText(), "—");
   await page.locator("#sk-top-action button").filter({hasText:"下载中"}).click();
   assert.ok(await page.locator("#sk-download-action").isDisabled());
-  assert.ok((await page.locator("#sk-download").innerText()).includes(day));
+  // 下载范围随当前日期滚动。已提交任务的收盘日和待补股本日期在下载明细里。
+  const details = page.locator("#sk-download-message");
+  await details.locator("summary").click();
+  await details.getByText("目标收盘日 " + day + " 已入库").waitFor();
+  await details.getByText(day + " 收盘的交易所总股数", {exact:true}).waitFor();
+  assert.ok((await page.locator(".sk-quote-date").innerText()).includes(day));
   assert.equal(await page.locator("[role=alert]").count(), 0);
   writeFileSync(path.join(root, "next"), "resume", {flag:"wx"});
   await cap.filter({hasText:"33.00 亿元"}).waitFor();
   await page.locator("#sk-download-action:enabled").waitFor();
   assert.ok((await page.locator(".sk-quote-date").innerText()).includes(day));
-  await page.locator(".sk-download-message summary").click();
-  await page.getByText("交易所总股数 · 已就绪", {exact:true}).waitFor();
+  await details.getByText("交易所总股数 · 已就绪", {exact:true}).waitFor();
   assert.equal(await page.locator("[role=alert]").count(), 0);
 
   await page.goto(consoleUrl);

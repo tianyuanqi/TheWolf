@@ -66,6 +66,7 @@ class StockStructuredPageTest(unittest.TestCase):
                     ("零量", dict(data, rows=[dict(bar, volume="0")]), capital, False),
                     ("停牌", dict(data, suspensions=[dict(date=target, evidence="合成停牌依据")]), capital, False),
                     ("缺目标日", dict(data, rows=[dict(bar, date=previous)]), capital, False),
+                    ("无日期", dict(data, rows=[dict(bar, date=None)]), capital, False),
                     ("四价", dict(data, rows=[dict(bar, high="5")]), capital, False),
                     ("重复", dict(data, rows=[bar, bar]), capital, False),
                 ]:
@@ -78,7 +79,7 @@ class StockStructuredPageTest(unittest.TestCase):
                         view = app.research(sid)
                         self.assertEqual(view["valuation"]["cap"], "1234560" if valid else None)
                         self.assertTrue(all(item["value"] is None for item in view["valuation"]["items"]))
-                        if name in ("异股价格", "量额口径", "币种", "单位", "复权", "零量", "四价", "重复"):
+                        if name in ("异股价格", "量额口径", "币种", "单位", "复权", "零量", "四价", "重复", "无日期"):
                             self.assertFalse(view["prices"]["daily"])
                             self.assertIsNone(view["valuation"]["close"])
                             self.assertEqual(app.quotes([sid])["items"], [])

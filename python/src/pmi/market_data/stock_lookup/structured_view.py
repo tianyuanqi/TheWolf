@@ -64,7 +64,7 @@ def read_prices(store, c, ids, job, issues, *, as_of=None, latest_only=False):
             issues["prices"] = status["note"] or ""
     raw_prices = quote.get("data", {})
     if progress and not as_of:
-        latest = checked_target(progress, ids, job.get("price_day"))
+        latest = checked_target(c, progress, ids)
         newer = latest and latest > quote.get("through", "") and quote_basis(quote) == progress["data"].get("turnover_basis")
         if not quote or newer:
             prices = segment_chart(progress, ids, issues["prices"], latest_only)
@@ -135,7 +135,7 @@ def read_page(store, c, sid, *, quarter_series=False, as_of=None, for_job=False)
     share_issue = next((p["note"] for p in job.get("materials", [])
                         if p["kind"] == "capital" and p.get("source") == "所属交易所总股数"
                         and job.get("price_day") == close and p.get("note")), "")
-    if not quote and progress and close != checked_target(progress, ids, order_day):
+    if not quote and progress and close != checked_target(c, progress, ids):
         share_record = None
         share_issue = "目标收盘日的成交行情尚未核实"
     issued = issued_figure(share_record, share_id, close, share_issue, read_original=Originals(store.db).get)
