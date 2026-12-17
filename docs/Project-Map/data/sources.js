@@ -1057,7 +1057,7 @@ const fundShUrl = "GET https://query.sse.com.cn/commonQuery.do?sqlId=";
 const fundShPage = "&isPagination=true&pageHelp.pageSize=100&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.endPage=1&pageHelp.cacheSize=1";
 const fundShNotices = fundShUrl+"COMMON_PL_JJXX_JJGG_L&SECURITY_CODE=510300&TITLE=&ORG_BULLETIN_TYPE=&OTHER_TYPE=";
 const fundShPrice = fundFact("sh","沪市日 K","kline","按场内交易日读 open、high、low、close、volume、amount 和 trade_currency。只取本基金完整日 K。此前批次里的其他成交字段不混入。",["fundKline","fundDisplay"]);
-const fundSzPrice = fundFact("sz","深市日行情","daily","按交易日取价格、量、额与可用的 price_reference。每次更正收盘都重新确认参考价。按可知日和入库顺序选定收盘。补读前收或复核旧补写时，原件的基金、日期与收盘都要匹配。手动补缺只查当前版本的原件，保留原可知日。tab2 的归档界线与股票栏 tab1 独立核实。",["fundSzRows","consoleEtf","fundSzOriginal","fundSzBackfill","stockRouting"]);
+const fundSzPrice = fundFact("sz","深市日行情","daily","按交易日取价格、量、额与可用的 price_reference。每次更正收盘都重新确认参考价。按可知日和入库顺序选定收盘。补读前收或复核旧补写时，原件的基金、日期与收盘都要匹配。手动补缺只查当前收盘及其后同一版本的行情原件，包括仅存成交量的记录。补读沿用下载时的高低价校验。只有行情通过校验，才按该版原件可知日使用前收。tab2 的归档界线与股票栏 tab1 独立核实。",["fundSzRows","consoleEtf","fundSzOriginal","fundSzRange","fundSzBackfill","stockRouting"]);
 fundSource({
   id:"etf-quotes",feature:"stock-query/etf-quotes",related:["stock-query/download","data-console/history"],
   title:"ETF 场内行情",exchange:"上交所 · 深交所",code:"日 K / tab2",refs:{price:"R21b"},initial:"close",
@@ -1090,7 +1090,7 @@ fundSource({
   flow:[
     fundPoint,step("request","按市场和缺日分组","send","沪市优先发布整段有效行情。深市按月比对交易日与已存字段，根据基金栏界线选表。两市取数均受本单范围限制。",["fundSync","fundSzRows"],exception("retry","失败留待续传","沪市日 K 遇到确定的来源错误可提前停。连续失败 3 次时，盘后单停止，手动单可继续尚未尝试的区间，再失败则停。"+fundMonth,["fundSync",...fundSend],"refresh")),
     step("check","核交易日和量额单位","check","沪市检查 begin、end、total 与行数。深市核表头、基金身份、分页总数、日期重叠、币种和单位；单位不明的字段不收。",["fundKline","fundSzRows","fundSzTable"],exception("reroute","深市查错表","按官方界线把待查日期重新分组。原件内已有参考价时可本地复查，不用股票栏数据。",["stockRouting","fundSzRows"],"history","violet")),
-    step("save","分批保留原件和日值","db","沪市存 kline，深市存 daily。深市收盘更正时，新版明示的前收即使数值相同也随收盘保存。缺前收时不继承旧值。",["fundSaveBatch","fundChanges","fundSaveFacts","fundSync"]),
+    step("save","分批保留原件和日值","db","沪市存 kline，深市存 daily。深市收盘更正时，新版明示的前收即使数值相同也随收盘保存。旧补写的前收若与收盘错配，更新和入库去重都跳过该字段。新版再次确认同一数值时仍可保存。",["fundSaveBatch","fundSzOriginal","fundChanges","fundSaveFacts","fundSync"]),
     step("read","读取场内价和同日净值","chart","页面的最新净值可能晚于或早于报价日，折溢价必须使用报价日的同币种单位净值。涨跌优先依据与所选收盘匹配的交易所参考价。",["fundContext","fundPriceRef","fundDaily","fundQuoteUI"])
   ]
 });
@@ -1374,7 +1374,7 @@ const poolQuery = "GET /api/etf-flow/snapshots/{snapshot_id}?mode=current&period
 const poolReadRule = "先按 /api/etf-flow/current 取得已发布版本。按 snapshot_id、分组、日期和可用的 daily_revision 查本地，窗口可选 20、60、120、260 日。按当前观察池事后回算，不能当作当时已知的判断。";
 const poolSnapshot = record("pool","观察池版本","current_publication → publication → document","domain_id = etf，subject = etf-flow。若仅保留名单元数据，按 state 的 etf / pool-metadata 查原快照。按配置、规则、准入和证据引用还原，未自动变更成员。",["poolStore","poolEvidence","poolVersion"]);
 const poolMemberRecord = record("daily","当前成员日值","etf_query_fact · fund + as_of","按观察池交易所和代码映射为基金身份。查各可见版本的 kind、payload、public_day 与 original_id。成员的 daily_sources 给出实际使用的字段、渠道、可见日和引用。",["poolData","poolSources","fundDisplay"]);
-const poolAdjustmentRecord = record("factor","已确认普通区间与折算","adjustment → document · source_ids","按 member_id、start、end、kind 和 confirmed_at 核对 factor、tail 及来源对象。只在确认时刻与日期匹配时使用，不能直接套到单只页的其他产品。",["poolAdjustment","poolSaveAdj","poolData"]);
+const poolAdjustmentRecord = record("factor","已确认普通区间与折算","adjustment → document · source_ids","按 member_id、start、end、kind 和 confirmed_at 核对 factor、tail 及来源对象。已切换的沪市成员按有份额的日期单独复用已确认折算凭据，不带入旧份额。倍率或尾差冲突时金额留缺。",["poolAdjustment","poolSplitFacts","poolSaveAdj","poolData"]);
 const poolOriginals = "沿观察池发布清单的 configuration_ref、admission_refs 和证据版本追到具体成员。报告、事件及折算以各自来源编号和定位查 original_object，保留披露和确认时间。共用的行情原件另按 etf_query_fact.original_id 核查。";
 const poolReadPolicy = [["每次","取得本地版本后按快照查一次所选范围。更改日期、分组或周期重新读对应结果，缓存须与日值版本一致。"],["外部请求","0 次。复用日值时只刷新本地数据。正式行情下载、旧批次授权与本地查询分开。"],["版本变化","日值版本、成员配置或规则不符时停止拼接，重新读取当前版本。没有资料的日期保留缺失。"]];
 const poolTrial = {label:"这里只统计观察池查看动作对外发送的请求。",cases:[["切换周期",0,"按本地版本取图表。"],["刷新本地数据",0,"重读当前日值与依据，不启动单只更新。"],["复查依据",0,"按来源编号在本地核对已保存原件。"]],note:"实际补数另见单只 ETF 下载。"};
@@ -1382,8 +1382,8 @@ function poolGuide(data) {
   return registerSource({guide:"etf-inputs",local:true,policy:poolReadPolicy,trial:poolTrial,read:poolReadRule,evidence:poolOriginals,
     exchange:"本地观察池",note:"示例成员、数值和版本均为合成数据，不能据此判断真实资金方向。",...data});
 }
-const poolVersionStep = step("window","锁定名单与日值版本","calendar","按成员核对覆盖期、上市日、交易日与可知日。目录和档案沿用单只查询的选取规则。净值按归属日判断，上市前净值不能触发切换或重建覆盖。非负份额、正净值或有效收盘可触发切换，沪市只认日 K 收盘。仅有档案、公告或基准时沿用原发布，已清空的行情不恢复。成员事实序号与指纹、目录版本和公告覆盖共同决定版本。历史更正同样会使缓存失效。",["poolVersion","fundProfileVersion","poolDay","poolStore"]);
-const poolRequest = step("request","同一版本读取成员日值","db","在同一读事务核对成员身份与版本，释放读锁后校验。共享日值的成员不会在缺日时回填旧版行情。观察池也不另建行情副本。",["poolVersion","poolData","poolClient"],exception("retry","版本冲突或缺值","版本变更重新读当前快照。资料不足保留当日缺口和原因，不沿用前一日，不自动触发网络取数。",["poolData","poolRead"],"refresh"));
+const poolVersionStep = step("window","锁定名单与日值版本","calendar","按成员核对覆盖期、上市日、交易日与可知日。当前目录缺少成员时按固定名单的交易所和代码定位，不依赖自选或浏览记录。档案也缺上市日时，核对发布中的上市日凭据。净值按归属日判断，上市前净值不能触发切换或重建覆盖。非负份额、正净值或有效收盘可触发切换，沪市只认日 K 收盘。仅有档案、公告或基准时沿用原发布，已清空的行情不恢复。成员事实序号与指纹、目录版本和公告覆盖共同决定版本。历史更正同样会使缓存失效。",["poolVersion","fundProfileVersion","poolListing","poolDay","poolStore"]);
+const poolRequest = step("request","同一版本读取成员日值","db","在同一读事务核对成员身份与版本，释放读锁后校验。已切换的成员只读单只日值，原发布中晚到的份额不能补缺或覆盖新值。观察池也不另建行情副本。",["poolVersion","poolData","poolClient"],exception("retry","版本冲突或缺值","版本变更重新读当前快照。资料不足保留当日缺口和原因，不沿用前一日，不自动触发网络取数。",["poolData","poolRead"],"refresh"));
 poolGuide({
   id:"pool-member",feature:"fund-flows/member",related:["fund-flows/flow"],title:"单只走势与净流入",code:"成员日值",
   refs:{daily:"R21b / R21c",adjust:"R11 / R21h"},see:["etf-shares","etf-nav","etf-quotes","pool-events","pool-flow","pool-context","pool-batch"],

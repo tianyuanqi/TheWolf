@@ -88,7 +88,7 @@ PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_h
 node apps/desktop/scripts/browser_entry_cache.mjs
 ```
 
-单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎、详情页和观察池日值切换。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
+单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎、详情页和观察池日值切换。观察池用例还检查旧份额隔离、折算与尾差，以及目录移除成员后取消自选的情况。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
 
 ```bash
 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_etf_query_catalog test_etf_history_sync test_etf_query_download test_etf_manager_nav test_etf_query_events test_etf_query_share_flow test_etf_query_view test_etf_price_change test_etf_shared
@@ -96,7 +96,7 @@ node apps/desktop/scripts/etf_query_browser.mjs
 node apps/desktop/scripts/stock_download_poll_browser.mjs
 ```
 
-数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。单元测试核对深市 ETF 参考价保存、旧原件补读及自选与详情的一致性。浏览器测试包括未下载股票的三栏设计对比，以及一次提交后行情先到、切换页面、迟发股本自动补齐和日志核对。
+数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。单元测试核对深市 ETF 参考价保存、更正后再次确认同一参考价、旧原件补读及自选与详情的一致性。浏览器测试包括未下载股票的三栏设计对比，以及一次提交后行情先到、切换页面、迟发股本自动补齐和日志核对。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_data_console

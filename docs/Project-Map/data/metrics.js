@@ -311,7 +311,7 @@ readings("etf-quotes","stock-query/etf-quotes",etfApi,fundQuotePath,[
   ["fund-turnover","成交额","latest_rows.quote.amount","amount","亿元","沪市日 K 的成交额是元。本例达到一亿，以亿元显示。",noQuote,inYi],
   ...[["open","开盘"],["high","最高"],["low","最低"]].map(([key,name])=>["fund-"+key,name+"价","rows[i]."+key,key,"元/份","取沪市场内日 K 的"+name+"价，图中与同日净值分列。",noQuote,null,3,{links:["fundHistUI","fundKline"]}]),
   ["fund-sz-close","深市收盘价","latest_rows.quote.close","szClose","元","取所选深市基金栏「今收」，现行和归档分表选取。",noQuote,null,3],
-  ["fund-sz-rise","深市涨跌幅","latest_rows.quote.price_change","szClose reference","%","（收盘 ÷ 交易所当日参考价 − 1）× 100，优先使用原表的有效前收。","旧记录可核对所选收盘的同一原件补读。若除息日收盘从 1.98 更正到 1.97，且新版缺参考价，涨幅留空。不能沿用旧版的 1.80。",percentChange],
+  ["fund-sz-rise","深市涨跌幅","latest_rows.quote.price_change","szClose reference","%","（收盘 ÷ 交易所当日参考价 − 1）× 100，优先使用原表的有效前收。","除息日收盘从 1.98 更正到 1.97，缺参考价时涨幅留空。与 1.97 匹配且通过高低价校验的原表再次确认 1.80，才从该版可知日起显示 9.44%。",percentChange],
   ["fund-sz-premium","深市折溢价率","latest_rows.quote.premium","szClose etf-nav:js","%","同日同币种收盘价与管理人净值之比减一转为百分数。",noPremium,percentChange],
   ["fund-sz-volume","深市成交量","rows[i].volume","szVolume","万份","本表万份先还原为份。示例在图中再次按万份缩放。",noQuote],
   ["fund-sz-amount","深市成交额","rows[i].amount","szAmount","万元","本表万元先还原为元，再按页面量级显示。",noQuote]
@@ -401,14 +401,14 @@ readings("etf-return","stock-query/etf-return",etfApi,["fundPathUI","fundWindows
 const flowApi = "GET /api/etf-flow/snapshots/{snapshot_id}?mode=current&period=60&end={观察日}&daily_revision={日值版本}";
 const flowLinks = ["poolMemberUI","poolMember","poolData","poolClient"];
 const noPool = "部分小计必须标示。没有有效成员时无合计，不能用未核实的单只暂估金额填零。";
-const noPoolDay = "缺前一交易日份额、同日人民币净值、已确认调整或适用尾差时，金额留缺。";
+const noPoolDay = "缺前一交易日份额、同日人民币净值、已确认调整或适用尾差时，金额留缺。已确认的折算凭据可单独复用，旧行情不能补缺。";
 const noPoolTotal = "任一天没有估算额或只有部分成员小计，完整区间不显示金额。";
 readings("pool-flow","fund-flows/flow",flowApi,["poolUI","poolRead","poolEval","poolTotals"],[
   ["pool-day","当日净申赎估算","summary.evaluation.amount","first second third fourth","亿元","按原始精度累加本日有效成员的金额，再换算为亿元。单只金额由已核实的可比份额差和同日人民币净值得到。",noPool,(...v)=>inYi(v.reduce((a,b)=>a+b,0)),2,{via:["member-day","pool-valid"],equation:(...v)=>"("+v.join(" + ").replaceAll("+ -","− ")+") ÷ 100000000"}],
   ["pool-five","近 5 日累计","summary.amount_5","recent today","亿元","含观察日的五个实际交易日完整金额相加。合成序列上四个交易日金额相等。",noPoolTotal,(a,b)=>inYi(4*a+b),2,{via:["pool-day"],equation:(a,b)=>"("+a+" × 4 + "+b+") ÷ 100000000"}],
   ["pool-twenty","近 20 日累计","summary.amount_20","early recent today","亿元","按当前观察池逐日回算，共 20 天。示例前 15 日各一笔相同金额，随后 4 日金额相同，加今天一笔。",noPoolTotal,(a,b,c)=>inYi(a*15+b*4+c),2,{via:["pool-day"]}],
   ["pool-valid","有效 ETF","summary.evaluation.valid_count","valid ready active","只","通过启用、准入、当天估算额与此前 60 个交易日基线检查的成员数。","启用数、已准入数和有效数分别显示，未参与成员保留原因。",null,0],
-  ["pool-active","启用 ETF","summary.evaluation.active_count","active","只","按所选分组和当前版本的启用区间统计。停用日不含在内。","停用不删除成员历史。",null,0],
+  ["pool-active","启用 ETF","summary.evaluation.active_count","active","只","按所选分组和当前版本的启用区间统计。停用日不含在内。","按已发布名单的交易所和代码定位，目录变化和取消自选不改变池内身份。停用不删除成员历史。",null,0],
   ["pool-out","未参与","active_count − valid_count","active valid","只","启用成员数减去本日有效成员数。是否部分小计另与已准入数比较。","未取得有效评估时不猜测。",(a,b)=>a-b,0],
   ["pool-baseline","基线长度","rule.window","window","日","读取当前规则的窗口。C1 采用同一有效成员集的此前逐日合计，不含当天。","样本不足、标准差为零或未确认参数时不报已触发信号。",null,0,{links:["poolC1","poolRuleUI","poolConfig"]}],
   ...[["up","增加","positive"],["down","减少","negative"]].map(([id,name,key])=>["pool-"+id,name+"占比","summary.evaluation.c2."+key+"_ratio",id+" valid","%","份额"+name+"的有效只数 ÷ 有效成员总数 × 100。零变化只进分母，结果决定方向条宽度。","有效成员少于两只不计算比例，未确认阈值不输出同步判断。",fundPart,2,{share:true,links:["poolC2","poolRuleUI"]}])
@@ -417,7 +417,7 @@ readings("pool-member","fund-flows/member",flowApi,flowLinks,[
   ["member-day","资金净流入","members[i].metrics.amount","ratio tail etf-shares:shares etf-shares:prior etf-nav:nav","万元","（今日份额 − 前日份额 × 确认倍率 − 尾差）× 当日单位净值。示例份额原单位为万份，尾差单位为份。这是净申赎估算，不能推断投资者身份。",noPoolDay,(factor,tail,a,b,n)=>(a-b*factor-tail/1e4)*n,2,
     {equation:(f,t,a,b,n)=>"("+a+" − "+b+" × "+f+" − "+t+" ÷ 10000) × "+n}],
   ["member-delta","份额日变化","members[i].metrics.delta","ratio tail etf-shares:shares etf-shares:prior","万份","当日份额减去调整后的可比前份额。无事件时仍需普通日依据。","倍率和共享日值冲突时保留缺口。",(factor,tail,a,b)=>a-b*factor-tail/1e4],
-  ["member-shares","总份额","members[i].metrics.shares","shares etf-shares:shares","亿份","共用单只资料中已转成份的 shares 除以一亿。示例第二项是万份原值。","不从其他成员或其他日期填补。",inYi],
+  ["member-shares","总份额","members[i].metrics.shares","shares etf-shares:shares","亿份","共用单只资料中已转成份的 shares 除以一亿。示例第二项是万份原值。","切换后原发布的份额不能补缺或覆盖单只日值。也不从其他成员或其他日期填补。",inYi],
   ["member-nav","同日单位净值","members[i].metrics.nav","nav etf-nav:nav","元","只用同日人民币单位净值，保留来源精度参与计算。","无同日可用净值时不能用场内价。"],
   ["member-close","单只收盘价","members[i].series[j].metrics.close","close etf-quotes:close","元","按所选成员和游标日期读取场内报价。","缺对应日期报价时图表读取为空。"],
   ["member-amount","单只成交额","members[i].series[j].metrics.turnover","turnover etf-quotes:amount","亿元","页面成交额副图按元除以一亿。","不替换为净申赎金额。",inYi],
