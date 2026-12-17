@@ -283,7 +283,7 @@ readings("watch","stock-query/search","GET /api/stocks/favorites?include_etf=1",
   ["favorites","我的自选","items.length","sid sid2","只","合成示例中一只股票和一只 ETF 都已收藏。实际读取对收藏项按当前身份去重，再取数组长度。","未读到列表先显示占位，已确认空列表才是零。",(...items)=>items.length,0],
   ["watch-pct","列表涨跌幅","items[id].change_pct","pct szse-stock:close szse-stock:prev","%","按列表返回行的实际交易日核对。合成示例用深市股票当日收盘与前收算出涨跌幅，列表直接显示返回值。","缺少连续前收、参考价不明或身份错配时不能计算。",null,2,
     {api:"GET /api/stocks/quotes?ids=000001.SZ&quick=1",via:["szse-stock-pct"],links:["watchPrices","stockList","stockDayChange"]}],
-  ["watch-close","列表最新价","items[id].close","close szse-stock:close","元","列表接口按身份取最后一个有效收盘，示例对应深市个股的同日行情。","未下载或未核实的行情保留空缺。",null,2,{api:"GET /api/stocks/quotes?ids=000001.SZ&quick=1",links:["watchPrices","stockList","catalogUI"]}]
+  ["watch-close","列表最新价","items[id].close","close szse-stock:close","元","列表按身份取最近已核实的收盘。新一单还没拿到行情时，保留上次核实的收盘日和价格。","未下载或未核实的行情保留空缺。",null,2,{api:"GET /api/stocks/quotes?ids=000001.SZ&quick=1",links:["watchPrices","stockList","catalogUI"]}]
 ]);
 
 const etfApi = "GET /api/stocks/{stock_id}/etf-query?days=60&nav_page=1";
@@ -311,7 +311,7 @@ readings("etf-quotes","stock-query/etf-quotes",etfApi,fundQuotePath,[
   ["fund-turnover","成交额","latest_rows.quote.amount","amount","亿元","沪市日 K 的成交额是元。本例达到一亿，以亿元显示。",noQuote,inYi],
   ...[["open","开盘"],["high","最高"],["low","最低"]].map(([key,name])=>["fund-"+key,name+"价","rows[i]."+key,key,"元/份","取沪市场内日 K 的"+name+"价，图中与同日净值分列。",noQuote,null,3,{links:["fundHistUI","fundKline"]}]),
   ["fund-sz-close","深市收盘价","latest_rows.quote.close","szClose","元","取所选深市基金栏「今收」，现行和归档分表选取。",noQuote,null,3],
-  ["fund-sz-rise","深市涨跌幅","latest_rows.quote.price_change","szClose reference","%","（收盘 ÷ 交易所当日参考价 − 1）× 100，优先使用原表的有效前收。","参考价缺失时还需核实相邻日之间的分红与折算。",percentChange],
+  ["fund-sz-rise","深市涨跌幅","latest_rows.quote.price_change","szClose reference","%","（收盘 ÷ 交易所当日参考价 − 1）× 100，优先使用原表的有效前收。","旧记录可核对同一原件补读。无有效参考价时须核实相邻日之间的分红与折算，除息日不能直接拿上日收盘计算。",percentChange],
   ["fund-sz-premium","深市折溢价率","latest_rows.quote.premium","szClose etf-nav:js","%","同日同币种收盘价与管理人净值之比减一转为百分数。",noPremium,percentChange],
   ["fund-sz-volume","深市成交量","rows[i].volume","szVolume","万份","本表万份先还原为份。示例在图中再次按万份缩放。",noQuote],
   ["fund-sz-amount","深市成交额","rows[i].amount","szAmount","万元","本表万元先还原为元，再按页面量级显示。",noQuote]
@@ -448,7 +448,7 @@ readings("pool-batch","fund-flows/member",flowApi.split("&daily_revision")[0],["
   ...[["close","历史收盘","元",null],["nav","历史单位净值","元/份",null],["shares","历史日终份额","亿份",toYiFromWan],["amount","历史成交额","亿元",toYiFromWan]].map(([key,name,unit,fn])=>[
     "legacy-"+key,name,"members[].metrics."+(key==="amount"?"turnover":key),key,unit,
     "仅对仍由已发布批次提供输入的成员，按该版本字段和单位还原。"+(fn?"本例原值以万计，换成亿显示。":"原值直接参与计算。"),
-    "采用共用日值的成员不能回退旧值或借用旧版本来源。",fn,key==="nav"?4:key==="close"?3:2,{place:"既有批次 · 单只输入"}])
+    "仅有档案或公告时保留原发布。采用共用日值后，缺项不能借用旧值或旧来源。",fn,key==="nav"?4:key==="close"?3:2,{place:"既有批次 · 单只输入"}])
 ]);
 
 // 控制台的浏览、预览与实际发送分开计数。下列字段全部来自合成的本机响应。

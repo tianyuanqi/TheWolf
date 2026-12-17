@@ -66,7 +66,7 @@ PYTHONPATH=python/src:python/tests python/.venv/bin/python -B python/tests/bse_s
 
 第一项覆盖四指数、图表、窄窗、错误恢复与跨根隔离；第二项覆盖沪深北、托管启动和周期更新。环境变量需导出给子进程。检查结果与截图留在本次临时根，必要证据另行本地保全后才清理。通过不代表新一轮真实来源采集或日常配置迁移已完成。文档核对链接和授权含义是否与现行规则一致。
 
-ETF迁入的合成验证沿用上述已有环境。`WOLF_CHECK_ROOT`须为本次独占目录，smoke的输出子目录必须尚不存在；`single`覆盖空数据及显式发布，`four`、`expanded`、`states`覆盖不同配置、历史与缺失状态。
+ETF迁入的合成验证沿用上述已有环境。`WOLF_CHECK_ROOT`须为本次独占目录，smoke的输出子目录必须尚不存在；`single`覆盖空数据及显式发布，`four`、`expanded`、`states`覆盖不同配置、历史与缺失状态。历史版本回放还检查更新窗口初次加载失败后可关闭、重新打开，确认前没有提交。
 
 ```bash
 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B python/tests/etf_flow_client_fixture.py "$WOLF_CHECK_ROOT/etf-client.json"
@@ -84,19 +84,19 @@ node --test apps/desktop/scripts/daily_release.test.mjs apps/desktop/scripts/sta
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_b1_managed
 # 用临时端口和源码副本验证查询、展示可更新，金融公式、延迟导入及子进程沿用启动版本。设置上文的浏览器环境变量后也核对 React 和 CSS。
 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_hot_reload
-# 沿用上文已有浏览器环境变量；独占临时端口与合成连接，复现并检查旧首页缓存恢复：
+# 用上文浏览器环境和独立临时端口检查旧首页缓存，以及首次断线后切页、重新加载和联网恢复
 node apps/desktop/scripts/browser_entry_cache.mjs
 ```
 
-单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎和详情页。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
+单只 ETF 查询可用以下隔离检查复验目录、历史回填、净值、份额申赎、详情页和观察池日值切换。第二条命令沿用上文的 Playwright 和浏览器环境变量，以内存夹具打开正式组件。
 
 ```bash
-PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_etf_query_catalog test_etf_history_sync test_etf_query_download test_etf_manager_nav test_etf_query_events test_etf_query_share_flow test_etf_query_view test_etf_price_change
+PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_etf_query_catalog test_etf_history_sync test_etf_query_download test_etf_manager_nav test_etf_query_events test_etf_query_share_flow test_etf_query_view test_etf_price_change test_etf_shared
 node apps/desktop/scripts/etf_query_browser.mjs
 node apps/desktop/scripts/stock_download_poll_browser.mjs
 ```
 
-数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。浏览器测试包括未下载股票的三栏设计对比，以及一次提交后行情先到、切换页面、迟发股本自动补齐和日志核对。
+数据控制台沿用上面的 Playwright 和 Chrome 环境变量。检查使用隔离库及模拟来源，端口自动分配。单元测试核对深市 ETF 参考价保存、旧原件补读及自选与详情的一致性。浏览器测试包括未下载股票的三栏设计对比，以及一次提交后行情先到、切换页面、迟发股本自动补齐和日志核对。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_data_console
@@ -229,10 +229,10 @@ PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.etf_query.ca
 
 首次仅导入沪深两市时，使用[本地导入工具](tools/migrations/seed_sh_sz_catalog.py)，不启用日更。按同一资料日期提供前两份文件，`--sh-count`、`--sz-count` 分别填写经交易所统计核对的普通A股数。参数说明：`PYTHONPATH=python/src python/.venv/bin/python tools/migrations/seed_sh_sz_catalog.py --help`。已有其他目录批次时工具拒绝覆盖。
 
-结构化个股下载的隔离检查可从仓库根运行：
+从仓库根运行以下隔离检查，核对个股分段收盘、后续订单失败、同日股本和历史回看。
 
 ```bash
-PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_stock_structured_page
+PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_stock_structured_page test_etf_stock_close_update
 ```
 
 ### 数据控制台与麦蕊证书

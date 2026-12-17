@@ -207,7 +207,7 @@ const sourceList = [
     ],
     storage: [
       ["price-segment", "保存当前证券与口径的已核实日线、目标日和原件引用。"],
-      ["price-gap", "保留目标区间未齐的日期及对应底版。读当前页时合并新分段，保留中断处。"],
+      ["price-gap", "保留目标区间未齐的日期及对应底版。新订单未取得收盘时，按原分段的目标日、口径和成交行核对上次收盘。"],
       ["api-prices", "整段核对后切换发布版。当前分段不会覆盖旧版，回看只读已发布行情。"],
       ["api-total-shares", "按证券与实际交易日保存交易所合计，保留来源凭据。"],
       ["api-finance", "按报告版本保存财务输入。历史回看只选当时可知的版本。"]
@@ -226,7 +226,7 @@ const sourceList = [
        branch:{id:"limits", name:"断连与限流", icon:"refresh", tone:"amber", hint:"同一主机串行",
          body:"单笔行情任务复用直连 HTTPS。连接或空闲读最多 10 秒，累计传输时限 90 秒。临时故障按 0.5、1、2、4 秒退避，实际重发计数。遵守服务端限流及暂停要求。",links:["stockTransfer","stockSave"]}},
       {id:"published", name:"核齐历史后发布", icon:"db", hint:"保留可回看的已发布版本",
-       body:"价格、股数和各项分母分别核实。缺日会打断前收与均线。历史补齐前，当前读数与旧日回看各自选择已核实的依据。",links:["stockProgress","stockPage","stockList"]}
+       body:"价格、股数和各项分母分别核实。缺日会打断前收与均线。历史补齐前，当前读数与旧日回看各自选择已核实的依据。",links:["stockProgress","stockTarget","stockPage","stockList"]}
     ]
   }
 ];
@@ -542,7 +542,7 @@ const priceRecords = [
   stockRecord("capital","交易所总股数","api-total-shares:{证券}:{日期}","核对股票和实际收盘日后取 shares（股）。保留来源精度。不能把流通股、旧股本或市值倒推值替代当日合计。",["stockValuation","stockShares"])
 ];
 const financialStore = stockRecord("fin","财报版本","api-finance:{证券}","按公司、报告期和披露版选合并资料，字段分别记值、期间和依据。api-links:{证券} 提供报告公示链接。估值与单季拆分在读取时完成。",["stockFinance","stockRelease"]);
-const stockReadRule = "GET 查询只读本地。按实际交易日取不复权有效收盘，当前页优先已核实的最新分段。回看只用发布版及观察时点已公开的资料。";
+const stockReadRule = "GET 查询只读本地。按实际交易日取不复权有效收盘，当前页和自选优先已核实的最新目标日成交，后续订单失败也保留该日收盘。回看只用发布版及观察时点已公开的资料。";
 const moneyFields = [
   ["open","开盘","ks","jrkp","9.90"],["high","最高","zg","drzd","10.30"],["low","最低","zd","drzx","9.60"],
   ["close","收盘价","ss","jrsp","10.00"],["volume","成交量","cjgs","cjl","2600000"],["amount","成交额","cjje","cjje","26260000"]
@@ -1057,7 +1057,7 @@ const fundShUrl = "GET https://query.sse.com.cn/commonQuery.do?sqlId=";
 const fundShPage = "&isPagination=true&pageHelp.pageSize=100&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.endPage=1&pageHelp.cacheSize=1";
 const fundShNotices = fundShUrl+"COMMON_PL_JJXX_JJGG_L&SECURITY_CODE=510300&TITLE=&ORG_BULLETIN_TYPE=&OTHER_TYPE=";
 const fundShPrice = fundFact("sh","沪市日 K","kline","按场内交易日读 open、high、low、close、volume、amount 和 trade_currency。只取本基金完整日 K。此前批次里的其他成交字段不混入。",["fundKline","fundDisplay"]);
-const fundSzPrice = fundFact("sz","深市日行情","daily","按交易日取价格、量、额与可用的 price_reference。原件可重放补前收。tab2 的归档界线与股票栏 tab1 独立核实。",["fundSzRows","stockRouting"]);
+const fundSzPrice = fundFact("sz","深市日行情","daily","按交易日取价格、量、额与可用的 price_reference。旧记录仅从基金、日期和收盘都匹配的关联原件补读前收，手动补缺沿用同一核对及原可知日。tab2 的归档界线与股票栏 tab1 独立核实。",["fundSzRows","consoleEtf","fundSzOriginal","stockRouting"]);
 fundSource({
   id:"etf-quotes",feature:"stock-query/etf-quotes",related:["stock-query/download","data-console/history"],
   title:"ETF 场内行情",exchange:"上交所 · 深交所",code:"日 K / tab2",refs:{price:"R21b"},initial:"close",
@@ -1382,7 +1382,7 @@ function poolGuide(data) {
   return registerSource({guide:"etf-inputs",local:true,policy:poolReadPolicy,trial:poolTrial,read:poolReadRule,evidence:poolOriginals,
     exchange:"本地观察池",note:"示例成员、数值和版本均为合成数据，不能据此判断真实资金方向。",...data});
 }
-const poolVersionStep = step("window","锁定名单与日值版本","calendar","观察池、当天可用的成员事实、最新追加序号和指纹、目录版本及公告覆盖共同决定本地日值版本。历史更正同样会使缓存失效。",["poolVersion","poolStore"]);
+const poolVersionStep = step("window","锁定名单与日值版本","calendar","按成员核对覆盖期、交易日与可知日。非负份额、正净值或有效收盘可触发切换，沪市只认日 K 收盘。仅有档案、公告或基准时沿用原发布，已清空的行情不恢复。成员事实序号与指纹、目录版本和公告覆盖共同决定版本。历史更正同样会使缓存失效。",["poolVersion","poolStore"]);
 const poolRequest = step("request","同一版本读取成员日值","db","在同一读事务核对成员身份与版本，释放读锁后校验。共享日值的成员不会在缺日时回填旧版行情。观察池也不另建行情副本。",["poolVersion","poolData","poolClient"],exception("retry","版本冲突或缺值","版本变更重新读当前快照。资料不足保留当日缺口和原因，不沿用前一日，不自动触发网络取数。",["poolData","poolRead"],"refresh"));
 poolGuide({
   id:"pool-member",feature:"fund-flows/member",related:["fund-flows/flow"],title:"单只走势与净流入",code:"成员日值",
@@ -1651,7 +1651,7 @@ consoleGuide("history","日常补缺与补齐历史","行情窗口",{
   trial:{label:"假设本例深市股票日期都在现行表，缺口互相独立且各自一页。只计日行情。",cases:[["只看预览",0,"仅在本机计算窗口。"],["日常",1,"12 月 11 日至 14 日可在五个自然日内一次查完。"],["补齐历史",2,"再单独取 12 月 3 日的早期缺口。"]],note:"示例不含查分界、分页、股本、失败重试。各所规则见对应资料。"},
   flow:[consoleFix,
     step("request","按范围生成缺日表","calendar","股票使用最近已存行情与分段，基金日线和份额各按自身覆盖。日常模式下基金的上一条若仍缺字段，从该日重新核对。",["consoleWindows","stockWindows"],exception("retry","日历或版本无法核对","跳过受影响项并保留说明。预览前后的日期、缺口或证书发生实质变化时不能使用旧计划。",["consoleSelect","consoleStable"])),
-    step("check","只在确认日期内补取","check","按原口径排除已核实日期、上市前和有证据的停牌。控制台 ETF 按选择的资料类型过滤保存，净值、持仓与行情的条件分开。",["consoleDaily","consoleEtf","stockWindows"],exception("capital","当日股本待发布","优先保存有效行情。已确认同一证券的股本暂时落后时，同批先办其他资料，再按当日允许的时间单独复查股本。",["jobRecheck","consoleQueue","consoleDaily"],"time","violet")),
+    step("check","只在确认日期内补取","check","按原口径排除已核实日期、上市前和有证据的停牌。控制台 ETF 分开保存净值、持仓与行情。深市行情有有效前收时一并保存，缺前收不重复下载。",["consoleDaily","consoleEtf","stockWindows"],exception("capital","当日股本待发布","优先保存有效行情。已确认同一证券的股本暂时落后时，同批先办其他资料，再按当日允许的时间单独复查股本。",["jobRecheck","consoleQueue","consoleDaily"],"time","violet")),
     step("save","分段保存，核齐发布","db","股票分段和价格发布版独立。历史尚有空档时可以已完成本次计划内的日期。ETF 将有效事实和覆盖回执按批保留。",["stockProgress","consoleDaily","fundSaveBatch"]),
     step("read","分别列实补和复用","list","本单结果以实际保存日期和复用量为准。先前遗漏的交易日继续保留在清单中，不能用本单成功证明全部历史已齐。",["consoleResults","consoleScopeUI","consoleRunUI"])
   ]
