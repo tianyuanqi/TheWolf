@@ -1,4 +1,5 @@
 """隔离检查 ETF 份额、个股日 K 和按顺序执行的盘后任务。"""
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 import json
@@ -268,8 +269,9 @@ class CloseDataTests(unittest.TestCase):
                 self.assertEqual(json.loads(c.execute("SELECT updated_dates FROM data_update_record ORDER BY rowid DESC LIMIT 1").fetchone()[0]),
                                  ["2026-11-27"])
 
-    def test_later_order_cannot_hide_a_verified_close_before_history_is_complete(self):
-        """周三已核实，周二缺日。周四重试、失败和恢复均按实际成交日选价和股本。"""
+    @contextmanager
+    def _verified_wednesday(self):
+        """周一已发布，周三目标日已核实，但周二还有缺口。"""
         from pmi.market_data.stock_lookup.exchange_capital import METHOD
 
         app, sid = self.stock_app(), "601232.SH"
@@ -282,7 +284,7 @@ class CloseDataTests(unittest.TestCase):
         def fetch(url, limit):
             params = parse_qs(urlsplit(url).query)
             start, end = (datetime.strptime(params[k][0], "%Y%m%d").date() for k in ("begin", "end"))
-            rows = [[int(d.replace("-", "")), 10, 11, 9, available[d], 200, 2000]
+            rows = [[int(d.replace("-", "")), 10, 12, 9, available[d], 200, 2000]
                     for d in exchange_sessions("SH", start, end) if d in available]
             return canonical(dict(code=sid[:6], begin=0, end=len(rows), total=len(rows), kline=rows))
 
@@ -291,7 +293,9 @@ class CloseDataTests(unittest.TestCase):
             latest = view["prices"]["daily"][-1]
             self.assertEqual((latest["end"], latest["close"], latest["change"]), (wednesday, "10", None))
             self.assertEqual((view["valuation"]["date"], view["valuation"]["cap"]), (wednesday, "1234560"))
-            self.assertEqual(app.quotes([sid])["items"], [dict(id=sid, date=wednesday, close="10", change_pct=None)])
+            for quick in (True, False):
+                self.assertEqual(app.quotes([sid], quick=quick)["items"],
+                                 [dict(id=sid, date=wednesday, close="10", change_pct=None)])
             self.assertEqual(app.research(sid, as_of=wednesday)["valuation"]["date"], monday)
 
         with (patch.object(StockSource, "read_url", side_effect=fetch),
@@ -306,6 +310,52 @@ class CloseDataTests(unittest.TestCase):
             with self.assertRaisesRegex(StockError, tuesday):
                 app.prepare_daily_price(sid, self.clock)
             check_wednesday()
+            yield app, sid, available, check_wednesday
+
+    def test_intervening_history_cannot_hide_last_verified_target_close(self):
+        """周五只拿到周四的历史行，保留周三的收盘与同日股本。补齐后使用已存周四行情。"""
+        tuesday, thursday, friday = "2026-11-24", "2026-11-26", "2026-11-27"
+        with self._verified_wednesday() as (app, sid, available, check_wednesday):
+            self.clock += timedelta(days=2)
+            available[thursday] = 11
+            with self.assertRaisesRegex(StockError, friday):
+                app.prepare_daily_price(sid, self.clock)
+            with app.store.db.read() as c:
+                gap = app.store.read(c, "price-gap:" + sid)
+            self.assertEqual((gap["target"], gap["data"]["rows"][-1]["date"]), (friday, thursday))
+            self.assertEqual(gap["missing"], [tuesday, friday])
+            check_wednesday()
+            available.update({tuesday: 10, friday: 12})
+            updated = app.prepare_daily_price(sid, self.clock)
+            with app.store.transaction() as c:
+                publish_prices(app.store, c, sid, updated)
+            rows = app.research(sid)["prices"]["daily"]
+            self.assertEqual([(r["end"], r["close"]) for r in rows[-2:]], [(thursday, "11"), (friday, "12")])
+
+    def test_previous_target_still_requires_matching_unambiguous_trades(self):
+        from pmi.market_data.stock_lookup.price_update import checked_target
+
+        monday, wednesday, friday = "2026-11-23", "2026-11-25", "2026-11-27"
+        with self._verified_wednesday() as (app, sid, _, _), app.store.db.read() as c:
+            progress = dict(app.store.read(c, "price-gap:" + sid), target=friday)
+            data = progress["data"]
+            first, wed = data["rows"]
+            self.assertEqual(checked_target(c, progress, [sid], after=monday), wednesday)
+            self.assertIsNone(checked_target(c, progress, [sid], after=wednesday))
+            for reason, changed in (
+                ("与原分段不符", dict(data, rows=[first, dict(wed, close="11")])),
+                ("日期重复", dict(data, rows=[first, wed, wed])),
+                ("有停牌依据", dict(data, suspensions=[dict(date=wednesday, evidence="合成停牌依据")])),
+                ("零成交量", dict(data, rows=[first, dict(wed, volume="0")])),
+                ("口径变化", dict(data, turnover_basis="other")),
+            ):
+                with self.subTest(reason=reason):
+                    self.assertIsNone(checked_target(c, dict(progress, data=changed), [sid], after=monday))
+
+    def test_later_order_cannot_hide_a_verified_close_before_history_is_complete(self):
+        """周四重试、失败和恢复均按实际成交日选价和股本。"""
+        tuesday, thursday = "2026-11-24", "2026-11-26"
+        with self._verified_wednesday() as (app, sid, available, check_wednesday):
             self.clock += timedelta(days=1)
             for phase in ("downloading", "failed"):
                 with self.subTest(phase=phase):

@@ -18,9 +18,9 @@ from .research_valuation import valuation
 from .exchange_capital import a_share_figure, issued_figure
 
 
-def segment_chart(progress, ids, issue, latest_only):
+def segment_chart(progress, ids, issue, latest_only, *, through=None):
     """整批身份、单位须相符。逐日剔除冲突或异常，缺日仍会打断前收和均线。"""
-    data, target = progress["data"], progress.get("target")
+    data, target = progress["data"], through or progress.get("target")
     sid = data.get("stock_id")
     empty = price_history({}, None, "", issue)
     if not target or sid not in ids or not current_price_data(data, sid):
@@ -64,10 +64,10 @@ def read_prices(store, c, ids, job, issues, *, as_of=None, latest_only=False):
             issues["prices"] = status["note"] or ""
     raw_prices = quote.get("data", {})
     if progress and not as_of:
-        latest = checked_target(c, progress, ids)
-        newer = latest and latest > quote.get("through", "") and quote_basis(quote) == progress["data"].get("turnover_basis")
+        latest = checked_target(c, progress, ids, after=quote.get("through", ""))
+        newer = latest and quote_basis(quote) == progress["data"].get("turnover_basis")
         if not quote or newer:
-            prices = segment_chart(progress, ids, issues["prices"], latest_only)
+            prices = segment_chart(progress, ids, issues["prices"], latest_only, through=latest)
             if not quote or prices["daily"] and prices["daily"][-1]["end"] == latest:
                 return prices, quote, progress
     if as_of and raw_prices:

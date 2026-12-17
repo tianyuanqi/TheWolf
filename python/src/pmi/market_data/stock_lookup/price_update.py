@@ -70,16 +70,7 @@ def current_price_data(data, sid):
             and data.get("turnover_basis") == PRICE_BASES[sid[-2:]])
 
 
-def _saved_target(conn: sqlite3.Connection, sid: str, bar: dict) -> bool:
-    """新缺口回执已覆盖旧单时，只认同股、同口径、同一行情行的原目标日凭据。"""
-    on = bar["date"]
-    keys = conn.execute("SELECT revision FROM state WHERE domain_id=? AND key GLOB ?",
-                        (DOMAIN, price_segment_prefix(sid) + "*:" + on))
-    segments = Documents(conn).get_many([revision for revision, in keys])
-    return any(s.get("target") == on and s["rows"][-1:] == [bar] for s in segments.values())
-
-
-def checked_target(conn: sqlite3.Connection, progress: dict | None, ids) -> str | None:
+def checked_target(conn: sqlite3.Connection, progress: dict | None, ids, *, after="") -> str | None:
     """展示日取已核实的目标日成交。新订单的计划日期只用于交代下载进度。"""
     if not progress:
         return None
@@ -87,19 +78,44 @@ def checked_target(conn: sqlite3.Connection, progress: dict | None, ids) -> str 
     rows, sid = data.get("rows"), data.get("stock_id")
     if not isinstance(target, str) or not target or not rows or sid not in ids or not current_price_data(data, sid):
         return None
-    on = rows[-1].get("date")
-    if (not isinstance(on, str) or on > target or on in progress["missing"]
-            or any(not isinstance(r.get("date"), str) or r["date"] >= on for r in rows[:-1])
-            or any(r["date"] == on and r.get("evidence") for r in data.get("suspensions", ()))):
+    blocked = set(progress["missing"])
+    blocked.update(r["date"] for r in data.get("suspensions", ()) if r.get("evidence"))
+    bars = {}
+    for row in rows:
+        on = row.get("date")
+        if not isinstance(on, str) or on > target:
+            return None
+        if on in bars:
+            blocked.add(on)
+        if on > after:
+            bars[on] = row
+
+    def traded(on):
+        if on not in bars or on in blocked:
+            return False
+        try:
+            validate_price_row(bars[on])
+            stamp = day(on)
+            return Decimal(bars[on]["volume"]) > 0 and exchange_sessions(sid[-2:], stamp, stamp) == [on]
+        except (KeyError, StockError):
+            return False
+
+    if rows[-1]["date"] == target and traded(target):
+        return target
+    if not bars:
         return None
-    try:
-        validate_price_row(rows[-1])
-        stamp = day(on)
-        if (Decimal(rows[-1]["volume"]) > 0 and exchange_sessions(sid[-2:], stamp, stamp) == [on]
-                and (on == target or _saved_target(conn, sid, rows[-1]))):
+    # 后来的普通历史行可能比上次目标日更新。只查同股同口径且末日就是原目标日的分段，
+    # 从新到旧逐个比对末行，不为每个历史交易日查询或解码整段行情。
+    docs = Documents(conn)
+    candidates = conn.execute("""SELECT t.atom, records.child FROM state s JOIN document d ON d.id=s.revision
+        JOIN node_edge goal ON goal.parent=d.root AND goal.name='target'
+        JOIN node t ON t.id=goal.child AND t.kind='str' AND t.atom=substr(s.key,-10)
+        JOIN node_edge records ON records.parent=d.root AND records.name='rows'
+        WHERE s.domain_id=? AND s.key GLOB ? AND substr(s.key,-10)>? AND substr(s.key,-10)<?
+        ORDER BY t.atom DESC""", (DOMAIN, price_segment_prefix(sid) + "*:*", after, target))
+    for on, records in candidates:
+        if traded(on) and docs.list_tail(records, 1) == [bars[on]]:
             return on
-    except (KeyError, StockError):
-        pass
     return None
 
 

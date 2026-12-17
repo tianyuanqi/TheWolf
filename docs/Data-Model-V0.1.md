@@ -128,7 +128,7 @@
 
 ### 4.3 市值、股本与来源估值
 
-`valuation.date` 是估值实际使用的收盘日。当前页可用已核实的目标日成交，新订单的计划日期不能替代成交日期。历史回看只用已发布行情。未核实目标日的分段行情仅供参考，市值和倍数留空。若目标日收盘与同日股本均已核实，更早日期有缺口不阻断当天市值计算。沪深北个股的结构化详情中，`valuation.shares` 为交易所公布的该证券当日总股数（股）。页头 `valuation.cap` 为该股数乘同日未复权收盘价（元），PE、PB、PS 共用这个未舍入金额。`share_note` 和 `cap_note` 记录来源或缺项。原接口的可选 `a_share_cap` 和 `a_share_note` 仍只表达有独立 A 股数量依据的市值。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
+`valuation.date` 是估值实际使用的收盘日。当前页可用已核实的目标日成交，新订单的计划日期和仅作为历史补入的更晚日期都不能替代该成交日。历史回看只用已发布行情。未核实目标日的分段行情仅供参考，市值和倍数留空。若目标日收盘与同日股本均已核实，更早日期有缺口不阻断当天市值计算。沪深北个股的结构化详情中，`valuation.shares` 为交易所公布的该证券当日总股数（股）。页头 `valuation.cap` 为该股数乘同日未复权收盘价（元），PE、PB、PS 共用这个未舍入金额。`share_note` 和 `cap_note` 记录来源或缺项。原接口的可选 `a_share_cap` 和 `a_share_note` 仍只表达有独立 A 股数量依据的市值。行业表的市值、排名和中值读同花顺 F10 批次。[页头市值定义](PRD-V0.1.md#stock-query-a-price-cap) · [股本依据](Data-Sources-V0.1.md#stock-query-exchange-total-shares)
 
 下列四项为 2026-11-05 的来源样本，保存于 `groups[capital].fields[]`，粒度为股票、来源观察日与资料包版本，标记为 `source_only`。来源依据为 R5。
 
