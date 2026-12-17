@@ -1102,7 +1102,7 @@ class DataConsoleTest(unittest.TestCase):
             rows = read_facts(self.lookup.store, c, sid)
         self.assertFalse(any(r["date"] == TODAY and r["data"].get("shares") is not None for r in rows))
 
-    def sz_fund_price(self):
+    def sz_fund_price(self, *, volume="100"):
         """构造除息日前后两天。交易所参考价与上个交易日原收盘不同。"""
         from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records
 
@@ -1112,7 +1112,7 @@ class DataConsoleTest(unittest.TestCase):
                     v="成交量(份)", a="成交额(元)", ref="前收(元)")
         meta = dict(tabkey="tab2", catalogid=CURRENT, pageno=1, recordcount=1, pagecount=1, cols=cols)
         row = dict(code=fund["code"], on=TODAY, o="1.90", h="2.00", l="1.89", value="1.98",
-                   v="100", a="194", ref="1.80")
+                   v=volume, a="194", ref="1.80")
         raw = json.dumps([dict(metadata=meta, data=[row])]).encode()
         (batch, _), = _sz_records(lambda url: raw, fund, CURRENT, TODAY, TODAY, TODAY)
         url = batch[0]["source"]
@@ -1264,6 +1264,162 @@ class DataConsoleTest(unittest.TestCase):
         quote = read_view(self.lookup, sid, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
         self.assertEqual((quote["close"], quote["price_change"]), (1.97, None))
         self.assertIsNone(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"])
+
+    def _sz_obsolete_supplement(self, *, corrected_reference="--", volume="--"):
+        """旧页的前收被单独补在更正行之后。两份原件和旧补写的可知日相同。"""
+        from pmi.market_data.etf_query.download import save_batch
+        from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records
+
+        sid, original = self.sz_fund_price(volume=volume)
+        store = self.lookup.store
+        page = json.loads(original.raw)
+        page[0]["data"][0].update(value="1.97", ref=corrected_reference)
+        fund = dict(id=sid, code=sid[:6], market="SZ")
+        (corrected, _), = _sz_records(lambda url: json.dumps(page).encode(), fund, CURRENT, TODAY, TODAY, TODAY)
+        fields = dict(original[0]["data"])
+        reference = fields.pop("price_reference")
+        with store.transaction() as c:
+            for hour, batch, data in ((15, original, fields), (16, corrected, {"close": "1.97"}),
+                                      (17, original, {"price_reference": reference})):
+                save_batch(store, c, sid, batch, [dict(batch[0], data=data)], NOW.replace(hour=hour).isoformat())
+        return sid, page
+
+    def _manual_sz_update(self, sid, collect, when):
+        downloads = self.lookup.etf_downloads
+        with patch.object(downloads.provider, "collect", side_effect=collect), patch.object(downloads, "clock", return_value=when):
+            downloads.start(sid, str(uuid4()))
+            deadline = monotonic() + 8
+            while monotonic() < deadline:
+                status = downloads.status(sid)
+                if not status["active"]:
+                    self.assertFalse(status["result"]["issues"])
+                    return status["result"]["saved"]
+                sleep(0.025)
+        self.fail("合成 ETF 行情更新超时")
+
+    def test_console_recovers_same_reference_from_verified_new_sz_page(self):
+        from pmi.market_data.etf_query import daily
+        from pmi.market_data.etf_query.fact_integrity import check_query
+        from pmi.market_data.storage.originals import Originals
+
+        sid, page = self._sz_obsolete_supplement()
+        self.assertIsNone(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"])
+        page[0]["data"][0].update(v="100", ref="1.80")
+        raw = json.dumps(page).encode()
+        calls = []
+
+        def collect(store, fund, job, old, stop):
+            def get(url):
+                calls.append(url)
+                return raw
+            yield from daily.sync(store, fund, job, old, stop, get, TODAY, TODAY, {"price"})
+
+        with patch.object(self.lookup.etf_downloads.provider, "collect", side_effect=collect):
+            for expected in ("updated", "current"):
+                item, = self._wait(self._start(sid, ["price"]))["items"]
+                self.assertEqual(item["status"], expected)
+        self.assertEqual(len(calls), 1)
+        store = self.lookup.store
+        with store.db.read() as c:
+            check_query(c)
+            doc, payload = c.execute("""SELECT original_id,payload FROM etf_query_fact WHERE fund=?
+                AND kind='daily' AND as_of=? ORDER BY ordinal DESC LIMIT 1""", (sid, TODAY)).fetchone()
+        self.assertEqual(Originals(store.db).get(doc), raw)
+        self.assertEqual(json.loads(payload).get("price_reference"), "1.80")
+        quote = read_view(self.lookup, sid, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+        self.assertAlmostEqual(quote["price_change"], 9.44, places=2)
+        for quick in (True, False):
+            item, = self.lookup.quotes([sid], quick=quick)["items"]
+            self.assertAlmostEqual(float(item["change_pct"]), 9.44, places=2)
+
+    def test_manual_sz_same_reference_is_saved_once_when_reconfirmed_next_day(self):
+        from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records
+
+        sid, page = self._sz_obsolete_supplement(volume="100")
+        page[0]["data"][0]["ref"] = "1.800"
+        tomorrow = NOW.replace(day=4)
+
+        def collect(store, fund, job, old, stop):
+            yield from _sz_records(lambda url: json.dumps(page).encode(), fund, CURRENT, TODAY, TODAY, job["clicked"][:10])
+
+        for expected in (1, 0):
+            self.assertEqual(self._manual_sz_update(sid, collect, tomorrow), expected)
+
+        def quote(on):
+            return read_view(self.lookup, sid, as_of=on, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+
+        self.assertIsNone(quote(TODAY)["price_change"])
+        self.assertAlmostEqual(quote("2026-12-04")["price_change"], 9.44, places=2)
+
+    def test_invalid_sz_supplement_does_not_block_local_repair_from_current_page(self):
+        from pmi.market_data.etf_query import daily
+
+        sid, _ = self._sz_obsolete_supplement(corrected_reference="1.80", volume="100")
+
+        def collect(store, fund, job, old, stop):
+            yield from daily.sync(store, fund, job, old, stop, self.fail, TODAY, TODAY, {"price"})
+
+        for expected in (1, 0):
+            self.assertEqual(self._manual_sz_update(sid, collect, NOW), expected)
+        item, = self.lookup.quotes([sid], quick=True)["items"]
+        self.assertAlmostEqual(float(item["change_pct"]), 9.44, places=2)
+
+    def test_only_volume_was_saved_from_later_sz_confirmation(self):
+        """旧去重只留下成交量。原页仍可核实收盘和参考价，不能提前到旧观察日。"""
+        from pmi.market_data.etf_query import daily
+        from pmi.market_data.etf_query.download import save_batch
+        from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records
+
+        sid, page = self._sz_obsolete_supplement()
+        store = self.lookup.store
+        fund = dict(id=sid, code=sid[:6], market="SZ")
+        public = "2026-12-04"
+
+        def save_volume(close, volume, hour):
+            page[0]["data"][0].update(value=close, v=volume, ref="1.80")
+            (batch, _), = _sz_records(lambda url: json.dumps(page).encode(), fund, CURRENT, TODAY, TODAY, public)
+            with store.transaction() as c:
+                added, _ = save_batch(store, c, sid, batch, [dict(batch[0], data={"volume": volume})],
+                                      NOW.replace(day=4, hour=hour).isoformat())
+                self.assertEqual(added, 1)
+
+        def quote(on):
+            return read_view(self.lookup, sid, as_of=on, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+
+        def collect(store, fund, job, old, stop):
+            yield from daily.sync(store, fund, job, old, stop, self.fail, TODAY, TODAY, {"price"})
+
+        save_volume("1.98", "90", 8)
+        self.assertIsNone(quote(public)["price_change"])
+        self.assertEqual(self._manual_sz_update(sid, collect, NOW.replace(day=4, hour=9)), 0)
+        save_volume("1.97", "100", 10)
+        self.assertIsNone(quote(TODAY)["price_change"])
+        self.assertAlmostEqual(quote(public)["price_change"], 9.44, places=2)
+        for expected in (1, 0):
+            self.assertEqual(self._manual_sz_update(sid, collect, NOW.replace(day=4, hour=11)), expected)
+        self.assertIsNone(quote(TODAY)["price_change"])
+        self.assertAlmostEqual(quote(public)["price_change"], 9.44, places=2)
+
+    def test_rejected_ohlc_cannot_supply_a_reference_through_saved_volume(self):
+        """下载时高低价校验未通过，原件里的收盘不能在补读时重新成为证据。"""
+        from pmi.market_data.etf_query.download import save_batch
+        from pmi.market_data.etf_query.szse_daily import CURRENT, _sz_records, saved_sz_price_references
+
+        sid, page = self._sz_obsolete_supplement()
+        store = self.lookup.store
+        fund = dict(id=sid, code=sid[:6], market="SZ")
+        page[0]["data"][0].update(h="1.93", value="1.97", v="100", ref="1.80")
+        (batch, _), = _sz_records(lambda url: json.dumps(page).encode(), fund, CURRENT, TODAY, TODAY, TODAY)
+        self.assertTrue(batch.issues)
+        self.assertNotIn("close", batch[0]["data"])
+        self.assertNotIn("price_reference", batch[0]["data"])
+        with store.transaction() as c:
+            added, _ = save_batch(store, c, sid, batch, batch, NOW.replace(hour=18).isoformat())
+            self.assertEqual(added, 1)
+        quote = read_view(self.lookup, sid, estimates=True, dated_metrics=True)["latest_rows"]["quote"]
+        self.assertEqual((quote["close"], quote["price_change"]), (1.97, None))
+        self.assertIsNone(self.lookup.quotes([sid], quick=True)["items"][0]["change_pct"])
+        self.assertEqual(list(saved_sz_price_references(store, sid, {TODAY})), [])
 
     def test_manual_sz_backfill_reads_the_corrected_page_only_once(self):
         from pmi.market_data.etf_query import daily

@@ -809,8 +809,10 @@ class DataConsole:
         planned = item.get("price_window")
         # 已核齐的区间只需统计该段复用量。存在缺口时保留全历史供来源选择及版本核对。
         first_day = planned["first"] if planned and not planned["missing"] else None
+        rejected_refs = set() if kind == "price" else None
         with self.store.db.read() as c:
-            load_rows = load_fact_rows(self.store, c, sid, day, include_local_pcf=False, daily_from=first_day)
+            load_rows = load_fact_rows(self.store, c, sid, day, include_local_pcf=False, daily_from=first_day,
+                                       rejected_refs=rejected_refs)
         old = load_rows()
         if approved:
             if approved["manager"] != fund.get("manager"):
@@ -866,7 +868,8 @@ class DataConsole:
                 continue
             def save(c):
                 self.lookup.check_writes()
-                _, changes = save_batch(self.store, c, sid, batch, records, stamp, document=document)
+                _, changes = save_batch(self.store, c, sid, batch, records, stamp, document=document,
+                                        rejected_refs=rejected_refs)
                 if changes.get(kind):
                     dates = sorted(set(item["dates"]) | changes[kind])
                     self._write_item(c, dict(item, dates=dates))

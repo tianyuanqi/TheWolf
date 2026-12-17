@@ -93,8 +93,9 @@ class FactRead:
 
 
 def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_saved_indexes=False,
-                   legacy_rows=None, through=None, daily_from: str | None = None, restore_prices=False):
-    """在同一事务固定输入，解析和校验留到释放读锁后。盘点按最初固定的追加序号取行。"""
+                   legacy_rows=None, through=None, daily_from: str | None = None, restore_prices=False,
+                   rejected_refs: set[int] | None = None):
+    """固定输入后在锁外校验。更新时用 rejected_refs 把错配前收的序号交给入库去重。"""
     if legacy_rows is None:
         legacy_rows = legacy.facts(c, sid)
     existing = [r for r in legacy_rows if as_of is None or r["public"] <= as_of]
@@ -120,22 +121,25 @@ def load_fact_rows(store, c, sid, as_of=None, *, include_local_pcf=True, review_
         if type(cleared) is not int or cleared < 0:
             raise ValueError("invalid_pcf_boundary")
     return FactRead(lambda: _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes,
-                                            cleared, restore_prices and sid.endswith(".SZ")),
+                                            cleared, restore_prices, rejected_refs),
                     rows, existing, cleared)
 
 
-def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared, restore_prices):
+def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_indexes, cleared,
+                    restore_prices, rejected_refs):
     ranked = [(-1,row) for row in existing]
     originals = {}
     checked = set()
     reviews, notices, dividends = [], [], []
     prices = []
+    check_prices = sid.endswith(".SZ") and (restore_prices or rejected_refs is not None)
     locator = pcf_locator(sid) if include_local_pcf and sid.endswith(".SH") else None
     for ordinal, k, d, p, u, data, doc in verified_rows(rows):
         row = dict(kind=k, date=d, public=p, source=u, data=data)
         ranked.append((ordinal, row))
-        if restore_prices and k == "daily" and ("close" in data or "price_reference" in data):
-            prices.append((row, doc))
+        if check_prices and k == "daily" and ("close" in data or "price_reference" in data
+                                              or restore_prices and data.keys() & PRICE_FIELDS):
+            prices.append((ordinal, row, doc))
         if review_saved_indexes and k == "share_review" and data.get("basis") == "notices":
             reviews.append((data, doc))
         if review_saved_indexes and k == "notice" and doc:
@@ -148,7 +152,9 @@ def _verified_facts(store, sid, existing, rows, include_local_pcf, review_saved_
             elif k == "daily" and "nav_currency" in data:
                 checked.add(doc)
     if prices:
-        restore_sz_price_references(store, sid, prices)
+        rejected = restore_sz_price_references(store, sid, prices, restore_missing=restore_prices)
+        if rejected_refs is not None:
+            rejected_refs.update(rejected)
     if notices:
         from .share_review import verify_notice_rows
         # 只核对现有日值所涉及月份。完整标题仍保留，用于查找跨期折算和更正。
@@ -212,7 +218,8 @@ def material_fields(kind, fields):
     ) if fields.keys() & columns}
 
 
-def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str | None = None, *, changes=None, fetched_at=None) -> int:
+def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str | None = None, *,
+                 changes=None, fetched_at=None, rejected_refs: set[int] | None = None) -> int:
     """每个来源版本独立去重；已发布的原值不覆盖，证据变更可追溯。"""
     precise_acquisition(fetched_at)
     c.execute(FACTS)
@@ -244,6 +251,9 @@ def append_facts(c, sid: str, records: list[dict], cutoff: str, original_id: str
             if kind in ("daily", "manager_nav", "exchange_nav"):
                 if not ancestor:
                     ancestor = old_fingerprint
+                # 仍按原记录接续指纹链，只排除在读锁外已核对为错配的前收。其他字段照常去重。
+                if rejected_refs and ordinal in rejected_refs:
+                    old_data.pop("price_reference", None)
                 for key in list(fields):
                     if key in old_data and key not in versions_decided:
                         if _equal_value(fields[key], old_data[key]):
@@ -359,7 +369,8 @@ def media_type(raw):
     return "application/json" if raw.lstrip().startswith((b"{", b"[")) else "text/plain"
 
 
-def save_batch(store, c, sid: str, batch, records: list[dict], stamp: str, *, document=None) -> tuple[int, dict]:
+def save_batch(store, c, sid: str, batch, records: list[dict], stamp: str, *,
+               document=None, rejected_refs: set[int] | None = None) -> tuple[int, dict]:
     """在调用者的同一事务内保存原件、已去重的事实和月回执，并返回实际变化。"""
     raw = getattr(batch, "raw", None)
     mapping = getattr(batch, "mapping", None)
@@ -369,7 +380,8 @@ def save_batch(store, c, sid: str, batch, records: list[dict], stamp: str, *, do
         boundary, url, observed = evidence
         save_boundary(store, c, "tab2", boundary, url, original, observed)
     changes = {}
-    added = append_facts(c, sid, records, stamp[:10], original, changes=changes, fetched_at=stamp) if records else 0
+    added = append_facts(c, sid, records, stamp[:10], original, changes=changes, fetched_at=stamp,
+                         rejected_refs=rejected_refs) if records else 0
     if checkpoint := getattr(batch, "checkpoint", None):
         save_checkpoint(c, sid, checkpoint, stamp)
     if changes:
@@ -548,8 +560,10 @@ class EtfDownloads:
         kind, source, first, last = "fund", "本地资料", job["start"], job["end"]
         last_status = monotonic()
         try:
+            rejected_refs: set[int] = set()
             with self.store.db.read(purpose="etf_download") as c:
-                load_rows = load_fact_rows(self.store, c, sid, include_local_pcf=False, review_saved_indexes=True)
+                load_rows = load_fact_rows(self.store, c, sid, include_local_pcf=False, review_saved_indexes=True,
+                                           rejected_refs=rejected_refs)
                 available = has_facts(self.store, c, sid)
                 cat = self.store.read(c, "etf-catalog") or {}
                 fund = next(
@@ -593,7 +607,8 @@ class EtfDownloads:
                     publish_status = monotonic() - last_status >= 2
                     def save(c):
                         self.check_writes()
-                        added, _ = save_batch(self.store, c, sid, batch, records, stamp, document=document)
+                        added, _ = save_batch(self.store, c, sid, batch, records, stamp, document=document,
+                                              rejected_refs=rejected_refs)
                         if publish_status:
                             current = self.store.read(c, "etf-job:" + sid) or {}
                             if current.get("request") == job["request"]:

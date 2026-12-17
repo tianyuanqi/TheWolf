@@ -1,5 +1,5 @@
 """深交所 ETF 分段读取与已保存前收证据复用。"""
-from collections import defaultdict
+from collections import defaultdict, deque
 from html import unescape
 import json
 import re
@@ -9,6 +9,7 @@ from .. import run_log
 from ..szse_archive import ARCHIVE, CURRENT, HISTORY as SZ, ReportRouteMismatch, declared_boundary
 from ..storage.originals import Originals
 from ..storage.database import now
+from .history import PRICE_FIELDS
 from .reports import numeric
 from .performance import currency_code, number
 from .receipts import Batch, SOURCE_ERRORS, fact, _amount, _date
@@ -95,46 +96,67 @@ def _saved_price_page(store, sid: str, url: str, doc: str):
     return raw, by_day
 
 
+def _valid_price_range(opening: str | None, high: str | None, low: str | None, close: str | None) -> bool:
+    """下载与补读共用同一规则，开高低收齐全时检查开盘和收盘是否落在高低价之间。"""
+    if None in (opening, high, low, close):
+        return True
+    op, hi, lo, end = map(numeric, (opening, high, low, close))
+    return lo <= min(op, end) <= max(op, end) <= hi
+
+
 def _matching_reference(items, close):
     """当前展示和手动补缺都须对得上原表收盘，不能只凭日期补前收。"""
     closes = [_amount(items[label], positive=True) for label in _CLOSE_LABELS if label in items]
-    if len(closes) == 1 and closes[0] is not None and number(closes[0]) == number(close):
-        return _sz_price_reference(items)
-    return None
+    if len(closes) != 1 or closes[0] is None or number(closes[0]) != number(close):
+        return None
+    opening, high, low = (_amount(items.get(label), positive=True) for label in ("开盘", "最高", "最低"))
+    if not _valid_price_range(opening, high, low, closes[0]):
+        return None
+    return _sz_price_reference(items)
 
 
-def restore_sz_price_references(store, sid: str, prices: list[tuple[dict, str | None]]) -> None:
-    """按可知日、入库顺序为读取副本核对前收。旧版单独补写的前收也必须匹配当时的收盘。"""
+def restore_sz_price_references(store, sid: str, prices: list[tuple[int, dict, str | None]], *,
+                                restore_missing: bool = True) -> set[int]:
+    """按可知日、入库顺序核对前收，返回不可参与去重的旧补写序号。
+
+    展示可从原件补读。更新只剔除错配的前收，保留缺口供本地补写，不改动旧记录。
+    """
     closes, pages = {}, defaultdict(list)
-    for row, doc in sorted(prices, key=lambda item: item[0]["public"]):
+    rejected = set()
+    for ordinal, row, doc in sorted(prices, key=lambda item: item[1]["public"]):
         on, data = row["date"], row["data"]
         if "close" in data:
             closes[on] = data["close"]
-            if "price_reference" in data:
+            if "price_reference" in data or not restore_missing:
                 continue
         if not doc:
             continue
         # 旧补写可能在同日更正之后才追加。先移出，原表与更正后的收盘匹配再采用。
         expected = data.pop("price_reference", None)
+        if expected is not None:
+            rejected.add(ordinal)
         if on in closes:
-            pages[row["source"], doc].append((row, closes[on], expected))
+            pages[row["source"], doc].append((ordinal, row, closes[on], expected))
     for (url, doc), facts in pages.items():
         try:
             _, by_day = _saved_price_page(store, sid, url, doc)
         except SOURCE_ERRORS as error:
             run_log.event("validation.failed", kind="price_reference", asset=sid, error=error)
             continue
-        for row, close, expected in facts:
+        for ordinal, row, close, expected in facts:
             reference = _matching_reference(by_day.get(row["date"], {}), close)
             if reference is not None and (expected is None or number(expected) == number(reference)):
                 row["data"]["price_reference"] = reference
+                rejected.discard(ordinal)
+    return rejected
 
 
 def saved_sz_price_references(store, sid, missing, *, cutoff="9999-12-31"):
     """先确定每个交易日可见的最新收盘，再只从该版本的原件补漏读的前收。"""
     if not missing:
         return
-    originals = defaultdict(dict)
+    pages = defaultdict(deque)
+    closes = {}
     pending = set(missing)
     with store.db.read() as c:
         if not c.execute("SELECT 1 FROM sqlite_master WHERE name='etf_query_fact'").fetchone():
@@ -145,25 +167,39 @@ def saved_sz_price_references(store, sid, missing, *, cutoff="9999-12-31"):
             if on not in pending:
                 continue
             data = json.loads(payload)
-            if "close" not in data and "price_reference" not in data:
+            # 旧版也可能把更正原页去重到只剩成交量等字段。只收集最新收盘及其后的行情原件。
+            if doc and url.startswith(SZ + "?") and "price_reference" not in data and data.keys() & PRICE_FIELDS:
+                pages[on].append((url, doc, public))
+            # missing 已排除有效前收。旧版单独补写的错配行不能挡住当前收盘原件。
+            if "close" not in data:
                 continue
             # 即使新收盘没有可重放的原件，也不能继续向前借用旧页。
             pending.remove(on)
-            if doc and url.startswith(SZ + "?") and "price_reference" not in data:
-                originals[url, doc][on] = (public, data["close"])
+            if "price_reference" not in data:
+                closes[on] = data["close"]
             if not pending:
                 break
-    for (url, doc), dates in originals.items():
-        try:
-            raw, by_day = _saved_price_page(store, sid, url, doc)
-            recovered = Batch([], raw)
-            for on, (public, close) in dates.items():
-                if (value := _matching_reference(by_day.get(on, {}), close)) is not None:
-                    recovered.append(fact("daily", on, public, url, {"price_reference": value}))
-            if recovered:
-                yield recovered, ""
-        except SOURCE_ERRORS as error:
-            yield Batch([], None).problem("price", url, min(dates), max(dates), "已存深交所行情前收待核", error=error, stage="parse")
+    # 每天从新到旧核对，合并同页日期。命中后即停止，使用提供前收的那份原表的可知日。
+    while closes:
+        originals = defaultdict(dict)
+        for on in list(closes):
+            if not pages[on]:
+                del closes[on]
+                continue
+            url, doc, public = pages[on].popleft()
+            originals[url, doc][on] = public
+        for (url, doc), dates in originals.items():
+            try:
+                raw, by_day = _saved_price_page(store, sid, url, doc)
+                recovered = Batch([], raw)
+                for on, public in dates.items():
+                    if (value := _matching_reference(by_day.get(on, {}), closes[on])) is not None:
+                        recovered.append(fact("daily", on, public, url, {"price_reference": value}))
+                        del closes[on]
+                if recovered:
+                    yield recovered, ""
+            except SOURCE_ERRORS as error:
+                yield Batch([], None).problem("price", url, min(dates), max(dates), "已存深交所行情前收待核", error=error, stage="parse")
 
 
 def _sz_records(get, fund, catalog, start, end, clicked, *, route=None):
@@ -238,12 +274,10 @@ def _sz_records(get, fund, catalog, start, end, clicked, *, route=None):
                     v = _amount(value, factor, positive=key in ("open", "high", "low", "close", "nav"))
                     if v is not None:
                         data[key] = v
-            if all(k in data for k in ("open", "high", "low", "close")):
-                op, hi, lo, close = (numeric(data[k]) for k in ("open","high","low","close"))
-                if not lo <= min(op,close) <= max(op,close) <= hi:
-                    for field in ("open", "high", "low", "close"):
-                        del data[field]
-                    out.problem("price", catalog, on, on, "深交所行情高低价不符")
+            if not _valid_price_range(data.get("open"), data.get("high"), data.get("low"), data.get("close")):
+                for field in ("open", "high", "low", "close"):
+                    del data[field]
+                out.problem("price", catalog, on, on, "深交所行情高低价不符")
             if catalog in (ARCHIVE, CURRENT) and "close" in data:
                 if (value := _sz_price_reference(items)) is not None:
                     data["price_reference"] = value
