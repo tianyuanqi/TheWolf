@@ -1,0 +1,14 @@
+{
+  "name": "thewolf-checks",
+  "private": true,
+  "scripts": {
+    "check": "node tools/checks/run.mjs auto",
+    "check:docs": "node tools/checks/run.mjs docs",
+    "check:stock": "node tools/checks/run.mjs stock",
+    "check:etf": "node tools/checks/run.mjs etf",
+    "check:overview": "node tools/checks/run.mjs overview",
+    "check:console": "node tools/checks/run.mjs console",
+    "check:fixed": "node tools/checks/run.mjs fixed",
+    "check:full": "node tools/checks/run.mjs full"
+  }
+}

@@ -328,12 +328,18 @@ const evidenceFiles = {
   contract: ["openapi.yaml", "/view"]
 };
 
+/** 浏览器的实现依据和本地检查使用同一条仓库相对路径。 */
+function evidencePath(file) {
+  const root = file.endsWith(".py") ? "python/src/pmi/market_data/" :
+    file.endsWith(".yaml") ? "contracts/" : "apps/desktop/src/";
+  return root + file;
+}
+
 function fileLinks(keys) {
   return `<div class="evidence"><span>实现依据</span>${keys.map(key => {
     const [file, symbol] = evidenceFiles[key];
-    const root = file.endsWith(".py") ? "python/src/pmi/market_data/" :
-      file.endsWith(".yaml") ? "contracts/" : "apps/desktop/src/";
-    return `<a href="../../${root}${file}" title="${root}${file} · ${symbol}" target="_blank" rel="noopener">
+    const path = evidencePath(file);
+    return `<a href="../../${path}" title="${path} · ${symbol}" target="_blank" rel="noopener">
       ${file} <b>${symbol}</b> ↗</a>`;
   }).join("")}</div>`;
 }

@@ -24,7 +24,7 @@
 | 哪些功能已有页面，哪些只有后台或设计稿 | [功能结构](docs/Functional-Structure.md) · [产品数据依赖](docs/PRD-V0.1.md#feature-data-dependencies) |
 | 来源是否准入，当前授权到哪一步 | [来源唯一清单](docs/Data-Sources-V0.1.md#数据源清单) · [进度与未关闭问题](docs/status.md#open-issues) |
 
-维护时，功能入口、接口与指标分别沿用 [features.js](docs/Project-Map/data/features.js)、[sources.js](docs/Project-Map/data/sources.js)、[metrics.js](docs/Project-Map/data/metrics.js)。对照页引用指标编号，更新页复用来源策略。修改编号或规则时同步检查对应的对照组合、时间说明、异常场景和架构关系。历史任务记录按[项目状态](docs/status.md#timeline)的索引追溯。
+维护时，功能入口、接口与指标分别沿用 [features.js](docs/Project-Map/data/features.js)、[sources.js](docs/Project-Map/data/sources.js)、[metrics.js](docs/Project-Map/data/metrics.js)。功能详情的「关联检查」和下方命令共用 `tests`（本功能测试文件）与 `alsoCheck`（一起核对的功能路径）。源码定位沿用[实现依据](docs/Project-Map/assets/links.js)，功能与[验收场景](docs/Acceptance-Checklist.md)相互链接。对照页引用指标编号，更新页复用来源策略。修改编号或规则时同步检查对应的对照组合、时间说明、异常场景和架构关系。历史任务记录按[项目状态](docs/status.md#timeline)的索引追溯。
 
 从 [启动指引](#启动) 查看前后端单独启动、联启和 IDE 入口。保存代码后的行为见 [热更新](#热更新)，排查时看 [本机日志](#本机日志)。
 
@@ -36,7 +36,28 @@
 
 ## 验证入口
 
-从仓库根执行，按本次新增及受影响路径选择以下命令；此处是检查入口，不要求每个任务全部运行。纯文档改动只查受影响条款、链接和差异；已有有效代码检查可复用。需已有 Python 3.12、Node 22.12+及锁文件对应依赖，不自动安装。项目服务依赖见`python/requirements.lock`；契约工具分别使用`tools/contracts/requirements.lock`和同目录`package-lock.json`，前端依赖见`apps/desktop/package-lock.json`。
+在仓库根目录执行。平时用 **`npm run check`**，想先看范围就加 `-- --plan`。预览只列出受影响的功能、文档和检查项，不跑测试、不碰端口。
+
+| 需要检查什么 | 命令 |
+|---|---|
+| 当前改动，含暂存、未暂存、删除、改名两端和未忽略的新文件 | `npm run check` |
+| 连同本地某次提交之后到 HEAD 的改动 | `npm run check -- --base HEAD~1`，可将 `HEAD~1` 换成本地提交号 |
+| 只查文档、本地链接、地图中的来源、指标、源码和测试关联，不启动浏览器 | `npm run check:docs` |
+| 个股，或单只 ETF 与大资金动向 | `npm run check:stock` 或 `npm run check:etf` |
+| 行情总览（含三市和周期更新），或数据控制台 | `npm run check:overview` 或 `npm run check:console` |
+| 只测固定入口启动、退出和端口冲突 | `npm run check:fixed` |
+| 确需全量核验时，含固定入口、全部单测、契约、临时构建和页面联调 | `npm run check:full` |
+
+例如，想知道改 ETF 折算会牵涉哪些页面，可用 `npm run check -- --plan python/src/pmi/market_data/etf_query/share_review.py`。指定路径只供模拟，实际运行以 Git 改动或上表选组为准。
+
+- 自动检查按[项目地图](docs/Project-Map/index.html#stock-query/etf-shares)查直接影响和一层关联，合并去重。新业务文件按所属模块补查，共用代码扩大范围。改离线地图时还会在浏览器打开四份图文。纯 Markdown 或无改动时只核对文档和 Git 差异。已有有效检查可复用。
+- **只有 `check:fixed` 和 `check:full` 短时占用 5173、8000**。两端口必须空闲，冲突或无法确认时直接报错，不关闭已有服务。其余联调使用临时端口。自动分组不能替代[业务约束](docs/Business-Constraints.md)、[影响核对](docs/Acceptance-Checklist.md#impact)、适用的独审和本人验收。
+- 使用已有 Node 22.12+。按所选范围使用已有 Python 3.12、前端、契约工具和本机 Playwright、Chrome。无需在根目录安装依赖。测试使用合成数据，不执行真实采集、工作库维护或发布。失败返回非零状态，若保留临时目录会显示位置。
+
+<details>
+<summary>排查单项失败时可直接执行的原有命令和环境说明</summary>
+
+下方命令从仓库根执行。项目服务依赖见 `python/requirements.lock`，契约工具使用 `tools/contracts/requirements.lock` 和同目录 `package-lock.json`，前端依赖见 `apps/desktop/package-lock.json`。不自动安装。**直接运行 Python 全量发现或整个 `test_b1_managed` 也会用到固定端口，需事先确认 5173、8000 空闲。**
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest discover -s python/tests
@@ -102,6 +123,8 @@ node apps/desktop/scripts/stock_download_poll_browser.mjs
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B -m unittest test_data_console
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=python/src:python/tests python/.venv/bin/python -B python/tests/data_console_smoke.py
 ```
+
+</details>
 
 <a id="固定验收与日常入口"></a>
 

@@ -5,6 +5,7 @@
 // rules 引用标题、来源 id 及流程节点。rulesBySource 按所选来源替换标题和节点。
 // process 按来源展开业务步骤，policies 指定需一并展示的规则。
 // icon 是可选节点图标，省略时取第一步的图形。steps 依次为插图、环节名称、说明。ref 的路径从 docs/ 起算。
+// tests 列出本功能的隔离测试，alsoCheck 列出直接关联的功能路径。页面和根目录检查命令共用。
 
 // 对照《功能结构》的当前观察池。仅说明已有映射，估算示例不使用真实基金读数。
 const poolShareRow = ["相邻日份额", "etf-shares", ["today", "prior"],
@@ -19,6 +20,8 @@ const featureList = [
       "行情": [
         {
           "id": "index", "name": "指数日 K", "icon": "candle", "indexDaily": true,
+          "tests": ["test_overview_history.py", "test_index_close_update.py", "test_index_series_contract.py", "overview_price_text.test.cjs"],
+          "alsoCheck": ["overview/averages", "overview/turnover", "overview/refresh", "fund-flows/member"],
           "steps": [
             ["exchange", "官方日行情", "沪深交易所，深市早期用国证"],
             ["check", "本地校验", "核对指数、交易日、四价和单位"],
@@ -43,6 +46,8 @@ const featureList = [
         },
         {
           "id": "averages", "name": "周期与均线", "icon": "average", "guide": true,
+          "tests": ["test_index_calculations.py", "test_index_activity.py", "overview_selection.test.mjs"],
+          "alsoCheck": ["overview/index"],
           "steps": [
             ["db", "本地指数日线", "固定价格版本与可见区间"],
             ["calendar", "选择周期", "按交易日、周或月分组"],
@@ -55,6 +60,8 @@ const featureList = [
         },
         {
           "id": "turnover", "name": "三市成交额", "icon": "pie", "guide": true,
+          "tests": ["test_three_market.py", "test_market_activity.py", "test_two_market.py"],
+          "alsoCheck": ["overview/refresh", "fund-flows/member"],
           "steps": [
             ["exchange", "沪深北交易所", "分别取得各市场的日报"],
             ["check", "核实 A 股分项", "按交易日检查市场范围与单位"],
@@ -67,6 +74,8 @@ const featureList = [
         },
         {
           "id": "refresh", "name": "按缺项更新", "icon": "refresh", "guide": true,
+          "tests": ["test_overview_manual.py", "test_overview_pending.py", "test_overview_history.py", "periodic_effect.test.mjs"],
+          "alsoCheck": ["overview/index", "overview/turnover", "data-console/history"],
           "steps": [
             ["calendar", "确定目标窗口", "点击时的最近收盘日和配置年限"],
             ["db", "检查本地覆盖", "按已发布日值与可复用原件查缺"],
@@ -86,6 +95,8 @@ const featureList = [
       "观察池": [
         {
           "id": "flow", "name": "净申赎估算", "icon": "flow",
+          "tests": ["test_etf_flow_calculation.py", "test_etf_flow_context.py", "test_etf_shared.py", "etf_display.test.mjs"],
+          "alsoCheck": ["fund-flows/member", "fund-flows/events", "stock-query/etf-shares"],
           "guide": {
             "focus": "pool-day",
             "lead": "只有档案、公告或上市前净值时，观察池保留原发布。覆盖期内，上市日及以后有可见的有效份额、净值或收盘时，单只详情和观察池都只用该基金的单只日值，旧池份额不能补缺或覆盖新值。名单按交易所和代码固定，不依赖当前目录或自选。先把可比份额增减乘以同日单位净值，再加总当天符合条件的成员。净申赎估算无法区分机构和个人。",
@@ -110,6 +121,8 @@ const featureList = [
         },
         {
           "id": "institution", "name": "机构持仓", "icon": "pie",
+          "tests": ["test_etf_institutions.py", "test_etf_holders.py"],
+          "alsoCheck": ["stock-query/etf-holders"],
           "guide": {
             "focus": "pool-institution",
             "lead": "圆环看期末机构持有的比例，变化栏看机构份额的增减。两期占比相减用百分点，按份额计算的增长率用百分比。",
@@ -132,6 +145,8 @@ const featureList = [
         },
         {
           "id": "member", "name": "单只走势", "icon": "lines",
+          "tests": ["test_etf_shared.py", "test_etf_flow_view.py", "test_etf_flow_revision.py"],
+          "alsoCheck": ["fund-flows/flow", "fund-flows/events", "stock-query/etf-quotes", "stock-query/etf-shares"],
           "guide": {
             "focus": "member-day",
             "lead": "按所选成员和观察日对齐份额、净值与场内行情。走势可看 20、60、120 或 260 个交易日，区间净流入另按 5、20、60 日累计。",
@@ -160,6 +175,8 @@ const featureList = [
         },
         {
           "id": "events", "name": "事件与折算", "icon": "calendar",
+          "tests": ["test_etf_notice_replay.py", "test_etf_shared.py", "etf_markers.test.mjs"],
+          "alsoCheck": ["fund-flows/flow", "fund-flows/member", "stock-query/etf-shares", "data-console/runs"],
           "guide": {
             "focus": "pool-adjusted",
             "process": "pool-events",
@@ -189,6 +206,8 @@ const featureList = [
       "个股": [
         {
           "id": "market-cap", "name": "个股市值", "icon": "bars",
+          "tests": ["test_stock_share_capital.py", "test_stock_szse_closing_capital.py", "test_stock_structured_page.py"],
+          "alsoCheck": ["stock-query/valuation", "stock-query/stock-chart", "stock-query/search", "data-console/preview"],
           "guide": {
             "focus": "stock-cap",
             "lead": "总市值 = 当天不复权收盘价 × 同一只股票当天的交易所总股数。先统一成股和元，最后换算为亿元。",
@@ -215,6 +234,8 @@ const featureList = [
         },
         {
           "id": "stock-chart", "name": "走势概览", "icon": "lines",
+          "tests": ["test_etf_stock_close_update.py", "test_stock_research.py", "test_szse_price_recovery.py"],
+          "alsoCheck": ["stock-query/market-cap", "stock-query/valuation", "stock-query/search", "data-console/inventory", "data-console/history"],
           "guide": {
             "focus": "szse-stock-close",
             "years": "首次下载范围",
@@ -242,6 +263,8 @@ const featureList = [
         },
         {
           "id": "business", "name": "经营分析", "icon": "pie",
+          "tests": ["test_stock_business_f10.py", "test_stock_structured_page.py"],
+          "alsoCheck": ["stock-query/download"],
           "guide": {
             "focus": "business-income",
             "lead": "按公司、报告期和产品、行业或地区查收入构成。金额用报表单位换算，占比取来源原值。",
@@ -263,6 +286,8 @@ const featureList = [
         },
         {
           "id": "peers", "name": "行业对比", "icon": "flow",
+          "tests": ["test_stock_research.py", "test_stock_structured_page.py", "test_stock_on_demand.py"],
+          "alsoCheck": ["stock-query/valuation", "stock-query/download"],
           "guide": {
             "focus": "peer-market_value",
             "lead": "用同花顺 F10 的三级行业名单和六张指标表做对比。行情看同一交易日，财务看同一报告期。名次和中位数也取对应批次的原值。",
@@ -285,6 +310,8 @@ const featureList = [
         },
         {
           "id": "finance", "name": "财务趋势", "icon": "chart",
+          "tests": ["test_stock_finance_local.py", "test_stock_quarter_eps.py", "test_stock_exchange_reports.py", "test_stock_filing_extraction.py"],
+          "alsoCheck": ["stock-query/valuation", "stock-query/download", "data-console/inventory", "data-console/quota"],
           "guide": {
             "focus": "finance-quarter",
             "lead": "先按报告期选当时可用的版本。累计金额可以相减得到单季值，同比对照上年同期。每股指标和收益率要分别核对分子、分母。",
@@ -311,6 +338,8 @@ const featureList = [
         },
         {
           "id": "valuation", "name": "估值参考", "icon": "calc",
+          "tests": ["test_stock_research.py", "test_stock_structured_page.py"],
+          "alsoCheck": ["stock-query/market-cap", "stock-query/finance", "stock-query/peers"],
           "guide": {
             "focus": "stock-pe",
             "lead": "PE、PB、PS 共用同一天未舍入的总市值，各自除以对应的财务分母。切换指标可以查看各项输入和缺值原因。",
@@ -336,6 +365,8 @@ const featureList = [
       "ETF": [
         {
           "id": "etf-quotes", "name": "行情概览", "icon": "candle",
+          "tests": ["test_etf_price_change.py", "test_etf_query_view.py", "test_etf_manager_nav.py"],
+          "alsoCheck": ["stock-query/search", "stock-query/etf-shares", "stock-query/etf-return", "fund-flows/member", "data-console/history"],
           "guide": {
             "focus": "fund-premium",
             "years": "新任务下载范围",
@@ -364,6 +395,8 @@ const featureList = [
         },
         {
           "id": "etf-shares", "name": "份额与申赎", "icon": "flow",
+          "tests": ["test_etf_query_share_flow.py", "test_etf_shared.py", "test_etf_query_download.py"],
+          "alsoCheck": ["stock-query/etf-quotes", "stock-query/etf-return", "stock-query/download", "fund-flows/flow", "fund-flows/member", "fund-flows/events", "data-console/inventory", "data-console/history", "data-console/runs"],
           "guide": {
             "focus": "fund-flow",
             "lead": "先把前一交易日的份额换算到今天的口径，再用今天的份额减去它，乘以同日单位净值。正数表示估算净申购，负数表示估算净赎回。",
@@ -387,6 +420,8 @@ const featureList = [
         },
         {
           "id": "etf-portfolio", "name": "ETF 持仓", "icon": "pie",
+          "tests": ["test_etf_query_view.py", "test_etf_query_download.py"],
+          "alsoCheck": ["stock-query/etf-holders", "stock-query/download"],
           "guide": {
             "focus": "fund-holding",
             "lead": "先看所选观察日能读到哪份报告，再核对报告期末的持仓。重仓股、资产配置和行业分布分别取表，保留原件页码。",
@@ -409,6 +444,8 @@ const featureList = [
         },
         {
           "id": "etf-return", "name": "跟踪表现", "icon": "lines",
+          "tests": ["test_etf_query_view.py", "test_etf_manager_nav.py", "test_etf_query_events.py"],
+          "alsoCheck": ["stock-query/etf-quotes", "stock-query/etf-shares"],
           "guide": {
             "focus": "fund-minus-base",
             "lead": "按 20、60、120 或 250 个交易日查看。基金收益率减去同一段时间、可比币种的基准收益率，得到收益差，单位为百分点。",
@@ -432,6 +469,8 @@ const featureList = [
         },
         {
           "id": "etf-holders", "name": "持有人与公告", "icon": "report",
+          "tests": ["test_etf_query_events.py", "test_etf_query_view.py", "test_etf_holders.py"],
+          "alsoCheck": ["fund-flows/institution", "fund-flows/events"],
           "guide": {
             "focus": "fund-institution",
             "lead": "按观察日找已经公开的中报和年报，比较同一份额类别。机构占比看本期，机构份额增长和占比变化各自对照上期。",
@@ -457,6 +496,8 @@ const featureList = [
         },
         {
           "id": "etf-profile", "name": "基金档案", "icon": "book",
+          "tests": ["test_etf_query_catalog.py", "test_etf_history_sync.py", "test_etf_query_view.py"],
+          "alsoCheck": ["stock-query/search", "stock-query/download", "data-console/history"],
           "guide": {
             "focus": "fund-management",
             "lead": "用交易所和交易代码确定基金身份，再按观察日逐项选取已公开且适用的档案。成立日、上市日和费率各有自己的依据。",
@@ -481,6 +522,8 @@ const featureList = [
       "共用": [
         {
           "id": "search", "name": "搜索与自选", "icon": "search",
+          "tests": ["test_stock_lookup.py", "test_stock_catalog_daily.py", "test_stock_catalog_manual.py", "test_etf_query_catalog.py"],
+          "alsoCheck": ["stock-query/download", "stock-query/etf-quotes", "data-console/preview"],
           "guide": {
             "focus": "all-symbols",
             "process": "watch",
@@ -504,6 +547,8 @@ const featureList = [
         },
         {
           "id": "download", "name": "下载与更新", "icon": "download",
+          "tests": ["test_stock_download_status.py", "test_stock_on_demand.py", "test_etf_query_download.py", "operation_session.test.mjs"],
+          "alsoCheck": ["stock-query/search", "data-console/preview", "data-console/history", "data-console/runs", "data-console/quota"],
           "guide": {
             "focus": "job-part",
             "process": "stock-job",
@@ -531,6 +576,8 @@ const featureList = [
       "资料管理": [
         {
           "id": "preview", "name": "更新预览", "icon": "search",
+          "tests": ["test_data_console.py", "test_etf_stock_close_update.py"],
+          "alsoCheck": ["data-console/inventory", "data-console/history", "data-console/runs", "data-console/quota", "stock-query/download"],
           "guide": {
             "focus": "preview-cost",
             "process": "preview",
@@ -550,6 +597,8 @@ const featureList = [
         },
         {
           "id": "inventory", "name": "缓存清单", "icon": "db",
+          "tests": ["test_data_console.py", "test_etf_stock_close_update.py", "test_etf_shared.py"],
+          "alsoCheck": ["data-console/preview", "data-console/history", "stock-query/download"],
           "guide": {
             "focus": "material-count",
             "process": "inventory",
@@ -569,6 +618,8 @@ const featureList = [
         },
         {
           "id": "history", "name": "历史补缺", "icon": "history",
+          "tests": ["test_etf_stock_close_update.py", "test_etf_history_sync.py", "test_data_console.py"],
+          "alsoCheck": ["data-console/preview", "data-console/inventory", "stock-query/stock-chart", "stock-query/etf-shares"],
           "guide": {
             "focus": "history-all",
             "process": "history",
@@ -589,6 +640,8 @@ const featureList = [
         },
         {
           "id": "runs", "name": "更新记录与重试", "icon": "refresh",
+          "tests": ["test_data_console.py", "test_stock_download_status.py", "operation_session.test.mjs"],
+          "alsoCheck": ["data-console/preview", "data-console/quota", "stock-query/download"],
           "guide": {
             "focus": "run-processed",
             "process": "runs",
@@ -608,6 +661,8 @@ const featureList = [
         },
         {
           "id": "quota", "name": "麦蕊额度", "icon": "calc",
+          "tests": ["test_data_console.py", "test_stock_finance_local.py"],
+          "alsoCheck": ["data-console/preview", "data-console/runs", "stock-query/finance"],
           "guide": {
             "focus": "quota-remaining",
             "process": "quota",

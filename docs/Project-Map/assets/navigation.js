@@ -158,6 +158,9 @@ function renderContent({view, route, source, part, item, metric, daily, guideMet
     visit.metric = metricURL(metric, item);
     spread.innerHTML = metricView(metric, item, visit.source);
   }
+  if (view === "home" && !structure) {
+    spread.querySelector(".wi-day > .wi-inner").insertAdjacentHTML("beforeend", checkDetails(route));
+  }
   watchChart(metric || reading);
   for (const a of all("[data-view]")) {
     a.setAttribute("href", visit[a.dataset.view]);

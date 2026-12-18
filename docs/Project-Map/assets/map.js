@@ -120,6 +120,34 @@ function relatedLinks(key) {
   }).join("");
 }
 
+/** 地图只给出可以离线查看的测试文件。运行范围由命令行按改动合并。 */
+function testFile(name) {
+  if (/^test_[a-z0-9_]+\.py$/.test(name)) return "python/tests/" + name;
+  if (/^[a-z0-9_]+\.test\.[cm]js$/.test(name)) return "apps/desktop/scripts/" + name;
+  throw new Error("无法识别的测试文件 " + name);
+}
+
+function acceptanceAnchor(page) {
+  return {"overview":"overview", "fund-flows":"flow", "stock-query":"lookup", "data-console":"console"}[page.id];
+}
+
+function checkDetails({page, feature}) {
+  const related = feature.alsoCheck.map(key => {
+    const other = routes.get(key);
+    const label = other.page === page ? "" : other.page.name + " · ";
+    return jump("#" + key, label + other.feature.name);
+  });
+  const files = feature.tests.map(name =>
+    `<a href="../../${testFile(name)}" target="_blank" rel="noopener">${name} ↗</a>`);
+  return overviewFold("关联检查", `
+    <nav class="wi-links" aria-label="关联页面"><strong>一起核对</strong>${related.join("")}</nav>
+    <div class="evidence"><span>本功能测试</span>${files.join("")}</div>
+    <div class="wi-links">
+      <a href="../Acceptance-Checklist.md#${acceptanceAnchor(page)}" target="_blank" rel="noopener">验收场景 ↗</a>
+      <a href="../../README.md#验证入口" target="_blank" rel="noopener">运行方法 ↗</a>
+    </div>`, "wi-checks");
+}
+
 function featureDetail({page, key, group, feature}) {
   const steps = feature.steps.map(([kind, title, desc], i) => `<li>${glyph(kind, palette[i % palette.length])}
     <div><h3>${title}</h3><p>${desc}</p></div></li>`).join("");
