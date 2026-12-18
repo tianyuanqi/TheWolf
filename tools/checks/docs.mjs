@@ -1,7 +1,7 @@
 /** 文档检查不打开外部地址。离线页片段按地图清单核对，不能用“文件存在”代替。 */
 import { existsSync, readdirSync } from "node:fs";
 import { posix as path } from "node:path";
-import { checkMap, localFile, mapFile, read, requireItem } from "./map.mjs";
+import { checkMap, loadMap, localFile, mapFile, read, requireItem } from "./map.mjs";
 
 export const guides = ["Project-Map", "Update-Mechanism", "Metric-Comparison", "System-Architecture"]
   .map(name => "docs/" + name + "/index.html");
@@ -66,7 +66,8 @@ export function linkChecker() {
 }
 
 /** 核对现行文档和本次改动的历史页，避免每次扫描全部历史记录。 */
-export function checkDocs(map, changed = []) {
+export function checkDocs(changed = []) {
+  const map = loadMap();
   const checkLink = linkChecker();
   let links = 0;
   const link = (file, href, ids) => {

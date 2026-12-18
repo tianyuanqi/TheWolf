@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
 from bse_history import History
-from test_three_market import ThreeMarketTests, ANCHOR, WINDOW, original
+# 通过模块复用辅助方法。直接导入 TestCase 类会让 unittest 再收集一次三市用例。
+import test_three_market
+from test_three_market import ANCHOR, WINDOW, original
 from pmi.market_data.activity import fetch
 from sqlite_fixture import activity_budget_bytes, set_activity_budget
 from pmi.market_data.storage import state as sql_state
@@ -15,9 +17,9 @@ from pmi.market_data.activity.model import ActivityError, MARKET, canonical
 
 
 class HistoryTests(unittest.TestCase):
-    setUp = ThreeMarketTests.setUp
-    obtain = ThreeMarketTests.obtain
-    # 只沿用隔离setUp，不重复执行父类已有产品测试。
+    setUp = test_three_market.ThreeMarketTests.setUp
+    obtain = test_three_market.ThreeMarketTests.obtain
+
     def test_stage_and_offline_commit_recovery(self):
         stage=self.root/'stage';stage.mkdir();h=History(self.rt,stage,ANCHOR)
         items=[original(m,d) for m in ('sse','szse','bse') for d in WINDOW.dates]
@@ -69,8 +71,8 @@ class HistoryTests(unittest.TestCase):
 
 class HistoryPacingTests(unittest.TestCase):
     """仅隔离原件、真实账本与替身HTTP；等待由可控Event替身记录。"""
-    setUp = ThreeMarketTests.setUp
-    obtain = ThreeMarketTests.obtain
+    setUp = test_three_market.ThreeMarketTests.setUp
+    obtain = test_three_market.ThreeMarketTests.obtain
 
     def prepare(self, name, missing):
         stage=self.root/name;stage.mkdir();h=History(self.rt,stage,ANCHOR)

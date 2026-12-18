@@ -5,7 +5,7 @@
 // rules 引用标题、来源 id 及流程节点。rulesBySource 按所选来源替换标题和节点。
 // process 按来源展开业务步骤，policies 指定需一并展示的规则。
 // icon 是可选节点图标，省略时取第一步的图形。steps 依次为插图、环节名称、说明。ref 的路径从 docs/ 起算。
-// tests 列出本功能的隔离测试，alsoCheck 列出直接关联的功能路径。页面和根目录检查命令共用。
+// tests 和 alsoCheck 供读者查阅测试与关联功能。命令行按代码模块独立选测。
 
 // 对照《功能结构》的当前观察池。仅说明已有映射，估算示例不使用真实基金读数。
 const poolShareRow = ["相邻日份额", "etf-shares", ["today", "prior"],

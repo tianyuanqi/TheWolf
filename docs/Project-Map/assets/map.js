@@ -120,7 +120,7 @@ function relatedLinks(key) {
   }).join("");
 }
 
-/** 地图只给出可以离线查看的测试文件。运行范围由命令行按改动合并。 */
+/** 地图只给出可离线查看的测试文件。这里的链接不决定命令行选测范围。 */
 function testFile(name) {
   if (/^test_[a-z0-9_]+\.py$/.test(name)) return "python/tests/" + name;
   if (/^[a-z0-9_]+\.test\.[cm]js$/.test(name)) return "apps/desktop/scripts/" + name;

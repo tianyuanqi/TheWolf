@@ -1,11 +1,10 @@
 /** 串行复用已有检查。只为当前命令创建临时输出，不接管用户的服务或本机配置。 */
+import { ok as requireItem } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { requireItem } from "./map.mjs";
-import { pythonModules } from "./plan.mjs";
 
 const py = "python/.venv/bin/python";
 const contractPy = "tools/contracts/.venv/bin/python";
@@ -52,12 +51,14 @@ function preflight(plan, env) {
     executable(contractPy, "契约工具虚拟环境");
     requireItem(existsSync("tools/contracts/node_modules/ajv"), "缺少契约生成工具依赖。");
   }
-  if (plan.browser.size) {
-    requireItem(isAbsolute(env.WOLF_PLAYWRIGHT_MODULE) && existsSync(join(env.WOLF_PLAYWRIGHT_MODULE, "index.mjs")),
-      "缺少已安装的 Playwright，请核对 WOLF_PLAYWRIGHT_MODULE。");
-    requireItem(isAbsolute(env.WOLF_BROWSER_EXECUTABLE), "WOLF_BROWSER_EXECUTABLE 必须是绝对路径");
-    executable(env.WOLF_BROWSER_EXECUTABLE, "Chrome（WOLF_BROWSER_EXECUTABLE）");
-  }
+  if (plan.browser.size) checkBrowser(env);
+}
+
+function checkBrowser(env) {
+  requireItem(isAbsolute(env.WOLF_PLAYWRIGHT_MODULE) && existsSync(join(env.WOLF_PLAYWRIGHT_MODULE, "index.mjs")),
+    "缺少已安装的 Playwright，请核对 WOLF_PLAYWRIGHT_MODULE。");
+  requireItem(isAbsolute(env.WOLF_BROWSER_EXECUTABLE), "WOLF_BROWSER_EXECUTABLE 必须是绝对路径");
+  executable(env.WOLF_BROWSER_EXECUTABLE, "Chrome（WOLF_BROWSER_EXECUTABLE）");
 }
 
 function run(label, command, args, env) {
@@ -83,7 +84,6 @@ function browserChecks(plan, env, root) {
   const has = name => plan.browser.has(name);
   const node = (label, file) => run(label, process.execPath, [scripts + file], env);
   const smoke = (label, file, ...args) => run(label, py, ["-B", "python/tests/" + file, ...args], env);
-  if (has("map")) run("离线地图与关联检查", process.execPath, ["tools/checks/browser.mjs"], env);
   if (has("entry")) node("入口缓存和断线恢复", "browser_entry_cache.mjs");
   if (has("stock")) node("股票下载进度", "stock_download_poll_browser.mjs");
   if (has("etf")) node("单只 ETF", "etf_query_browser.mjs");
@@ -93,7 +93,7 @@ function browserChecks(plan, env, root) {
     smoke("生成观察池客户端夹具", "etf_flow_client_fixture.py", fixture);
     run("观察池客户端", process.execPath, ["--test", scripts + "etf_flow_client.harness.mjs"],
       {...env, WOLF_ETF_CLIENT_FIXTURE:fixture});
-    const cases = plan.mode === "full" ? ["single", "four", "expanded", "states"] : ["single"];
+    const cases = plan.suites.has("shared") ? ["single", "four", "expanded", "states"] : ["single"];
     for (const name of cases) smoke("观察池页面 " + name, "etf_flow_page_smoke.py", join(root, "etf-" + name), name);
     smoke("观察池版本切换", "etf_flow_view_smoke.py", join(root, "etf-revisions"));
   }
@@ -115,8 +115,7 @@ export async function execute(plan, ref) {
     for (const port of [5173,8000]) await requireFree(port);
     run("固定入口，仅使用临时配置", py, ["-B","-m","unittest","test_b1_managed.FixedEntryTests"], environment(process.env, false));
   }
-  if (suites.has("tools")) run("检查工具回归", process.execPath, ["--test","tools/checks/checks.test.mjs"], env);
-  if (plan.python.size) run("隔离 Python 测试", py, ["-B","-m","unittest",...pythonModules(plan)], env);
+  if (plan.python.size) run("隔离 Python 测试", py, ["-B","-m","unittest",...[...plan.python].sort()], env);
   if (plan.node.size) run("前端与启动脚本", process.execPath,
     ["--test","--test-reporter=dot", ...[...plan.node].sort().map(name => scripts + name)], env);
   if (suites.has("types")) run("TypeScript", process.execPath, [tsc,"--noEmit","-p",desktop + "/tsconfig.json"], env);
@@ -136,5 +135,17 @@ export async function execute(plan, ref) {
     diff();
     diff("--cached");
     if (ref) diff(ref, "HEAD");
+  }
+  // 业务组和预览不读取地图。混合改动先执行代码检查，文档错误仍单独报错。
+  if (suites.has("tools")) run("检查工具回归", process.execPath, ["--test","tools/checks/checks.test.mjs"], env);
+  if (suites.has("docs")) {
+    console.log("\n› 项目地图与本地链接");
+    const {checkDocs} = await import("./docs.mjs");
+    console.log("文档核对通过  " + checkDocs(plan.files));
+    if (plan.mapBrowser) {
+      const browserEnv = environment(process.env, true);
+      checkBrowser(browserEnv);
+      run("离线地图与关联检查", process.execPath, ["tools/checks/browser.mjs"], browserEnv);
+    }
   }
 }

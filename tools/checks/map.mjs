@@ -31,7 +31,7 @@ export function loadMap() {
     runInContext(read(filename), context, {filename, timeout:2000});
   }
   return runInContext(`({routes, byPage, sourceList, metricList, evidenceFiles, evidencePath, testFile,
-    sourcesForRoute, allMetricFields, traceInputs, traceSteps, sampleOf, checkDetails, acceptanceAnchor, sourceView,
+    allMetricFields, traceInputs, traceSteps, sampleOf, checkDetails, acceptanceAnchor, sourceView,
     dailyView, overviewGuide, featureDetail, projectDocs})`, context);
 }
 
@@ -58,7 +58,7 @@ function sourceParts(source) {
   };
 }
 
-/** 请求头、周期说明等实现依据由页面动态补出。反查和校验遍历同一组详情。 */
+/** 请求头、周期说明等实现依据由页面动态补出。校验遍历每项详情。 */
 function* sourceViews(map, source, parts) {
   for (const [part, rows] of Object.entries(parts)) {
     for (const {id} of rows.length ? rows : [{id:""}]) yield map.sourceView(source, part, id);
@@ -70,46 +70,6 @@ function* readingViews(map, route, readings) {
     if (route.feature.indexDaily && m.dailyKey) yield map.dailyView(route, m);
     if (route.feature.guide) yield map.overviewGuide(route, m);
   }
-}
-
-function renderedFiles(views) {
-  const files = new Set();
-  for (const html of views) {
-    for (const [, file] of html.matchAll(/\bhref="\.\.\/\.\.\/((?:python\/src|apps\/desktop\/src|contracts)\/[^"#?]+)"/g)) files.add(file);
-  }
-  return files;
-}
-
-/** 路径到功能的反向索引。保留测试文件与源码的多对多关系。 */
-export function featureIndex(map) {
-  const index = new Map();
-  const add = (name, key) => {
-    const file = path.normalize(name);
-    if (!index.has(file)) index.set(file, new Set());
-    index.get(file).add(key);
-  };
-  const sourcesById = unique(map.sourceList, "来源");
-  const filesBySource = new Map(map.sourceList.map(s => [s.id, renderedFiles(sourceViews(map, s, sourceParts(s)))]));
-  for (const [key, route] of map.routes) {
-    const metrics = map.metricList.filter(m => m.feature === key);
-    const sources = map.sourcesForRoute(key);
-    const ids = new Set([...metrics, ...sources].flatMap(codeKeys));
-    for (const metric of metrics) {
-      const source = sourcesById.get(metric.source);
-      for (const step of map.traceSteps(source, metric, map.sampleOf(source, metric))) {
-        for (const id of step.links) ids.add(id);
-      }
-    }
-    for (const id of ids) {
-      const ref = map.evidenceFiles[id];
-      requireItem(ref, key + " 引用不存在的源码标识 " + id);
-      add(map.evidencePath(ref[0]), key);
-    }
-    for (const s of sources) for (const file of filesBySource.get(s.id)) add(file, key);
-    for (const file of renderedFiles(readingViews(map, route, metrics))) add(file, key);
-    for (const name of route.feature.tests) add(map.testFile(name), key);
-  }
-  return index;
 }
 
 function checkCode(map) {
@@ -181,6 +141,7 @@ export function checkMap(map, link) {
   checkCode(map);
   for (const s of sources.values()) {
     const parts = checkSource(s, sources, routes, registry);
+    for (const key of codeKeys(s)) requireItem(Object.hasOwn(map.evidenceFiles, key), s.id + " 未知源码标识 " + key);
     requireItem(metricList.some(m => m.source === s.id), "来源缺少对应指标 " + s.id);
     for (const [part, rows] of Object.entries(parts)) {
       const base = "source/" + s.id + "/" + part;
