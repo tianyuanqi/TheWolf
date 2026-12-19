@@ -1,7 +1,9 @@
 # 当前范围与后续
 
-保留原切片编号便于追溯：1.1—1.3旧专用切片随本轮退役；2.1关联已验收行情总览；工1为前后端分离，工2为数据和运行基础，工3原生客户端退出当前范围。历史功能验收不改写。
+范围与依赖见[目标树](Roadmap-Tree.md)，授权、进度、验收结论及未关闭问题统一见[当前状态](status.md)。
 
-当前已交付行情总览、大资金动向、统一 SQLite 存储及加载优化。11-12 新设计已验收，实际日常版本及授权以[项目状态](status.md)为准。标的查询的个股页面与结构化下载已在本地功能分支提交（`9ce3b74`），[固定 15 只随机验收](tasks/ACCEPTANCE-20261209-stock-etf-availability.md#random-remediation)记录正常 0 只、部分可用 5 只、不通过 10 只。12-10 本人另试五只后认可为本地开发基线，原随机验收结论保留。沪深场内 ETF 已接入同一正式页面，支持目录搜索、单只详情、历史下载和增量更新。黄金、石油、美债等其他品种的查询页留待后续。[标的查询需求](PRD-V0.1.md#stock-query-requirements) · [单只 ETF 验收进度](status.md#stock-query-etf-current)
+- **现有范围**涵盖行情总览、大资金动向、统一 SQLite 存储、加载优化和[标的查询](PRD-V0.1.md#stock-query-requirements)。个股支持结构化下载，沪深场内 ETF 在同一页面提供目录搜索、单只详情、历史下载和增量更新。
+- **保留的历史记录**包括[个股版本](archive/status-log/2026-11.md#status-stock-nov-implementation)、[固定 15 只抽验](tasks/ACCEPTANCE-20261209-stock-etf-availability.md#random-remediation)和[另试五只的本地开发基线](tasks/ACCEPTANCE-20261209-stock-etf-availability.md#user-baseline-20261210)。后者不改变原抽验结论。
+- **后续范围**中的黄金、石油、美债等其他品种查询页另行安排。长期指标、估值、AI、桌面分发等规划不构成开工授权。
 
-分离前旧专用实现已退出源码；项目内旧运行目录、备份及未选中旧发布包已按本人授权清理，结果见[清理记录](archive/status-log/2026-11.md#project-legacy-cleanup-20261112)。现役测试、工具和设计稿继续用于当前项目。长期指标、估值、AI、桌面分发等范围不随本轮获准实施。
+沿用原编号追溯工作。1.1—1.3 的旧专用实现已退役，2.1 关联行情总览，工1 为前后端分离，工2 为数据和运行基础，工3 沿用原编号维护启动入口与协作流程，原生客户端已退出范围。[旧运行目录、备份与未选中发布包的清理记录](archive/status-log/2026-11.md#project-legacy-cleanup-20261112)保留，现役测试、工具和设计稿继续使用。

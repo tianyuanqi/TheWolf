@@ -1,10 +1,6 @@
 # 当前项目状态
 
-**2026-12-19 · 工3 · 流程简化 P0、P1**　[本地检查入口](../README.md#验证入口)按模块选测并提示兜底，[项目地图](Project-Map/index.html)独立核对。沿用原有开发、验收与独审流程。
-
-**本轮边界**　只改开发工具、测试和文档，测试用合成数据。沿用[业务约束](Business-Constraints.md)和[权限边界](../AGENTS.md#自主边界)，金融口径、来源、工作库和日常服务配置不变。贝特瑞 12-16 追加和 8000 重启各一次的授权已用完，已结束的授权仅供[追溯](#timeline)。
-
-**交付范围**　本人要求落实 P0、P1，不增加管理流程。12 月 19 日授权复查通过后仅提交并推送本轮改动至 GitHub 功能分支 `codex/workflow-p0-p1`，不含合并、部署或后续推送。上轮授权已结束。
+**2026-12-19 · 工3 · 流程简化 P2**　仅整理状态、重复规则和 [README](../README.md)，不增加管理流程。沿用[业务约束](Business-Constraints.md)和[权限边界](../AGENTS.md#自主边界)，不改金融口径、来源、工作库或日常服务配置。
 
 <a id="progress"></a>
 
@@ -12,14 +8,14 @@
 
 | 范围 | 已确认的进度 | 下一步或限制 |
 |---|---|---|
-| 固定5173及流程简化 | [固定入口](../README.md#启动)已验收，[热更新](#hot-reload-20261216)及配套文档自检通过。P0、P1 技术完成（自检通过）。复查已补齐跨模块选测，17 项工具自测、分组去重后 642 个 Python 用例、页面联调与离线地图通过。三市去重前后 996 个不同用例一致 | 日常按改动检查。本轮未跑全量或固定入口，固定入口测试须确认 5173 和 8000 均空闲 |
+| 固定5173及流程简化 | [固定入口](../README.md#启动)已验收，[热更新](#hot-reload-20261216)自检通过。P2 技术完成（自检通过），文档链接、书签和命令示例已核对 | 日常按[验证入口](../README.md#验证入口)检查，固定入口测试须确认 5173 和 8000 均空闲 |
 | 行情总览 | 原图表、[近三年下载与展示](#overview-cache-20261215)已确认 | 增量待本人验收，五年、十年全段及深市早期 1,599 份日报未实测 |
 | 大资金动向 | D1—D5 与加载优化原验收保持 | [日值复用](#overview-etf-20261213)、[折算核验](#etf-share-replay-20261216)自检通过，待本人验收。C1、C2 参数待定 |
 | ETF持仓设计稿 | `.09` 已定稿并验收，另 7 个定稿模块保持 | `.15` 草稿暂缓，合图撤回，设计只用假数据 |
 | 统一存储及加载性能 | 存储、加载和数据目录原验收保持 | [四页及控制台](#four-pages-20261214)未确认的实际更新、手动补缺仍待本人验收 |
 | 标的查询 | [北市增量与明细](archive/status-log/2026-12.md#stock-bj-increment-20261216)自检通过，蔚蓝锂芯深交所数据测试已验收 | [个股缺项](#stock-query-open-decisions)和[股票、ETF 正式抽验](#stock-query-etf-current)分开处理 |
 | ETF任务看板整理 | 自检通过，未记录用户验收 | 仅在本人点名时改飞书 |
-| 原基线、历史清理及Git交付 | [12-17 折算与缺日修复](archive/status-log/2026-12.md#workflow-handoff-20261217)自检通过，[上轮工3](archive/status-log/2026-12.md#workflow-checks-20261218)已合并并推送至 `master` | 旧清理、分支交付授权已结束 |
+| 原基线、历史清理及Git交付 | 工3 首次交付已合入 `master`。[P0、P1](archive/status-log/2026-12.md#workflow-p0-p1-20261219) 已推送到 `codex/workflow-p0-p1`，未合并 | 旧清理与分支交付授权已结束。12-19 本人仅授权复查通过后提交 P2 文档并推送至同一功能分支一次，完成即止，不含合并或部署 |
 
 <a id="open-issues"></a>
 
@@ -65,6 +61,7 @@
 
 | 日期 | 当时决定、检查与验收（仅供追溯） |
 |---|---|
+| 12-17 至 12-19 | [折算与缺日修复](archive/status-log/2026-12.md#workflow-handoff-20261217) · [工3 首次交付及分支清理](archive/status-log/2026-12.md#workflow-checks-20261218) · [P0、P1 复查与推送](archive/status-log/2026-12.md#workflow-p0-p1-20261219) |
 | 12-16 | <a id="hot-reload-20261216"></a>[热更新](archive/status-log/2026-12.md#hot-reload-20261216) · <a id="stock-manual-capital-20261216"></a>[股本晚到](archive/status-log/2026-12.md#stock-manual-capital-20261216) · <a id="etf-share-replay-20261216"></a>[ETF 折算](archive/status-log/2026-12.md#etf-share-replay-20261216) |
 | 12-15 | <a id="stock-current-close-20261215"></a>[当日估值与缺日](archive/status-log/2026-12.md#stock-current-close-20261215) · <a id="overview-cache-20261215"></a>[统一年限及行情清理](archive/status-log/2026-12.md#overview-cache-20261215) |
 | 12-15 | <a id="long-index-research-20261215"></a>[长历史和缺日隔离调研](archive/status-log/2026-12.md#long-index-research-20261215) · <a id="overview-exchanges-20261215"></a>[交易所日 K 调研](archive/status-log/2026-12.md#overview-exchanges-20261215) · <a id="overview-szse-day-k-20261215"></a>[深证成指早期选源](archive/status-log/2026-12.md#overview-szse-day-k-20261215) · <a id="overview-cnindex-20261215"></a>[恢复排查、原单等待与完成](archive/status-log/2026-12.md#overview-cnindex-20261215) |
