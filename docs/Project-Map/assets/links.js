@@ -2,6 +2,12 @@
 
 // 以文件和可检索的符号定位，避免源码增删几行就把读者引到别处。
 const evidenceFiles = {
+  storeSchema: ["store/schema.py","SCHEMA ="],
+  storeOriginal: ["store/originals.py","def save_original("],
+  storeHistory: ["store/facts.py","def latest("],
+  storeJobs: ["store/jobs.py","def retry("],
+  storeQuota: ["store/quota.py","def preview("],
+  storeSend: ["store/quota.py","def record_send("],
   peerStatus: ["stock_lookup/peer_download.py","def view("],
   peerCheck: ["StockMaterials.tsx","async function readPeer"],
   peerClient: ["stockLookupClient.ts","async peerDownload"],
@@ -330,6 +336,7 @@ const evidenceFiles = {
 
 /** 浏览器的实现依据和本地检查使用同一条仓库相对路径。 */
 function evidencePath(file) {
+  if (file.startsWith("store/")) return "python/src/pmi/" + file;
   const root = file.endsWith(".py") ? "python/src/pmi/market_data/" :
     file.endsWith(".yaml") ? "contracts/" : "apps/desktop/src/";
   return root + file;

@@ -310,7 +310,7 @@ const featureList = [
         },
         {
           "id": "finance", "name": "财务趋势", "icon": "chart",
-          "tests": ["test_stock_finance_local.py", "test_stock_quarter_eps.py", "test_stock_exchange_reports.py", "test_stock_filing_extraction.py"],
+          "tests": ["test_store.py", "test_stock_finance_local.py", "test_stock_quarter_eps.py", "test_stock_exchange_reports.py", "test_stock_filing_extraction.py"],
           "alsoCheck": ["stock-query/valuation", "stock-query/download", "data-console/inventory", "data-console/quota"],
           "guide": {
             "focus": "finance-quarter",
@@ -365,7 +365,7 @@ const featureList = [
       "ETF": [
         {
           "id": "etf-quotes", "name": "行情概览", "icon": "candle",
-          "tests": ["test_etf_price_change.py", "test_etf_query_view.py", "test_etf_manager_nav.py"],
+          "tests": ["test_store.py", "test_etf_price_change.py", "test_etf_query_view.py", "test_etf_manager_nav.py"],
           "alsoCheck": ["stock-query/search", "stock-query/etf-shares", "stock-query/etf-return", "fund-flows/member", "data-console/history"],
           "guide": {
             "focus": "fund-premium",
@@ -597,7 +597,7 @@ const featureList = [
         },
         {
           "id": "inventory", "name": "缓存清单", "icon": "db",
-          "tests": ["test_data_console.py", "test_etf_stock_close_update.py", "test_etf_shared.py"],
+          "tests": ["test_store.py", "test_data_console.py", "test_etf_stock_close_update.py", "test_etf_shared.py"],
           "alsoCheck": ["data-console/preview", "data-console/history", "stock-query/download"],
           "guide": {
             "focus": "material-count",
@@ -640,19 +640,19 @@ const featureList = [
         },
         {
           "id": "runs", "name": "更新记录与重试", "icon": "refresh",
-          "tests": ["test_data_console.py", "test_stock_download_status.py", "operation_session.test.mjs"],
+          "tests": ["test_store_jobs.py", "test_data_console.py", "test_stock_download_status.py", "operation_session.test.mjs"],
           "alsoCheck": ["data-console/preview", "data-console/quota", "stock-query/download"],
           "guide": {
             "focus": "run-processed",
             "process": "runs",
             "title": "如何确认进度和重试范围",
-            "lead": "按原请求号核对结果。已处理也包括失败或暂停的项目。重试前排除已完成和后来补齐的资料，只处理仍可重试的分项。",
+            "lead": "【方案 1 新底座（R3 接入）】明确失败保留原因，当天即可按原范围重试未完成项并跳过失败缓存。每项只按最后一次尝试计进度，全部完成后父任务转为成功。",
             "policies": ["轮询", "回执不明", "股本等待"]
           },
           "steps": [
             ["db", "原任务记录", "保留原请求号、范围和分项结果"],
             ["check", "核实未完成项", "排除已补齐的项目和已移出目录的 ETF"],
-            ["calendar", "核对可重试范围", "沿用原证书，检查余量和日期"],
+            ["calendar", "核对可重试范围", "保留原范围，按顺序选择有效且有余量的证书"],
             ["table-screen", "更新记录", "按标的查看进度、结果和用量"]
           ],
           "question": "网络中断后，是否需要再提交一次？",
@@ -661,19 +661,19 @@ const featureList = [
         },
         {
           "id": "quota", "name": "麦蕊额度", "icon": "calc",
-          "tests": ["test_data_console.py", "test_stock_finance_local.py"],
+          "tests": ["test_store_jobs.py", "test_data_console.py", "test_stock_finance_local.py"],
           "alsoCheck": ["data-console/preview", "data-console/runs", "stock-query/finance"],
           "guide": {
             "focus": "quota-remaining",
             "process": "quota",
-            "title": "按证书核对每天的用量",
-            "lead": "按北京时间自然日分别统计每张证书。个股页和控制台共用账本，实际发出一次记一次，失败重发也计数。预览和复用本地资料不扣额度。",
+            "title": "按证书自动统计每天的用量",
+            "lead": "【方案 1 新底座（R3 接入）】按北京时间自然日从 0 开始计数，手动校准可选。发出失败和重发各计一次。预览和复用本地资料不扣额度。证书用尽或到期时自动换到下一张。",
             "policies": ["计量", "额度不足"]
           },
           "steps": [
-            ["check", "识别本次证书", "只在本地服务读取私有配置"],
+            ["check", "识别本次证书", "只用别名、限额和有效期"],
             ["db", "按证书记账", "按北京时间自然日逐次登记"],
-            ["calc", "估算剩余额度", "用每日上限扣除本机已用量"],
+            ["calc", "估算剩余额度", "扣除本机用量、校准偏移和未发送预扣"],
             ["table-screen", "今日证书额度", "分别查看各张证书的用量"]
           ],
           "question": "为什么显示的是预计剩余？",

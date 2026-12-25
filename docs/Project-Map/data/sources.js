@@ -3,6 +3,7 @@
 // 来源角色和准入由 docs/Data-Sources-V0.1.md 管理。这里记录地图用到的接口、分支和字段。
 // rows 为合成的原始数值文本，保持小数位，按 fields 的顺序组成响应。示例不参与产品计算。
 // 静态说明只记录项目默认值和允许值，不读个人配置。
+const storeStage = "【方案 1 新底座（R3 接入）】";
 const indexYears = {initial:3, alternatives:[5,10]};
 const indexRange = `默认近 ${indexYears.initial} 年，可配置为 ${indexYears.alternatives.join(" 年或 ")} 年`;
 const indexWindow = "按点击当天的上海日期向前推相应的自然年数，闰日退到当年二月底。从范围内首个可用交易日起算，科创 50 最早从基日 2019-12-31 开始。交易日 15:00 起可含当天，其余时间截至最近已收盘的交易日。";
@@ -878,7 +879,7 @@ registerSource({
   flow:[
     step("window","按表查缺与更正","search","先检查保存的时间窗和更正线索，核对本次预览允许的范围。",["finRequest","stockDisclosure"]),
     step("request","逐表取数记账","send","每次出站前登记所选证书的用量。日期查询和分红端点分别处理。",["stockMairui","stockLimit"],
-      exception("retry","失败或额度不足","暂时错误按通道退避，每次重发再计数。额度不足时不能绕过限制或切换到另一证书。",["stockLimit","stockNet"],"refresh")),
+      exception("retry","失败或额度不足",storeStage+"每次重发再计数。按配置顺序选择下一张有效证书，全部不足时暂停该来源。",["storeSend","stockNet"],"refresh")),
     step("version","匹配披露版本","calendar","用 jzrq（股本用 bdrq）、plrq 和来源披露链接选版，核对更正和字段冲突。",["stockTable","stockRelease"],
       exception("missing","时间未核","缺公开时间不能证明过去已知。保留当前可用字段，历史按观察时点选合法版本。",["finAtClose","knownTime"],"time")),
     step("save","保存可比输入","db","累计金额、期末存量和比率分别保存。相同期次的修订需要独立判断。",["finRequest","finVersion"]),
@@ -1550,19 +1551,19 @@ poolGuide({
 const consoleGet = "GET /api/data-console";
 const consoleAccept = "\nAccept: application/json;profile=" + responseProfiles.preview;
 const consoleScope = "GET /api/data-console/preview?kinds=price,shares,finance&price_scope=daily";
-const consoleUsage = stockRecord("usage","逐证书用量","mairui-certificate:{证书标识}:{北京时间日期}","证书标识由本机服务按实际证书区分，界面只收到别名、所属账号标识、上限和计数。不记录或展示私有证书原文。",["quotaLocal","stockLimit"]);
-const consoleLegacy = stockRecord("legacy","旧账预留","mairui-used:{北京时间日期}","原有不能归属到某张证书的日用量，单列并在实际发送前预留。既不摊派，也不重复计入各证书已用。",["quotaOld","stockLimit"]);
-const consoleRunRecord = stockRecord("run","原任务","console-run:{请求号}","保存发起时刻、意图、范围、标题与任务证书标识。按时间从新到旧，重复同号同意图查回原单，不重复受理。",["consoleRuns","consoleStart"]);
-const consoleItemRecord = stockRecord("item","任务分项","console-item:{请求号}:{标的}:{资料种类}","每只标的每类资料一项。新分项以 asset_kind 固定股票或 ETF 身份，kind 表示资料种类。核对确认窗口、完成分表、已补日期、复用数、状态和实际使用的麦蕊次数。",["consoleItems","consoleResults"]);
+const consoleUsage = record("usage","逐证书用量","quota_usage · cert_alias + beijing_date",storeStage+"按别名与北京时间日期保存已用、预扣、可选校准偏移、限额及有效期。缺行时已用为 0，只读预览不开账。",["storeSchema","storeQuota","storeSend"]);
+const consoleLegacy = stockRecord("legacy","旧接口的预留","mairui-used:{北京时间日期}","仅用于解释旧接口的合成例。新库按证书记录 reserved，不导入旧账。",["quotaOld"]);
+const consoleRunRecord = record("run","原任务","jobs · job_id",storeStage+"主任务和分项共用一张表。保留类型、标的、范围、进度、预计和实发次数、最近实发证书别名及失败原因。",["storeSchema","storeJobs"]);
+const consoleItemRecord = record("item","任务分项","jobs · parent_id / retry_of",storeStage+"按 parent_id 找分项。retry_of 连接每次尝试，父任务按各分项最后一次结果重算进度。",["storeJobs"]);
 const consoleReadRule = "页面只读本机服务。盘点先锁定同一批版本和已有任务，释放读锁后核对覆盖。合成示例不访问实际目录、证书文件或工作库。";
-const consoleProof = "按 stock-lookup-v1 域与业务键在 state 取版本引用，再由 document、node、node_edge 还原。ETF 日值另从 etf_query_fact 和覆盖回执核对。界面计数、计划和预计余量是派生结果。";
+const consoleProof = storeStage+"八张事实表按所属日、来源和版本定位，original_id 关联按内容去重的 original_object。历史回看按披露时间优先选版，取得时间另存。";
 const consolePoll = "前台可见时，任务更新间隔从 1.6 秒起，无变化逐步延长，最长 15 秒。空闲时每 15 秒读，磁盘未就绪时每 3 秒读，读取失败约 5 秒后再查。";
 function consoleGuide(id,title,code,data) {
   return registerSource({id,feature:"data-console/"+id,title,code,exchange:"本机服务",local:true,refs:{},
-    read:consoleReadRule,evidence:consoleProof,note:"以下是本地接口的合成结果，所有数目和名称只为说明算法。",...data});
+    read:consoleReadRule,evidence:consoleProof,note:"接口样例取自旧页面的合成数据。方案 1 的独立关系库尚未接入页面。",...data});
 }
-const inventoryStore = record("stock","个股缓存","state → document · api-prices / price-segment / price-gap / api-finance","按证券和当前口径核对已发布日线、已核分段、交易所股本、财报与公告版本。旧回执与补缺记录不能代替现行行情日值。日期集合去重，saved_at 取可验证的最近入库时刻。",["consoleStocks","consoleInputs"]);
-const inventoryFund = record("fund","ETF 缓存","etf_query_fact · etf_query_segment · etf_query_gap","按基金和本次盘点的 ordinal 上限查已存事实。交易日、披露回执和已知报告期分别确定缺口。还需核对原件完整性。",["consoleFunds","consoleInputs","fundSaveBatch"]);
+const inventoryStore = record("stock","个股缓存","stock_catalog · stock_daily_price · stock_capital · stock_finance_fact · stock_supplement",storeStage+"股本生效日、报告期分别存为所属日，披露时间独立保存。分红登记日、除权日和进度可按原文存入 text_value。",["storeSchema","storeHistory","storeOriginal"]);
+const inventoryFund = record("fund","ETF 缓存","etf_catalog · etf_daily_fact · etf_report_fact",storeStage+"单只 ETF 和观察池共用日值。行情、份额、净值分别留缺和更正。来源未披露币种时 currency 留空，明确披露人民币才存 CNY。",["storeSchema","storeHistory"]);
 const consoleFix = step("window","固定本次盘点范围","db","在同一读事务固定目录、任务、用量和资料版本，以及 ETF 事实追加序号上限和月回执。旧池可以证明本地有缓存，不能证明单只资料已齐。",["consoleInputs","consoleRead"]);
 consoleGuide("inventory","缓存清单与本机占用","本地盘点",{
   see:["preview","history","runs","quota","catalog","fund-list"],
@@ -1681,7 +1682,7 @@ consoleGuide("runs","更新记录和可重试项","任务状态",{
   trial:{label:"只数本地订单新建次数。",cases:[["首次受理",1,"创建一笔任务，分两项办理。"],["同号查回",0,"找到原回执，不产生新单。"],["重试失败项",1,"新单只引用仍可重试的原失败项。"]],note:"实际对外发送按分项另计。"},
   flow:[
     step("window","核实请求与预览","filecheck","查原请求，再核执行范围。若已有其他任务或范围不符，不能并行重建同一批。受理后保存订单与各分项。",["consoleStart","consoleItems"],exception("uncertain","回执未确认","客户端先查任务记录。写入结果未知时保留原请求号，先核对原单，不能无条件更换请求号。",["consoleSend","consoleClient"])),
-    step("request","排队逐项执行","send","同一批先行情、份额、净值，再办财报和持仓。执行前复核受理时的类型，ETF 移出挂牌目录后该项停止，不能转股票行情。仅股本尚未发布的分项进入等待队列。",["consoleQueue","consoleExecute","consoleDaily","consoleEtf"],exception("retry","只重试未完成项","检查最近一次同标的同类别任务。排除 ETF 已移出目录、已补齐、原范围缺失、结果不明、日历未核和无原证书余量的项。重试不扩大范围，也不改用另一张证书。",["consoleRetry","consoleStart"],"refresh")),
+    step("request","排队逐项执行","send",storeStage+"主任务和分项统一入队。明确失败、未发布、未完成与待确认分别记录。重启恢复时释放未发送的预扣并保留已完成进度。",["storeJobs","storeSchema"],exception("retry","只重试未完成项",storeStage+"明确失败随时可手动重试，保留原范围并绕过失败缓存。分项重试成功后重算父任务进度。",["storeJobs"],"refresh")),
     step("save","保存分项实际结果","db","记录新增日期、已核实并复用的数量、分项状态、失败原因和实发用量。额度暂停只影响对应麦蕊分项。",["consoleItems","consoleMairui"],exception("stop","任务中断","重开服务后，原排队项标明尚未发送，执行中项标记结果待核。旧任务无足够范围明细时需重新预览。",["consoleRuns","consoleRetry"])),
     step("read","汇总已处理和实际次数","list","更新中只表示还有排队或执行中的项目。已处理数量包含失败、暂停，整批是否还有未完成项需看各项状态。",["consoleResults","consoleRunUI"])
   ]
@@ -1703,14 +1704,14 @@ consoleGuide("quota","麦蕊证书与本机额度","北京时间",{
     column("limitB","另一证书上限","certificates[1].limit",100,"次","day","config","各证书上限分别展示，合计不代表某个任务能跨证书使用。"),
     column("usedB","另一证书已用","certificates[1].used",20,"次","day","usage","只统计该身份在本机本项目当日的发送计数。")
   ],stores:[{...record("config","额度定义","本机私有配置 → Certificate.limit","由服务校验证书配置及身份，页面仅收到展示信息。当前证书与原订单证书可以不同。",["quotaKeys","quotaLocal"]),tag:"本机配置"},consoleUsage,consoleLegacy,consoleItemRecord],
-  policy:[["计量","按北京时间自然日和证书身份逐次登记，个股页和控制台共用同一账本。预览、命中已存资料均不扣。"],["发送",stockTransport],...stockFailures,["额度不足","同单固定证书，重试用原证书。余量不足时暂停该渠道的剩余项目，不借用其他证书，其他来源仍可继续。"]],
+  policy:[["计量","新库按北京时间自然日与证书别名从 0 自动计数，校准可选。预览与读取缓存不扣额。"],["发送",stockTransport],...stockFailures,["额度不足","新库按配置顺序跳过用尽、未生效或过期证书。全部不可用时只暂停该来源。"]],
   waits:stockWaits,
   trial:{label:"示例甲显示还剩 5 次，另有 2 次旧账需要预留。",cases:[["只预览",0,"本次不发出请求。"],["首次失败后成功",2,"实际首发和重试各计一次。"],["需要四张表",3,"假设每表首发都成功，能再发送 3 次，第四项因预留旧账暂停。"]],note:"同一证书若还供其他工具使用，远端服务的实际剩余可能更低。"},
   flow:[
-    step("identity","识别本次证书","filecheck","只在本机校验私有配置。每张证书独立记账，原任务重试固定原证书。未配置、重复或失效时显示相应原因。",["quotaKeys","consoleStart"]),
-    step("request","发出前核额度并记账","send","在同一写事务核对已用和旧账预留。未超限才递增，控制台同步记到对应分项。服务不会轮换到另一张证书继续。",["stockLimit","finRequest","consoleMairui"],exception("retry","发送失败或额度暂停","网络短重试也要再次核对、再次计数。额度不足暂停该渠道。说明已发送次数和未完分表，其他资料单独处理。",["stockNet","stockLimit","consoleMairui"],"refresh")),
-    step("save","按证书和日期保存","db","当天用量与旧账分别存储。日界线后使用新日期键，保留原日期记录。",["quotaLocal","quotaOld"]),
-    step("read","显示本机预计余量","calc","每张证书取 max(0, 每日上限 − 今日已用)。各证书合计分列求和，旧账额外标示。最终可否发出还要检查当前账本和预留。",["quotaLocal","consoleQuotaUI","consolePlanUI"])
+    step("identity","识别本次证书","filecheck",storeStage+"按顺序检查证书有效期与本机剩余次数，账本不接收密钥。",["storeQuota"]),
+    step("request","发出前核额度并记账","send",storeStage+"在同一事务把一次预扣转为已用，更新实发次数并把本次证书别名写入 jobs.cert_alias。",["storeSend"],exception("retry","发送失败或额度暂停",storeStage+"已发送的请求失败不退，重发再计一次。未发出的预扣可以释放。",["storeSend","storeJobs"],"refresh")),
+    step("save","按证书和日期保存","db",storeStage+"北京时间零点后使用新日期，保留旧日期的记录。",["storeSchema","storeQuota"]),
+    step("read","读取本机预计余量","calc",storeStage+"有效证书按每日上限减去本机已用、校准偏移和预扣，最低为 0。",["storeQuota"])
   ]
 });
 

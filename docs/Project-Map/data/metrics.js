@@ -265,7 +265,7 @@ readings("finance","stock-query/finance",stockApi,["finUI","finCalc","stockRelea
   ["finance-yoy","收入同比","finance[].metrics[key=revenue].yoy","revenue prior","%","（本期 − 上年同期）÷ 上年同期 × 100。报表筛选不改变同比参照期。","上年同期为零、为负或任一期间缺资料时不算。",percentChange]
 ]);
 readings("filings","stock-query/finance",stockApi,["stockDirectory","stockDisclosure","stockLinksView"],[
-  ["filing-day","披露日","filings[].published","public","","按公司和报告版本取真正披露日期，区分 2025-12-31 的报告期末与 2026-03-25 的公开日。","只有日期且不能确认收盘前已知时，不能提前用于当日回看。",null,null]
+  ["filing-day","披露日","filings[].published","public","",storeStage+"回看先筛选观察时点已披露的记录，优先取披露时间最晚的版本，时间相同才比较版本号。报告期和取得时刻单独保存。","只知日期时收盘后才可用。披露日未知时不纳入历史回看。",null,null,{links:["storeHistory","storeOriginal"]}]
 ]);
 
 const listApi = "GET /api/stocks/catalog?query=示例&offset=0&include_etf=1";
@@ -482,17 +482,17 @@ readings("runs","data-console/runs",localSnapshot,["consoleRunUI","consoleRuns",
   ["run-usage","本单麦蕊用量","runs[].used","finance","次","逐项累加 used。示例财报用 3 次，行情不用麦蕊。包括实际发出的失败和重试。","不取预览估计，也不把别的任务用量加进来。",null,0],
   ["run-items","资料总数","runs[].items.length","count","项","按任务保存的各标的和资料组合计数，原订单与后续重试单分别列示。","未确认受理时先按原号查询。",null,0],
   ["run-dates","已补交易日","runs[].items[].dates","dates","日","更新记录列出真正补入的日期。财报或持仓对应报告期。","无新增或已复用不生成虚构的补入日期。",null,0],
-  ["run-retry","可重试","runs[].retry","retry","","读取服务核对未解决项、原窗口及对应证书后的布尔值，决定是否有重试入口。","提交结果不明、后续已处理或原范围不能还原时不能直接重试。",null,null,{links:["consoleRunUI","consoleRetry","consoleSend"]}]
+  ["run-retry","可重试","runs[].retry","retry","",storeStage+"按 jobs.retryable 标记可重试分项，明确失败当天可重试。新编号关联原记录并跳过失败缓存。","结果不明时先确认，已经成功的项不重试。",null,null,{links:["storeJobs","consoleRunUI"]}]
 ]);
 const localBalance = (limit,used)=>Math.max(0,limit-used);
-const noCertificate = "未配置或本机无法核对时显示说明。实际服务商余额可能受其他使用者影响。";
-readings("quota","data-console/quota",localSnapshot,["consoleQuotaUI","quotaLocal","stockLimit","quotaOld"],[
+const noCertificate = "本机没有当天记录时按已用 0 次计算。服务商余额还可能受其他程序影响。";
+readings("quota","data-console/quota",localSnapshot,["storeQuota","storeSend","consoleQuotaUI"],[
   ["quota-limit","每日上限","certificates[i].limit","limit","次","取该证书在本机配置的每日上限，不按合计数给单张证书分配。",noCertificate,null,0],
-  ["quota-used","今日已用","certificates[i].used","used","次","按北京时间自然日和真实证书身份取本机累计。多个入口共用同一记录。",noCertificate,null,0],
-  ["quota-remaining","预计剩余","certificates[i].remaining","limit used","次","max(0, 每日上限 − 今日已用)。此处没有扣减另行展示的旧账预留。",noCertificate,localBalance,0,{equation:(limit,used)=>"max(0, "+limit+" − "+used+")"}],
-  ["quota-legacy","旧账用量","legacy_used","legacy","次","单独读取当天无法归属具体证书的用量，判断能否继续发送时预留。","没有旧用量时为零，次日按新日期读取。",null,0],
-  ["quota-total","合计预计剩余","Σ certificates[i].remaining","limit used limitB usedB","次","分别取各证书的非负剩余再相加。总数仅供查看，同一任务不能自动借另一张证书的额度。",noCertificate,(a,b,c,d)=>localBalance(a,b)+localBalance(c,d),0],
-  ["quota-reserved","发送前可用量","certificate.remaining − legacy_used","limit used legacy","次","这是预览余量不足提示的依据。示例甲显示还剩 5 次，实际还要预留旧账 2 次，最多再发 3 次。","额度达到限制时暂停，其他来源继续办理。",(a,b,c)=>Math.max(0,a-b-c),0,{api:consoleScope,kind:"提示依据",links:["consolePlanUI","stockLimit","consoleMairui"]}]
+  ["quota-used","今日已用","certificates[i].used","used","次","新库按 cert_alias 和 beijing_date 累计 used。每次实际发送计一次，校准偏移 adjustment 单列。",noCertificate,null,0],
+  ["quota-remaining","预计剩余","certificates[i].remaining","limit used","次","有效证书取 max(0, 每日上限 − 已用 − 校准偏移 − 预扣)。本例新库校准偏移和预扣均为 0。",noCertificate,localBalance,0,{equation:(limit,used)=>"max(0, "+limit+" − "+used+")"}],
+  ["quota-legacy","旧账用量","legacy_used","legacy","次","仅旧接口样例使用该字段。新库没有旧账预留或首次核对要求。","新库按证书分别预扣。",null,0,{links:["quotaOld"]}],
+  ["quota-total","合计预计剩余","Σ certificates[i].remaining","limit used limitB usedB","次","本例两张证书都有效，校准和预扣均为 0。按各自剩余相加，发送时按配置顺序自动切换。",noCertificate,(a,b,c,d)=>localBalance(a,b)+localBalance(c,d),0],
+  ["quota-reserved","发送前可用量","certificate.remaining − legacy_used","limit used legacy","次","旧接口例子扣 2 次旧账后可发 3 次。新库只扣该证书自己的实际用量、校准偏移和未发送预扣。","遇到到期或额度用尽的证书，新库自动选择下一张。",(a,b,c)=>Math.max(0,a-b-c),0,{api:consoleScope,kind:"旧接口示例",links:["storeQuota","stockLimit"]}]
 ]);
 
 readings("pool-context","fund-flows/member",flowApi,["poolContextUI","poolContext","poolContextStore"],[
