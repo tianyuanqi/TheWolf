@@ -19,50 +19,20 @@ function featurePicker(readings, metric, rows) {
   return `<select class="wi-picker" aria-label="选择查看的指标">${options}</select>`;
 }
 
-function featureSources(guide, readings, metric) {
-  if (!guide.rows) {
-    const source = guideSource(guide.process);
-    return `<div class="wi-links">${source.calls.map(call =>
-      jump(sourceURL(source,"request",call.id),call.name)).join("")}
-      ${jump(sourceURL(source,"flow","request"),"请求次数试算")}</div>`;
-  }
-  const markets = readings.filter(m => m.name === metric.name);
-  const rows = guide.rows.map(([label,id,calls,note]) => {
-    const source = guideSource(id);
-    const target = markets.length > 1 && markets.find(m => m.source === id);
-    const name = target ? selectedLink(overviewURL(target),label,target === metric,"wi-market") : label;
-    const links = calls.map(key => {
-      const call = source.calls.find(c => c.id === key);
-      return `<a href="${sourceURL(source,"request",key)}" aria-label="${label} · ${call.name}">${call.name}</a>`;
-    });
-    return [name,`<div class="wi-calls">${links.join("")}</div>`,note];
-  });
-  return `<div class="wi-origins">${overviewTable("数据来源与接口",["资料","接口与示例","取值说明"],rows)}</div>`;
-}
-
-function featureRange(label) {
-  return overviewFold(`<span>${label}　<strong>${indexRange}</strong></span>`,
-    `<p>在 <code>history_config.py</code> 修改 <code>HISTORY_YEARS</code>，重启后端生效。首次下载和补齐历史按配置年限、上市或成立时间、可用交易日和本次范围查缺。年限不代表已下载完整。</p>${fileLinks(["years"])}`,
-    "wi-settings");
-}
-
-function featureCover(route, readings, metric) {
+function featureCover(route, inputs) {
   const {page,group,feature} = route;
-  const guide = feature.guide;
+  const {title,lead} = feature.guide;
   const category = Object.keys(page.groups).length > 1 ? `<small>${group}</small>` : "";
-  const heading = guide.title || "数据来源与接口";
+  const tree = feature.indexDaily ? '<a class="wi-tree" href="#overview/index/structure">查看功能全景</a>' : "";
   return `<section class="wi-cover"><div class="wi-inner">
-      ${overviewHeader(route,category)}
-      <div class="wi-section">
-        <div class="wi-bar wi-requests"><h2>${icon(guide.process ? feature.icon : "send")}${heading}</h2>
-          ${guide.years ? featureRange(guide.years) : ""}</div>
-        <p>${guide.lead}</p>
-      </div>
-      ${featureSources(guide,readings,metric)}
-    </div></section>`;
+    ${overviewHeader(route,category+tree)}
+    <div class="wi-section"><h2>${icon(feature.icon)}${title}</h2><p>${lead}</p></div>
+    <div class="wi-origins">${featureSources(inputs)}</div>
+    ${overviewFold(indexRange, '<p>在数据控制台的缓存与额度中选择年限。只影响下次读取和预览，不自动取数或清理历史。</p>' +
+      fileLinks(["webConsole","historyYears"]), "wi-settings")}
+  </div></section>`;
 }
 
-// 一项计算可能跨来源，按输入自身的来源生成字段与存储链接，保留原单位。
 function featureInputs(inputs) {
   const location = ({origin,field,store}) => {
     const key = store?.id || (field.metric ? "metric" : "price");
@@ -85,37 +55,8 @@ function featureInputs(inputs) {
   return `<div class="wi-inputs">${overviewTable("计算用到的字段和本地记录",[...headings,"合成输入"],rows)}${storage}</div>`;
 }
 
-function featureRules(guide, selected) {
-  if (!guide.rules) return "";
-  const variant = guide.rulesBySource?.[selected.id];
-  const source = variant ? selected : guideSource(guide.rules[1]);
-  const [title,...keys] = variant || [guide.rules[0],...guide.rules.slice(2)];
-  const rules = keys.map(key => {
-    const step = source.flow.find(s => s.id === key);
-    const link = s => `<a href="${sourceURL(source,"flow",s.id)}">${s.name}</a>`;
-    return [link(step), step.body + (step.branch ? `<p>${link(step.branch)}　${step.branch.body}</p>` : "")];
-  });
-  return overviewRules(title,rules,"filecheck");
-}
-
-function featureProcess(feature) {
-  const guide = feature.guide;
-  if (!guide.process) return "";
-  const source = guideSource(guide.process);
-  const policies = source.policy.filter(([name]) => guide.policies?.includes(name));
-  return overviewRun(source,feature.name) + (policies.length ? overviewRules("执行与异常处理",policies,"time") : "");
-}
-
-function featureOutline(route) {
-  return `<article class="wi-day wi-guide">
-    <section class="wi-cover"><div class="wi-inner">${overviewHeader(route)}</div></section>
-    <div class="wi-inner">${featureDetail(route)}</div>
-  </article>`;
-}
-
 function featureGuide(route,metric) {
   const {feature,key} = route;
-  const guide = feature.guide;
   const readings = metricList.filter(m => m.feature === key);
   const source = sourceFor(metric);
   const sample = sampleOf(source,metric);
@@ -124,21 +65,18 @@ function featureGuide(route,metric) {
   const equation = metric.equation?.(...inputs.map(i => i.value));
   const drill = (metric.via || []).map(id => {
     const target = metricList.find(m => m.id === id);
-    const href = target.dailyKey ? dailyURL(target) : routes.get(target.feature).feature.guide
-      ? overviewURL(target) : metricURL(target,"formula");
+    const href = overviewURL(target);
     return jump(href,"查看" + target.name);
   }).join("");
-  const picker = featurePicker(readings,metric,guide.rows);
-  const steps = guide.process ? guideSource(guide.process).flow : [];
-  const keys = [...new Set([...metric.links,...steps.flatMap(s => [...s.links,...(s.branch?.links || [])])])];
+  const picker = featurePicker(readings,metric);
+  const keys = [...new Set([...metric.links,...inputs.flatMap(i=>i.call.links)])];
   const details = `${overviewSteps(feature)}<p><strong>${feature.question}</strong>${feature.answer}</p>
     <nav class="wi-more" aria-label="相关资料">${relatedLinks(key)}${overviewDoc(feature)}</nav>${fileLinks(keys)}`;
   return `<article class="wi-day wi-guide wi-feature">
-    ${featureCover(route,readings,metric)}
+    ${featureCover(route,inputs)}
     <div class="wi-inner">
-      ${featureProcess(feature)}
       <section class="wi-rules">
-        <div class="wi-bar"><h2>${icon("calc")}${guide.process ? "读数与字段" : "计算规则"}</h2>${picker}</div>
+        <div class="wi-bar"><h2>${icon("calc")}计算规则</h2>${picker}</div>
         <div class="wi-calculation" aria-live="polite">
           <div><strong>${result}</strong><small>合成示例 · ${metric.name}</small></div>
           <div>${textHTML(metric.operation)}${equation ? `<small>${textHTML(equation)} ≈ ${result}</small>` : ""}</div>
@@ -147,7 +85,7 @@ function featureGuide(route,metric) {
         <p class="wi-note">${icon("minusCircle")}<span>${textHTML(metric.missing)}</span></p>
         ${drill ? `<div class="wi-links">${drill}</div>` : ""}
       </section>
-      ${featureRules(guide,source)}
+      ${overviewRules("核对要点",source.policy,"filecheck")}
       <section class="wi-trace">
         <div class="wi-bar"><h2>${icon("trace")}指标溯源</h2><small>${source.title} · ${metric.name}</small></div>
         ${dailyTrace(source,metric,sample,result)}

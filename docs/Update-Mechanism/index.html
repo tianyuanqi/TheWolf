@@ -16,14 +16,14 @@
   <main id="content" class="paper">
     <noscript>请开启浏览器 JavaScript，以便直接读取同目录内的文档清单。</noscript>
     <h1>数据更新机制</h1>
-    <p class="lede">打开行情页先读本地。只有确认下载、已启用的后台任务或单独执行的采集工具才可能发出外部请求。</p>
-    <div class="line"><h2 id="schedule">一天中的检查时间</h2>
+    <p class="lede">打开页面只读本地。更新目录、下载、更新、加载报告或重试由你手动发起。</p>
+    <div class="line"><h2 id="schedule">手动更新时怎样确定日期</h2>
       <div class="switches" id="calendar" role="group" aria-label="模拟交易日历">
         <button type="button" aria-pressed="true">交易日</button><button type="button" aria-pressed="false">非交易日</button>
       </div>
     </div>
     <section class="panel dotted" aria-labelledby="schedule">
-      <div class="axis-key"><span>北京时间 · 按先后排列</span><span>条件检查</span><span>日期边界</span></div>
+      <div class="axis-key"><span>北京时间 · 按先后排列</span><span>操作示例</span><span>日期边界</span></div>
       <div id="hours" role="group" aria-label="选择时间看条件"></div>
       <div id="explain" aria-live="polite"></div>
     </section>

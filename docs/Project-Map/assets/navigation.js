@@ -78,20 +78,16 @@ function selection(address) {
     const item = steps.find(step => step.id === tab)?.id ?? "display";
     return {view, metric, source, item, route: routes.get(metric.feature), title: source.title + " · " + metric.name + "溯源"};
   }
-  // 旧的指数量额书签落到日 K 的成交量读数，不再单独占用目录和全景节点。
-  const activity = byPage.get(view)?.find(r => r.feature.activity && r.feature.activity.id === id);
-  const route = activity ?? routes.get(view + "/" + id) ?? firstRoute;
+  const route = routes.get(view + "/" + id) ?? firstRoute;
   const structure = route.feature.indexDaily && tab === "structure";
-  const daily = route.feature.indexDaily && (dailyMetrics.find(m => m.id === (structure ? node : tab))
-    || dailyChoice(indexHistory[0].source, activity ? "volume" : "change"));
   const readings = route.feature.guide && metricList.filter(m => m.feature === route.key);
-  const guideMetric = readings && (readings.find(m => m.id === tab)
+  const guideMetric = readings && (readings.find(m => m.id === (structure ? node : tab))
     || readings.find(m => m.id === route.feature.guide.focus) || readings[0]);
-  return {view: "home", route, daily, guideMetric, structure, title: route.page.name + " · " + route.feature.name};
+  return {view: "home", route, guideMetric, structure, title: route.page.name + " · " + route.feature.name};
 }
 
-function renderContent({view, route, source, part, item, metric, daily, guideMetric, structure}) {
-  const reading = daily || guideMetric;
+function renderContent({view, route, source, part, item, metric, guideMetric, structure}) {
+  const reading = guideMetric;
   const linkedSource = source ?? (reading ? sourceFor(reading) : sourceForRoute(route.key));
   const lastMetric = metricList.find(m => m.id === visit.metric.split("/")[1]);
   const lastSource = visit.source.split("/")[1];
@@ -107,17 +103,6 @@ function renderContent({view, route, source, part, item, metric, daily, guideMet
   const previous = selection(visit.home.slice(1));
   const fromFeature = view === "source" && sourcesForRoute(previous.route.key).includes(source);
   if (!fromFeature) visit.home = "#" + route.key;
-  if (view === "source" && source.download && previous.daily && lastMetric?.dailyKey) {
-    const choice = dailyChoice(source, lastMetric.dailyKey, part === "request" ? item : "");
-    visit.home = dailyURL(choice);
-    if (lastMetric !== choice) visit.metric = metricURL(choice);
-  }
-  if (metric?.dailyKey && route.feature.indexDaily) visit.home = dailyURL(metric);
-  if (daily) {
-    visit.home = dailyURL(daily);
-    visit.metric = metricURL(daily);
-    visit.source = sourceURL(linkedSource, "request", dailyCall(linkedSource,daily));
-  }
   if (guideMetric || (metric && route.feature.guide)) visit.home = overviewURL(guideMetric || metric);
   if (guideMetric) {
     visit.metric = metricURL(guideMetric);
@@ -129,7 +114,7 @@ function renderContent({view, route, source, part, item, metric, daily, guideMet
   if (view === "home" && reading && !structure) {
     lastChosen.set(route.page.id,route.key);
     const expanded = previous.route === route ? all(".wi-step[open]").map(step=>step.dataset.step) : [];
-    spread.innerHTML = daily ? dailyView(route,daily) : overviewGuide(route,guideMetric);
+    spread.innerHTML = overviewGuide(route,guideMetric);
     all(".wi-step").forEach(step => step.open = expanded.includes(step.dataset.step));
     $(".wi-picker").addEventListener("change", e => { location.hash = e.target.value; });
   } else if (view === "home" && structure) {
@@ -140,11 +125,6 @@ function renderContent({view, route, source, part, item, metric, daily, guideMet
     spread.replaceChildren();
     showFeature(route);
     setZoom(zoom);
-  } else if (view === "home") {
-    // 只登记了功能、尚无指标的条目也可以直接阅读原有步骤和关联文档。
-    lastChosen.set(route.page.id,route.key);
-    if (targetMetric) visit.metric = metricURL(targetMetric);
-    spread.innerHTML = featureOutline(route);
   } else if (view === "source") {
     visit.source = sourceURL(source, part, item);
     const tabs = selectedTabs.get(source.id) ?? {};
@@ -152,8 +132,6 @@ function renderContent({view, route, source, part, item, metric, daily, guideMet
     selectedTabs.set(source.id, tabs);
     const origin = fromFeature && previous.route.feature.guide?.focus ? previous.guideMetric : null;
     spread.innerHTML = sourceView(source, part, item, visit.metric, tabs, origin);
-    bindGapDemo(source);
-    bindTrial(source);
   } else {
     visit.metric = metricURL(metric, item);
     spread.innerHTML = metricView(metric, item, visit.source);
@@ -161,7 +139,6 @@ function renderContent({view, route, source, part, item, metric, daily, guideMet
   if (view === "home" && !structure) {
     spread.querySelector(".wi-day > .wi-inner").insertAdjacentHTML("beforeend", checkDetails(route));
   }
-  watchChart(metric || reading);
   for (const a of all("[data-view]")) {
     a.setAttribute("href", visit[a.dataset.view]);
     if (a.dataset.view === view) a.setAttribute("aria-current", "page");
@@ -217,7 +194,7 @@ function showSelection() {
   const inDetail = active.closest(".wx-area");
   const plotTop = $(".wx-plot")?.scrollTop || 0;
   current = selection(location.hash.slice(1));
-  const {view, route, title, part, item, daily, structure} = current;
+  const {view, route, title, part, item, structure} = current;
   const home = view === "home";
   const showTree = home && structure;
   const changed = before?.view !== view;

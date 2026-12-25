@@ -1,6 +1,6 @@
 # TheWolf 编码规范
 
-2026-12-25 修订（R0）。适用于新增与重构代码，按单人单机研究工具复杂度制定，追求清晰、简单、好维护。业务与金融要求见 [业务约束](Business-Constraints.md)，协作流程见 [AGENTS.md](../AGENTS.md)；旧版见 [规则归档](archive/rules-20261225/Coding-Standards.md.txt)。
+2026-12-26 修订（R5）。[清理前正文](archive/r5-20261226/Coding-Standards.md.txt) · 适用于新增与重构代码，按单人单机研究工具复杂度制定，追求清晰、简单、好维护。业务与金融要求见 [业务约束](Business-Constraints.md)，协作流程见 [AGENTS.md](../AGENTS.md)；旧版见 [规则归档](archive/rules-20261225/Coding-Standards.md.txt)。
 
 ## 1. 职责与可读性
 
@@ -16,7 +16,7 @@
 ## 3. 类型、契约与校验
 
 - Python 核心业务使用类型标注与明确的数据模型（如 Pydantic/dataclass），不长期用无约束字典传递核心金融事实。
-- **FastAPI + Pydantic 为单一接口权威**：通过脚本自动导出精简 OpenAPI 与前端 TypeScript 类型，不手改生成物；不再要求手写维护 `contracts/openapi.yaml` 或兼容历史 `Accept` profile。
+- **FastAPI + Pydantic 为单一接口权威**：通过脚本自动导出精简 OpenAPI 与前端 TypeScript 类型，不手改生成物。改动路由或模型后用 `npm run generate:web` 生成，`npm run check:web` 核对。
 - 外部输入、接口响应与金融字段边界必须执行运行时校验（单位、日期、身份、缺失与零值区分）；TypeScript 类型断言 `as` 不能代替外部响应校验。
 
 ## 4. 异常、日志与配置

@@ -1,6 +1,6 @@
 # 当前架构（方案 1 · 关系型干净底座）
 
-2026-12-25 修订（R4）。[请求节流前正文](archive/r4-throttle-20261225/Architecture-V0.1.md.txt) · [首次试运行前正文](archive/r4-trial-20261225/Architecture-V0.1.md.txt) · [接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
+2026-12-26 修订（R5）。[清理前正文](archive/r5-20261226/Architecture-V0.1.md.txt) · [请求节流前正文](archive/r4-throttle-20261225/Architecture-V0.1.md.txt) · [首次试运行前正文](archive/r4-trial-20261225/Architecture-V0.1.md.txt) · [接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
 
 ## 总体架构
 
@@ -9,7 +9,7 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 - [启动脚本](../apps/desktop/scripts/start_web.mjs)管理两个进程。[后端](../python/run_web.py)先绑定 `127.0.0.1:8000`，成功后才初始化新库、回收中断任务。[Vite](../apps/desktop/vite.config.ts)固定监听 `127.0.0.1:5173`，代理同源 `/api/`。后端限定本机 Host 和浏览器来源。前端使用 Vite 热更新，后端手动重启。
 - [本机入口](../python/src/pmi/web/local.py)只使用 `.local-data/thewolf-v1/`，不读取旧库配置。启动读取证书清单元数据。仅当明确请求即将发往麦蕊 HTTPS 地址时，才按当次选定的别名读取对应凭据。文件不可用时释放预扣，记录原因，保留其他资料的访问。详见[本机配置](../README.md#数据控制台与麦蕊证书)。
 - [工作台](../apps/desktop/src/App.tsx)用一次 `GET /api/health` 读取 `instance_id`、`db_id`、`schema_version`、`writable`。四页共用[本机客户端](../apps/desktop/src/web/client.ts)，无版本请求头、旧契约校验或特殊验收载荷。浏览器不直接访问库和原件。
-- [FastAPI 路由](../python/src/pmi/web/__init__.py)以[输入与输出模型](../python/src/pmi/web/models.py)和服务已有的数据类定义契约，十进制数以字符串输出。[自动导出](../tools/contracts/web.mjs)生成 [OpenAPI](../contracts/web.openapi.json) 和 [TS 类型](../apps/desktop/src/web.d.ts)。导出只构造路由，不启动服务器、不初始化数据库、不读取本机清单。新入口不导入旧 `api.py`、`http_contract` 或 `market_data`。
+- [FastAPI 路由](../python/src/pmi/web/__init__.py)以[输入与输出模型](../python/src/pmi/web/models.py)和服务已有的数据类定义契约，十进制数以字符串输出。[自动导出](../tools/contracts/web.mjs)生成 [OpenAPI](../contracts/web.openapi.json) 和 [TS 类型](../apps/desktop/src/web.d.ts)。导出只构造路由，不启动服务器、不初始化数据库、不读取本机清单。[统一检查](../README.md#验证入口)比对生成结果。
 - 读取覆盖总览、观察池、统一搜索、自选与最近浏览、股票与 ETF 详情、缓存缺口、余额、设置和更新记录。写入偏好、可选校准和设置不取数。手动下载、更新、加载报告或重试先持久化任务范围，返回 HTTP 202 和记录号。批量与历史补缺在确认时复查标的范围及起止日期，执行时再查实际缺口。
 - 单个工作线程按顺序执行已提交的任务，无后台调度器。[顶部任务条](../apps/desktop/src/web/Jobs.tsx)与[控制台](../apps/desktop/src/web/Console.tsx)通过 `POST /api/updates/{job_id}/cancel` 取消指定父单。排队时立即取消，旧队列按记录号和入队时间跳过失效项。运行中单独设置该任务的 `Event`，在途请求落库后停止后续分页、报告和其他分项。接口先返回 `cancelling`，结束后返回 `cancelled`，此时可重试。
 - 沿用结构版本 2。主动取消保留 `incomplete` 与固定原因“用户手动取消”，重试只续原范围内未完成项。服务退出使用全局停止信号，排队和中断任务标为未完成。意外退出由下次启动回收，不自动发送。
@@ -23,10 +23,10 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 | 分层 | 表名 | 职责与核心字段 |
 |---|---|---|
 | **基础设施（5 张）** | `store_meta` | 库 ID、schema 版本、创建时间、配置摘要 |
-| | `original_object` | 原件留底：脱敏参数、来源、SHA-256、取得时间、压缩正文或文件引用（按内容去重） |
+| | `original_object` | 原件留底：脱敏参数、来源、SHA-256、取得时间、压缩正文（按内容去重） |
 | | `jobs` | 主任务与分项共用，记录类型、标的、范围、状态、进度、失败原因、预计与实发次数、最近实发证书别名及重试标记。按 `parent_id` 和 `created_at` 分别建立索引 |
 | | `quota_usage` | 多证书自动账本：`(cert_alias, beijing_date)` 主键、默认从 `0` 自动累加、预扣数、可选人工校准偏移量、有效期元数据（不存密钥） |
-| | `user_prefs` | 自选、最近浏览、统一年限（3/5/10 年）、四只核心 ETF 观察池配置、UI 偏好 |
+| | `user_prefs` | 自选、最近浏览、统一年限（3/5/10 年） |
 | **目录（2 张）** | `stock_catalog` | `(market, code)` 主键、简称、拼音缩写、上市状态、来源批次、更新时间 |
 | | `etf_catalog` | `(market, code)` 主键、麦蕊原名、交易所简称/扩位简称（仅搜索）、管理人、跟踪指数、更新时间 |
 | **业务事实（8 张）** | `stock_daily_price` | 个股不复权日 K：开/高/低/收/前收/成交量(手)/成交额(元)/`sf` 停牌标记 + 版本与来源 |
@@ -45,7 +45,7 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 
 ## 数据保存、读取、任务与额度流
 
-[业务入口](../python/src/pmi/services/__init__.py)显式接收新库目录、发送端和证书元数据。启动回收中断任务，用户手动发起操作时才[查缺](../python/src/pmi/services/planning.py)并[执行](../python/src/pmi/services/runner.py)。无定时调度。每个[来源请求](../python/src/pmi/sources/core.py)独立提交，辅源失败不回滚主源。凭据仅在 HTTPS 发送时按别名注入。`store`、`sources` 和 `services` 均独立于旧市场数据包。[精简前正文](archive/r3-20261225/Architecture-V0.1.md.txt)。
+[业务入口](../python/src/pmi/services/__init__.py)显式接收新库目录、发送端和证书元数据。启动回收中断任务，用户手动发起操作时才[查缺](../python/src/pmi/services/planning.py)并[执行](../python/src/pmi/services/runner.py)。无定时调度。每个[来源请求](../python/src/pmi/sources/core.py)独立提交，辅源失败不回滚主源。凭据仅在 HTTPS 发送时按别名注入。[精简前正文](archive/r3-20261225/Architecture-V0.1.md.txt)。
 
 [个股估值](../python/src/pmi/services/stock.py)只用麦蕊不复权收盘与实际生效股本。日常页面读取最新入库数据，仍保留原始披露时间和修订版本。ETF 默认更新只取净值、档案、场内日线、份额和管理人净值补缺。`load_reports` 独立查公告和解析报告，单只和四只核心 ETF 共用[日值与机构持仓计算](../python/src/pmi/services/etf.py)。
 
@@ -70,7 +70,7 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 
 - **控制台**通过[单条 SQL](../python/src/pmi/services/console.py)盘点目录、事实、年限与分项结果，再按统一交易日历列出缺日和报告期。额度直接读 `quota_usage`，校准可选。单只和批量手动更新共用队列。
 - **单只 ETF 与观察池分离**。任意目录 ETF 均可下载已支持的资料。大资金动向观察池独立限定在四只核心 ETF（`510050`/`510300`/`510500`/`512100`），两页共享 `etf_daily_fact`。清单返回 `can_update`，控制台单行操作和批量预览共用这个判断。已缓存的观察池 ETF 即使还没有目录名称，也能按代码更新。
-- **过渡与退役**：R1–R4 在新目录并行构建并与旧工作库隔离；R4 本人真实试运行验收通过后，在 R5 统一删除 4 代退役代码（PDF 扫描器、旧 v2 爬虫/迁移、停用美债、`handoff` 验收层）及旧库，推送干净 GitHub 基线。
+- **数据边界**。旧服务、手写契约、旧验收脚本和美债代码已退役。旧工作库、验收库与美债历史数据保留在本机。ETF 定期报告仍用 `pdfplumber` 按需解析。[系统架构图](System-Architecture/index.html) · [数据模型](Data-Model-V0.1.md)
 
 ## 历史架构文档归档定位
 

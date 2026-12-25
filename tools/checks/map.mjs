@@ -32,7 +32,7 @@ export function loadMap() {
   }
   return runInContext(`({routes, byPage, sourceList, metricList, evidenceFiles, evidencePath, testFile,
     allMetricFields, traceInputs, traceSteps, sampleOf, checkDetails, acceptanceAnchor, sourceView,
-    dailyView, overviewGuide, featureDetail, projectDocs})`, context);
+    metricView, overviewGuide, featureDetail, projectDocs})`, context);
 }
 
 function unique(rows, label) {
@@ -65,13 +65,6 @@ function* sourceViews(map, source, parts) {
   }
 }
 
-function* readingViews(map, route, readings) {
-  for (const m of readings) {
-    if (route.feature.indexDaily && m.dailyKey) yield map.dailyView(route, m);
-    if (route.feature.guide) yield map.overviewGuide(route, m);
-  }
-}
-
 function checkCode(map) {
   const files = new Map();
   for (const [key, [file, symbol]] of Object.entries(map.evidenceFiles)) {
@@ -82,27 +75,8 @@ function checkCode(map) {
   }
 }
 
-function checkGuide(key, feature, sources, metrics) {
-  const guide = feature.guide;
-  if (!guide || guide === true) return;
-  requireItem(metrics.get(guide.focus)?.feature === key, key + " 默认指标无效 " + guide.focus);
-  for (const [, id, calls] of guide.rows ?? []) {
-    for (const call of calls) requireItem(sources.get(id)?.calls?.some(c => c.id === call),
-      `${key} 接口不存在 ${id}/${call}`);
-  }
-  const checkSteps = (id, steps) => {
-    for (const step of steps) requireItem(sources.get(id)?.flow.some(s => s.id === step),
-      `${key} 流程节点不存在 ${id}/${step}`);
-  };
-  if (guide.rules) checkSteps(guide.rules[1], guide.rules.slice(2));
-  for (const [id, rules] of Object.entries(guide.rulesBySource ?? {})) checkSteps(id, rules.slice(1));
-  if (guide.process) {
-    const src = sources.get(guide.process);
-    requireItem(src, key + " 来源不存在 " + guide.process);
-    for (const name of guide.policies ?? []) {
-      requireItem(src.policy.some(([label]) => label === name), key + " 策略不存在 " + name);
-    }
-  }
+function checkGuide(key, feature, metrics) {
+  requireItem(metrics.get(feature.guide.focus)?.feature === key, key + " 默认指标无效");
 }
 
 function checkSource(source, sources, routes, registry) {
@@ -136,9 +110,10 @@ export function checkMap(map, link) {
   const hashes = new Set(routes.keys());
   const links = new Set();
   function collect(html) {
-    for (const [, href] of html.matchAll(/\bhref="([^"]+)"/g)) links.add(href);
+    for (const [, href] of html.matchAll(/(?:\bhref|<option value)="([^"]+)"/g)) links.add(href);
   }
   checkCode(map);
+  const endpoints = JSON.parse(read("contracts/web.openapi.json")).paths;
   for (const s of sources.values()) {
     const parts = checkSource(s, sources, routes, registry);
     for (const key of codeKeys(s)) requireItem(Object.hasOwn(map.evidenceFiles, key), s.id + " 未知源码标识 " + key);
@@ -151,6 +126,8 @@ export function checkMap(map, link) {
     for (const html of sourceViews(map, s, parts)) collect(html);
   }
   for (const m of metrics.values()) {
+    const [method, url] = m.api.split(" ");
+    requireItem(endpoints[url.split("?")[0]]?.[method.toLowerCase()], m.id + " 未登记接口 " + m.api);
     const s = sources.get(m.source);
     requireItem(routes.has(m.feature) && s, m.id + " 功能或来源无效 " + m.feature + " / " + m.source);
     requireItem(s.fields.some(f => f.id === m.field), m.id + " 主字段不存在 " + m.field);
@@ -163,13 +140,10 @@ export function checkMap(map, link) {
       for (const step of steps) {
         hashes.add("metric/" + m.id + "/" + step.id);
         for (const key of step.links) requireItem(Object.hasOwn(map.evidenceFiles, key), "未知源码标识 " + key);
-        collect(step.body());
+        collect(map.metricView(m, step.id));
       }
       if (routes.get(m.feature).feature.guide) hashes.add(m.feature + "/" + m.id);
-      if (m.dailyKey) {
-        hashes.add(s.feature + "/" + m.id);
-        hashes.add(s.feature + "/structure/" + m.id);
-      }
+
     } catch (error) {
       throw new Error(`指标 ${m.id} 溯源失败（${map.allMetricFields(m)}）${error.message}`);
     }
@@ -182,14 +156,13 @@ export function checkMap(map, link) {
       key + " 检查项重复");
     for (const name of f.tests) tests.add(localFile(map.testFile(name)));
     for (const other of f.alsoCheck) requireItem(other !== key && routes.has(other), key + " 关联路径无效 " + other);
-    checkGuide(key, f, sources, metrics);
+    checkGuide(key, f, metrics);
     const readings = metricList.filter(m => m.feature === key);
     requireItem(readings.length, key + " 缺少对应指标");
-    if (f.activity) hashes.add(route.page.id + "/" + f.activity.id);
     if (f.indexDaily) hashes.add(key + "/structure");
     collect(map.featureDetail(route));
     collect(map.checkDetails(route));
-    for (const html of readingViews(map, route, readings)) collect(html);
+    for (const metric of readings) collect(map.overviewGuide(route, metric));
   }
   collect(map.projectDocs());
   for (const href of links) link(mapFile, href, hashes);

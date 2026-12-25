@@ -8,7 +8,7 @@
 
 - 开工先看[协作规则与 8 条工程底线](AGENTS.md)和[当前状态](docs/status.md)。按[自主边界](AGENTS.md#自主边界)执行，推送、合并主分支和删分支均须本人明确授权。
 - 涉及产品或金融行为，查 [PRD](docs/PRD-V0.1.md) 和[业务约束](docs/Business-Constraints.md)。涉及外部数据，查[麦蕊优先数据源总表](docs/Data-Sources-V0.1.md#数据源清单)。
-- 方案 1 阶段由本地 FastAPI/Pydantic 定义接口并自动导出精简 OpenAPI 与 TS 类型，禁止手改生成物；旧版手写契约与历史规则快照见[归档说明](docs/archive/rules-20261225/README.md)。源码与合成夹具纳入版本管理，审查报告、截图、日志、原件、真实数据和私有配置仅在本地保全。
+- 由本地 FastAPI/Pydantic 定义接口并自动导出精简 OpenAPI 与 TS 类型，禁止手改生成物。[清理前的启动说明](docs/archive/r5-20261226/README.md.txt)仅供历史追溯。源码与合成夹具纳入版本管理，审查报告、截图、日志、原件、真实数据和私有配置仅在本地保全。
 
 <a id="固定验收与日常入口"></a>
 
@@ -22,11 +22,11 @@
 
 也可分两个终端启动。先运行 `npm --prefix apps/desktop run backend`（[后端入口](python/run_web.py)，固定 `127.0.0.1:8000`），再运行 `npm --prefix apps/desktop run frontend`（固定 `127.0.0.1:5173`）。[工作台](apps/desktop/src/App.tsx)通过同源 `/api/` 访问后端。唯一的连接检查为 [GET /api/health](http://127.0.0.1:8000/api/health)，返回本次启动 ID、数据库 ID、结构版本与可写状态。
 
-### 启动配置和旧入口
+### 启动配置
 
-新版只创建或复用仓库下的 `.local-data/thewolf-v1/thewolf-v1.sqlite3`。不加载旧应用配置，不扫描、迁移或清理其他数据库。重启保留自选、最近浏览、额度、资料和更新记录。中断任务标为未完成，等待手动重试。
+本地服务只创建或复用仓库下的 `.local-data/thewolf-v1/thewolf-v1.sqlite3`。不加载旧应用配置，不扫描、迁移或清理其他数据库。重启保留自选、最近浏览、额度、资料和更新记录。中断任务标为未完成，等待手动重试。
 
-`start`、`start:fixed` 和 `dev` 均使用[新版启动脚本](apps/desktop/scripts/start_web.mjs)。旧 Python 入口、旧接口和旧验证命令只供历史追溯，见[切换前说明](docs/archive/r4-20261225/README.md.txt)。
+`start`、`start:fixed` 和 `dev` 均使用[同一启动脚本](apps/desktop/scripts/start_web.mjs)。
 
 ## 行情与资料更新
 
@@ -57,23 +57,15 @@
 
 ## 验证入口
 
-从仓库根目录运行。以下测试只使用临时库和合成回包，不需要启动固定端口或配置真实证书。
+在仓库根目录运行 `npm run check`。使用已有的 `python/.venv`、`apps/desktop/node_modules` 和 `tools/contracts/node_modules`。测试只使用临时库和合成回包，无需启动日常服务、配置真实证书或下载依赖。
 
-```sh
-PYTHONPATH=python/src python/.venv/bin/python -B -S -m unittest discover -s python/tests -p 'test_store*.py'
-PYTHONPATH=python/src python/.venv/bin/python -B -m unittest discover -s python/tests -p 'test_sources*.py'
-PYTHONPATH=python/src python/.venv/bin/python -B -m unittest discover -s python/tests -p 'test_services*.py'
-PYTHONPATH=python/src python/.venv/bin/python -B -m unittest discover -s python/tests -p 'test_web*.py'
-npm run check:web
-npm --prefix apps/desktop run typecheck
-npm --prefix apps/desktop run build
-npm --prefix apps/desktop run test:web
-npm run check:docs
-git diff --check
-```
+[统一检查](tools/checks/run.mjs)依次执行四组 Python 单测（store、sources、services、web）、`npm run check:web`、前端 `typecheck` 与 `build`、可用时的 `test:web`、`npm run check:docs`，最后检查工作区与暂存区的 Git 差异格式。任一步失败即停止。
 
+- 可单独运行 `npm run check:docs` 检查现行文档、项目地图、验收关联及检查脚本自身。找到浏览器工具时一并打开离线地图和三份配套图解。
+- 本机已安装 Playwright 和 Chrome 或 Chromium 时，可用 `WOLF_PLAYWRIGHT_MODULE` 指向含 `index.mjs` 的 Playwright 包目录，用 `WOLF_BROWSER_EXECUTABLE` 指向浏览器可执行文件。在项目外安装时先导出这两个变量。统一入口未定位到工具会明确提示跳过浏览器部分。
+- 单独验四页时，先运行 `npm --prefix apps/desktop run build`，再运行 `npm --prefix apps/desktop run test:web`。独立测试需要能找到上述工具。
 - [Web 单测](python/tests/test_web.py)在进程内通过 ASGI 调用 FastAPI，执行启动和退出流程。直接使用项目虚拟环境，无需监听端口或额外配置。
-- [浏览器测试](apps/desktop/scripts/web.test.mjs)使用上一步构建的页面、[临时后端](python/tests/web_browser.py)与随机回环端口。使用已有 Playwright 和 Chromium，若位于项目外，分别用 `WOLF_PLAYWRIGHT_MODULE` 指定含 `index.mjs` 的 Playwright 包目录，用 `WOLF_BROWSER_EXECUTABLE` 指定本机 Chrome 可执行文件。
+- [浏览器测试](apps/desktop/scripts/web.test.mjs)使用上一步构建的页面、[临时后端](python/tests/web_browser.py)与随机回环端口。
 - 修改 [Web 路由](python/src/pmi/web/__init__.py)或[响应模型](python/src/pmi/web/models.py)后运行 `npm run generate:web`。用仓库已有的 `tools/contracts/node_modules` 生成 [OpenAPI](contracts/web.openapi.json) 和 [TypeScript 类型](apps/desktop/src/web.d.ts)。`npm run check:web` 只比对，不改文件。
 
 ## 运行与排错
@@ -84,12 +76,12 @@ git diff --check
 
 ### 热更新
 
-前端使用 Vite 的开发热更新。后端改动等当前更新结束后重启生效。没有 AST 热替换。
-
-<a id="美债日常更新"></a>
+前端使用 Vite 的开发热更新。后端改动等当前更新结束后重启生效。
 
 ## 文档导航
 
 [项目地图](docs/Project-Map/index.html) · [产品需求](docs/PRD-V0.1.md) · [架构](docs/Architecture-V0.1.md) · [来源](docs/Data-Sources-V0.1.md) · [业务约束](docs/Business-Constraints.md) · [验收清单](docs/Acceptance-Checklist.md) · [编码规范](docs/Coding-Standards.md) · [路线图](docs/Roadmap-Tree.md) · [当前进度与授权](docs/status.md#progress)
 
-美债与旧盘后任务已停用，历史说明见[切换前文档](docs/archive/r4-20261225/README.md.txt)。现行命令以上述入口为准。
+[功能结构](docs/Functional-Structure.md) · [数据模型](docs/Data-Model-V0.1.md) · [系统架构图](docs/System-Architecture/index.html) · [更新机制](docs/Update-Mechanism/index.html) · [指标对照](docs/Metric-Comparison/index.html) · [异常排查](docs/Troubleshooting.md)
+
+美债代码已退役，旧工作库、验收库和美债历史数据保留在本机，由本人日后自行处理。

@@ -2,7 +2,7 @@
 #wolf-atlas .axis-key span:first-child {margin-right:auto}
 #wolf-atlas .axis-key span+span:before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--wm-blue);margin-right:5px;vertical-align:1px}
 #wolf-atlas .axis-key span:last-child:before {background:var(--wm-amber);border-radius:1px;transform:rotate(45deg)}
-#wolf-atlas #hours {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));padding:10px 6px 14px}
+#wolf-atlas #hours {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:10px 6px 14px}
 #wolf-atlas #hours button {display:grid;justify-items:center;align-items:center;gap:5px;--mark:var(--wm-blue);padding:5px 0;position:relative;isolation:isolate}
 #wolf-atlas #hours button.limit {--mark:var(--wm-amber)}
 #wolf-atlas #hours button strong {font-size:16px;font-weight:650;letter-spacing:.2px}
