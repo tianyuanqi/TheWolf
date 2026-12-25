@@ -460,10 +460,10 @@ readings("history","data-console/history",consoleGet,["webConsole","r3Plan","r3I
   ["history-years","统一年限","years","years","年","四页共用 3、5、10 年。","设置不触发更新。",null,0,{api:"GET /api/settings"}]
 ]);
 readings("runs","data-console/runs","GET /api/updates",["webTasks","r4Cancel","r3Retry","storeJobs"],[
-  ["run-processed","已完成项目","completed","done","项","每项只看最后一次尝试。","失败和暂停不算完成。",null,0],
+  ["run-processed","已完成项目","completed","done","项","每项只看最后一次尝试。","失败、暂停及因来源暂停跳过的请求均不算完成。",null,0],
   ["run-usage","本单麦蕊用量","sent_requests","used","次","逐项累加本单实际发送次数。","含失败和重试。",null,0],
-  ["run-items","分项总数","total","count","项","按实际任务进度读取。","分页或补充项可改变总数。",null,0],
-  ["run-retry","可重试","retryable","retry","","按原范围重查，明确失败可立即重试。取消中等待当前请求保存，已取消或停机中断的任务均可续办。","不重发已完成分项。",null,null]
+  ["run-items","分项总数","total","count","项","按实际任务进度读取。","分页或补充项可改变总数。来源暂停时保留计划总数。",null,0],
+  ["run-retry","可重试","retryable","retry","","按原范围重查，明确失败可立即重试。取消中等待当前请求保存，取消、停机中断或来源暂停后均可续办。","重试时清零连续断连计数，不重发已完成分项。",null,null]
 ]);
 const localBalance = (limit,used)=>Math.max(0,limit-used);
 const noCertificate = "本机没有当天记录时按已用 0 次计算。";

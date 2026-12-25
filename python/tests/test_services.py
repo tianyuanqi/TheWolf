@@ -46,8 +46,8 @@ class Isolated(unittest.TestCase):
         self.net.assert_not_called()
         self.assertFalse(self.unexpected, self.unexpected)
 
-    def start(self, certs=CERTS):
-        return Services(self.root, self.send, certs, clock=lambda: self.at, accounts={"甲": "合成账户"})
+    def start(self, certs=CERTS, *, wait=lambda wake, seconds: wake.is_set()):
+        return Services(self.root, self.send, certs, clock=lambda: self.at, accounts={"甲": "合成账户"}, wait=wait)
 
     def send(self, req, alias):
         self.calls.append((req.source, req.target, req.params, alias))

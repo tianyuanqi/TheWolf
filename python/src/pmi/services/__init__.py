@@ -14,7 +14,7 @@ from pmi.store.database import BEIJING, beijing
 from . import catalog, console, etf, finance, overview, stock
 from .common import closed_day, history_start, years
 from .planning import Work, requests_for
-from .runner import Receipt, Runner, Send, receipt
+from .runner import Receipt, Runner, Send, Shutdown, Wait, receipt
 
 
 @dataclass(frozen=True)
@@ -34,7 +34,8 @@ class Services:
     """单机单队列。路径、发送端与证书元数据由本地调用方提供，不读取私有配置。"""
 
     def __init__(self, root: Path, send: Send, certificates: Sequence[quota.Certificate] = (), *,
-                 accounts: Mapping[str, str] | None = None, clock: Callable[[], datetime] | None = None):
+                 accounts: Mapping[str, str] | None = None, clock: Callable[[], datetime] | None = None,
+                 wait: Wait = Event.wait):
         self.root = root
         self.clock = clock or (lambda: datetime.now(BEIJING))
         self.certificates = tuple(certificates)
@@ -44,8 +45,8 @@ class Services:
             self.recovered = jobs.recover_interrupted(db)
         self.recovered += self.cancel_queued()
         self._queue = Lock()
-        self.stopping = Event()
-        self._runner = Runner(root, send, self.certificates, self.clock, self.stopping)
+        self.stopping = Shutdown()
+        self._runner = Runner(root, send, self.certificates, self.clock, self.stopping, wait)
 
     def cancel_queued(self) -> int:
         """正常退出或中断恢复时，保留未执行任务的原范围供人工续办。"""

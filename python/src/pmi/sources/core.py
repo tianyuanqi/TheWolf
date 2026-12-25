@@ -5,6 +5,8 @@ import json
 import sqlite3
 import zlib
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
@@ -21,6 +23,24 @@ from pmi.store.originals import save_original
 from .fields import Incomplete, Invalid, ShortPage, check, day
 
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+_connections = ContextVar[dict[tuple[str, int], HTTPSConnection] | None]("https_connections", default=None)
+
+
+@contextmanager
+def https_session():
+    """一笔任务只在自己的执行上下文中复用连接，独立调用 https 仍然用完即关。"""
+    connections = {}
+    token = _connections.set(connections)
+    try:
+        yield
+    finally:
+        _connections.reset(token)
+        for conn in connections.values():
+            conn.close()
+
+
+class SourceUnavailable(Invalid):
+    """服务端限流、暂不可用或连接中断，供任务按来源统计连续次数。"""
 
 
 @dataclass(frozen=True)
@@ -70,6 +90,7 @@ class Result:
     pages: int = 1
     archive_date: date | None = None
     available_from: date | None = None
+    source_unavailable: bool = False
 
 
 def request_scope(params: dict | str) -> str:
@@ -136,9 +157,10 @@ def _redirect_hint(request: Request, location: str | None) -> str:
 def _response_body(response, request: Request) -> bytes:
     """对有无长度声明的响应都限制读取量，截断数据不得进入原件池。"""
     if response.status != 200:
-        hint = _retry_after(response.getheader("Retry-After")) if response.status in (429, 503) else ""
-        if response.status == 302:
-            hint = _redirect_hint(request, response.getheader("Location"))
+        if response.status in (429, 503):
+            hint = _retry_after(response.getheader("Retry-After"))
+            raise SourceUnavailable(f"来源返回 HTTP {response.status}{hint}")
+        hint = _redirect_hint(request, response.getheader("Location")) if response.status == 302 else ""
         raise Invalid(f"来源返回 HTTP {response.status}{hint}")
     length = response.getheader("Content-Length")
     if length is not None:
@@ -149,9 +171,10 @@ def _response_body(response, request: Request) -> bytes:
     try:
         raw = response.read(MAX_RESPONSE_BYTES + 1)
     except IncompleteRead:
-        raise Invalid("来源响应截断，未收到完整正文") from None
+        raise SourceUnavailable("来源响应截断，未收到完整正文") from None
     check(len(raw) <= MAX_RESPONSE_BYTES, "响应正文超过 16 MiB 上限")
-    check(length is None or len(raw) == length, "来源响应截断或正文与 Content-Length 不符")
+    if length is not None and len(raw) != length:
+        raise SourceUnavailable("来源响应截断或正文与 Content-Length 不符")
     if (response.getheader("Content-Encoding") or "").strip().lower() == "gzip":
         # Content-Length 对应压缩后的传输字节。解压时最多多读一个字节判断是否超限。
         try:
@@ -198,17 +221,26 @@ def https(request: Request, alias: str | None, *, credential: Callable[[str], st
         headers["Referer"] = request.referer
     if request.body is not None:
         headers["Content-Type"] = request.content_type
-    conn = HTTPSConnection(url.hostname, url.port, timeout=30)
+    connections = _connections.get()
+    endpoint = url.hostname, url.port or 443
+    conn = connections.pop(endpoint, None) if connections is not None else None
+    if conn is None:
+        conn = HTTPSConnection(*endpoint, timeout=30)
     try:
         conn.request("POST" if request.body is not None else "GET", path, request.body, headers)
-        raw = _response_body(conn.getresponse(), request)
+        response = conn.getresponse()
+        raw = _response_body(response, request)
         if key:
             folded = raw.lower()
             check(key.lower().encode() not in folded and quote(key, safe="").lower().encode() not in folded,
                   "响应回显凭据，已丢弃")
+        # 只归还已读完且允许复用的连接。陈旧连接断开时本次失败，不重发。
+        if connections is not None and not response.will_close:
+            connections[endpoint] = conn
         return raw
     finally:
-        conn.close()
+        if connections is None or endpoint not in connections:
+            conn.close()
 
 
 def _save(db, request, rows, raw, at, job_id):
@@ -245,7 +277,7 @@ def _save(db, request, rows, raw, at, job_id):
 def run(root: Path, request: Request, send: Callable[[Request, str | None], bytes] | HttpsSender, *,
         certificates: Sequence[quota.Certificate] = (), retry_of: int | None = None,
         parent_id: int | None = None, clock: Callable[[], datetime] | None = None,
-        check_stop: Callable[[], None] | None = None) -> Result:
+        check_stop: Callable[[], None] | None = None, on_send: Callable[[], None] | None = None) -> Result:
     """执行一个已确定要取的分项。调用方可传合成回包或绑定凭据的 https。"""
     scope = request_scope(request.params)
     alias = None
@@ -285,7 +317,10 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
                 return Result(job_id, "quota_paused", reason=reason)
 
     status = "failed"
+    unavailable = False
     try:
+        if on_send:
+            on_send()
         raw = send(request, alias)
         at = beijing(clock()) if clock else datetime.now(BEIJING)
         check(isinstance(raw, bytes) and raw.strip(), "来源返回空响应")
@@ -347,10 +382,12 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
         status, reason = "incomplete", str(error)
     except Invalid as error:
         reason = str(error)
+        unavailable = isinstance(error, SourceUnavailable)
     except TimeoutError:
         reason = "来源连接或读取超时"
     except (HTTPException, OSError) as error:
         reason = f"网络请求失败（{type(error).__name__}）"
+        unavailable = isinstance(error, (ConnectionError, IncompleteRead))
     except sqlite3.Error as error:
         reason = f"本地写入失败（{getattr(error, 'sqlite_errorname', type(error).__name__)}）"
     except KeyError:
@@ -366,4 +403,4 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
     except (sqlite3.Error, OSError):
         # 保留首次失败原因。仍为 running 的分项由重启恢复流程处理。
         reason += "（本地任务状态未能写入）"
-    return Result(job_id, status, reason=reason)
+    return Result(job_id, status, reason=reason, source_unavailable=unavailable)

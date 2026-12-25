@@ -5,12 +5,13 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date, datetime
-from http.client import IncompleteRead
+from http.client import IncompleteRead, RemoteDisconnected
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from pmi.sources import core, https, mairui, run
+from pmi.sources import core, exchange, https, mairui, run
 from pmi.sources.calendar import sessions
 from pmi.sources.fields import Invalid
 from pmi.store import facts, initialize, jobs, quota, read, write
@@ -296,6 +297,57 @@ class RequestHandling(SourceCase):
     @staticmethod
     def send(req, alias):
         return https(req, alias, credential=lambda _: "synthetic")
+
+    @staticmethod
+    def connection(*, closing=False):
+        conn = MagicMock()
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.getheader.return_value = None
+        response.will_close = closing
+        response.read.return_value = b"ok"
+        return conn
+
+    @patch("pmi.sources.core.HTTPSConnection")
+    def test_keep_alive_separates_hosts_ports_and_tasks(self, connect):
+        first, other, port, fresh = [self.connection() for _ in range(4)]
+        connect.side_effect = [first, other, port, fresh]
+        req = exchange.turnover("SZ", A)
+        with core.https_session():
+            https(req, None)
+            https(exchange.turnover("BJ", A), None)
+            https(replace(req, url="https://www.szse.cn:8443/test"), None)
+            https(replace(req, url="https://www.szse.cn:443/other"), None)
+            self.assertEqual(connect.call_count, 3)
+            self.assertEqual(first.request.call_count, 2)
+            for conn in (first, other, port):
+                conn.close.assert_not_called()
+        for conn in (first, other, port):
+            conn.close.assert_called_once()
+        with self.assertRaises(InterruptedError), core.https_session():
+            https(req, None)
+            raise InterruptedError
+        fresh.request.assert_called_once()
+        fresh.close.assert_called_once()
+
+    @patch("pmi.sources.core.HTTPSConnection")
+    def test_keep_alive_drops_closed_or_broken_connection_without_retry(self, connect):
+        closed, stale, fresh = self.connection(closing=True), self.connection(), self.connection()
+        connect.side_effect = [closed, stale, fresh]
+        req = exchange.turnover("SZ", A)
+        with core.https_session():
+            https(req, None)
+            closed.close.assert_called_once()
+            https(req, None)
+            stale.getresponse.side_effect = RemoteDisconnected()
+            with self.assertRaises(RemoteDisconnected):
+                https(req, None)
+            self.assertEqual(stale.request.call_count, 2)
+            stale.close.assert_called_once()
+            self.assertEqual(connect.call_count, 2)
+            https(req, None)
+            fresh.request.assert_called_once()
+        fresh.close.assert_called_once()
 
     @patch("pmi.sources.core.HTTPSConnection")
     def test_gzip_checks_wire_length_then_limits_decoded_body(self, connection):

@@ -68,10 +68,10 @@ const featureList = [
         },
         {
           "id": "turnover", "name": "三市成交额", "icon": "pie", "guide": true,
-          "tests": ["test_services_overview.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
+          "tests": ["test_services_overview.py", "test_sources.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["overview/refresh", "fund-flows/member"],
           "steps": [
-            ["exchange", "沪深北交易所", "分别取得各市场的日报"],
+            ["exchange", "沪深北交易所", "分站获取日报。某个来源连续 3 次断连或限流时，暂停该来源，其余来源继续"],
             ["check", "核实 A 股分项", "核准日期与单位，深市先去除类别名的 HTML 缩进，北市仅计股票"],
             ["db", "保存核实进度", "保留各市场已核实的日期"],
             ["fund-screen", "全市场成交额", "汇总当日应覆盖的市场"]
@@ -82,12 +82,12 @@ const featureList = [
         },
         {
           "id": "refresh", "name": "按缺项更新", "icon": "refresh", "guide": true,
-          "tests": ["test_services_overview.py", "test_web.py", "web.test.mjs"],
+          "tests": ["test_services_overview.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["overview/index", "overview/turnover", "data-console/history"],
           "steps": [
             ["calendar", "确定目标窗口", "点击时的最近收盘日和配置年限"],
             ["db", "检查本地覆盖", "按已发布日值与可复用原件查缺"],
-            ["check", "按缺口取数", "分别核对指数价格、量额和日报"],
+            ["check", "按缺口取数", "分别核对指数价格、量额和日报。深交所待发请求超过 45 条时放慢发送，等待中可取消"],
             ["table-screen", "更新进度", "保存成功的资料并重读本地"]
           ],
           "question": "刷新页面会再发一次更新吗？",

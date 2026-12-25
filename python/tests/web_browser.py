@@ -55,7 +55,7 @@ if __name__ == "__main__":
     sock.bind(("127.0.0.1", 0))
     origin = "http://127.0.0.1:" + str(sock.getsockname()[1])
     sys.addaudithook(offline)
-    services = Services(Path(root), fixture.send, CERTS,
+    services = Services(Path(root), fixture.send, CERTS, wait=lambda wake, seconds: wake.is_set(),
                         clock=lambda: datetime(2025, 1, int(day), 18, tzinfo=BEIJING))
     app = create_app(services, origin=origin)
     app.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[2] / "apps/desktop/dist", html=True))

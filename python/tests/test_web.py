@@ -264,9 +264,12 @@ class Web(Isolated):
             response = connection.return_value.getresponse.return_value
             response.status = 200
             response.getheader.return_value = None
+            response.will_close = False
             response.read.side_effect = [b'[{"dm":"000012.SZ","mc":"AB"}]', b'[{"dm":"510123.SH","mc":"CD"}]']
             job = self.run_job("catalog/update")
             self.assertEqual(job["status"], "succeeded")
+            connection.assert_called_once()
+            connection.return_value.close.assert_called_once()
             self.assertEqual([b["used"] for b in self.get("balances")], [0, 2])
             self.assertEqual([r["cert_alias"] for r in self.get(f"updates/{job['job_id']}/details")], ["备用"] * 2)
 
