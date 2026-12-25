@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
+from functools import partial
 from http.client import HTTPException, HTTPSConnection, IncompleteRead
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -128,6 +129,21 @@ def _response_body(response) -> bytes:
     return raw
 
 
+@dataclass(frozen=True)
+class HttpsSender:
+    """只保留读取函数。临发送时在记账事务内检查对应文件，读不到就不扣额。"""
+
+    credential: Callable[[str], str]
+    configuration_error: str | None = None
+
+    def bind(self, request: Request, alias: str):
+        url = urlsplit(request.url)
+        check(url.scheme == "https" and url.netloc == "api.mairuiapi.com", "麦蕊地址无效")
+        key = self.credential(alias)
+        check(key, "未取得可用证书")
+        return partial(https, credential=lambda _: key)
+
+
 def https(request: Request, alias: str | None, *, credential: Callable[[str], str] | None = None) -> bytes:
     """一次直连，不跟随重定向，不重试。凭据仅由调用方按别名在内存中提供。"""
     url = urlsplit(request.url)
@@ -190,7 +206,7 @@ def _save(db, request, rows, raw, at, job_id):
     return db.total_changes > before
 
 
-def run(root: Path, request: Request, send: Callable[[Request, str | None], bytes], *,
+def run(root: Path, request: Request, send: Callable[[Request, str | None], bytes] | HttpsSender, *,
         certificates: Sequence[quota.Certificate] = (), retry_of: int | None = None,
         parent_id: int | None = None, clock: Callable[[], datetime] | None = None) -> Result:
     """执行一个已确定要取的分项。调用方可传合成回包或绑定凭据的 https。"""
@@ -207,8 +223,22 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
             job_id = jobs.retry(db, retry_of)
             db.execute("UPDATE jobs SET scope=? WHERE job_id=?", (scope, job_id))
         jobs.start(db, job_id)
+        if not request.paid and isinstance(send, HttpsSender):
+            send = https
         if request.paid:
-            alias = quota.record_send(db, job_id, certificates, at=clock() if clock else None)
+            at = clock() if clock else datetime.now(BEIJING)
+            if isinstance(send, HttpsSender):
+                if send.configuration_error:
+                    jobs.finish(db, job_id, "failed", reason=send.configuration_error)
+                    return Result(job_id, "failed", reason=send.configuration_error)
+                alias = quota.reserve(db, job_id, certificates, at=at)
+                if alias:
+                    try:
+                        send = send.bind(request, alias)
+                    except Invalid as error:
+                        jobs.finish(db, job_id, "failed", reason=str(error))
+                        return Result(job_id, "failed", reason=str(error))
+            alias = quota.record_send(db, job_id, certificates, at=at)
             if alias is None:
                 reason = "无有效证书或当日可用额度不足，未发送"
                 jobs.finish(db, job_id, "quota_paused", reason=reason)

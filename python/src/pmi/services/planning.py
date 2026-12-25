@@ -247,17 +247,19 @@ def requests_for(db: Connection, work: Work, *, retry_nav: set[date] | None = No
         return _history(db, work)
     if work.kind == "reports" and work.target in etf.POOL:
         return _notices(db, work)
-    item = catalog.lookup(db, work.target)
-    if item.kind != ("etf" if work.kind == "reports" else work.kind):
+    # 观察池有固定身份，空库无需先下载全市场目录。
+    pool = work.kind == "etf" and work.target in etf.POOL
+    item = catalog.find(db, work.target) if pool else catalog.lookup(db, work.target)
+    if item and item.kind != ("etf" if work.kind == "reports" else work.kind):
         raise ValueError("标的类别与目录不符")
-    start = catalog.available_from(db, item)
+    start = catalog.available_from(db, item) if item else catalog.coverage_start(db, work.target)
     if start:
         work = replace(work, first=max(start, work.first))
     if work.first > work.last:
         return []
     if work.kind == "reports":
         return _notices(db, work)
-    infer = not work.daily and not item.listed
+    infer = not work.daily and not (item and item.listed)
     return _stock(db, work, infer) if work.kind == "stock" else _fund(db, work, retry_nav or set(), infer)
 
 
@@ -265,13 +267,16 @@ def manager_gaps(db: Connection, work: Work) -> tuple[str | None, list[date], bo
     """主源落库后重新核对两项净值。嘉实产品编号仅在需要补缺时查询。"""
     sid = work.target
     code, market = symbol(sid)
-    manager = db.execute("SELECT manager FROM etf_catalog WHERE market=? AND code=?",
-                         (market, code)).fetchone()[0]
+    manager = db.execute("""SELECT text_value FROM etf_report_fact WHERE market=? AND code=?
+        AND kind='profile' AND item='glr' AND source='mairui.jj.jjgk'
+        ORDER BY as_of_date DESC,version DESC LIMIT 1""", (market, code)).fetchone()
+    manager = manager[0] if manager else None
     name = next((k for k, source in SOURCES.items() if manager and source.label in manager), None)
     if not name:
         return None, [], False
     saved = fund_days(db, sid)
-    listed = catalog.available_from(db, catalog.lookup(db, sid))
+    item = catalog.find(db, sid)
+    listed = catalog.available_from(db, item) if item else catalog.coverage_start(db, sid)
     first = max(work.first, listed or work.first)
     dates = days(first, work.last)
     if work.daily:

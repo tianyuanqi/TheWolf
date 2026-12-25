@@ -10,8 +10,16 @@
 // 对照《功能结构》的当前观察池。仅说明已有映射，估算示例不使用真实基金读数。
 const poolShareRow = ["相邻日份额", "etf-shares", ["today", "prior"],
   "当前四只 ETF 均在沪市挂牌。按同一基金、同一份额类别读取相邻两个交易日的日终份额。"];
-const poolNavRow = ["单位净值", "etf-nav", ["ht", "hx", "south"],
-  "510300 对应华泰柏瑞，510050 对应华夏，510500 和 512100 对应南方。按归属日对齐人民币净值。"];
+const poolNavRow = ["单位净值", "etf-nav", ["primary", "ht", "hx", "south"],
+  "先按归属日取麦蕊净值，再由对应管理人补缺。"];
+
+// 每页共用一次健康检查与同一份自动导出契约。这里只列本地入口，不触发请求。
+const localPages = {
+  overview: ["webOverview","GET /api/overview · POST /api/overview/update"],
+  "fund-flows": ["webFlows","GET /api/flows · POST /api/flows/update · POST /api/flows/reports"],
+  "stock-query": ["webLookup","POST /api/catalog/update · GET /api/securities · /api/favorites · /api/recent · GET /api/stocks/{sid} · GET /api/etfs/{sid} · POST /api/securities/{sid}/update · POST /api/etfs/{sid}/reports"],
+  "data-console": ["webConsole","GET /api/inventory · /api/balances · /api/balances/calibrate · /api/settings · /api/updates/preview · /api/updates · /api/updates/{job_id}/details · /api/updates/{job_id}/retry"]
+};
 
 const featureList = [
   {
@@ -20,13 +28,13 @@ const featureList = [
       "行情": [
         {
           "id": "index", "name": "指数日 K", "icon": "candle", "indexDaily": true,
-          "tests": ["test_services_overview.py", "test_sources.py", "test_overview_history.py", "test_index_close_update.py", "test_index_series_contract.py", "overview_price_text.test.cjs"],
+          "tests": ["test_services_overview.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["overview/averages", "overview/turnover", "overview/refresh", "fund-flows/member"],
           "steps": [
             ["exchange", "麦蕊指数日线", "hsindex/history 取四价、量额"],
             ["check", "本地校验", "核对指数、交易日、四价和单位"],
             ["db", "各指数独立保存", "保留原始精度与历史版本"],
-            ["price-screen", "指数走势", "按选定版本读取日 K"]
+            ["price-screen", "指数走势", "读取最新入库的日 K 和来源版本"]
           ],
           "question": "有指数点位，为什么成交额可能还空着？",
           "answer": "四大指数使用麦蕊同一日线的价格与量额，市场成交额由三所日报另算。",
@@ -46,7 +54,7 @@ const featureList = [
         },
         {
           "id": "averages", "name": "周期与均线", "icon": "average", "guide": true,
-          "tests": ["test_services_overview.py", "test_index_calculations.py", "test_index_activity.py", "overview_selection.test.mjs"],
+          "tests": ["test_services_overview.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["overview/index"],
           "steps": [
             ["db", "本地指数日线", "固定价格版本与可见区间"],
@@ -60,7 +68,7 @@ const featureList = [
         },
         {
           "id": "turnover", "name": "三市成交额", "icon": "pie", "guide": true,
-          "tests": ["test_services_overview.py", "test_sources_supplements.py", "test_three_market.py", "test_market_activity.py", "test_two_market.py"],
+          "tests": ["test_services_overview.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["overview/refresh", "fund-flows/member"],
           "steps": [
             ["exchange", "沪深北交易所", "分别取得各市场的日报"],
@@ -74,7 +82,7 @@ const featureList = [
         },
         {
           "id": "refresh", "name": "按缺项更新", "icon": "refresh", "guide": true,
-          "tests": ["test_services_overview.py", "test_overview_manual.py", "test_overview_pending.py", "test_overview_history.py", "periodic_effect.test.mjs"],
+          "tests": ["test_services_overview.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["overview/index", "overview/turnover", "data-console/history"],
           "steps": [
             ["calendar", "确定目标窗口", "点击时的最近收盘日和配置年限"],
@@ -83,7 +91,7 @@ const featureList = [
             ["table-screen", "更新进度", "保存成功的资料并重读本地"]
           ],
           "question": "刷新页面会再发一次更新吗？",
-          "answer": "刷新只查询原任务。首次加载页面代码失败时，重新加载、切页返回或恢复联网都不会重发更新。普通查询和展示的热更新会等任务结束，保留原单进度。金融计算、下载、清洗和写库沿用启动时的代码。若后端停止，重启后需重新发起更新，已核实的资料可以复用。配置年限决定取数范围，实际覆盖还取决于来源。",
+          "answer": "刷新只读本地数据。中断记录可在控制台查看，手动重试按原范围查缺，不重发已完成项。",
           "ref": ["产品需求 §2", "PRD-V0.1.md#2-当前交付范围"]
         }
       ]
@@ -95,7 +103,7 @@ const featureList = [
       "观察池": [
         {
           "id": "flow", "name": "净申赎估算", "icon": "flow",
-          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_etf_flow_calculation.py", "test_etf_flow_context.py", "test_etf_shared.py", "etf_display.test.mjs"],
+          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["fund-flows/member", "fund-flows/events", "stock-query/etf-shares"],
           "guide": {
             "focus": "pool-day",
@@ -121,15 +129,14 @@ const featureList = [
         },
         {
           "id": "institution", "name": "机构持仓", "icon": "pie",
-          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_etf_institutions.py", "test_etf_holders.py"],
+          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/etf-holders"],
           "guide": {
             "focus": "pool-institution",
-            "lead": "圆环看期末机构持有的比例，变化栏看机构份额的增减。两期占比相减用百分点，按份额计算的增长率用百分比。",
+            "lead": "四只核心 ETF 共用单只日值。点击「加载报告」后，按可比报告期展示机构和个人占比、联接归并与机构份额变化。",
             "rows": [
-              ["机构汇总", "pool-holders", ["summary", "proof"], "点击「加载定期报告」才查四只核心 ETF 的中报或年报，机构与总份额按同一范围核对。"],
-              ["联接基金", "etf-holders", ["now", "old"], "对照单只 ETF 的报告示例核对脚注。只有明确单列且未计入机构合计时才加一次。"],
-              ["前十大持有人", "pool-holders", ["detail"], "按持有人身份和分类证据读明细，不用十大合计推算全部机构。"]
+              ["机构汇总", "pool-holders", ["summary", "proof"], "点击「加载报告」才查四只核心 ETF 的中报或年报，机构与总份额按同一范围核对。"],
+              ["联接基金", "etf-holders", ["now", "old"], "对照单只 ETF 的报告示例核对脚注。只有明确单列且未计入机构合计时才加一次。"]
             ],
             "rules": ["报告版本与跨期比较", "pool-holders", "request", "check"]
           },
@@ -145,11 +152,11 @@ const featureList = [
         },
         {
           "id": "member", "name": "单只走势", "icon": "lines",
-          "tests": ["test_services_etf.py", "test_etf_shared.py", "test_etf_flow_view.py", "test_etf_flow_revision.py"],
+          "tests": ["test_services_etf.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["fund-flows/flow", "fund-flows/events", "stock-query/etf-quotes", "stock-query/etf-shares"],
           "guide": {
             "focus": "member-day",
-            "lead": "按交易日对齐最新入库的份额、净值与场内行情。走势可看 20、60、120 或 260 个交易日，区间净流入另按 5、20、60 日累计。",
+            "lead": "按交易日对齐最新入库的份额、净值与场内行情。图上选日保留缩放区间，按 5、20、60 个交易日分别统计有效天数和金额。",
             "rows": [
               poolShareRow,
               poolNavRow,
@@ -175,7 +182,7 @@ const featureList = [
         },
         {
           "id": "events", "name": "事件与折算", "icon": "calendar",
-          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_etf_notice_replay.py", "test_etf_shared.py", "etf_markers.test.mjs"],
+          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["fund-flows/flow", "fund-flows/member", "stock-query/etf-shares", "data-console/runs"],
           "guide": {
             "focus": "pool-adjusted",
@@ -206,7 +213,7 @@ const featureList = [
       "个股": [
         {
           "id": "market-cap", "name": "个股市值", "icon": "bars",
-          "tests": ["test_services_review.py", "test_services_stock.py", "test_sources.py", "test_stock_share_capital.py", "test_stock_szse_closing_capital.py", "test_stock_structured_page.py"],
+          "tests": ["test_services_review.py", "test_services_stock.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/valuation", "stock-query/stock-chart", "stock-query/search", "data-console/preview"],
           "guide": {
             "focus": "stock-cap",
@@ -221,20 +228,20 @@ const featureList = [
             ["exchange", "麦蕊", "不复权收盘与股本变动表"],
             ["check", "核对股票与日期", "变动日不晚于成交日"],
             ["calc", "先算当日市值", "不复权收盘价乘以总股数"],
-            ["lookup-screen", "个股页头", "总市值按亿元展示"]
+            ["lookup-screen", "个股页头", "总市值按元展示"]
           ],
           "question": "为什么有收盘价却没有总市值？",
           "answer": "缺股本基准、同版股数冲突或送转未反映时留空。同日或晚公告明确标注事后公告确认。",
-          "ref": ["产品需求 §5.5 · 总市值", "PRD-V0.1.md#stock-query-a-price-cap"]
+          "ref": ["产品需求 §4.4 · 总市值", "PRD-V0.1.md#stock-query-a-price-cap"]
         },
         {
           "id": "stock-chart", "name": "走势概览", "icon": "lines",
-          "tests": ["test_services_stock.py", "test_sources.py", "test_etf_stock_close_update.py", "test_stock_research.py", "test_szse_price_recovery.py"],
+          "tests": ["test_services_stock.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/market-cap", "stock-query/valuation", "stock-query/search", "data-console/inventory", "data-console/history"],
           "guide": {
             "focus": "szse-stock-close",
             "years": "首次下载范围",
-            "lead": "沪深日线以麦蕊不复权历史为准。停牌只在图上定位当天时标出。",
+            "lead": "沪深日线以麦蕊不复权历史为准。同一标的选日保留图表和缩放区间，停牌只在定位当天时标出。切换标的立即清空上一只的图。",
             "rows": [["沪深日线", "mairui-stock", ["price"], "量额单位为手和元。停牌不造 K 线，意外缺日打断均线和周期汇总。"]],
             "rules": ["手动补缺", "mairui-stock", "request", "read"]
           },
@@ -250,7 +257,7 @@ const featureList = [
         },
         {
           "id": "business", "name": "经营分析", "icon": "pie",
-          "tests": ["test_services_stock.py", "test_sources_supplements.py", "test_stock_business_f10.py", "test_stock_structured_page.py"],
+          "tests": ["test_services_stock.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/download"],
           "guide": {
             "focus": "business-income",
@@ -273,7 +280,7 @@ const featureList = [
         },
         {
           "id": "peers", "name": "行业对比", "icon": "flow",
-          "tests": ["test_services_stock.py", "test_sources_supplements.py", "test_stock_research.py", "test_stock_structured_page.py", "test_stock_on_demand.py"],
+          "tests": ["test_services_stock.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/valuation", "stock-query/download"],
           "guide": {
             "focus": "peer-market_value",
@@ -297,14 +304,14 @@ const featureList = [
         },
         {
           "id": "finance", "name": "财务趋势", "icon": "chart",
-          "tests": ["test_services_review.py", "test_services_stock.py", "test_sources.py", "test_sources_supplements.py", "test_store.py", "test_stock_finance_local.py", "test_stock_quarter_eps.py", "test_stock_exchange_reports.py", "test_stock_filing_extraction.py"],
+          "tests": ["test_services_review.py", "test_services_stock.py", "test_sources.py", "test_sources_supplements.py", "test_store.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/valuation", "stock-query/download", "data-console/inventory", "data-console/quota"],
           "guide": {
             "focus": "finance-quarter",
             "lead": "按报告期选最新入库版本。累计金额可以相减得到单季值，同比对照上年同期。每股指标和收益率要分别核对分子、分母。",
             "rows": [
               ["麦蕊财务分表", "finance", ["income", "pershareindex", "cashflow", "balance"], "过披露截止日再查缺。只关联报告正本，保留已发布的提前披露值。"],
-              ["股本和送转", "finance", ["capital", "dividends"], "仅用已落地的送转核对股本，停止实施、取消或未通过的预案不影响市值。"],
+              ["股本和送转", "finance", ["capital", "dividends"], "分红字段 edate 显示为股权登记日。仅用已落地的送转核对股本，停止实施、取消或未通过的预案不影响市值。"],
               ["披露日期", "filings", ["sh", "sz", "bj"], "回看历史收盘，只选当时已公开的报告。没有核定披露日的值只供当前查看。"],
               ["单季度与同比", "finance", ["previous"], "从本地找同口径的前一期累计值和上年同期值，按所选指标计算。"]
             ],
@@ -325,7 +332,7 @@ const featureList = [
         },
         {
           "id": "valuation", "name": "估值参考", "icon": "calc",
-          "tests": ["test_services_stock.py", "test_stock_research.py", "test_stock_structured_page.py"],
+          "tests": ["test_services_stock.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/market-cap", "stock-query/finance", "stock-query/peers"],
           "guide": {
             "focus": "stock-pe",
@@ -352,7 +359,7 @@ const featureList = [
       "ETF": [
         {
           "id": "etf-quotes", "name": "行情概览", "icon": "candle",
-          "tests": ["test_services_review.py", "test_services_etf.py", "test_sources.py", "test_sources_supplements.py", "test_store.py", "test_etf_price_change.py", "test_etf_query_view.py", "test_etf_manager_nav.py"],
+          "tests": ["test_services_review.py", "test_services_etf.py", "test_sources.py", "test_sources_supplements.py", "test_store.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/search", "stock-query/etf-shares", "stock-query/etf-return", "fund-flows/member", "data-console/history"],
           "guide": {
             "focus": "fund-premium",
@@ -361,8 +368,7 @@ const featureList = [
             "rows": [
               ["沪市场内价", "etf-quotes", ["sh"], "首次按全窗口请求，保存有效行，再倒序补连续缺口，每批最多 60 个交易日。后续只查缺口。"],
               ["深市场内价", "etf-quotes", ["sz", "archive"], "按基金栏回包保存和复用归档分界。分界日及以前逐日查，之后每组最多 5 个自然日。分页中断只续缺页。"],
-              ["单位净值", "etf-nav", ["ht", "south", "hx", "js", "sz"], "麦蕊净值优先，管理人仅补缺。"],
-              ["净值补充", "etf-nav", ["shpcf", "szpcf"], "日常批量更新默认包含 ETF 净值。"],
+              ["单位净值", "etf-nav", ["primary", "ht", "south", "hx", "js"], "麦蕊净值优先，管理人仅补缺。"],
               ["基金规模", "etf-shares", ["today", "sz", "scale"], "同日份额 × 单位净值得到估算规模。上交所披露的规模单列。"]
             ],
             "rules": ["净值日期和币种怎样对齐", "etf-nav", "check", "read"],
@@ -382,7 +388,7 @@ const featureList = [
         },
         {
           "id": "etf-shares", "name": "份额与申赎", "icon": "flow",
-          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_etf_query_share_flow.py", "test_etf_shared.py", "test_etf_query_download.py"],
+          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/etf-quotes", "stock-query/etf-return", "stock-query/download", "fund-flows/flow", "fund-flows/member", "fund-flows/events", "data-console/inventory", "data-console/history", "data-console/runs"],
           "guide": {
             "focus": "fund-flow",
@@ -390,7 +396,7 @@ const featureList = [
             "rows": [
               ["日终份额", "etf-shares", ["today", "prior", "sz"], "沪市逐只逐日取，深市按月内缺口分段分页。核对披露单位，旧池份额不算单只已下载。"],
               ["折算核验", "etf-review", ["sh", "sz", "empty", "split"], "先核对结果原件和生效日。出现疑似折算的反向跳变时保留原始差，金额留空。复查本地资料不会自动补取。"],
-              ["申赎计价", "etf-nav", ["ht", "south", "hx", "js", "sz"], "取对应基金同日未舍入的每份净值，核对币种和份额类别。"],
+              ["申赎计价", "etf-nav", ["primary", "ht", "south", "hx", "js"], "取对应基金同日未舍入的每份净值，核对币种和份额类别。"],
               ["区间累计", "etf-shares", ["totals"], "按 5、20、60 个交易日汇总，标明有效天数和暂估日期。"]
             ],
             "rules": ["什么时候可以暂估或只列小计", "etf-shares", "check", "read"]
@@ -407,11 +413,11 @@ const featureList = [
         },
         {
           "id": "etf-portfolio", "name": "ETF 持仓", "icon": "pie",
-          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_etf_query_view.py", "test_etf_query_download.py"],
+          "tests": ["test_services_etf.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/etf-holders", "stock-query/download"],
           "guide": {
             "focus": "fund-holding",
-            "lead": "点击「加载定期报告」后按报告期查看持仓。重仓股、资产配置和行业分布分别取表，保留原件页码。",
+            "lead": "点击「加载报告」后按报告期查看持仓。重仓股、资产配置和行业分布分别取表，保留原件页码。",
             "rows": [
               ["可见报告", "etf-review", ["sh", "sz"], "按交易所、基金和披露日查公告目录，核对定期报告的版本。"],
               ["股票明细", "etf-portfolio", ["positions"], "完整明细对平后按同一证券合并，用公允价值除以净资产。只有分组时保留原排名。"],
@@ -431,7 +437,7 @@ const featureList = [
         },
         {
           "id": "etf-return", "name": "跟踪表现", "icon": "lines",
-          "tests": ["test_services_review.py", "test_services_etf.py", "test_etf_query_view.py", "test_etf_manager_nav.py", "test_etf_query_events.py"],
+          "tests": ["test_services_review.py", "test_services_etf.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/etf-quotes", "stock-query/etf-shares"],
           "guide": {
             "focus": "fund-minus-base",
@@ -456,7 +462,7 @@ const featureList = [
         },
         {
           "id": "etf-holders", "name": "持有人与公告", "icon": "report",
-          "tests": ["test_services_etf.py", "test_etf_query_events.py", "test_etf_query_view.py", "test_etf_holders.py"],
+          "tests": ["test_services_etf.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["fund-flows/institution", "fund-flows/events"],
           "guide": {
             "focus": "fund-institution",
@@ -483,15 +489,15 @@ const featureList = [
         },
         {
           "id": "etf-profile", "name": "基金档案", "icon": "book",
-          "tests": ["test_services_etf.py", "test_sources.py", "test_etf_query_catalog.py", "test_etf_history_sync.py", "test_etf_query_view.py"],
+          "tests": ["test_services_etf.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/search", "stock-query/download", "data-console/history"],
           "guide": {
             "focus": "fund-management",
             "lead": "按市场和代码读取最新麦蕊 jj/jjgk 档案。成立日、上市日和费率各有自己的依据。",
             "rows": [
-              ["基金身份", "fund-list", ["sh", "sz"], "用沪、深场内 ETF 目录核对挂牌代码、名称和市场。"],
+              ["基金身份", "fund-list", ["funds"], "用沪、深场内 ETF 目录核对挂牌代码、名称和市场。"],
               ["成立与上市", "etf-profile", ["summary", "listing"], "成立日取合同生效日，上市日取当时可见的挂牌资料。"],
-              ["费率与基准", "etf-profile", ["summary"], "查本基金产品资料的费用表、计价币种和比较基准，保留原文、页码及版本。"]
+              ["费率与基准", "etf-profile", ["summary"], "取麦蕊档案费率与比较基准原文。"]
             ],
             "rules": ["档案版本怎样选", "etf-profile", "window", "save"]
           },
@@ -509,7 +515,7 @@ const featureList = [
       "共用": [
         {
           "id": "search", "name": "搜索与自选", "icon": "search",
-          "tests": ["test_services_review.py", "test_services.py", "test_sources.py", "test_stock_lookup.py", "test_stock_catalog_daily.py", "test_stock_catalog_manual.py", "test_etf_query_catalog.py"],
+          "tests": ["test_services_review.py", "test_services.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/download", "stock-query/etf-quotes", "data-console/preview"],
           "guide": {
             "focus": "all-symbols",
@@ -519,7 +525,7 @@ const featureList = [
             "rows": [
               ["股票目录", "catalog", ["list"], "麦蕊 hslt/list 保留前导零。北交所个股下载关闭。"],
               ["ETF 目录", "fund-list", ["list"], "麦蕊 fd/list/etf 保留原名。下载范围独立于观察池。"],
-              ["自选和浏览", "watch", ["favorite", "visit", "quote"], "每组查 1 至 20 个不同标的的本地行情。缺价格只留空，不触发下载。"]
+              ["自选和浏览", "watch", ["favorite", "visit", "quote"], "显示最近有效交易日和收盘价。缺价格只留空，不触发下载。"]
             ]
           },
           "steps": [
@@ -534,14 +540,14 @@ const featureList = [
         },
         {
           "id": "download", "name": "下载与更新", "icon": "download",
-          "tests": ["test_services_review.py", "test_services.py", "test_sources.py", "test_sources_supplements.py", "test_stock_download_status.py", "test_stock_on_demand.py", "test_etf_query_download.py", "operation_session.test.mjs"],
+          "tests": ["test_services_review.py", "test_services.py", "test_sources.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/search", "data-console/preview", "data-console/history", "data-console/runs", "data-console/quota"],
           "guide": {
             "focus": "job-part",
             "process": "stock-job",
             "years": "首次下载范围",
             "title": "单只标的如何下载和续传",
-            "lead": "一键手动更新。股票默认日线和股本。ETF 默认净值、档案、交易所日 K 和份额，四家管理人补缺。单独点击「加载定期报告」才查公告和解析正本 PDF，跳过提示、摘要等公告。",
+            "lead": "一键手动更新。股票默认日线和股本。ETF 默认净值、档案、交易所日 K 和份额，四家管理人补缺。单独点击「加载报告」才查公告和解析正本 PDF，跳过提示、摘要等公告。",
             "policies": ["手动更新", "报告", "重试"]
           },
           "steps": [
@@ -563,13 +569,13 @@ const featureList = [
       "资料管理": [
         {
           "id": "preview", "name": "更新预览", "icon": "search",
-          "tests": ["test_services.py", "test_data_console.py", "test_etf_stock_close_update.py"],
+          "tests": ["test_services.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["data-console/inventory", "data-console/history", "data-console/runs", "data-console/quota", "stock-query/download"],
           "guide": {
             "focus": "preview-cost",
             "process": "preview",
             "title": "从勾选资料到确认范围",
-            "lead": "批量默认更新已缓存标的的行情、ETF 份额和净值。按缺口估算麦蕊请求次数，预览只查本地，不扣额度。",
+            "lead": "批量默认更新已缓存标的的行情、ETF 份额和净值。四只核心 ETF 即使还没有目录名称也能单只或批量更新。按缺口估算麦蕊请求次数，预览只查本地，不扣额度。",
             "policies": ["范围", "重读", "版本"]
           },
           "steps": [
@@ -584,14 +590,14 @@ const featureList = [
         },
         {
           "id": "inventory", "name": "缓存清单", "icon": "db",
-          "tests": ["test_services_review.py", "test_services.py", "test_store.py", "test_data_console.py", "test_etf_stock_close_update.py", "test_etf_shared.py"],
+          "tests": ["test_services_review.py", "test_services.py", "test_store.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["data-console/preview", "data-console/history", "stock-query/download"],
           "guide": {
             "focus": "material-count",
             "process": "inventory",
             "title": "本地缓存怎样盘点",
             "lead": "按实际覆盖盘点。上市前、未到披露截止日及后来补齐的日期不算缺口。历史失败仍可在更新记录中查到。",
-            "policies": ["读取间隔", "超时"]
+            "policies": ["读取间隔", "筛选"]
           },
           "steps": [
             ["db", "本地资料", "区分仅有目录和已有缓存"],
@@ -600,41 +606,41 @@ const featureList = [
             ["table-screen", "缓存清单", "查看覆盖区间、缺日与缺期"]
           ],
           "question": "「待补 1 项」就只缺一天吗？",
-          "answer": "待补项按资料种类计数。一类日行情缺了多个交易日，仍只算一项。旧格式仅保存日值时，清单显示已有区间内的缺口，完整窗口请看历史预览。",
+          "answer": "待补项按资料种类计数。一类日行情缺了多个交易日，仍只算一项。展开后可查看全部已知日期和失败原因。",
           "ref": ["产品需求 §7.1", "PRD-V0.1.md#71-缓存清单与待补明细"]
         },
         {
           "id": "history", "name": "历史补缺", "icon": "history",
-          "tests": ["test_services.py", "test_etf_stock_close_update.py", "test_etf_history_sync.py", "test_data_console.py"],
+          "tests": ["test_services.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["data-console/preview", "data-console/inventory", "stock-query/stock-chart", "stock-query/etf-shares"],
           "guide": {
             "focus": "history-all",
             "process": "history",
-            "years": "补齐历史范围",
-            "title": "日常补缺和补齐历史",
-            "lead": "日常更新接着近期已存资料向后补。新股即使只保存了分段，也核对上市和停牌凭据。更早的缺口单列，选择「补齐历史」并确认预览后才处理。已有同口径原件可先重放，实补和复用分别统计。",
+            "years": "历史补缺范围",
+            "title": "日常补缺和历史补缺",
+            "lead": "日常更新接着近期已存资料向后补。新股即使只保存了分段，也核对上市和停牌凭据。更早的缺口单列，选择「历史补缺」并确认预览后才处理。四页共用 3、5、10 年设置，改年限只改本地配置。",
             "policies": ["范围", "发送", "失败"]
           },
           "steps": [
             ["calendar", "确定历史范围", "按配置年限和实际上市日查缺"],
-            ["check", "确认更新预览", "单独选择补齐历史，核对缺日"],
+            ["check", "确认更新预览", "单独选择历史补缺，核对缺日"],
             ["db", "分段保存", "复用同口径资料，保留核实进度"],
             ["table-screen", "更新记录", "查看实补日期与剩余缺项"]
           ],
           "question": "日常更新会把早期缺口一起补上吗？",
-          "answer": "日常补缺从近期已存行情接续。更早的缺日单列，需要另外选择「补齐历史」并核对预览。",
+          "answer": "日常补缺从近期已存行情接续。更早的缺日单列，需要另外选择「历史补缺」并核对预览。",
           "ref": ["产品需求 §7.3 · 补缺范围", "PRD-V0.1.md#daily-price-fill"]
         },
         {
           "id": "runs", "name": "更新记录与重试", "icon": "refresh",
-          "tests": ["test_services_review.py", "test_services.py", "test_store_jobs.py", "test_sources.py", "test_data_console.py", "test_stock_download_status.py", "operation_session.test.mjs"],
+          "tests": ["test_services_review.py", "test_services.py", "test_store_jobs.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["data-console/preview", "data-console/quota", "stock-query/download"],
           "guide": {
             "focus": "run-processed",
             "process": "runs",
             "title": "如何确认进度和重试范围",
-            "lead": "明确失败保留原因，当天即可按原范围重试未完成项并跳过失败缓存。每项只按最后一次尝试计进度，全部完成后父任务转为成功。",
-            "policies": ["轮询", "回执不明", "股本等待"]
+            "lead": "明确失败保留原因，当天即可按原范围重试未完成项并跳过失败缓存。每项按最后一次尝试计进度。停止服务时保留在途请求的结果，未完成和排队任务可在重启后手动续办。",
+            "policies": ["轮询", "回执不明", "重试"]
           },
           "steps": [
             ["db", "原任务记录", "保留原请求号、范围和分项结果"],
@@ -648,13 +654,13 @@ const featureList = [
         },
         {
           "id": "quota", "name": "麦蕊额度", "icon": "calc",
-          "tests": ["test_services.py", "test_sources.py", "test_store_jobs.py", "test_data_console.py", "test_stock_finance_local.py"],
+          "tests": ["test_services.py", "test_sources.py", "test_store_jobs.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["data-console/preview", "data-console/runs", "stock-query/finance"],
           "guide": {
             "focus": "quota-remaining",
             "process": "quota",
             "title": "按证书自动统计每天的用量",
-            "lead": "按北京时间自然日从 0 开始计数，手动校准可选。发出失败和重发各计一次。预览和复用本地资料不扣额度。证书用尽或到期时自动换到下一张。",
+            "lead": "今日已用标注为本机记录值。按北京时间自然日从 0 开始计数，手动校准可选。发出失败和重发各计一次。预览和复用本地资料不扣额度。证书用尽或到期时自动换到下一张。valid_until 当天可用，valid_before 当天零点起停用。",
             "policies": ["计量", "额度不足"]
           },
           "steps": [

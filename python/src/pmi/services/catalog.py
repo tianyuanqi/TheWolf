@@ -56,18 +56,27 @@ def search(db: Connection, query: str = "") -> list[Security]:
     return [_security(r) for r in db.execute(sql, (query.strip().upper(),) * 5)]
 
 
-def lookup(db: Connection, sid: str) -> Security:
+def find(db: Connection, sid: str) -> Security | None:
     code, market = symbol(sid)
     row = db.execute(f"SELECT * FROM ({CATALOG}) WHERE market=? AND code=?", (market, code)).fetchone()
-    if row:
-        return _security(row)
-    raise ValueError("当前沪深目录中没有该标的，请先更新目录")
+    return _security(row) if row else None
+
+
+def lookup(db: Connection, sid: str) -> Security:
+    item = find(db, sid)
+    if not item:
+        raise ValueError("当前沪深目录中没有该标的，请先更新目录")
+    return item
 
 
 def available_from(db: Connection, item: Security) -> date | None:
     if item.listed:
         return item.listed
-    row = db.execute(f"SELECT first FROM ({AVAILABILITY}) WHERE target=?", (item.sid,)).fetchone()
+    return coverage_start(db, item.sid)
+
+
+def coverage_start(db: Connection, sid: str) -> date | None:
+    row = db.execute(f"SELECT first FROM ({AVAILABILITY}) WHERE target=?", (sid,)).fetchone()
     return date.fromisoformat(row[0]) if row else None
 
 

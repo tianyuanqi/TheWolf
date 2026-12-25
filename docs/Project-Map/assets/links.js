@@ -2,6 +2,20 @@
 
 // 以文件和可检索的符号定位，避免源码增删几行就把读者引到别处。
 const evidenceFiles = {
+  webApi: ["web/__init__.py", "def create_app("],
+  webLocal: ["web/local.py", "def credential("],
+  webHealth: ["web/__init__.py", "def health("],
+  webModels: ["web/models.py", "class Health("],
+  webClient: ["web/client.ts", "async function request<"],
+  webTasks: ["web/Jobs.tsx", "function JobProvider"],
+  webOverview: ["web/Overview.tsx", "function Overview("],
+  webFlows: ["web/Flows.tsx", "function Flows("],
+  webStock: ["web/Stock.tsx", "function Stock("],
+  webFund: ["web/Etf.tsx", "function Etf("],
+  webLookup: ["web/Lookup.tsx", "function Lookup("],
+  webConsole: ["web/Console.tsx", "function Console("],
+  webContract: ["web.openapi.json", "/api/health"],
+  webTypes: ["web.d.ts", "export interface paths"],
   r3Update: ["services/__init__.py","def update("],
   r3Batch: ["services/__init__.py","def preview_batch("],
   r3Boundary: ["services/planning.py","def sz_boundary("],
@@ -11,6 +25,7 @@ const evidenceFiles = {
   r3Performance: ["services/etf.py","def performance("],
   r3Plan: ["services/planning.py","def requests_for("],
   r3Retry: ["services/runner.py","def retry("],
+  r4Watch: ["services/catalog.py","def watchlist("],
   r3Catalog: ["services/catalog.py","def search("],
   r3Chart: ["services/overview.py","def chart("],
   r3Turnover: ["services/overview.py","def turnover("],
@@ -377,9 +392,10 @@ const evidenceFiles = {
 
 /** 浏览器的实现依据和本地检查使用同一条仓库相对路径。 */
 function evidencePath(file) {
+  if (file.startsWith("web/") && file.endsWith(".py")) return "python/src/pmi/" + file;
   if (file.startsWith("services/") || file.startsWith("store/") || file.startsWith("sources/")) return "python/src/pmi/" + file;
   const root = file.endsWith(".py") ? "python/src/pmi/market_data/" :
-    file.endsWith(".yaml") ? "contracts/" : "apps/desktop/src/";
+    file.endsWith(".yaml") || file.endsWith(".openapi.json") ? "contracts/" : "apps/desktop/src/";
   return root + file;
 }
 

@@ -10,6 +10,8 @@
     "check:console": "node tools/checks/run.mjs console",
     "check:treasury": "node tools/checks/run.mjs treasury",
     "check:fixed": "node tools/checks/run.mjs fixed",
-    "check:full": "node tools/checks/run.mjs full"
+    "check:full": "node tools/checks/run.mjs full",
+    "generate:web": "node tools/contracts/web.mjs",
+    "check:web": "node tools/contracts/web.mjs --check"
   }
 }

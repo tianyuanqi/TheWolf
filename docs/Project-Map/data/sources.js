@@ -3,7 +3,7 @@
 // 来源角色和准入由 docs/Data-Sources-V0.1.md 管理。这里记录地图用到的接口、分支和字段。
 // rows 为合成的原始数值文本，保持小数位，按 fields 的顺序组成响应。示例不参与产品计算。
 // 静态说明只记录项目默认值和允许值，不读个人配置。
-const storeStage = "【精简版 R3】";
+const storeStage = "【精简版 R4】";
 const indexYears = {initial:3, alternatives:[5,10]};
 const indexRange = `默认近 ${indexYears.initial} 年，可配置为 ${indexYears.alternatives.join(" 年或 ")} 年`;
 const indexWindow = "按点击当天的上海日期向前推相应的自然年数，闰日退到当年二月底。从范围内首个可用交易日起算，科创 50 最早从基日 2019-12-31 开始。交易日 15:00 起可含当天，其余时间截至最近已收盘的交易日。";
@@ -232,21 +232,6 @@ const sourceList = [
   }
 ];
 
-// 只列本机业务请求的占位值，项目地图既不读取本机配置，也不会连接服务。
-const localRequestHeaders = [
-  "X-Wolf-Client: 1",
-  "X-Wolf-Expected-Instance: {本次连接的实例标识}",
-  "X-Wolf-Expected-Config: {配置标识}"
-];
-const responseProfiles = {
-  "etf-query":"etf-estimates-v3",
-  "etf-download":"etf-estimates-v2",
-  research:"stock-business-v1",
-  details:"stock-structured-v1",
-  download:"stock-structured-v1",
-  preview:"console-scope-v1"
-};
-
 // 多来源功能按「独立请求 → 取到的字段 → 本地记录」登记。call 和 store 只引用本组标识。
 // {{字段}} 从同一条合成输入插值，原始摘录和溯源卡片共用数值，绝不执行请求。
 function example(id, name, request, response, note, links) {
@@ -381,8 +366,8 @@ const lookbacks = [
   ["day_5","5 日","2026-12-07"],["day_20","20 日","2026-11-16"],
   ["day_60","60 日","2026-09-11"],["year_1","近一年","2025-12-12"]
 ];
-const overviewPriceQuery = id => "GET /api/index-series/"+encodeURIComponent(id)+"/view?snapshot_id={价格版本}&observation_id={首次观察}&formula_version={价格公式版本}&detail=overview";
-const overviewAmountQuery = "GET /api/market-activity/cn-a-turnover/view?activity_id={量额版本}&observation_id={观察版本}&formula_version={量额公式版本}&anchor_date={日历锚点}&detail=overview";
+const overviewPriceQuery = () => "GET /api/overview?period=day";
+const overviewAmountQuery = overviewPriceQuery();
 const indexHistory = [
   ["sse-dayk","上证指数",[4000,3960,3900,3800]],["star-dayk","科创 50",[1200,1210,1150,1250]],
   ["szse-dayk","深证成指",[12370,12450,12000,11980]],["chinext-dayk","创业板指",[2610,2550,2450,2400]]
@@ -485,54 +470,41 @@ registerSource({
   id:"overview-run",feature:"overview/refresh",title:"总览按缺项更新",exchange:"本机服务",code:"更新进度",
   refs:{index:"R1a / R1b / R1d",volume:"R2a / R2c",market:"R3a–c"},local:true,storageTag:"本机",
   see:["sse-dayk","star-dayk","szse-dayk","chinext-dayk","market-daily"],
-  read:"按本次请求号查同一运行实例与配置，核对 state、stage 和 results。轮询不会再提交更新。",
-  evidence:"外层总览进度在服务进程里。各项已发布版本、原件和三市日报断点才是重启后可核对的持久资料。重启后没有原进度时保留未知，不能凭最新行情推断原单成功。",
-  note:"请求号和进度均为示意，未触发任何更新。",
+  read:"按 job_id 查询状态和可展开的明细。读取进度不会发起第二次更新。",
+  evidence:"任务保存在 jobs。有效分项分别关联 original_object 原件和版本。",
+  note:"仅用合成记录说明接口。",
   calls:[
-    example("start","确认更新","POST /api/overview-update/run\nX-Wolf-Request-Id: {{id}}\n{}",
-      '{"request_id":"{{id}}","state":"running","stage":"正在检查本地数据","results":[]}',
-      "用户点击后在当前标签页先保留请求号。此处节选关联条件，真实操作还会核对实例与配置。",["summaryClient","summaryJob"]),
-    example("progress","查询原单","GET /api/overview-update/run?request_id={{id}}",
-      '{"state":"{{state}}","stage":"正在核对上证指数量额","results":[{"name":"四指数行情","state":"success","updated_dates":["2026-12-11","2026-12-14"],"message":"补齐 {{count}} 个交易日，2026-12-11 至 2026-12-14"}]}',
-      "四指数行情作为一个结果项，另有四项指数量额和一项三市成交额。任务进行中可以先返回已结束分项。",["manual","summaryUI"])
+    example("start","确认更新","POST /api/overview/update",'{"job_id":{{id}},"status":"queued"}',"点击后查缺并排队。",["webOverview","webApi"]),
+    example("progress","查询原单","GET /api/updates/{{id}}",'{"status":"{{state}}","completed":{{count}}}',"按最后一次尝试统计分项。",["webTasks","r3Retry"])
   ],
   fields:[
-    column("count","补齐交易日","results[].updated_dates",2,"日","progress","prices","示例只计四指数价格结果中的更新日期数。不是四倍的行数，也不是外部请求次数。"),
-    column("state","任务状态","state","running","","progress","session","先验 request_id、instance_id 与 config_id。找不到当前实例的关联记录会返回 unknown，不能当作失败后自动重发。"),
-    column("id","请求号","request_id","demo-overview","","start","session","同一身份的重复提交沿用首份回执，有另一单在运行时拒绝新单。")
+    column("count","已完成分项","completed",2,"项","progress","session","已补入与无新增均计完成。"),
+    column("state","任务状态","status","running","","progress","session","明确失败可查看原因并重试。"),
+    column("id","任务编号","job_id",12,"","start","session","服务端入队后返回。")
   ],
-  stores:[
-    {...record("session","原单进度","当前标签页请求号 → 服务进程 _rows","刷新页面只查原单。普通查询和展示等任务结束后才热更新，保留实例和进度。金融计算、下载、清洗和写库沿用启动时的代码。进度只在内存中，重启服务后可能查不到。",["summaryUI","summaryJob","hotReload","pinnedSources"]),tag:"内存"},
-    record("prices","补齐日期的依据","publication_row · price_row.trade_date","按更新计划与实际发布版核对四指数日期。量额另有 daily_metric，日报断点在 activity 域 state，不能用数据库总行数反推一次请求的进度。",["publish","marketCache","activityStore"])
-  ],
-  policy:[
-    ["提交与查询","确认只发一次本地 POST。原单查询走 GET，8 秒超时，外部请求按各来源缺口另计。"],
-    ["查询节奏","进度变化后 0.8 秒，未变时翻倍。展开最高 3 秒，收起 5～30 秒。页面隐藏时暂停轮询，查询异常 5 秒后再查。"],
-    ["收盘数据迟到",shIndex.policy[6][1]],["结果不明","只查原号。服务停止后，重新确认更新才能按新计划重查未完成部分。"],
-    ["重读行情","进度没有变化就不重复绘制。运行中已返回至少 5 个结果且至少 1 项更新成功时，提前重读一次。任务明确结束后再读取已保存的行情。"]
-  ],
-  trial:{label:"只计算本地提交和查询",cases:[["提交后查两次",3,"1 次提交 + 2 次查询。"],["只看一次",1,"只发一次原单查询。"],["隐藏中",0,"暂停轮询，已受理任务仍可运行。"]],note:"不代表交易所请求数，各站另有试算。"},
+  stores:[record("session","原单进度","jobs","保存窗口、执行状态和失败原因。",["storeJobs","r3Retry"])],
+  policy:[["提交与查询","用户提交后只读进度。"],["查询节奏","结束即停止，连接中断可从更新记录找回原单。"],
+    ["收盘数据迟到","缺当日行情标明尚未发布，保留已取得历史。"],["重读行情","分项独立落库。按原范围重查缺口。"]],
   flow:[
-    step("request","手动开始更新","send","点击「开始更新」后，当前标签页记住请求号，只提交一次。服务检查写入范围、实例和配置。同一请求号沿用原回执，同时只运行一个总览任务。",["summaryJob","summaryUI"],
-      exception("retry","回执不明","刷新页面只用原请求号查询进度，不会重复提交。服务重启后若查不到进度，先重读本地数据，再手动发起新任务。",["summaryClient","summaryJob"])),
-    step("window","确定交易日范围","calendar",`${indexRange}。${indexWindow} 本次任务的截止日不随等待时间推移。`,["window","years","policyIndex"]),
-    step("cache","逐日查缺","search","对照交易日历，分别检查四个指数的价格、配套量额和各市场日报。先跳过已完整发布的日期，再校验能重放的原件和日报断点。全部齐备时无需向外部请求。",["gaps","batch","replay","marketCache"]),
-    step("price","补四指数价格","candle",`沪市每个指数按连续缺日分段请求。深市近 ${szRecentDays} 个交易日内，同一指数一轮共用一份深交所响应，更早的缺段向国证指数请求。四个指数全部通过校验才一起发布新价格。`,["plan","manual","publish"],
-      exception("late","价格未齐","仅目标收盘日迟到时释放写锁，先查独立的三市日报，稍后再查缺日。价格更新失败则保留旧版，跳过四项指数量额，三市日报仍可单独核对。",["manual","wait"],"time")),
-    step("activity","核对成交量和成交额","bars","价格补齐或本来就齐时，逐个指数核对交易日和价格版本。沪市与深市近期复用日 K 原件，深市早期国证价格对应的缺失量额才向东方财富补取。缺值保留为空，已发布的价格仍可查看。",["activity","bound","earlier"]),
-    step("market","补三市日报","exchange","只查各市场仍缺的交易日。各站可同时下载，同一站从新到旧逐日请求。已核实的日报保留断点，下次可复用。当天应有分项全部齐全才显示合计。",["marketFlow","marketCache","marketRows"]),
-    step("read","重读本地结果","chart","分别记录四指数行情、四项指数量额和三市成交额的结果。「补齐交易日」只数价格补齐的不同日期。任一分项失败时提示未全部更新，其他已保存结果仍可使用。",["summaryJob","summaryUI","loader"])
+    step("request","手动开始更新","send","服务按统一年限和最近收盘日生成计划。",["webApi","r3Plan"],
+      exception("retry","失败重试","重试仅补未完成项，已完成的请求跳过。",["webTasks","r3Retry"])),
+    step("window","确定交易日范围","calendar",indexRange+"。"+indexWindow,["r3Plan"]),
+    step("cache","逐日查缺","search","检查四指数日线和三市日报。",["r3Plan"]),
+    step("price","补四指数日线","candle","分别按连续缺段请求麦蕊。",["sourceIndex"],
+      exception("late","当日未发布","保留已核实历史，当前交易日单独留缺。",["sourceRun"])),
+    step("activity","核对量额","bars","取同日同版的量额，按手和元保留。",["sourceIndex"]),
+    step("market","补三市日报","exchange","仅补各市场缺日。当日应有分项齐备才合计。",["r3Turnover"]),
+    step("read","重读本地结果","chart","同一快照提供四指数、均线和三市日报。",["webOverview","r3Chart"])
   ]
 });
 
-
 // 个股通用资料以 stock-lookup-v1 域的键寻址。键名与物理表名分栏展示。
-const stockWaits = [0.5,1,2,4];
+const stockWaits = null;
 const stockFailures = [
-  ["短暂失败","共用 SourceRequests 的调用最多 5 次发送（含首发）。临时网络故障按 0.5、1、2、4 秒退避。手动单日目标收盘的合法空表与网络错误共用次数。"],
-  ["限流和暂停","429 缺有效等待值或服务端要求超过 30 秒时暂停该站。连续 5 次连接失败会暂停对应通道，冷却 8 秒后按规则限次探测。错码、错日、字段异常不能当作网络失败补发。"]
+  ["短暂失败","保留失败原因，用户可以随时按原范围重试。"],
+  ["限流和暂停","429 或 503 保留有效的 Retry-After 提示，不自动重发。"]
 ];
-const stockTransport = "同一主机串行，普通成功请求无额外固定间隔。直连默认连接或空闲读 10 秒，总传输时限 90 秒。";
+const stockTransport = "单机串行 HTTPS，超时 30 秒，单次响应上限 16 MiB。";
 registerSource({
   id:"mairui-stock", feature:"stock-query/market-cap", related:["stock-query/valuation","stock-query/stock-chart"],
   title:"麦蕊日线与股本变动", exchange:"麦蕊", code:"沪深 A 股", initial:"shares",
@@ -589,7 +561,7 @@ function addStockHistory(source, sid) {
     "12-01","12-02","12-03","12-04","12-07","12-08","12-09","12-10","12-11","12-14"];
   const keys = [...Array(15).fill("earlier"),"ago4","ago3","ago2","prev","close"];
   const rows = days.map((day,i) => '  {"end":"2026-'+day+'","close":"{{'+keys[i]+'}}"}');
-  source.calls.push(example("series","连续收盘","GET /api/stocks/"+sid+"/research",
+  source.calls.push(example("series","连续收盘","GET /api/stocks/"+sid+"",
     '{"prices":{"daily":[\n'+rows.join(",\n")+'\n]}}',
     "本地读取同一证券、同一口径的 20 根有效日线，合成序列前 15 个收盘价相同。对应交易所字段见本组行情示例。每个价格独立核验。",
     ["stockPriceHistory","stockDayChange","stockAverage"]));
@@ -788,7 +760,7 @@ registerSource({
     ...peerFields.map(([key,name,channel,unit,value])=>example(key,name,"GET https://basic.10jqka.com.cn/basicapi/index/industry/detail?code=000001&index="+key+"&source="+channel,
       peerResponse(key,channel,unit,value),
       "按代表股和一个指标返回整个行业。示例保留 5 名成员，rank.that 与明细本股的读数和排名必须一致。",["peerInput","peerJob"])),
-    example("job","同行任务状态","POST /api/stocks/000001.SZ/peer-download\nX-Wolf-Request-Id: demo-peer-1\n{}\nGET /api/stocks/000001.SZ/peer-status",
+    example("job","同行任务状态","POST /api/securities/000001.SZ/update\n{\"peers\":true}",
       '{"requested_id":"000001.SZ","as_of":"2026-12-14","enabled":true,"active":{{active}},"note":"正在获取同花顺 F10 同行数据","request_id":"demo-peer-1"}',
       "点击获取时提交一次。页面可见时读取本地状态，任务进行中每隔 1.6 秒再查，结束后刷新资料。轮询只查本地，不计作同花顺请求。",["peerCheck","peerClient","peerStatus"])
   ],
@@ -874,8 +846,8 @@ registerSource({
       '[{"bdrq":"2025-12-31","plrq":"2026-03-25","zgb":{{shares}},"xsltgf":0,"ysltag":300000000}]',
       "变动日用 bdrq。最早期初可能追至上年末。只作财务期间的股数依据，市值使用交易所当日股本。",["stockTable","stockRelease"]),
     example("dividends","分红与送转","GET https://api.mairuiapi.com/hscp/jnfh/000001/{本地证书}",
-      '[{"sdate":"2025-12-31","give":0,"change":0,"send":0}]',
-      "沪深使用六位代码，不传分表日期参数。北市不发此请求。保留实施日、除权及送转等必要信息供每股口径检查。",["stockMairui","stockRelease"]),
+      '[{"sdate":"2025-12-31","edate":"{{edate}}","give":0,"change":0,"send":0}]',
+      "沪深使用六位代码。股权登记日 edate 与除权日 cdate 分列。",["sourceDividends","webStock"]),
     example("previous","前期与同比","GET https://api.mairuiapi.com/hsstock/financial/income/000001.SZ/{本地证书}?st=20240101&et=20251231",
       '[{"jzrq":"2025-09-30","plrq":"2025-10-28","yyzsr":{{q3}}},\n{"jzrq":"2024-12-31","plrq":"2025-03-25","yyzsr":{{prior}}}]',
       "分期记录可以来自同一份较长响应，也可来自先前保存的窗口，不代表每一个指标另发一笔。",["stockTable","finChange"])
@@ -884,6 +856,7 @@ registerSource({
     ...[["revenue","营业总收入","yyzsr",600000000],["sales","营业收入","yysr",600000000],["cost","营业成本","yycb",390000000],
       ["net","净利润","jlr",156000000],["parent","归母净利润","gsmgsyzzdjlr",150000000],["adjusted","扣非归母","jlrhfcjcx",133000000]].map(([id,name,raw,v])=>
       column(id,name,raw,v,"元","income","fin","匹配合并口径、币种、报告期和披露版本。保留累计值，负值不能改零。营业总收入、营业收入和净利润、归母净利润分别取列。")),
+    column("edate","股权登记日","edate","2026-01-05","","dividends","dividend","只显示来源披露的登记日。"),
     column("eps","基本 EPS","jbmgsy","0.5000","元/股","pershareindex","fin","同版两表在披露精度内一致取更细值，冲突时标记。单季要核加权股数和送转。"),
     column("roe","加权 ROE","jqjzcsyl","15.20","%","pershareindex","fin","使用本期累计加权口径。不能用期末净资产简单倒算。"),
     column("cps","每股经营现金流","mgjyhdxjl","0.4000","元/股","pershareindex","fin","有效且不早于现金流依据的直接披露优先，否则检查累计经营现金流净额与同期股数。"),
@@ -896,6 +869,7 @@ registerSource({
   stores:[
     stockRecord("input","已筛选分表","api-mairui:{证券}:{表名}","windows 复用已核实内容，核对请求范围、检查时间、被拒行及更正标识。",["finRequest","stockMairui"]),
     financialStore,filingStore,
+    record("dividend","分红送转","stock_finance_fact","按 item=edate 查询 text_value。",["sourceDividends","webStock"]),
     stockRecord("result","可读计算版本","api-finance-results:{证券} → api-finance-result:{证券}:{版本}","按 current 或 closes 读结果。api-finance-observations 保存可知时间的依据。与旧期比较时不跨不可比版本。",["finVersion","finAtClose","stockFinance"])
   ],
   policy:[["一次多少","一证券、一分表、一个日期范围。沪深五张财务表加一项分红；北市不走该分红接口。按缺表、已保存窗口和更正线索缩小范围。"],
@@ -917,124 +891,79 @@ registerSource({
   ]
 });
 
-// 目录、个人列表与下载是三个动作。目录的原件在当日取数目录，搜索只读已发布版本。
-const catalogRecord = stockRecord("list","三市股票目录","catalog","按 stocks[].id 查代码、名称、市场，aliases 保留经核实的换码。catalog-day 记检查日，catalog-issue 记故障，不能据此推断目录成功日。",["catalogSave"]);
-const fundListRecord = stockRecord("funds","沪深 ETF 目录","etf-catalog","funds[].id 由交易代码和市场组成。核对 as_of、updated_at、counts 以及原表指纹 sha256。单只日值与定期报告另存。",["fundSave"]);
-const catalogPolicy = "沪深共用目录读取器，无固定翻页间隔。连接 6 秒、读取 25 秒，不跟随重定向，每份限 12 MiB。已保存的同批响应可离线重放。";
-const catalogRetry = "状态非 200、超限、空响应、缺页或总数对不上就停下当前采集。目录读取没有套用个股行情的五次发送策略。保留此前完整目录。";
-const catalogEvidence = "按 stock-lookup-v1 域和目录键在 state 找当前 revision，再从 document 还原名单。用来源日期、文件名和指纹比对当批本地原件。搜索接口返回的总数是读取时统计值。";
-registerSource({
-  id:"catalog",feature:"stock-query/search",title:"沪深北股票目录",exchange:"沪深北交易所",code:"普通 A 股",
-  refs:{sh:"R19a",sz:"R19b",bj:"R19c"},guide:"stock-query-catalog-sources",see:["fund-list","watch","stock-job"],
-  note:"示例以小型合成目录表示核对方法，返回只列代表行。",evidence:catalogEvidence,
-  read:"本地按代码、名称、可用拼音、ETF 别名或指数检索。精确、前缀、包含依次排列，同级按身份排序。每页最多 80 项，total 统计全部命中。",
+// 一次手动更新取两份目录，按来源分别发布，页面统一搜索。
+const fundListRecord = record("funds","沪深 ETF 目录","etf_catalog","市场、代码、麦蕊原名和上市日。按 batch_id 选择最新成功批次。",["sourceCatalog","r3Catalog"]);
+const catalogFlow = [
+  step("request","点击更新目录","send","股票、ETF 各一次麦蕊请求。搜索只读本地目录。",["webLookup","sourceCatalog"],
+    exception("retry","一份目录未成功","保留这份目录的上次成功版本，随时重试。另一份正常入库。",["r3Retry","sourceRun"])),
+  step("check","核对代码和市场","check","保留前导零，跳过北交所。简称缺拼音时补首字母。",["sourceCatalog"]),
+  step("save","分别保存批次","db","响应留在 original_object，目录行关联批次与原件。",["sourceRun","storeOriginal"]),
+  step("read","本地统一搜索","search","按代码、名称、拼音或 ETF 已有别名查找。",["r3Catalog","webLookup"])
+];
+const catalogInfo = {
+  feature:"stock-query/search",exchange:"麦蕊",refs:{directory:"目录"},guide:"数据源清单",
+  read:"从各自最近一次成功的目录批次搜索。",evidence:"按 market、code、batch_id 和 original_id 核对原件。",
+  note:"合成节选，实际搜索返回数组。",flow:catalogFlow,
+  policy:[["频率","仅手动点击更新目录才取数。"],["失败","保留已完成批次，重试只补失败的目录。"]]
+};
+registerSource({...catalogInfo,
+  id:"catalog",title:"沪深股票目录",code:"hslt/list",see:["fund-list","watch","stock-job"],
   calls:[
-    example("sh","沪市名单","GET https://query.sse.com.cn/sseQuery/commonQuery.do\nsqlId=COMMON_SSE_CP_GPJCTPZ_GPLB_GP_L\nSTOCK_TYPE=1&COMPANY_STATUS=2,4,5,7,8\nisPagination=true&pageHelp.pageSize=10000&pageHelp.pageNo=1",
-      '{"pageHelp":{"pageNo":1,"total":2},"result":[{"A_STOCK_CODE":"{{shCode}}","SEC_NAME_CN":"示例甲","STOCK_TYPE":"1"}]}',
-      "主板 1、科创板 8 分开，同页指定 beginPage 和 endPage。用同地址的 COMMON_SSE_SJ_GPSJ_CJGK_MRGK_C 统计中 01、03 两板的 LIST_NUM 逐一核数。",["catalogSh"]),
-    example("sz","深市名单","GET https://www.szse.cn/api/report/ShowReport?CATALOGID=1110&TABKEY=tab1&SHOWTYPE=xlsx",
-      "板块 ｜ A股代码 ｜ A股简称\n主板 ｜ {{szCode}} ｜ 示例乙","先取 /data 的 JSON 元数据，再查 1803_sczm 同日报表，对照两板 zqsl 和总数 recordcount。",["catalogSz"]),
-    example("bj","北市名单","GET https://www.bse.cn/nq/listedcompany.html\n浏览器按页面「下一页」逐页读取",
-      "证券代码 ｜ 证券简称\n{{bjCode}} ｜ 示例丙","取网页可见表格。核对页码、升序代码及末页，最多 120 页，整次浏览器采集限时 300 秒。",["catalogBj"]),
-    example("list","本地搜索","GET /api/stocks/catalog?query=示例&offset=0&include_etf=1",
-      '{"catalog_count":{{count}},"etf_count":4,"total":{{hits}},"offset":0,"items":[{"id":"{{szCode}}.SZ","name":"示例乙"}]}',
-      "搜索词只筛命中数。换页时核对目录时间、基金日期与总数，避免拼接两个版本。",["catalogFind","catalogUI"])
-  ],
+    example("stocks","普通 A 股","GET hslt/list",'[{"dm":"{{shCode}}.SH","mc":"示例甲"},{"dm":"{{szCode}}.SZ","mc":"示例乙"}]',"同一列表含沪深股票。",["sourceCatalog"]),
+    example("list","本地搜索","GET /api/securities?q=示例乙",'[{"kind":"stock","sid":"002001.SZ","name":"示例乙"}]',"本例命中一只。",["r3Catalog","webLookup"])],
   fields:[
-    column("shCode","沪市代码","result[].A_STOCK_CODE","600001","","sh","list","按类型和代码段核实，保留简称。科创板挂牌统计包含存托凭证，合成普通 A 股名单时排除。"),
-    column("szCode","深市代码","A股代码","002001","","sz","list","数值格补足六位，逐行核对 A 股简称和板块。兼发 B 股只收 A 股。"),
-    column("bjCode","北市代码","可见行第 1 列","920001","","bj","list","每个非末页 20 行，末页 1 至 20 行，代码不可重复或倒序。旧码退出须有可核依据。"),
-    column("count","A 股数量","len(catalog.stocks)","6","只","list","list","合成批次中三市各 2 只通过核验的普通 A 股。按当前合并名单计数。"),
-    column("hits","搜索命中","len(hits)","3","项","list","list","对股票、ETF 和已保存别名逐项匹配，同一标的只进结果一次，分页前计数。")
-  ],stores:[catalogRecord,fundListRecord],
-  policy:[["频率","项目运行时按北京时间自然日检查，含周末。当天首次启动或连续运行跨日触发，停运日期不追补。"],["单次范围",catalogPolicy],["失败",catalogRetry]],
-  trial:{label:"只算沪深股票目录的新请求，假设沪市两板各一页。",cases:[["首次",6,"沪市统计 1 + 名单 2，深市元数据 1 + 统计 1 + 导出 1。"],["已存沪市",3,"同批沪市资料完整，深市仍需 3 份。"],["只搜索",0,"只读本地目录，不触发目录维护。"]],note:"北市按浏览器可见页核对，页面资源请求不等于页数。"},
-  flow:[
-    step("window","核对本地观察日","calendar","先取得当日锁，辨别检查日与各所统计日。日内重复搜索不启动整批采集。",["catalogBj","catalogSave"]),
-    step("request","分别取三所名单","send","上交所每板每页最多请求 10,000 行，最多查 32 页。深市按导出整表核数，北市在正常网页上顺序翻页。",["catalogSh","catalogSz","catalogBj"],exception("retry","缺页或访问失败",catalogRetry,["catalogBj","catalogSave"])),
-    step("check","核对品种和数量","check","合并前检查来源域名、观察日、板块、页数、证券类型及唯一身份。仅在同证券同简称时复用已知拼音。",["catalogCheck","catalogSave"],exception("alias","北市换码","新旧代码需有已生效的官方对照，拒绝一对多、冲突和循环。旧自选、书签和资料按最终身份关联。",["catalogSave"],"history","violet")),
-    step("save","三市同批发布","db","同日三市齐全才替换目录并清除故障。失败时保存原因，首次无完整目录时保留覆盖不足提示。",["catalogSave"]),
-    step("read","搜索并稳定分页","search","服务返回整批股票数、可选的 ETF 数、命中数和当前页。输入框匹配名称时忽略排版空白。",["catalogFind","catalogRead","catalogUI"])
-  ]
+    column("shCode","沪市代码","dm","600001","","stocks","list","代码与市场共同标识证券。"),
+    column("szCode","深市代码","dm","002001","","stocks","list","保留六位文本。"),
+    column("count","股票数量","未筛选结果中 kind=stock",2,"只","list","list","合成股票目录有两只。"),
+    column("hits","搜索命中","结果数组长度",1,"项","list","list","计算股票、ETF 的命中总数。")
+  ],stores:[record("list","股票目录","stock_catalog","按市场和代码查当前批次。",["sourceCatalog","r3Catalog"])]
 });
-
-registerSource({
-  id:"fund-list",feature:"stock-query/search",related:["stock-query/etf-profile"],title:"沪深 ETF 目录",exchange:"上交所 · 深交所",code:"交易代码",
-  refs:{sh:"R20a",sz:"R20b"},guide:"stock-query-etf-catalog-sources",see:["catalog","watch","etf-profile"],
-  note:"两市均以合成身份演示，名单与交易日值分开维护。",evidence:catalogEvidence,
-  read:"本地 include_etf=1 时按基金目录身份加入搜索，保留上市日、公开别名及可用的指数信息。资料覆盖情况另查单只详情。",
+registerSource({...catalogInfo,
+  id:"fund-list",related:["stock-query/etf-profile"],title:"沪深 ETF 目录",code:"fd/list/etf",see:["catalog","watch","etf-profile"],
   calls:[
-    example("sh","沪市 FUND_LIST","GET https://query.sse.com.cn/commonSoaQuery.do\nsqlId=FUND_LIST&fundType=00&isPagination=true\nsubClass=01,02,03,04,05,06,07,08,09,31,32,33,34,35,36,37,38\npageHelp.pageSize=1000&pageHelp.pageNo=1",
-      '{"sqlId":"FUND_LIST","result":[{"fundCode":"{{code}}","fundType":"00","subClass":"03","fundAbbr":"示例ETF","listingDate":"{{listed}}","INDEX_CODE":"000300"}]}',
-      "逐页核对全部已登记子类。上交所 commonQuery.do 的 COMMON_SSE_SJ_GPSJ_CJGK_MRGK_C、PRODUCT_CODE=13 提供统计日和挂牌总数。",["fundCollect","fundSh"]),
-    example("sz","深市两表互核","GET https://www.szse.cn/api/report/ShowReport?CATALOGID=fund_etf&TABKEY=tab1&SHOWTYPE=xlsx\n另取 CATALOGID=1000_lf 的全基金表",
-      "证券代码 ｜ 证券简称 ｜ 拟合指数 ｜ 基金管理人\n{{sz}} ｜ 示例基金 ｜ {{index}} ｜ 示例管理人\n基金代码 ｜ 基金类别 ｜ 上市日期\n{{sz}} ｜ ETF ｜ 2018-09-10",
-      "两份导出均先核对 /data 元数据，另查同一统计日 1803_sczm 的 ETF 项 zqsl。",["fundCollect","fundSz"]),
-    example("list","本地名单","GET /api/stocks/catalog?query=&offset=0&include_etf=1",
-      '{"etf_count":{{count}},"etf_as_of":"2026-12-14","etf_complete":true}',"模拟两市各两只挂牌 ETF。",["catalogFind","fundSave"])
+    example("funds","沪深 ETF","GET fd/list/etf",'[{"dm":"{{code}}.SH","mc":"示例基金","ssrq":"{{listed}}"},{"dm":"{{sz}}.SZ","mc":"合成基金"}]',"保留麦蕊原名，下载资格独立于四只观察池。",["sourceCatalog"]),
+    example("list","本地搜索","GET /api/securities?q=基金",'[{"kind":"etf","sid":"510300.SH"},{"kind":"etf","sid":"159919.SZ"}]',"按名称命中两只。",["r3Catalog","webLookup"])],
+  fields:[
+    column("code","沪市代码","dm","510300","","funds","funds","保留交易代码。"),
+    column("sz","深市代码","dm","159919","","funds","funds","核对市场后缀。"),
+    column("listed","上市日","ssrq","2020-05-08","","funds","funds","无上市日时留空。"),
+    column("count","ETF 数量","未筛选结果中 kind=etf",2,"只","list","funds","合成基金目录有两只。")
+  ],stores:[fundListRecord]
+});
+registerSource({
+  id:"watch",feature:"stock-query/search",title:"自选与最近浏览",exchange:"本机服务",code:"个人列表",local:true,
+  refs:{directory:"目录"},guide:"数据源清单",see:["catalog","fund-list","mairui-stock","etf-quotes"],
+  read:"自选、最近浏览分别按本机顺序读取。",note:"仅展示合成记录。",evidence:"按 sid 查询相应的本地收盘记录。",
+  calls:[
+    example("favorite","我的自选","PUT /api/favorites/000001.SZ\n{\"enabled\":true}\nGET /api/favorites",
+      '[{"sid":"{{sid}}"},{"sid":"{{sid2}}"}]',"收藏或移除后返回完整列表。",["webLookup","webApi"]),
+    example("visit","最近浏览","POST /api/recent/000001.SZ\nGET /api/recent",
+      '[{"sid":"{{visit}}"}]',"主动打开标的时置顶。",["webLookup","webApi"]),
+    example("quote","列表行情","GET /api/favorites",'[{"sid":"000001.SZ","traded_on":"{{date}}","close":"{{close}}"}]',"最近有效成交日与收盘价同时返回。",["r4Watch","webLookup"])
   ],fields:[
-    column("code","沪市交易代码","result[].fundCode","510300","","sh","funds","六位代码加 .SH。检查 fundType、subClass、基金简称及代码唯一性，另存扩位简称、管理人和指数。"),
-    column("listed","上市日期","result[].listingDate","2020-05-08","","sh","funds","晚于同一统计日才挂牌的记录不计入本期。区分上市日期与基金成立日。"),
-    column("sz","深市交易代码","证券代码 ↔ 基金代码","159919","","sz","funds","加 .SZ。全基金表的 ETF 子集必须与专表代码完全一致，简称和管理人也须吻合。"),
-    column("index","拟合指数代码","拟合指数","000300","","sz","funds","保留代码和前导零，指数名称缺少时不猜测。它本身不提供基准收益序列。"),
-    column("count","ETF 数量","len(etf-catalog.funds)","4","只","list","funds","按两市核对后的上市名单合计，无论是否下载过单只详情。")
-  ],stores:[fundListRecord],
-  policy:[["触发","显式采集或离线重放当批目录。未设置单独的每日 ETF 名单调度，单只详情下载另行发起。"],["传输",catalogPolicy],["失败",catalogRetry]],
-  trial:{label:"两市完整新取，按上交所实际返回的分页总数计算。",cases:[["沪市 1 页",7,"沪市统计和名单共 2，深市两份元数据、两份导出和一份统计共 5。"],["沪市 2 页",8,"沪市名单多一页，多一次。"],["本地重放",0,"从同批文件读取，不下载基金详情。"]],note:"沪市首张计入总页数，超过 24 页停止。"},
-  flow:[
-    step("window","以沪市统计日为准","calendar","先读沪市 ETF 挂牌统计，深市两表名单日期须相同，且介于统计日与观察日之间。",["fundCollect","fundSz"]),
-    step("request","取得分类统计和名单","send","沪市每页申请 1,000 条。深市抓取专表和全表及各自元数据，按相同统计日交叉核对。",["fundCollect"],exception("retry","响应或页数异常",catalogRetry,["fundCollect"])),
-    step("check","比对身份和上市日","check","两市分别核对列表总行数、去重身份和截至统计日的挂牌数量。",["fundSh","fundSz"],exception("conflict","名单不一致","代码集合、日期、简称、管理人或同日统计冲突时不发布。不能从跟踪指数反推另一只基金的身份。",["fundSz"])),
-    step("save","两所一起发布","db","完成全部检查后在一个事务内写入。指纹相同不重复切换，旧日期不能覆盖新名单。",["fundSave"]),
-    step("read","与股票目录合并查找","search","搜索项可含指数代码和本地已知别名。打开详情时再按交易代码定位基金。",["catalogFind","catalogUI"])
-  ]
-});
-
-registerSource({
-  id:"watch",feature:"stock-query/search",title:"自选、最近浏览与列表行情",exchange:"本机服务",code:"个人列表",local:true,
-  refs:{catalog:"R19a–c / R20a–b"},guide:"stock-query-catalog-sources",see:["catalog","fund-list","szse-stock","etf-quotes"],
-  read:"只在本地读列表和最新行情。先按目录校对身份，保留收藏先后顺序。没有下载过日值时仍能收藏。",
-  note:"示例展示本地操作的输入和响应，不会收藏标的或写入记录。",evidence:stockProof,
-  calls:[
-    example("favorite","我的自选","POST /api/stocks/000001.SZ/favorite?include_etf=1\nX-Wolf-Request-Id: demo-stock-1\n{\"selected\":true}\nGET /api/stocks/favorites?include_etf=1",
-      '{"items":[{"id":"{{sid}}"},{"id":"{{sid2}}"}]}',"增加或移除一只。返回完整列表，合成示例另有一只基金。保存操作带独立请求标识。",["watchList","watchUI"]),
-    example("visit","最近浏览","POST /api/stocks/000001.SZ/visit?include_etf=1\nX-Wolf-Request-Id: demo-stock-2\n{}\nGET /api/stocks/recent?include_etf=1",
-      '{"items":[{"id":"{{visit}}"}]}',"主动打开时将该标的移至最前，旧请求重放不会重新置顶。",["watchVisit"]),
-    example("quote","本地行情","GET /api/stocks/quotes?ids=000001.SZ&quick=1",
-      '{"items":[{"id":"{{sid}}","date":"2026-12-14","close":"{{close}}","change_pct":"{{pct}}"}]}',
-      "示例证券已有核实日线。列表行情优先读可用尾段，ETF 另查对应基金事实和参考价。",["watchPrices","stockList"])
-  ],
-  fields:[
-    column("sid","自选身份","items[].id","000001.SZ","","favorite","mine","按市场与代码选中唯一身份。读时映射已确认换码、去重，保留原加入时间。"),
-    column("sid2","自选基金","items[1].id","510300.SH","","favorite","mine","列表请求包含 ETF 时，按基金目录核对身份，与股票合并展示。"),
-    column("visit","最近标的","items[0].id","000001.SZ","","visit","visits","按主动打开顺序去重，最多 10 只。查询本身不写访问记录。"),
-    column("close","列表最新价","items[].close","10.00","元","quote","price","用 id 和实际收盘日定位最后一根有效行情。列表不能从另一市场同码标的借价格。"),
-    column("pct","列表涨跌幅","items[].change_pct","-2.91","%","quote","price","示例前收 10.30 元，本期 10.00 元。前收不连续时保留空值。")
-  ],stores:[
-    stockRecord("mine","收藏","favorites","依次读 stock 和 added_at。按 request:{请求标识} 核对操作意图，重复同一操作不会再加一行。",["watchList"]),
-    stockRecord("visits","访问顺序","recent","按身份去重，再按主动打开时间返回前十。旧请求重放时直接返回最新列表。",["watchVisit"]),
-    priceRecords[0],priceRecords[1]
-  ],
-  policy:[["每次","一条收藏或访问意图。批量列表行情每组 1 至 20 个互异身份。"],["外部请求","0 次。个人操作独立于行情下载，不触发自动采集。"],["失败","失败后复查当前列表。一个请求标识不能用于另一只证券或不同意图。"]],
-  trial:{label:"只统计外部行情请求。",cases:[["收藏",0,"本地写个人记录。"],["看 40 只",0,"最多 20 只一组，分两组本地查询，无外部取数。"]],note:"目录维护与主动下载分别计算。"},
-  flow:[
-    step("identity","确认目录身份","search","只按目录内代码加市场查找，先合并已确认的历史换码。",["catalogFind","watchList"]),
-    step("request","读写个人列表","send","收藏和主动打开各有自己的请求标识。已经处理的同一意图直接返回现有结果。",["watchList","watchVisit"],exception("retry","状态不确定","先重读自选。请求标识已用于其他操作时报冲突，不能把取消收藏当成旧的加入操作。",["watchList","watchUI"])),
-    step("save","保存顺序和回执","db","访问记录和收藏记录分开保存。收藏时间不会因再次浏览改变。",["watchList","watchVisit"]),
-    step("read","按行匹配本地行情","chart","只把响应中属于本次身份集合的行情显示在对应行。无数据时保留空价，仍可打开详情。",["watchPrices","catalogRead"])
-  ]
+    column("sid","股票身份","sid","000001.SZ","","favorite","mine","按代码与市场识别。"),
+    column("sid2","ETF 身份","sid","510300.SH","","favorite","mine","股票、ETF 共用列表。"),
+    column("visit","最近浏览","sid","000001.SZ","","visit","mine","按打开顺序去重。"),
+    column("close","最新价","close","10.00","元","quote","price","读取最近有效收盘。"),
+    column("date","成交日","traded_on","2026-12-14","","quote","price","与收盘同日。")
+  ],stores:[record("mine","自选和最近浏览","user_prefs","分别保存 favorites 和 recent。",["r4Watch"]),
+    record("price","最近收盘","stock_daily_price · etf_daily_fact","取最近非空收盘及实际日期。",["r4Watch"])],
+  policy:[["本地操作","收藏和浏览不触发下载。"]],
+  flow:[step("request","核对目录身份","search","先定位股票或基金。",["r3Catalog"],exception("retry","找不到标的","保留已存资料，手动更新目录。",["r3Catalog"])),
+    step("save","保存个人列表","db","收藏与浏览互相独立。",["webApi"]),
+    step("read","显示最近有效收盘","chart","无成交数据也可收藏。",["r4Watch","webLookup"])]
 });
 
 registerSource({
   id:"stock-job",feature:"stock-query/download",title:"单只下载与更新记录",exchange:"本机任务",code:"股票 · ETF",local:true,
   refs:{price:"R4a–c / R5b",fund:"R21a–h"},guide:"stock-query-manual-catalog-sources",
   see:["szse-stock","sse-stock","bse-stock","finance","business","peers","etf-quotes","etf-review"],
-  note:"仅由用户手动发起。以下为独立服务调用示例。",evidence:"jobs 保留每次尝试，original_id 关联各次有效数据。",
+  note:"仅由用户手动发起。请求和回执只展示相关字段。",evidence:"jobs 保留每次尝试，original_id 关联各次有效数据。",
   read:"查看本地任务明细，更新目录、取行情、加载定期报告和失败重试分别由用户触发。",
   calls:[
-    example("start","个股更新","Services.update(代码)",'{"history_years":{{years}}}',"默认日线和股本。按需选择财务、经营、同行。",["r3Update","r3Plan"]),
-    example("status","已存日线","Services.inventory()", '{"count":{{rows}}}',"合成示例按实际覆盖计数。",["r3Inventory"]),
-    example("fund","ETF 更新","Services.update(基金代码)",'{"completed":{{saved}}}',"只取净值、档案、日 K、份额与管理人缺日。单独调用 load_reports 才查公告并解析 PDF。",["r3Update","r3Reports"])
+    example("start","个股更新","POST /api/securities/000001.SZ/update\nGET /api/settings",'{"years":{{years}}}',"默认日线和股本。按需选择财务、经营、同行。",["webStock","webClient","r3Plan"]),
+    example("status","已存日线","GET /api/stocks/000001.SZ", '{"count":{{rows}}}',"合成示例按实际覆盖计数。",["r3Inventory"]),
+    example("fund","ETF 更新","POST /api/securities/510300.SH/update\nGET /api/updates/{job_id}",'{"completed":{{saved}}}',"只取净值、档案、日 K、份额与管理人缺日。独立调用 POST /api/etfs/{sid}/reports 才查询公告并解析报告。",["webFund","r3Reports"])
   ],fields:[
     column("years","计划年限","history_years",3,"年","start","plan","按年限和上市日计算窗口。"),
     column("rows","已存日线","count",18,"个交易日","status","price","按本地日线覆盖计数。"),
@@ -1050,7 +979,7 @@ registerSource({
     step("plan","确认标的","calendar","目录缺上市日时，按首段有效数据、股本首条生效日或 ETF 档案日期确定覆盖起点。",["r3Catalog","r3Plan"]),
     step("request","分项取数","send","默认更新只拉取所需主数据和净值补缺。",["r3Update","sourceRun"],
       exception("retry","手动重试","按原日期窗口续缺页，成功页不重发。",["r3Retry"])),
-    step("check","按需加载报告","check","单独取公告索引。仅下载定期报告正本和折算依据，跳过报告提示、摘要、更正等公告。",["r3Reports","sourceReports"]),
+    step("check","按需加载报告","check","单独取公告索引。仅下载定期报告正本和折算依据，跳过报告提示、摘要、更正等公告。",["webFund","webFlows","r3Reports","sourceReports"]),
     step("save","分项保存","db","每项独立提交，保留成功数据和失败原因。",["sourceRun","storeJobs"]),
     step("read","更新记录","chart","缺值留空，失败可手动重试。",["r3Retry","r3Inventory"])
   ]
@@ -1118,14 +1047,15 @@ fundSource({
   ]
 });
 
-const fundManagerRecord = fundFact("nav","管理人净值","manager_nav","as_of 取净值归属日，public_day 受首次观察约束。payload 分别留 nav、cumulative_nav 和已披露币种。不能用累计净值给净申赎计价。",["fundManager","fundDisplay"]);
-const fundExchangeNav = fundFact("exchange","交易所净值","exchange_nav / daily","深市 1833 对应 exchange_nav，沪市申赎清单中前一交易日的净值可进入 daily。按净值日对齐，另看可见日，不按下载日平移。",["fundSzRows","fundPCF"]);
+const fundNavRecord = record("nav","净值","etf_daily_fact","kind=nav，原件与披露币种独立留存。",["sourceNav","r3Daily"]);
 fundSource({
   id:"etf-nav",feature:"stock-query/etf-quotes",related:["stock-query/etf-shares","stock-query/etf-return","fund-flows/flow"],
-  title:"单位净值与累计净值",exchange:"基金管理人 · 交易所",code:"净值 / PCF",refs:{source:"R21c"},initial:"nav",
+  title:"单位净值与累计净值",exchange:"麦蕊 · 四家管理人补缺",code:"jj/lsjz",refs:{source:"R21c"},initial:"nav",
   see:["etf-quotes","etf-shares","etf-profile","etf-return"],
-  note:"各页签代表不同产品或渠道。示例中的产品内部编号为合成值，不可用交易代码推测。",
   calls:[
+    example("primary","麦蕊净值","GET jj/lsjz/510300?st=20261211&et=20261214",
+      '[{"jzrq":"2026-12-11","dwjz":"{{prior}}"},{"jzrq":"2026-12-14","dwjz":"{{nav}}","ljjz":"{{cumulative}}"}]',
+      "截取原窗口内的归属日，单位与累计净值分别查缺。",["sourceNav","r3Daily"]),
     example("ht","华泰柏瑞","GET https://www.huatai-pb.com/common-web/chart/fundnettable/getFundNetTableJson\nfundcode=510300&from=2026-12-11&to=2026-12-14&pages=1-31&siteId={官网站点标识}",
       '{"isHb":false,"currentPage":1,"totalCount":2,"totalPage":1,"dataList":[\n {"fundcode":"510300","date":"2026-12-11","netvalue":{{prior}},"totalnetvalue":4.21},\n {"fundcode":"510300","date":"2026-12-14","netvalue":{{nav}},"totalnetvalue":{{cumulative}}}\n]}',
       "以 510300 为例。检查非货币基金、产品、页码和本段总数，最多 31 个归属日。",["navHuatai","fundCompany"]),
@@ -1142,40 +1072,24 @@ fundSource({
       "核对页面隐藏的产品、起止日、currentPage、totalPage 和表头。非末页 20 行，一个月段至多两页。",["navHX","fundManager"]),
     example("js","嘉实","GET https://www.jsfund.cn/main/fund/159919/fundAnn.shtml\nPOST https://www.jsfund.cn/servlet/json\nfuncNo=741012&product_id={{product}}&type=1&start_date=2026-12-14&end_date=2026-12-14&curtpage=1&numperpage=20",
       '{"error_no":"0","results":[{"totalRows":1,"numPerPage":20,"totalPages":1,"currentPage":1,"data":[{"product_id":"{{product}}","fundcode":"159919","nav_date":"2026-12-14","relate_price":{{js}},"cumulative_net":{{jsTotal}},"money_type":""}]}]}',
-      "先核对产品页代码及内部编号并复用映射。无映射、页面读取失败、返回了不同产品分别记录。",["navMap","navHarvest","fundManager"]),
-    example("sz","深市净值",fundSzUrl+"1833&PAGENO=1&TABKEY=tab1&txtDmorjc=159919&txtKsrq=2026-12-14&txtZzrq=2026-12-14",
-      "基金代码 ｜ 净值日期 ｜ 单位净值(元) ｜ 披露日期\n159919 ｜ 2026-12-14 ｜ {{exchange}} ｜ 2026-12-14",
-      "按列名解析，日期和证券唯一。披露日须在归属日和观察日之间，没有公布日时用本地首次观察约束。",["fundSzRows","fundDisplay"]),
-    example("shpcf","沪市申赎清单",fundShUrl+"COMMON_SSE_CP_JJLB_ETFJJGK_GGSGSHQD_JBXX_C&FUNDID2=510300&isPagination=false",
-      '{"sqlId":"COMMON_SSE_CP_JJLB_ETFJJGK_GGSGSHQD_JBXX_C","result":[{"TRADE_CODE":"510300","TRADING_DAY":"20261214","PRE_TRADING_DAY":"20261211","NAV":"￥{{pcf}}"}]}',
-      "当前清单只说明其明确列出的净值归属日。先核对已存原件和币种依据，不能推断历史每天都有清单。",["fundPCF","fundTask"]),
-    example("szpcf","深市申赎清单",fundSzUrl+"sgshqd&TABKEY=tab1&PAGENO=1&txtJCorDH=159919&txtStart=2026-12-01&txtEnd=2026-12-14\nGET https://reportdocs.static.szse.cn/files/text/etf/ETF15991920261214.txt",
-      "申购赎回清单\n基金代码：159919\n（2026-12-14）\n2026-12-11日 信息内容\n基金份额净值：{{szpcf}} 元",
-      "普通单只同步先按月核对索引，最多 31 条、2 页。核实 jjdm 链接、文件名、基金代码、清单日与前一净值日后解析文件。",["fundSzPCF","fundTask"])
-  ],
-  fields:[
-    column("nav","单位净值","dataList[].netvalue","4.0000","元/份","ht","nav","按 date 取正数，拒绝百分数字段。币种依次核对原始披露、当时档案和本地查询规则。"),
-    column("prior","前日净值","dataList[0].netvalue","3.9600","元/份","ht","nav","上个交易日记录，须为同份额类别、同币种且在观察日可见。"),
-    column("cumulative","累计净值","dataList[].totalnetvalue","4.2500","元/份","ht","nav","保存管理人披露值，不用它直接替代含分红再投资的总回报路径。"),
+      "先核对产品页代码及内部编号并复用映射。无映射、页面读取失败、返回了不同产品分别记录。",["navMap","navHarvest","fundManager"])
+  ],fields:[
+    column("nav","单位净值","dwjz","4.0000","元/份","primary","nav","按 jzrq 或 t 对齐。"),
+    column("prior","前日净值","dwjz","3.9600","元/份","primary","nav","取上个交易日。"),
+    column("cumulative","累计净值","ljjz","4.2500","元/份","primary","nav","不替代单位净值。"),
     ...[["south","南方","fundNav","ljfundNav","5.2300","5.6200"],["hx","华夏","单位净值","累计净值","2.8800","3.0100"],["js","嘉实","relate_price","cumulative_net","2.5000","2.6800"]].flatMap(([id,name,key,total,v,t])=>[
-      column(id,name+"单位净值",key,v,"元/份",id,"nav","核对所选产品和本月归属日，按正值保存。缺失不以收盘价或盘中参考净值代替。"),
+      column(id,name+"单位净值",key,v,"元/份",id,"nav","核对所选产品和净值归属日，按正值保存。缺失不以收盘价或盘中参考净值代替。"),
       column(id+"Total",name+"累计净值",total,t,"元/份",id,"nav","与单位净值分别检查，缺列或占位符单列为缺口。")
     ]),
-    column("product","产品编号","产品页 product_id","123456","","js","mapping","同一产品页必须唯一指向目标代码，内部编号应为数字。已存对应关系不符时重新核对。"),
-    column("exchange","交易所单位净值","1833 · 单位净值(元)","2.5000","元/份","sz","exchange","同归属日有可用的管理人正式净值时择优使用管理人记录，币种冲突不能静默采用默认。"),
-    column("pcf","沪市清单净值","NAV / PRE_TRADING_DAY","3.9600","元/份","shpcf","exchange","按前一净值日入值，不能提前到清单发布前可见。更正值按首次发现更正的时点约束。"),
-    column("szpcf","深市清单净值","前日信息内容 · 基金份额净值","2.4800","元/份","szpcf","pcf","只认唯一、正的每份净值。不要误用最小申购赎回单位的净值。")
-  ],
-  stores:[fundManagerRecord,fundExchangeNav,fundFact("pcf","深市清单","pcf","as_of 为清单日期，payload.nav_date 才是对应净值日。原件变更保留新公开版本。",["fundSzPCF","fundDisplay"]),
-    stockRecord("mapping","产品映射","etf-product:{基金}","保留已核实的产品编号和产品页原件。只对该管理人与份额有效。",["navMap","fundSaveBatch"]),fundSegments],
-  policy:[["管理人","每次同一个自然月内、最多 31 个日期。华夏、嘉实每页 20 条，华泰柏瑞和南方按 31 条请求；校验各自的总量与末页。"],["交易所","深市 1833 按月分页。沪市当前清单每基金一次，深市历史清单查月度索引后按缺失文件取。"+fundWait],...fundRetry,["来源失败",fundMonth]],
-  trial:{label:"以嘉实某月 22 条有效记录为例，只计产品确认和管理人净值。",cases:[["首次",3,"核对产品 1 次，加 20 条和 2 条两页。"],["已有映射",2,"可复用产品映射，两页。"],["本地已齐",0,"回执和字段都满足要求。"]],note:"若映射变化或空表需要复核，实际发送另计。"},
+    column("product","产品编号","产品页 product_id","123456","","js","mapping","同一产品页必须唯一指向目标代码，内部编号应为数字。已存对应关系不符时重新核对。")
+  ],stores:[fundNavRecord,
+    record("mapping","产品映射","etf_report_fact","按产品页与场内代码核对嘉实产品编号。",["sourceManagers"])],
+  policy:[["来源顺序","麦蕊优先，已齐零请求。四家管理人只补主源缺项。"],...fundRetry],
   flow:[
-    step("window","先核实管理人与产品","search","按目录定位管理人、代码和份额类别。管理人官网渠道仅适用于相应产品。货币基金及未接入产品保留说明。",["fundCompany","fundSync"],exception("mapping","映射缺失或失效","嘉实先从产品页核实内部编号。缓存编号错配或空回执时复查原页，只有映射真的变化才按新编号重查。",["fundSync","navMap"],"refresh","violet")),
-    step("request","按归属月取净值","send","先重用已存原件和月回执，分页读取未核实区间。深市另查交易所净值，清单以自身可用范围为限。",["fundManager","fundSync","fundTask"],exception("retry","缺页或失败","重复日期、分页总量变化、产品不一致或单位无效时保留缺口。"+fundMonth,["fundManager","fundGaps",...fundSend],"refresh")),
-    step("check","分清归属日与披露日","calendar","管理人历史表的日期是净值归属日。清单上的前日净值只能在清单可见后使用。检查各项正值、原币和披露状态。",["fundManager","fundPCF","fundSzPCF"],exception("currency","币种不明确","沪深 ETF 缺少币种时按查询日可用的档案补充，仍缺时用项目确认的人民币默认。明确冲突的净值币种留空。默认值不回写原件。",["fundRates","fundDisplay"])),
-    step("save","分别留存原值和回执","db","净值和累计净值可独立有值。新披露或更正保留版本、原件、归属日和可见日。",["fundSaveBatch","fundGaps"]),
-    step("read","按观察日选择可见版本","chart","正式管理人净值优先于深市 1833，两者都缺时可使用同日可见的清单等证据。单位净值显示最新归属日，折溢价另核收盘当日。",["fundDisplay","fundQuoteUI","fundNavUI"])
+    step("request","查缺后取麦蕊净值","send","先校验和保存主源，按当前基金档案判断管理人补缺。",["r3Plan","sourceNav"],exception("retry","管理人失败","保留已取得的净值，失败项可重试。",["sourceManagers","r3Retry"])),
+    step("check","日期与币种","calendar","沪深基金缺原始币种时读取默认人民币，明确不同币种不得拼接。",["sourceNav","r3Daily"]),
+    step("save","按净值归属日留存","db","原始币种为空时库中保留空值。",["sourceRun"]),
+    step("read","读取同日净值","chart","单只 ETF 与观察池共用日值，按字段优先选择麦蕊。",["r3Daily","webFund","webFlows"])
   ]
 });
 
@@ -1198,7 +1112,7 @@ fundSource({
     example("scale","沪市披露规模",fundShUrl+"COMMON_JJZWZ_JJLB_JJXQ_JJGM_CKLSGM_L&FUND_CODE=510300&START_DATE=20261201&END_DATE=20261214"+fundShPage,
       '{"sqlId":"COMMON_JJZWZ_JJLB_JJXQ_JJGM_CKLSGM_L","pageHelp":{"pageNo":1,"pageSize":100,"total":1},"result":[{"FUND_CODE":"510300","TRADE_DATE":"20261214","SCALE":"{{scale}}"}]}',
       "按月查历史规模，原表 SCALE 为人民币亿元。该值单独留存。报价卡里的估算规模由份额与单位净值计算。",["fundScale","fundReceipt"]),
-    example("totals","日值与区间","GET /api/stocks/510300.SH/etf-query?days=60&nav_page=1",
+    example("totals","日值与区间","GET /api/etfs/510300.SH",
       "本地 rows[].flow · 人民币元\n前 55 个交易日各 {{earlier}}\n12-08　{{earlier}}\n12-09　null（缺同日净值）\n12-10　{{zero}}\n12-11　{{friday}}\n12-14　{{monday}}",
       "观察窗口前已有可比的基准份额。合成示例中的 59 个可用日都是同一挂牌口径、同一币种，只有一天缺净值。前段等额日值用一行缩写，实际服务逐日求和。",["fundFlowTotals","fundTotalUI","fundDaily"])
   ],fields:[
@@ -1279,31 +1193,30 @@ function reportSteps(inspect,issue,read,links) {
     step("read","按可见资料展示", "chart",read,links)
   ];
 }
-const fundProfileRecord = fundFact("profile","产品档案","profile","按字段核对 as_of、public_day 与 source 中的页码。产品资料概要按披露日生效，报告还要看报告期。目录只补它能证明的挂牌信息。",["fundProfile","fundContext"]);
+const fundProfileRecord = record("profile","基金档案","etf_report_fact","按基金与字段取 kind=profile 的麦蕊档案，保留取得日和原文。",["sourceProfile","webFund"]);
 fundSource({
-  id:"etf-profile",feature:"stock-query/etf-profile",title:"基金档案与费率",exchange:"基金产品资料概要",code:"产品文件",refs:{identity:"R21a",catalog:"R20a / R20b"},
+  id:"etf-profile",feature:"stock-query/etf-profile",title:"基金档案与费率",exchange:"麦蕊",code:"jj/jjgk",refs:{identity:"R21a"},
   see:["fund-list","etf-review","etf-return","etf-nav"],initial:"management",
   calls:[
-    example("summary","产品资料概要","GET https://www.sse.com.cn/disclosure/fund/announcement/c/new/2026-06-15/510300_20260615_DEMO.pdf",
-      "基金代码 510300　基金全称 示例证券投资基金\n基金合同生效日 {{established}}\n基金管理人 {{manager}}\n基金份额计价币种 {{currency}}\n标的指数 沪深300指数\n业绩比较基准 {{benchmark}}\n基金运作相关费用（年费率）\n管理费 {{management}}%　托管费 {{custody}}%",
-      "公告索引选中本基金的产品资料概要，标题和 PDF 均为合成。只取有唯一依据的费率和基准。",["fundProfile","fundIndex"]),
-    example("listing","目录档案","GET /api/stocks/510300.SH/etf-query?days=60&nav_page=1",
-      '{"profile":[{"name":"交易代码","value":"510300"},{"name":"上市日","value":"{{listed}}"}]}',
-      "本例上市日期来自挂牌目录。市场和代码共同确认档案身份，其他基金即使跟踪同一指数也不能共用。",["fundSh","fundContext","fundDetails"])
-  ],
-  fields:[
-    column("management","管理费率","基金运作相关费用 · 管理费","0.15","%/年","summary","profile","取唯一确定年费率的百分数值。分档、浮动、优惠或互相冲突时不取单一费率。"),
-    column("custody","托管费率","托管费","0.05","%/年","summary","profile","与管理费独立核对。不能把成本合计、申购费或销售服务费当托管费。"),
-    column("established","成立日","基金合同生效日","2020-04-20","","summary","profile","核实产品身份，保留合同生效日。它与上市日分别限制资料和场内交易范围。"),
-    column("manager","基金管理人","基金管理人","示例管理人","","summary","profile","示例展示标签位置。管理人变更按文件版本生效，净值接入另看适配关系。"),
-    column("currency","净值币种","基金份额计价币种","人民币","","summary","profile","净值和场内交易币种分别识别。冲突需要核对，默认币种仅在查询时使用。"),
-    column("benchmark","比较基准","业绩比较基准","沪深300指数收益率","","summary","profile","按原文匹配唯一指数。只写标的指数时必须回到同份文件解读，不能从基金简称猜测。"),
-    column("listed","上市日","listed_on → profile[上市日]","2020-05-08","","listing","funds","目录统计日不能晚于观察日。上市前不产生场内价格。")
-  ],stores:[fundProfileRecord,fundListRecord,fundDocument],
-  policy:fundReportPolicy,trial:reportTrial,
-  flow:reportSteps("核对产品代码、名称、生效日、管理人、币种、基准和费用表。按字段留原文和页码，不采用其他基金的费率。",
-    "无法定位本基金时不抽取。费率的条件或分档不明确时单项留空。基准名称可展示但不表示已有正式行情。",
-    "按不晚于观察日的资料逐字段取适用日期和公开版本，年费率补百分号，资料待补显示占位。",["fundProfile","fundContext","fundProfileUI"])
+    example("summary","基金概况","GET jj/jjgk/510300",
+      '[{"pub":"{{established}}","glr":"{{manager}}","glfv":"{{management}}%","tgfl":"{{custody}}%","bjjz":"{{benchmark}}"}]',
+      "按基金身份保存档案原文，报告由用户另行加载。",["sourceProfile","webFund"]),
+    example("listing","上市日","GET /api/securities?q=510300",'[{"sid":"510300.SH","listed":"{{listed}}"}]',"上市日从目录读取。",["r3Catalog"]),
+    example("currency","净值币种","GET /api/etfs/510300.SH",'{"rows":[{"nav_currency":"{{currency}}"}]}',"查看净值所属日的币种。",["r3Daily"])
+  ],fields:[
+    column("management","管理费率","glfv","0.15","%/年","summary","profile","保留原值和单位。"),
+    column("custody","托管费率","tgfl","0.05","%/年","summary","profile","保留原值和单位。"),
+    column("established","成立日","pub","2020-04-20","","summary","profile","与上市日区分。"),
+    column("manager","管理人","glr","示例管理人","","summary","profile","仅用于判断对应管理人渠道。"),
+    column("benchmark","比较基准","bjjz","示例基准","","summary","profile","名称不代表已有基准行情。"),
+    column("currency","净值币种","nav_currency","CNY","","currency","nav","原币种缺失时按人民币读取。"),
+    column("listed","上市日","listed","2020-05-08","","listing","funds","只取目录披露日期。")
+  ],stores:[fundProfileRecord,fundListRecord,record("nav","净值","etf_daily_fact","保留原币种。",["r3Daily"])],
+  policy:[["更新范围","随行情和净值一起按缺口更新，无须加载报告。"]],
+  flow:[step("window","选定 ETF","search","任意目录 ETF 均可查看。",["r3Catalog"]),
+    step("request","取基础档案","send","按基金代码请求麦蕊概况。",["sourceProfile"],exception("retry","档案不可用","其他日值单独保存，可手动重试。",["r3Retry"])),
+    step("save","保存原文","db","按取得日保留版本和原件。",["sourceRun"]),
+    step("read","查看档案","chart","在基金档案页签查看已取得字段。",["webFund"])]
 });
 
 const fundPortfolioRecord = fundFact("portfolio","投资组合","portfolio","payload.positions 记组别、序位、证券、权重与页面依据，assets 保留金额和原比例，industries 保留行业权重。rank_verified 决定能否汇总。",["fundPDF","fundPortfolio"]);
@@ -1380,7 +1293,7 @@ fundSource({
   ],fields:[
     ...[["start","起点","4000"],["mid","中间日","3960"],["end","终点","4060"]].map(([id,title,v],i)=>column(id,title+"点位","kline["+i+"][4]",v,"点","benchmark","base","核对唯一有效的基准定义、交易日、同币种正点位。不能把 ETF 份额价格当指数点位。")),
     ...[["firstNav","起点","4.0500"],["lowNav","中间日","3.9600"],["lastNav","终点","4.0000"]].map(([id,title,v],i)=>column(id,title+"净值","dataList["+i+"].netvalue",v,"元/份","nav","nav","使用同基金同币种的单位净值，逐日核对折算、分红与再投资；有口径一致的总回报指数时优先使用。"))
-  ],stores:[fundFact("base","比较基准点位","daily","payload.benchmark 保存正收盘点位，benchmark_id 留指数身份，benchmark_currency 为适用币种。区间收益、收益差和回撤由查询层计算。",["fundBenchmark","fundWindows"]),fundManagerRecord,fundProfileRecord,fundEventRecord],
+  ],stores:[fundFact("base","比较基准点位","daily","payload.benchmark 保存正收盘点位，benchmark_id 留指数身份，benchmark_currency 为适用币种。区间收益、收益差和回撤由查询层计算。",["fundBenchmark","fundWindows"]),fundNavRecord,fundProfileRecord,fundEventRecord],
   policy:[["取数范围","由已披露的比较基准和实际允许的行情清单决定。连续缺失交易日倒序分组，同一指数每组首尾相差不超过 90 个自然日。"],["传输",fundWait],...fundRetry,["暂缓","基准批次连续失败 3 次或遇 401、403、429 时停止余下窗口，留下待续传原因。"]],
   trial:{label:"只计算比较基准日 K，基金净值与产品文件另计。",cases:[["同一段",1,"同一基准，一段连续缺日，日期跨度未超限。"],["分两段",2,"中间已有合格记录，前后分开。"],["未接入",0,"基准不在对应可用清单，记录缺口，不换成相近指数。"]],note:"手动可补范围可能大于盘后范围。已齐点位会复用。"},
   flow:[
@@ -1393,8 +1306,8 @@ fundSource({
 });
 
 // 观察池当前视图复用成员日值。旧批次仍按自身的输入、计量和授权规则核对。
-const poolQuery = "GET /api/etf-flow/snapshots/{snapshot_id}?mode=current&period=60&end=2026-12-14&daily_revision={日值版本}";
-const poolReadRule = "先按 /api/etf-flow/current 取得已发布版本。按 snapshot_id、分组、日期和可用的 daily_revision 查本地，窗口可选 20、60、120、260 日。按当前观察池事后回算，不能当作当时已知的判断。";
+const poolQuery = "GET /api/flows";
+const poolReadRule = "四只核心 ETF 与单只共用日值。focus 只用于图表选日和窗口汇总。机构持仓点加载报告后单独获取。";
 const poolSnapshot = record("pool","观察池版本","current_publication → publication → document","domain_id = etf，subject = etf-flow。若仅保留名单元数据，按 state 的 etf / pool-metadata 查原快照。按配置、规则、准入和证据引用还原，未自动变更成员。",["poolStore","poolEvidence","poolVersion"]);
 const poolMemberRecord = record("daily","当前成员日值","etf_query_fact · fund + as_of","按观察池交易所和代码映射为基金身份。查各可见版本的 kind、payload、public_day 与 original_id。成员的 daily_sources 给出实际使用的字段、渠道、可见日和引用。",["poolData","poolSources","fundDisplay"]);
 const poolAdjustmentRecord = record("factor","已确认普通区间与折算","adjustment → document · source_ids","按 member_id、start、end、kind 和 confirmed_at 核对 factor、tail 及来源对象。已切换的沪市成员按有份额的日期单独复用已确认折算凭据，不带入旧份额。倍率或尾差冲突时金额留缺。",["poolAdjustment","poolSplitFacts","poolSaveAdj","poolData"]);
@@ -1448,7 +1361,7 @@ poolGuide({
     example("history","历史累计",poolQuery.replace("period=60","period=20"),
       "series[].evaluation.amount · 单位元\n前 15 个交易日各 {{early}}\n随后 4 个交易日各 {{recent}}\n观察日 {{today}}",
       "示例按相同值分段缩写。服务逐日合计，没有把重复记录合并存成天数。每个交易日仍独立核对成员与缺口。",["poolTotals","poolRead"]),
-    example("rules","规则与覆盖","GET /api/etf-flow/current\n"+poolQuery,
+    example("rules","规则与覆盖",poolQuery,
       '{"summary":{"evaluation":{"c2":{"positive_count":{{up}},"negative_count":{{down}},"denominator":{{valid}}}}},"rule":{"window":{{window}}}}',
       "以四只有效成员演示方向分母。零变化只计入分母。参数未确认时不能输出满足条件的结论。",["poolC1","poolC2","poolRuleUI"])
   ],
@@ -1472,7 +1385,7 @@ poolGuide({
 });
 
 const poolReportRecord = record("reports","固定报告与来源","event · holder_reports → document","按当前证据版本、报告 id 和 previous_report_id 还原两期固定修订版。机构、分母、分类和主体身份分别保留原件引用，不默认同一份来源。",["poolSave","poolEvidence","poolHolding","poolTable"]);
-const poolEvidencePath = "GET /api/etf-flow/snapshots/{snapshot_id}/evidence/{object_id}";
+const poolEvidencePath = "本地原件标识 original_id";
 poolGuide({
   id:"pool-holders",feature:"fund-flows/institution",title:"机构汇总与十大持有人",exchange:"本地报告原件",code:"固定证据版本",
   refs:{official:"R10a",manager:"R10b",reprint:"R10c"},see:["etf-holders","etf-review","pool-events"],
@@ -1484,7 +1397,7 @@ poolGuide({
     example("proof","原件定位",poolEvidencePath,
       "合成报告 · 2026 年中报 · 份额持有人结构\n机构栏 {{reported}} 份，联接单列 {{extra}} 份\n脚注明确机构原列不含联接，期末合计 {{total}} 份",
       "R10a 为已存交易所报告，R10b 为指定华夏官网原件，R10c 为指定转载渠道原件。核对来源编号、地址和表格页码。转载渠道不算独立披露。",["poolOriginal","poolFeeder"]),
-    example("detail","持有人明细","GET /api/etf-flow/snapshots/{snapshot_id}/members/{member_id}/reports/{report_id}?end=2026-12-14&daily_revision={日值版本}",
+    example("detail","持有人明细","POST /api/flows/reports\nGET /api/flows",
       '{"report":{"completeness":"complete","rows":[{"name":"示例主体","shares":"{{top}}","ratio":"0.10"}],"top_ten_shares":"{{ten}}"}}',
       "合成完整十行中第一名 1,000 万份，其他九名各 200 万份。明细只节选第一行。",["poolTable","poolClient","poolDetailUI"])
   ],
@@ -1570,171 +1483,96 @@ poolGuide({
 });
 
 // 控制台只说明项目自己的本地 API、盘点过程和实际记录。预览与发送严格分开。
-const consoleGet = "GET /api/data-console";
-const consoleAccept = "\nAccept: application/json;profile=" + responseProfiles.preview;
-const consoleScope = "GET /api/data-console/preview?kinds=price,shares,finance&price_scope=daily";
-const consoleUsage = record("usage","逐证书用量","quota_usage · cert_alias + beijing_date",storeStage+"按别名与北京时间日期保存已用、预扣、可选校准偏移、限额及有效期。缺行时已用为 0，只读预览不开账。",["r3Quota","storeSchema","storeQuota","storeSend"]);
-const consoleLegacy = stockRecord("legacy","旧接口的预留","mairui-used:{北京时间日期}","仅用于解释旧接口的合成例。新库按证书记录 reserved，不导入旧账。",["quotaOld"]);
-const consoleRunRecord = record("run","原任务","jobs · job_id",storeStage+"主任务和分项共用一张表。保留类型、标的、范围、进度、预计和实发次数、最近实发证书别名及失败原因。",["storeSchema","storeJobs"]);
-const consoleItemRecord = record("item","任务分项","jobs · parent_id / retry_of",storeStage+"按 parent_id 找分项。retry_of 连接每次尝试，父任务按各分项最后一次结果重算进度。",["storeJobs"]);
-const consoleReadRule = "页面只读本机服务。盘点先锁定同一批版本和已有任务，释放读锁后核对覆盖。合成示例不访问实际目录、证书文件或工作库。";
-const consoleProof = storeStage+"八张事实表按所属日、来源和版本定位，original_id 关联按内容去重的 original_object。历史回看按披露时间优先选版，取得时间另存。";
-const consolePoll = "前台可见时，任务更新间隔从 1.6 秒起，无变化逐步延长，最长 15 秒。空闲时每 15 秒读，磁盘未就绪时每 3 秒读，读取失败约 5 秒后再查。";
-function consoleGuide(id,title,code,data) {
-  return registerSource({id,feature:"data-console/"+id,title,code,exchange:"本机服务",local:true,refs:{},
-    read:consoleReadRule,evidence:consoleProof,note:"接口样例取自旧页面的合成数据。方案 1 的独立关系库尚未接入页面。",...data});
+const consoleGet = "GET /api/inventory";
+const consoleScope = "POST /api/updates/preview";
+const consoleRunRecord = record("run","更新记录","jobs","任务按 job_id 保存，每项保留原范围、原因和 retry_of。",["r3Retry","storeJobs"]);
+const consoleUsage = record("usage","逐证书用量","quota_usage","按证书别名与北京时间自然日记账，校准偏移单列。",["r3Quota","storeQuota"]);
+const consoleCache = record("stock","已缓存资料","股票与 ETF 目录及事实表","每类资料按实际入库日期去重。",["r3Inventory","storeSchema"]);
+function consoleGuide(id,title,data) {
+  registerSource({id,feature:"data-console/"+id,title,code:title,exchange:"本机服务",local:true,refs:{},
+    read:"页面通过公共客户端读本地 API。",evidence:"按版本和 original_id 回查原件。",
+    note:"使用合成数值，只摘录相关字段。",...data});
 }
-const inventoryStore = record("stock","个股缓存","stock_catalog · stock_daily_price · stock_capital · stock_finance_fact · stock_supplement",storeStage+"麦蕊目录按市场后缀或 jys 识别沪深，跳过北市。日线 pc 存为前收，sf 标记停牌。股本按生效日、四表按报告期筛选。缺报告期的分红按事件单列。行业明细以本股在内的实收成员为准。",["storeSchema","storeHistory","storeOriginal","sourceCatalog","sourcePrice","sourceCapital","sourceFinance","sourceDividends","sourceBusiness","sourcePeers","sourceNotices"]);
-const inventoryFund = record("fund","ETF 缓存","etf_catalog · etf_daily_fact · etf_report_fact",storeStage+"单只 ETF 和观察池共用日值。麦蕊提供原名和档案，净值按 st、et 请求，币种未披露时留空。管理人只补净值缺项。行情及份额由两所提供，定期报告和折算单独核实。",["r3Daily","r3Reports","storeSchema","storeHistory","sourceCatalog","sourceProfile","sourceNav","sourceManagers","sourceManagerTables","sourceEtfPrice","sourceShares","sourceReports","sourceEtfReports","sourceConversion"]);
-const consoleFix = step("window","固定本次盘点范围","db","在同一读事务固定目录、任务、用量和资料版本，以及 ETF 事实追加序号上限和月回执。旧池可以证明本地有缓存，不能证明单只资料已齐。",["consoleInputs","consoleRead"]);
-consoleGuide("inventory","缓存清单与本机占用","本地盘点",{
+consoleGuide("inventory","缓存清单与本机占用",{
   see:["preview","history","runs","quota","catalog","fund-list"],
-  calls:[
-    example("assets","清单盘点",consoleGet+"?quick=1\n"+consoleGet,
-      '{"assets":[{"id":"000001.SZ","kind":"stock","cached":true,"materials":{"price":{"first":"{{start}}","last":"{{last}}","gaps":["2026-12-03","2026-12-11","2026-12-14"],"issue":""}}},{"id":"510300.SH","kind":"etf","cached":true},{"id":"600001.SH","kind":"stock","cached":false}]}',
-      "示例共三只，股票和基金各缓存一只，另一只仅有目录。第一只只有日行情这一类有缺口。quick 暂存清单不能代表总数。",["consoleRead","consoleInputs","consoleInventory","consoleKindsUI"]),
-    example("disk","本地占用",consoleGet,
-      '{"disk_bytes":{{bytes}},"disk_at":"2026-12-14T17:00:00+08:00"}',
-      "服务盘点工作库、目录缓存及配置的来源等目录。此读数对应最近盘点时间，页面不会通过浏览器扫盘。",["consoleDisk","consoleSize","consoleUI"])
-  ],
+  calls:[example("assets","缓存清单",consoleGet,
+    '{"stocks":{{stocks}},"etfs":{{funds}},"pending":{{pending}},"catalog_only":1,"size_bytes":{{bytes}},"items":[{"sid":"000001.SZ","can_update":true,"coverage":{"price":["2026-12-01","{{last}}"]},"gaps":[{"part":"price","dates":["2026-12-03","2026-12-11","2026-12-14"]}]}]}',
+    "节选一只。can_update 决定操作按钮是否可用。核心观察池 ETF 无目录名称也可更新。",["webConsole","r3Inventory"])],
   fields:[
-    column("start","缓存起日","materials.price.first","2026-12-01","","assets","stock","该类已观测日期去重后取最早日。首尾范围并不表示中间连续。"),
-    column("last","缓存末日","materials.price.last","2026-12-10","","assets","stock","取实际存有对应资料的最后日期。saved_at 表示入库时间，两者不可互换。"),
-    column("stocks","已缓存股票","assets[].cached && kind=stock",1,"只","assets","stock","按有缓存的股票身份去重。只收录到目录但没有本地资料的不算。"),
-    column("funds","已缓存基金","assets[].cached && kind=etf",1,"只","assets","fund","按基金身份计数。完整性异常时保留已缓存状态并提示需要核查。"),
-    column("all","目录标的数","assets.length",3,"只","assets","stock","仅整份盘点完成后使用。按股票与 ETF 合并后的身份列表计数。"),
-    column("pending","待处理标的","assets.filter(cached AND pending)",1,"只","assets","stock","有任一资料的 gaps 非空或 issue 有值就计该标的一次。"),
-    column("types","待补项数","materials 中有 gaps 或 issue 的类别",1,"项","assets","stock","按资料类别数。例中同一类日行情缺 3 天，只显示待补 1 项。另有额度暂停或更新失败时优先提示相应状态。"),
-    column("bytes","文件总量","disk_bytes",24500000000,"字节","disk","disk","普通文件累计字节，略过符号链接，按设备号和文件身份去重。目录重叠或硬链接不重复计数。")
-  ],stores:[inventoryStore,inventoryFund,{...record("disk","最近磁盘盘点","DataConsole.disk / disk_at","服务内存中的最近盘点结果。文件大小来自已配置目录的实际文件，数据库中没有一列保存显示的 GB 数。",["consoleSize","consoleDisk"]),tag:"本机文件"}],
-  policy:[["请求范围","初次允许 quick=1，尚未就绪可先显示最多四条已核实的缓存，接着读完整清单。列表每页 50 行，筛选不改变全量计数。"],["读取间隔",consolePoll],["超时","清单请求最长 90 秒。盘点、筛选、展开缺口都不请求真实行情。"]],
-  trial:{label:"统计本地页面打开后的外部取数。",cases:[["首次盘点",0,"先看 quick，再读完整清单。"],["筛选或展开",0,"浏览器过滤本地结果。"]],note:"本地服务读取和外部行情请求分开计数。"},
-  flow:[consoleFix,
-    step("request","先读已核实的首批","send","完整清单未就绪时，inventory_pending 表示需要接着读取。总计和批量操作等完整结果返回后启用。",["consoleClient","consoleRead","consoleListUI"],exception("retry","读取中断","可见状态下读取失败稍后再查。磁盘尚未盘点成功的读数留空。不能从几条先返回的行推算全量。",["consoleUI","consoleDisk"],"refresh")),
-    step("check","按资料类型分别找缺口","check","按日线、股本、到期财报、ETF 份额和净值的实际覆盖查缺。新窗口补齐后，旧失败只在更新记录里保留。",["r3Inventory","r3Due","consoleStocks","stockCalendarEvidence","consoleFunds"],exception("unknown","日历或原件待核","只限制依赖未核日历或异常原件的项目，保留可用缓存和错误原因。不能用当前时间推算应披露的所有报告。",["consoleFunds","consoleSelect"])),
-    step("disk","读取最近磁盘占用","db","服务按配置盘点普通文件，排除重复项。显示十进制 GB 和相对 150 GB 软上限的进度，不触发清理。",["consoleDisk","consoleSize","consoleUI"]),
-    step("read","显示数量和待补明细","list","至少有一种已存资料才进入缓存口径。待处理按标的，待补按资料种类，展开后按实际缺日或报告期查看。",["consoleInventory","consoleKindsUI","consoleListUI"])
-  ]
+    column("last","已存末日","coverage.price[1]","2026-12-10","","assets","stock","最近入库时间另看 last_saved。"),
+    column("stocks","已缓存股票","stocks",1,"只","assets","stock","股票按身份计数。"),
+    column("funds","已缓存基金","etfs",1,"只","assets","stock","只计已有资料的基金。"),
+    column("all","未筛选清单","items.length",3,"只","assets","stock","含一只仅有目录的标的。"),
+    column("pending","待处理标的","pending",1,"只","assets","stock","有 gaps 即计一次。"),
+    column("types","待补项目","gaps.length",1,"项","assets","stock","同一类缺三天只算一项。"),
+    column("bytes","目录大小","size_bytes",24500000000,"字节","assets","stock","只统计独立目录普通文件。")
+  ],stores:[consoleCache],
+  policy:[["读取间隔","打开页面和操作后读取。"],["筛选","按简称、代码、类别和缺口筛选，统计数为全部标的。"]],
+  flow:[step("request","本地盘点","db","查实际覆盖与尚未解决的失败。",["r3Inventory"],exception("retry","读取出错","保留原因，点击重试读取。",["webClient"])),
+    step("check","展开缺口","search","查看缺少的交易日、到期财报和最近失败。",["webConsole","r3Due"])]
 });
-
-consoleGuide("preview","更新预览与预计请求","预览范围",{
-  see:["inventory","history","quota","runs","finance"],initial:"estimate",
-  calls:[
-    example("plan","批量预览",consoleScope+consoleAccept,
-      '{"assets":{{assets}},"items":{{items}},"estimated":{{estimate}},"legacy_used":2,"certificate":{"alias":"示例甲","remaining":5},"preview_id":"{预览标识}"}',
-      "假设已缓存一只股票和一只 ETF。选择行情、份额、股票财报。两只标的各两项，股票剩三张分表。只预览不会取数。",["consolePreview","consolePlan","consoleContract"]),
-    example("tables","分表估算","GET /api/data-console/preview?asset=000001.SZ&kinds=finance&price_scope=daily"+consoleAccept,
-      '{"scope_notes":["示例甲 000001.SZ · 财报截至 2026-12-14 · 利润表自 2025-01-01、资产负债表自 2025-01-01、现金流量表自 2025-01-01"],"estimated":{{tables}}}',
-      "本例仅余利润表、资产负债表与现金流量表。每张待取分表按一次估算。真正发出的失败和重试可能增加用量。",["consolePlan","finRequest"])
-  ],
+consoleGuide("preview","更新预览与预计请求",{
+  see:["inventory","history","runs","quota"],
+  calls:[example("plan","批量预览",consoleScope+'\n{}',
+    '{"count":{{assets}},"targets":["000001.SZ","510300.SH"],"estimated_requests":{{estimate}},"balances":[{"remaining":5}]}',
+    "股票日线、ETF 净值和档案各一次。交易所不扣麦蕊额度。",["webConsole","r3Batch"])],
   fields:[
-    column("assets","涉及标的","assets",2,"只","plan","scope","从已缓存且适用的标的与资料组合里，按标的身份去重。清单搜索和筛选不缩小批量范围。"),
-    column("items","涉及资料","items",4,"项","plan","scope","股票选中行情与财报，ETF 选中行情与份额。预览项数表示选择的组合数，并非外部请求数。"),
-    column("estimate","预计麦蕊","estimated",3,"次","plan","finance","逐只计算财报尚需的允许分表数。股票行情、基金资料、公告等不计入预计麦蕊请求。"),
-    column("tables","待取分表","scope_notes / allowed_tables",3,"张","tables","finance","看剩余可执行的利润表、股本、资产负债、现金流、每股指标、分红。跳过已核实的完成分表，保留修订窗口。"),
-    column("preview","范围凭据","preview_id","示例占位","","plan","scope","由本地服务根据标的、资料、范围、证书、估计量和版本等生成，只为确认范围。不是可自由更改的执行参数。")
-  ],stores:[
-    {...record("scope","即时预览","DataConsole._plan_items → preview_id","本机即时生成，预览不创建任务也不扣额。先对目录和资料版本核查，提交时再比对，只有受理才按请求号保存记录。",["consoleSelect","consolePlan","consoleStable"]),tag:"即时计算"},
-    stockRecord("finance","分表状态","api-mairui:{证券}:… · console-item:{请求号}:{证券}:finance","结合已存分表及已完成项，按披露更正和计划限制生成 allowed_tables 与起点。",["finRequest","consolePlan"]),consoleUsage
-  ],
-  policy:[["范围","批量默认续更行情、ETF 份额和净值，可选个股财务。仅有目录的标的不进入批量。定期报告单独加载。"],["重读","勾选改变时重新预览。服务忙、存储暂不可用或临时读取错误时从 1.6 秒起翻倍等待，最多 15 秒。预览超时 180 秒。"],["版本","最终事务核对 data_version。变化时重算盘点一次，再变化则提示稍后重读。"]],
-  trial:{label:"试算计划中预计麦蕊请求数，预览本身消耗为 0。",cases:[["无缺口",0,"行情、份额、净值和档案已齐。"],["日常批量",3,"股票日线、ETF 净值和档案各一次。"],["仅缺股票日线",1,"其他各项已完整。"]],note:"次数只用于估算。失败重试按实际发送另计。"},
-  flow:[consoleFix,
-    step("request","按勾选生成本地预览","send","按缓存和适用的资料筛选。跳过已移出挂牌目录的 ETF，用 scope_notes 说明原因，其余标的照常办理。检查依赖的日历和完整性后，选择标的与资料组合，计算日常或历史范围。",["consoleSelect","consolePreview","consolePlan"],exception("retry","盘点并发变化","先在事务外完成昂贵的覆盖检查。最终核对期间若有其他连接提交，重算盘点一次。仍在变化则停止并要求重读。",["consoleStable","consoleUI"],"refresh")),
-    step("calculate","按剩余分表估算","calc","按标的查缺，累计麦蕊日线、净值、档案和已选财务等请求。预览不扣额。",["r3Batch","r3Plan"]),
-    step("confirm","确认更新","filecheck","执行时在原范围重查缺口，已齐跳过。额度由发送前的账本决定。",["r3Plan","r3Quota"]),
-    step("read","区分估计和实际使用","chart","页面分别列标的数、预估麦蕊次数与该证书可用量。旧账另预留；余量不够只影响相关财报，其他来源独立更新。",["consolePlanUI","stockLimit"])
-  ]
+    column("assets","涉及标的","count",2,"只","plan","stock","仅纳入有缓存且可更新的标的，包括目录未更新时的四只核心 ETF。"),
+    column("items","资料类别示例","按选择和标的类型展开",5,"项","plan","stock","股票行情与 ETF 净值、档案、价格、份额。"),
+    column("estimate","预计麦蕊","estimated_requests",3,"次","plan","stock","按实际缺段估算。")
+  ],stores:[consoleCache],
+  policy:[["范围","单只或全部已缓存标的，个股财务可选。"],["重读","预览不发送、不扣额。"],["版本","确认时重算范围，日期或标的变化需重做预览。"]],
+  flow:[step("request","本地估算","calc","仅计算缺口。",["r3Plan","webApi"],exception("retry","范围改变","重新预览。",["webConsole"])),
+    step("confirm","确认更新","send","POST /api/updates 保存原范围。",["webClient","r3Batch"])]
 });
-
-const scopePath = "GET /api/data-console/preview?asset=000001.SZ&kinds=price&price_scope=";
-consoleGuide("history","日常补缺与补齐历史","行情窗口",{
-  see:["preview","runs","szse-stock","sse-stock","bse-stock","etf-quotes","etf-shares"],initial:"missing",
-  calls:[
-    example("daily","日常预览",scopePath+"daily"+consoleAccept,
-      '{"price_windows":[{"asset":"000001.SZ","kind":"price","first":"{{first}}","last":"{{end}}","missing":["2026-12-11","2026-12-14"],"earlier":{{early}}}]}',
-      "合成股票最近已存 12 月 10 日。这次窗口从次日开始，较早的 12 月 3 日仍缺，先单列。",["consoleWindows","stockWindows"]),
-    example("history","历史预览",scopePath+"history"+consoleAccept,
-      '{"price_windows":[{"asset":"000001.SZ","kind":"price","first":"{{begin}}","last":"{{end}}","missing":["2026-12-03","2026-12-11","2026-12-14"],"earlier":0}]}',
-      "本例假定上市依据将起点限制在 12 月 1 日。这里只切换预览范围，并未开始下载。",["consoleWindows","stockWindows","consoleScopeUI"]),
-    example("filled","本单结果",consoleGet,
-      '{"runs":[{"items":[{"kind":"price","status":"updated","dates":["2026-12-11","2026-12-14"],"reused":{{reused}}}]}]}',
-      "这里选择了日常窗口并已核齐，窗口内无需复用。较早仍有缺日时整段历史可能尚未发布。",["consoleDaily","consoleResults"])
-  ],
+consoleGuide("history","日常更新和历史补缺",{
+  see:["inventory","preview","runs"],
+  calls:[example("daily","统一年限","GET /api/settings",'{"years":{{years}}}',"PUT /api/settings 仅修改年限。",["webApi","webConsole"]),
+    example("history","历史预览",consoleScope+'\n{"sid":"000001.SZ","history":true}',
+      '{"count":1,"first":"2026-12-01","last":"2026-12-14"}',"示例按上市日裁剪历史起点。实际缺日见清单。",["r3Plan","r3Inventory"])],
   fields:[
-    column("first","日常起点","price_windows[].first","2026-12-11","","daily","price","同口径有效分段和已存行情决定接续点。旧口径可提供最近日期，不能代替现行日值。没有记录时按目标收盘日。"),
-    column("end","目标收盘日","price_windows[].last","2026-12-14","","daily","price","按北京时间与对应市场交易日历定位最近已收盘交易日。"),
-    column("missing","本次待补","price_windows[].missing.length",2,"日","daily","price","仅统计确认的窗口内应有但未核实的交易日，不把周末算作缺日。"),
-    column("early","更早待补","price_windows[].earlier",1,"日","daily","price","完整可查历史缺口数减去本次选定缺日数，不能在日常任务中自动扩大范围。"),
-    column("begin","历史起点","price_windows[].first","2026-12-01","","history","price","配置年限与已核实上市起点取较晚值。ETF 还需结合成立和上市日期。"),
-    column("full","全部缺日","history → missing.length",3,"日","history","price","全集按实际交易日去掉有依据的停牌，再扣掉已核实的同口径行与分段。"),
-    column("reused","复用天数","runs[].items[].reused",0,"日","filled","item","按本次窗口内可复用的有效日期计。dates 单独记实际新补日期，不能以任务项数替代。")
-  ],stores:[priceRecords[0],priceRecords[1],priceRecords[2],inventoryFund,consoleItemRecord],
-  policy:[["范围","daily 只接续近期，history 单独选择和预览。控制台的行情与份额范围分别记录，不能扩大到预览之外。"],["发送","预览不访问外部。建单后各市场按原渠道分批，不设新的统一间隔。沪市按适配器的窗口，深市股票用 tab1、基金用 tab2，份额另取。"],["失败","日历、原件或口径不明时保留已核实内容，记录待补原因。先保存已核实行，缺少当日股本单独等待。"]],
-  trial:{label:"假设本例深市股票日期都在现行表，缺口互相独立且各自一页。只计日行情。",cases:[["只看预览",0,"仅在本机计算窗口。"],["日常",1,"12 月 11 日至 14 日可在五个自然日内一次查完。"],["补齐历史",2,"再单独取 12 月 3 日的早期缺口。"]],note:"示例不含查分界、分页、股本、失败重试。各所规则见对应资料。"},
-  flow:[consoleFix,
-    step("request","按范围生成缺日表","calendar","股票从发布、同来源首个分段和本版补缺记录核对上市日及停牌凭据。只出现在旧回执或未完成记录里的日期仍待补。基金日线和份额各按单只覆盖。日常模式下基金的上一条若仍缺字段，从该日重新核对。",["consoleWindows","stockWindows","stockCalendarEvidence","fundFactRows"],exception("retry","日历或版本无法核对","跳过受影响项并保留说明。预览前后的日期、缺口或证书发生实质变化时不能使用旧计划。",["consoleSelect","consoleStable"])),
-    step("check","只在确认日期内补取","check","按原口径排除已核实日期、上市前和有证据的停牌。控制台 ETF 分开保存净值、持仓与行情。深市行情有有效前收时一并保存，缺前收不重复下载。",["consoleDaily","consoleEtf","stockWindows"],exception("capital","当日股本待发布","优先保存有效行情。已确认同一证券的股本暂时落后时，同批先办其他资料，再按当日允许的时间单独复查股本。",["jobRecheck","consoleQueue","consoleDaily"],"time","violet")),
-    step("save","分段保存，核齐发布","db","股票分段和价格发布版独立。历史尚有空档时可以已完成本次计划内的日期。ETF 将有效事实和覆盖回执按批保留。",["stockProgress","consoleDaily","fundSaveBatch"]),
-    step("read","分别列实补和复用","list","本单结果以实际保存日期和复用量为准。先前遗漏的交易日继续保留在清单中，不能用本单成功证明全部历史已齐。",["consoleResults","consoleScopeUI","consoleRunUI"])
-  ]
+    column("years","年限","years",3,"年","daily","stock","可选 3、5、10 年。"),
+    column("first","近期首个缺日","缺段起点","2026-12-11","","history","stock","接着已存末日。"),
+    column("missing","近期缺日","日常查缺",2,"日","history","stock","本例为 11 日、14 日。"),
+    column("full","全部缺日","gaps[].dates.length",3,"日","history","stock","另有 3 日的历史缺口。")
+  ],stores:[consoleCache],
+  policy:[["范围","日常只续近期，历史补缺重查整个设置窗口。"],["发送","已齐部分跳过。"],["失败","成功分项可复用。"]],
+  flow:[step("request","选历史范围","calendar","按年限和上市日查缺。",["r3Plan"],exception("retry","手动续补","按原范围重查。",["r3Retry"]))]
 });
-
-const postConsole = "POST /api/data-console/update\nX-Wolf-Request-Id: {本次请求号}\n";
-consoleGuide("runs","更新记录和可重试项","任务状态",{
-  see:["preview","history","quota","stock-job"],initial:"used",
-  calls:[
-    example("start","提交更新",postConsole+'{"asset":"000001.SZ","kinds":["price","finance"],"price_scope":"daily","preview_id":"{预览标识}"}',
-      '{"id":"{本次请求号}"}',"受理后先返回对应号，再查 GET 读取实际进度。受理不代表取数已经完成。",["consoleSend","consoleStart"]),
-    example("record","更新记录",consoleGet,
-      '{"runs":[{"active":false,"used":{{used}},"retry":true,"items":[\n {"kind":"price","status":"updated","used":0,"dates":["2026-12-11","2026-12-14"]},\n {"kind":"finance","status":"failed","used":{{finance}},"dates":[]}\n]}]}',
-      "两类资料均已结束处理。日线保存成功，财报未完成，三次发送照常记账。示例原证书仍有可用量且原范围可还原。",["consoleRuns","consoleResults","consoleRunUI"]),
-    example("retry","重试未完成项",postConsole+'{"retry":"{原任务号}"}',
-      '{"id":"{重试这次操作的新请求号}"}',"明确选择的重试是新任务，引用原任务号。原提交不确定时先用同号查回，不当作新重试。",["consoleRetry","consoleStart","consoleSend"])
-  ],fields:[
-    column("id","任务编号","id","合成请求号","","start","run","同请求号和相同意图返回原回执。不同意图复用同号会报冲突。"),
-    column("used","整单实际用量","runs[].used",3,"次","record","item","按本单每一项 used 求和，包括失败和重新发送。不是所有交易所外部请求数。"),
-    column("finance","财报实发","items[kind=finance].used",3,"次","record","item","每次实际发送前，在账本和对应项目中记一次。"),
-    column("count","资料总项数","runs[].items.length",2,"项","record","item","同一标的的日行情和财报算两项，不按行情日期数或财报张数分项。"),
-    column("queued","未结束项","status 为 queued / running",0,"项","record","item","排队和执行中尚未结束。已补入、无新增、失败、额度暂停都计入已处理。"),
-    column("dates","本单已补","items[kind=price].dates.length",2,"日","record","item","按该项真实写入的交易日期统计，复用数量另算。"),
-    column("retry","可重试","runs[].retry","true","","retry","run","仅原单中仍未解决、可执行且后续没有替代任务的项目。回执不明或计划不可还原不能直接重试。")
-  ],stores:[consoleRunRecord,consoleItemRecord,consoleUsage],
-  policy:[["每次","一次提交一个已确认意图，单批队列顺序办理行情、份额、净值和其他资料。各渠道保持原请求限制。"],["轮询",consolePoll],["回执不明","提交最长 180 秒。先按原号读记录，不因连接中断换号重发；原意图相同的再次提交沿用原号。"],["股本等待","同批滞后的合规股本共用 5、15、30、60 分钟等候，限当日和剩余次数。等待时不重复发送其他分项。"]],
-  trial:{label:"只数本地订单新建次数。",cases:[["首次受理",1,"创建一笔任务，分两项办理。"],["同号查回",0,"找到原回执，不产生新单。"],["重试失败项",1,"新单只引用仍可重试的原失败项。"]],note:"实际对外发送按分项另计。"},
-  flow:[
-    step("window","核实请求与预览","filecheck","查原请求，再核执行范围。若已有其他任务或范围不符，不能并行重建同一批。受理后保存订单与各分项。",["consoleStart","consoleItems"],exception("uncertain","回执未确认","客户端先查任务记录。写入结果未知时保留原请求号，先核对原单，不能无条件更换请求号。",["consoleSend","consoleClient"])),
-    step("request","排队逐项执行","send",storeStage+"主任务和分项统一入队。明确失败、未发布、未完成与待确认分别记录。重启恢复时释放未发送的预扣并保留已完成进度。",["storeJobs","storeSchema"],exception("retry","只重试未完成项",storeStage+"明确失败随时可手动重试，保留原范围并绕过失败缓存。分项重试成功后重算父任务进度。",["storeJobs"],"refresh")),
-    step("save","保存分项实际结果","db","记录新增日期、已核实并复用的数量、分项状态、失败原因和实发用量。额度暂停只影响对应麦蕊分项。",["consoleItems","consoleMairui"],exception("stop","任务中断","重开服务后，原排队项标明尚未发送，执行中项标记结果待核。旧任务无足够范围明细时需重新预览。",["consoleRuns","consoleRetry"])),
-    step("read","汇总已处理和实际次数","list","更新中只表示还有排队或执行中的项目。已处理数量包含失败、暂停，整批是否还有未完成项需看各项状态。",["consoleResults","consoleRunUI"])
-  ]
+consoleGuide("runs","更新记录与重试",{
+  see:["preview","history","quota"],
+  calls:[example("record","更新记录","GET /api/updates\nGET /api/updates/{job_id}/details",
+      '[{"job_id":12,"status":"partial","completed":{{done}},"total":{{count}},"sent_requests":{{used}},"reason":"来源连接或读取超时","retryable":{{retry}}}]',
+      "分项详情按需加载。",["webTasks","r3Retry"]),
+    example("retry","重试原范围","POST /api/updates/12/retry",'{"job_id":12,"status":"queued"}',"只续未完成项。",["webClient","r3Retry"])],
+  fields:[
+    column("done","已完成","completed",2,"项","record","run","已补入或无新增。"),
+    column("used","整单实发","sent_requests",3,"次","record","run","包括失败重试。"),
+    column("count","分项总数","total",3,"项","record","run","按最后一次尝试。"),
+    column("retry","允许重试","retryable","true","","record","run","原单保留失败原因。")
+  ],stores:[consoleRunRecord],
+  policy:[["轮询","受理后只读任务状态。"],["回执不明","在更新记录查原单，不自动重发。"],["重试","点击重试时绕过失败缓存。"],["退出","停止后不再发下一次请求。已完成的分项保留，未完成和排队任务重启后可手动重试。"]],
+  flow:[step("request","提交入队","send","按范围顺序执行。",["webApi","r3Retry"],
+    exception("retry","明确失败","保留原因和已成功的分项。",["webTasks","storeJobs"]))]
 });
-
-consoleGuide("quota","麦蕊证书与本机额度","北京时间",{
-  see:["finance","preview","runs"],initial:"used",
-  calls:[
-    example("day","今日证书用量",consoleGet,
-      '{"day":"2026-12-14","certificates":[\n {"alias":"示例甲","account":"示例账号","current":true,"limit":{{limit}},"used":{{used}},"remaining":5},\n {"alias":"示例乙","account":"其他示例","current":false,"limit":{{limitB}},"used":{{usedB}},"remaining":80}\n],"legacy_used":{{legacy}}}',
-      "别名、账号、限额和次数均为虚构示例。不读取真实配置，不在地图中展示证书内容。今日剩余量是本机估计。",["consoleRead","quotaLocal","quotaOld"]),
-    example("reserve","发送前检查","本地 同一写事务核对本次证书与北京时间账日",
-      "示例甲　上限 {{limit}}，已用 {{used}}，旧账 {{legacy}}\n若仍可发，本次预记 1 次；若达到上限，本项暂停。",
-      "只有实际财报请求才走发送计数。预览和读本机缓存不触发。证书原文只由本机服务读取。",["stockLimit","consoleMairui","finRequest"])
-  ],fields:[
-    column("limit","当前证书上限","certificates[0].limit",500,"次","day","config","按本地配置和证书身份取得，示例上限不能推广到所有证书。"),
-    column("used","当前证书已用","certificates[0].used",495,"次","day","usage","每次发送前按北京时间账日和证书核对额度并计一次，发送失败不退，重试再次占用。"),
-    column("legacy","旧账用量","legacy_used",2,"次","reserve","legacy","无法归属到具体证书的旧日总账，当天单列并在发送前预留，不重复列入各证书明细。"),
-    column("limitB","另一证书上限","certificates[1].limit",100,"次","day","config","各证书上限分别展示，合计不代表某个任务能跨证书使用。"),
-    column("usedB","另一证书已用","certificates[1].used",20,"次","day","usage","只统计该身份在本机本项目当日的发送计数。")
-  ],stores:[{...record("config","额度定义","本机私有配置 → Certificate.limit","由服务校验证书配置及身份，页面仅收到展示信息。当前证书与原订单证书可以不同。",["quotaKeys","quotaLocal"]),tag:"本机配置"},consoleUsage,consoleLegacy,consoleItemRecord],
-  policy:[["计量","新库按北京时间自然日与证书别名从 0 自动计数，校准可选。预览与读取缓存不扣额。"],["发送",stockTransport],...stockFailures,["额度不足","新库按配置顺序跳过用尽、未生效或过期证书。全部不可用时只暂停该来源。"]],
-  waits:stockWaits,
-  trial:{label:"示例甲显示还剩 5 次，另有 2 次旧账需要预留。",cases:[["只预览",0,"本次不发出请求。"],["首次失败后成功",2,"实际首发和重试各计一次。"],["需要四张表",3,"假设每表首发都成功，能再发送 3 次，第四项因预留旧账暂停。"]],note:"同一证书若还供其他工具使用，远端服务的实际剩余可能更低。"},
-  flow:[
-    step("identity","识别本次证书","filecheck",storeStage+"按顺序检查证书有效期与本机剩余次数，账本不接收密钥。",["storeQuota"]),
-    step("request","发出前核额度并记账","send",storeStage+"在同一事务把一次预扣转为已用，更新实发次数并把本次证书别名写入 jobs.cert_alias。",["storeSend"],exception("retry","发送失败或额度暂停",storeStage+"已发送的请求失败不退，重发再计一次。未发出的预扣可以释放。",["storeSend","storeJobs"],"refresh")),
-    step("save","按证书和日期保存","db",storeStage+"北京时间零点后使用新日期，保留旧日期的记录。",["storeSchema","storeQuota"]),
-    step("read","读取本机预计余量","calc",storeStage+"有效证书按每日上限减去本机已用、校准偏移和预扣，最低为 0。",["storeQuota"])
-  ]
+consoleGuide("quota","麦蕊证书与本机额度",{
+  see:["preview","runs"],
+  calls:[example("day","本机余额","GET /api/balances",
+      '[{"alias":"示例甲","daily_limit":{{limit}},"used":{{used}},"adjustment":{{offset}},"reserved":0,"remaining":5},{"alias":"示例乙","daily_limit":{{limitB}},"used":{{usedB}},"remaining":80}]',
+      "仅展示别名和账号等元数据。",["webConsole","r3Quota"]),
+    example("adjust","可选校准",'POST /api/balances/calibrate\n{"alias":"示例甲","used":497}',
+      '[{"alias":"示例甲","adjustment":2,"remaining":3}]',"校准不覆盖本机记录值。",["webApi","storeQuota"])],
+  fields:[
+    column("limit","上限","daily_limit",500,"次","day","usage","由清单提供。"),
+    column("used","今日已用","used",495,"次","day","usage","本机实发次数。"),
+    column("offset","校准偏移","adjustment",0,"次","day","usage","初始为零。"),
+    column("limitB","备用证书上限","daily_limit",100,"次","day","usage","逐证书核对。"),
+    column("usedB","备用证书已用","used",20,"次","day","usage","本机实发次数。")
+  ],stores:[consoleUsage],
+  policy:[["计量","新库从 0 起计。预览、读缓存和非麦蕊请求不扣额。"],["有效期","按北京日期判断。valid_before 减一天即 valid_until。两者冲突或 current 与所有文件名都不匹配时整份清单停用。"],["额度不足","按配置顺序切换，跳过已过期、未生效或余额不足的证书。"]],
+  flow:[step("request","发出前读取凭据","send","仅在麦蕊 HTTPS 请求发送前按别名读取，文件缺失不扣额。",["webLocal","storeSend"],
+    exception("retry","用量或凭据异常","显示原因，需要时手动重试。",["webTasks","r3Retry"])),
+    step("read","按北京时间自然日记账","calc","上限扣除本机记录、校准偏移和预扣，最低为零。",["r3Quota","storeQuota"])]
 });
 
 // 观察池发布时冻结的市场背景。它只供阅读，既不回补成员日值，也不改变估算。

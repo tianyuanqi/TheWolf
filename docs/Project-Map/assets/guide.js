@@ -46,20 +46,9 @@ function responseBox(source, call) {
 }
 
 function requestHeaders(request) {
-  const local = request.split("\n").filter(line => /^(GET|POST) \/api\//.test(line));
-  if (!local.length) return "";
-  const headers = [...localRequestHeaders];
-  const links = new Set(["localBinding"]);
-  if (local.some(line => line.startsWith("POST "))) headers.push("POST · Content-Type: application/json");
-  for (const line of local) {
-    const action = line.split("?")[0].split("/").at(-1);
-    const profile = responseProfiles[action];
-    if (!profile || request.includes("profile=" + profile)) continue;
-    headers.push(action + " · Accept: application/json;profile=" + profile);
-    links.add(action === "preview" ? "consolePreview" : "stockProfiles");
-  }
-  return fold("本地请求头示例", codeBox(headers.join("\n")) +
-    "<p>实例和配置标识来自当前连接。这里只展示占位符，不读取本机配置。</p>" + fileLinks([...links]));
+  if (!/^(GET|POST|PUT) \/api\//m.test(request)) return "";
+  return fold("本地请求与类型", "<p>工作台通过同源 /api 访问本机服务。打开时仅检查一次 GET /api/health。请求正文使用 JSON。</p>" +
+    fileLinks(["webApi","webContract","webClient"]));
 }
 
 function guideLinks(source) {

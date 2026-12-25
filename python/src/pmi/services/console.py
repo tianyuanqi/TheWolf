@@ -15,6 +15,7 @@ from pmi.store.database import beijing
 
 from .catalog import AVAILABILITY, CATALOG
 from .common import days, due_quarters, history_start
+from .etf import POOL
 from .runner import Receipt, receipt
 
 INVENTORY = f"""
@@ -87,6 +88,7 @@ class Cache:
     sid: str
     kind: str
     name: str | None
+    can_update: bool
     coverage: dict[str, tuple[date, date]]
     last_saved: str | None
     gaps: list[Gap]
@@ -160,7 +162,8 @@ def inventory(db: Connection, root: Path, last: date, *, query: str = "",
         if kind and top["kind"] != kind or pending_only and not gaps:
             continue
         if query.strip().casefold() in (sid + (top["name"] or "")).casefold():
-            items.append(Cache(sid, top["kind"], top["name"], cache, latest, gaps))
+            can_update = bool(top["name"]) or sid in POOL
+            items.append(Cache(sid, top["kind"], top["name"], can_update, cache, latest, gaps))
     size = sum(path.stat().st_size for path in root.rglob("*") if path.is_file() and not path.is_symlink())
     return Inventory(items, stocks, etfs, catalog_only, pending, size)
 

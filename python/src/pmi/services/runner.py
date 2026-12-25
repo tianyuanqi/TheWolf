@@ -7,9 +7,10 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from sqlite3 import Connection
+from threading import Event
 
 from pmi.sources import Request, Result, disclosures, exchange, mairui, managers, run
-from pmi.sources.core import request_scope
+from pmi.sources.core import HttpsSender, request_scope
 from pmi.store import jobs, quota, read, write
 from pmi.store.database import beijing
 
@@ -18,7 +19,7 @@ from .common import days
 from .planning import Work
 
 DONE = ("succeeded", "no_change")
-Send = Callable[[Request, str | None], bytes]
+Send = Callable[[Request, str | None], bytes] | HttpsSender
 
 
 @dataclass(frozen=True)
@@ -31,16 +32,25 @@ class Receipt:
     sent_requests: int
     reason: str | None
     retryable: bool
+    target: str
+    created_at: str
+    updated_at: str
 
 
 def receipt(db: Connection, job_id: int) -> Receipt:
     row = db.execute("""SELECT job_id,status,completed,total,estimated_requests,
         coalesce((SELECT sum(sent_requests) FROM jobs WHERE parent_id=j.job_id),sent_requests),
-        reason, status='incomplete' OR EXISTS(SELECT 1 FROM jobs WHERE parent_id=j.job_id AND retryable=1)
-        FROM jobs j WHERE job_id=?""", (job_id,)).fetchone()
+        reason, status='incomplete' OR EXISTS(SELECT 1 FROM jobs WHERE parent_id=j.job_id AND retryable=1),
+        target,created_at,updated_at FROM jobs j WHERE job_id=? AND kind='update'""", (job_id,)).fetchone()
     if row is None:
         raise ValueError("未找到更新记录")
-    return Receipt(*row[:-1], bool(row[-1]))
+    ticket = Receipt(*row[:7], bool(row[7]), *row[8:])
+    if ticket.status in ("queued", "running"):
+        done, count = db.execute("""SELECT count(*) FILTER (WHERE status IN ('succeeded','no_change')),count(*)
+            FROM jobs child WHERE parent_id=? AND NOT EXISTS
+            (SELECT 1 FROM jobs retry WHERE retry.retry_of=child.job_id)""", (job_id,)).fetchone()
+        return replace(ticket, completed=done, total=max(ticket.total, count), retryable=False)
+    return ticket
 
 
 def _leaves(db: Connection, parent: int):
@@ -78,17 +88,20 @@ class Runner:
     """执行一单。重启后重算原范围内的缺口，不自动重发。"""
 
     def __init__(self, root: Path, send: Send, certificates: Sequence[quota.Certificate],
-                 clock: Callable[[], datetime]):
+                 clock: Callable[[], datetime], stopping: Event):
         self.root, self.send, self.certificates, self.clock = root, send, certificates, clock
+        self.stopping = stopping
 
-    def execute(self, work: tuple[Work, ...], estimate: int, total: int) -> Receipt:
+    def enqueue(self, work: tuple[Work, ...], estimate: int, total: int) -> Receipt:
+        """先保存服务端确定的范围，长任务可立即返回记录号。"""
         scope = json.dumps([asdict(w) for w in work], default=date.isoformat)
         target = work[0].target if len(work) == 1 else "batch"
+        if work and work[0].kind in ("catalog", "reports"):
+            target = work[0].kind if len(work) > 1 else target
         with write(self.root) as db:
             parent = jobs.enqueue(db, kind="update", target=target, scope=scope,
                                   estimated_requests=estimate, total=total)
-            jobs.start(db, parent)
-        return self._process(parent, work)
+            return receipt(db, parent)
 
     def retry(self, parent: int) -> Receipt:
         """支持从记录或分项定位原单，保留已完成分项，只续原范围的未完成项。"""
@@ -98,8 +111,14 @@ class Runner:
                 raise ValueError("未找到更新记录")
             parent = row[0]
             ticket = receipt(db, parent)
-            if ticket.status == "running" or not ticket.retryable:
+            if not ticket.retryable:
                 raise ValueError("这笔更新没有可重试的未完成项")
+            db.execute("UPDATE jobs SET status='queued',retryable=0,reason=NULL WHERE job_id=?", (parent,))
+            return receipt(db, parent)
+
+    def process(self, parent: int) -> Receipt:
+        """仅执行用户刚提交的任务，重试和首次执行读取同一份范围。"""
+        with write(self.root) as db:
             row = db.execute("SELECT scope FROM jobs WHERE job_id=? AND kind='update'", (parent,)).fetchone()
             if not row:
                 raise ValueError("不是业务更新记录")
@@ -107,8 +126,24 @@ class Runner:
             for item in json.loads(row[0]):
                 item["first"], item["last"] = date.fromisoformat(item["first"]), date.fromisoformat(item["last"])
                 work.append(Work(**item))
-            db.execute("UPDATE jobs SET status='running',reason=NULL WHERE job_id=?", (parent,))
-        return self._process(parent, tuple(work))
+            jobs.start(db, parent)
+        try:
+            return self._process(parent, tuple(work))
+        except Exception as error:
+            # 目录可能在排队期间变化。任务级错误也要能从记录中恢复。
+            reason = str(error) if isinstance(error, ValueError) else f"本地更新中断（{type(error).__name__}）"
+            if self.stopping.is_set():
+                reason = "服务停止，任务未完成"
+            with write(self.root) as db:
+                progress = receipt(db, parent)
+                db.execute("""UPDATE jobs SET status='incomplete',reason=?,completed=?,total=?,retryable=1,
+                              updated_at=? WHERE job_id=?""",
+                           (reason, progress.completed, progress.total, beijing(self.clock()).isoformat(), parent))
+                return receipt(db, parent)
+
+    def _check_stop(self) -> None:
+        if self.stopping.is_set():
+            raise InterruptedError
 
     def _process(self, parent: int, work: tuple[Work, ...]) -> Receipt:
         with read(self.root) as db:
@@ -119,11 +154,14 @@ class Runner:
                      for r in prior if r["status"] in DONE}
 
         def fetch(request: Request) -> Result | None:
+            self._check_stop()
             key = (request.source, request.target, request_scope(request.params))
             if key in completed:
                 return None
             result = run(self.root, request, self.send, certificates=self.certificates,
                          parent_id=parent, retry_of=retries.pop(key, None), clock=self.clock)
+            # 已发出的请求先独立落库，再停止后续分页、补缺或报告下载。
+            self._check_stop()
             if result.status in DONE:
                 completed.add(key)
             if result.pages > 1 and request.params.get("page") == 1:
@@ -132,6 +170,7 @@ class Runner:
             return result
 
         for item in work:
+            self._check_stop()
             retry_nav = set()
             for source, target, scope in retries:
                 if source == mairui.NAV_SOURCE and target == item.target:
@@ -150,8 +189,8 @@ class Runner:
                 if result.available_from and result.available_from > item.first:
                     # 首次整段回包给出覆盖起点，后续请求立即裁掉上市前空窗。
                     with read(self.root) as db:
-                        start = catalog.available_from(db, catalog.lookup(db, item.target))
-                        item = replace(item, first=max(item.first, start))
+                        start = catalog.coverage_start(db, item.target)
+                        item = replace(item, first=max(item.first, start or item.first))
                         requests = deque(r for r in planning.requests_for(db, item) if r.source not in processed)
                 if result.archive_date and result.archive_date != boundary:
                     boundary = result.archive_date
@@ -164,6 +203,7 @@ class Runner:
                     if result and result.status not in DONE:
                         missing = []
                 for on in missing:
+                    self._check_stop()
                     request = managers.gap(self.root, item.target, on, name)
                     if request:
                         fetch(request)
@@ -173,6 +213,7 @@ class Runner:
                 for request in extra:
                     fetch(request)
 
+        self._check_stop()
         with write(self.root) as db:
             # 跨单补齐或部分入库后，原整段不再请求。新缺段有各自的请求记录。
             for old in retries.values():

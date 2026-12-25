@@ -97,9 +97,9 @@ function turnoverGuide() {
     return `<p><a href="${sourceURL(source,"request",c.id)}">${c.name}</a>　${c.note}<br>${raw.join("　")}</p>`;
   }).join("");
   const body = overviewRules("本地取数与计算",[
-    ["选版本",`按 <code>activity_id</code> 和 <code>observation_id</code> 选定量额版本与观察记录，从当天日文档的 <code>components</code> 取应有分项。`],
+    ["选版本",`按查询快照读取当日各交易所的最新有效版本。`],
     ["找分项",`<a href="${sourceURL(source,"storage",parts.id)}"><code>${parts.table}</code></a>。${parts.locate} 序号只表示排列位置。`],
-    ["求合计",`按当天应有的市场和类别，对 <code>daily_metric.value</code> 求和。合计按日现算，页面读取 <code>${total.selector}</code>。`],
+    ["求合计",`按当天应有的市场和类别，对 <code>market_turnover.amount_yuan</code> 求和。合计按日现算，页面读取 <code>${total.selector}</code>。`],
     ["历史范围",marketRules.history + overviewFold("各市场的日期分界和原始字段",history)]
   ],"db") + overviewRules("比较与均线",[
     ["涨跌幅",marketRules.compare],["近一年",marketRules.year],
@@ -121,10 +121,10 @@ function refreshGuide(route) {
   const cover = `<div class="wi-section"><h2>${icon("refresh")}只补本地缺少的交易日</h2>
     <p>打开行情页只读本地。手动更新时，价格、指数成交量和成交额、三市日报分别查缺。</p>
     <div class="wi-links">${source.calls.map(c=>jump(sourceURL(source,"request",c.id),c.name+"接口")).join("")}
-      ${jump(sourceURL(source,"flow","request"),"请求次数试算")}</div></div>`;
+      ${jump(sourceURL(source,"flow","request"),"查看更新流程")}</div></div>`;
   const body = overviewRun(source,route.feature.name) +
     overviewRules("等待、重试和进度",[
-      ["临时故障",`断线、超时等按各来源的规则重试原请求。日期、结构或身份校验失败时停止。${jump(sourceURL(shIndex,"flow","retry"),"指数重试")} ${jump(sourceURL(sourceList.find(s=>s.id==="market-daily"),"flow","retry"),"日报重试")}`],
+      ["临时故障",`断线、超时等保留原因，按原任务手动重试。${jump(sourceURL(shIndex,"flow","retry"),"指数重试")} ${jump(sourceURL(sourceList.find(s=>s.id==="market-daily"),"flow","retry"),"日报重试")}`],
       ...source.policy.filter(([label])=>["收盘数据迟到","查询节奏","重读行情"].includes(label))
     ],"time");
   return {cover,body,links:[...new Set(source.flow.flatMap(s=>[...s.links,...(s.branch?.links || [])]))]};

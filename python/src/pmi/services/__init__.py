@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from sqlite3 import Connection
-from threading import Lock
+from threading import Event, Lock
 
 from pmi.sources import mairui
 from pmi.store import initialize, jobs, quota, read, write
@@ -14,7 +14,7 @@ from pmi.store.database import BEIJING, beijing
 from . import catalog, console, etf, finance, overview, stock
 from .common import closed_day, history_start, years
 from .planning import Work, requests_for
-from .runner import Receipt, Runner, Send
+from .runner import Receipt, Runner, Send, receipt
 
 
 @dataclass(frozen=True)
@@ -42,12 +42,24 @@ class Services:
         self.db_id = initialize(root)
         with write(root) as db:
             self.recovered = jobs.recover_interrupted(db)
+        self.recovered += self.cancel_queued()
         self._queue = Lock()
-        self._runner = Runner(root, send, self.certificates, self.clock)
+        self.stopping = Event()
+        self._runner = Runner(root, send, self.certificates, self.clock, self.stopping)
+
+    def cancel_queued(self) -> int:
+        """正常退出或中断恢复时，保留未执行任务的原范围供人工续办。"""
+        with write(self.root) as db:
+            return db.execute("""UPDATE jobs SET status='incomplete',retryable=1,reason='服务停止，尚未执行'
+                WHERE kind='update' AND status='queued'""").rowcount
 
     def window(self, db: Connection) -> tuple[date, date]:
         last = closed_day(self.clock())
         return history_start(last, years(db)), last
+
+    def history_years(self) -> int:
+        with read(self.root) as db:
+            return years(db)
 
     def set_years(self, value: int) -> None:
         """四页共用周年窗口，改设置不触发下载。"""
@@ -96,12 +108,14 @@ class Services:
                 peers: bool = False, daily: bool = False) -> Preview:
         """单标的手动预览。只有股票可选财务、经营和行业资料。"""
         with read(self.root) as db:
-            item = catalog.lookup(db, sid)
+            item = catalog.find(db, sid) if sid in etf.POOL else catalog.lookup(db, sid)
+            kind = item.kind if item else "etf"
             first, last = self.window(db)
-            first = max(first, catalog.available_from(db, item) or first)
-            if item.kind == "etf" and (finance or business or peers):
+            start = catalog.available_from(db, item) if item else catalog.coverage_start(db, sid)
+            first = max(first, start or first)
+            if kind == "etf" and (finance or business or peers):
                 raise ValueError("财务、经营和行业对比仅适用于个股")
-            work = Work(item.kind, sid, first, last, finance, business, peers, daily=daily)
+            work = Work(kind, sid, first, last, finance, business, peers, daily=daily)
             return self._preview(db, (work,))
 
     def preview_batch(self, *, history: bool = False, finance: bool = False, nav: bool = True) -> Preview:
@@ -111,25 +125,42 @@ class Services:
             saved = console.inventory(db, self.root, last)
             work = tuple(Work(item.kind, item.sid, first, last, finance=finance and item.kind == "stock",
                               batch=True, daily=not history, nav=nav and item.kind == "etf")
-                         for item in saved.items if item.coverage and item.name)
+                         for item in saved.items if item.coverage and item.can_update)
             return self._preview(db, work)
 
     def preview_overview(self) -> Preview:
         with read(self.root) as db:
             return self._preview(db, (Work("overview", "overview", *self.window(db)),))
 
+    def preview_flows(self) -> Preview:
+        """四只观察池成员共用单只 ETF 的日值查缺，机构报告另取。"""
+        with read(self.root) as db:
+            first, last = self.window(db)
+            return self._preview(db, tuple(Work("etf", sid, first, last) for sid in etf.POOL))
+
+    def enqueue(self, preview: Preview) -> Receipt:
+        return self._runner.enqueue(preview.work, preview.estimated_requests, preview.total)
+
+    def enqueue_retry(self, job_id: int) -> Receipt:
+        return self._runner.retry(job_id)
+
+    def run_queued(self, job_id: int) -> Receipt:
+        with self._queue:
+            return self._runner.process(job_id)
+
     def execute(self, preview: Preview) -> Receipt:
         """在原窗口内重查缺口，复用已入库结果，未发送不扣额。"""
-        with self._queue:
-            return self._runner.execute(preview.work, preview.estimated_requests, preview.total)
+        return self.run_queued(self.enqueue(preview).job_id)
 
     def update_catalog(self, kind: str | None = None) -> Receipt:
         """手动取全目录。两类目录各自提交，任一失败不影响另一类。"""
+        return self.execute(self.preview_catalog(kind))
+
+    def preview_catalog(self, kind: str | None = None) -> Preview:
         with read(self.root) as db:
             first, last = self.window(db)
             kinds = (kind,) if kind is not None else ("stock", "etf")
-            plan = self._preview(db, tuple(Work("catalog", k, first, last) for k in kinds))
-        return self.execute(plan)
+            return self._preview(db, tuple(Work("catalog", k, first, last) for k in kinds))
 
     def update(self, sid: str, *, finance: bool = False, business: bool = False, peers: bool = False) -> Receipt:
         """一键下载或续补。ETF 默认操作没有公告或 PDF 分项。"""
@@ -140,16 +171,17 @@ class Services:
 
     def load_reports(self, sid: str | None = None) -> Receipt:
         """单独请求 ETF 公告和报告。不指定标的时只加载四只核心 ETF 的报告。"""
+        return self.execute(self.preview_reports(sid))
+
+    def preview_reports(self, sid: str | None = None) -> Preview:
         with read(self.root) as db:
             targets = (sid,) if sid is not None else etf.POOL
             last = beijing(self.clock()).date()
             first = history_start(last, years(db))
-            plan = self._preview(db, tuple(Work("reports", t, first, last) for t in targets))
-        return self.execute(plan)
+            return self._preview(db, tuple(Work("reports", t, first, last) for t in targets))
 
     def retry(self, job_id: int) -> Receipt:
-        with self._queue:
-            return self._runner.retry(job_id)
+        return self.run_queued(self.enqueue_retry(job_id).job_id)
 
     def inventory(self, *, query: str = "", kind: str | None = None, pending_only: bool = False) -> console.Inventory:
         with read(self.root) as db:
@@ -159,6 +191,10 @@ class Services:
     def records(self) -> list[Receipt]:
         with read(self.root) as db:
             return console.records(db)
+
+    def record(self, job_id: int) -> Receipt:
+        with read(self.root) as db:
+            return receipt(db, job_id)
 
     def details(self, job_id: int) -> list[dict]:
         with read(self.root) as db:
@@ -181,7 +217,12 @@ class Services:
                 raise ValueError("请选择股票")
             start = catalog.available_from(db, item)
             a = max(a, start or a)
-            return {"chart": overview.chart(db, sid, a, b, period=period, stock=True, focus=focus, listed=start),
+            # 只有停牌记录或只拿到股本时也已有缓存，按钮不能随图上选日改变。
+            cached = db.execute("""SELECT EXISTS(SELECT 1 FROM stock_daily_price WHERE market=? AND code=?)
+                OR EXISTS(SELECT 1 FROM stock_capital WHERE market=? AND code=?)""",
+                                (sid[-2:], sid[:6]) * 2).fetchone()[0]
+            return {"cached": bool(cached),
+                    "chart": overview.chart(db, sid, a, b, period=period, stock=True, focus=focus, listed=start),
                     "valuations": stock.valuations(db, sid, a, b),
                     "dividends": finance.dividends(db, sid),
                     "trends": finance.trends(db, sid, quarter=quarter, annual=annual),
@@ -198,6 +239,6 @@ class Services:
             return {"rows": rows, "totals": etf.totals(rows), "performance": etf.performance(rows),
                     "institution": etf.institution(materials["holders"]), **materials}
 
-    def flows(self) -> dict:
+    def flows(self, focus: date | None = None) -> dict:
         with read(self.root) as db:
-            return etf.pool(db, *self.window(db))
+            return etf.pool(db, *self.window(db), focus=focus)

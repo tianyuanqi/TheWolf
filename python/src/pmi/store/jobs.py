@@ -94,13 +94,14 @@ def refresh_parent(db: sqlite3.Connection, parent_id: int) -> None:
     if not items:
         return
 
+    # 运行中的父单还可能从公告发现 PDF 或后续页，由执行者在最后统一结算。
     # 尚未入队的计划分项也占总数，避免中断时把已入队的部分当成全单。
     db.execute(
         """UPDATE jobs SET completed = :done, total = max(total, :items),
                status = CASE WHEN :done = max(total, :items) THEN 'succeeded' ELSE status END,
                reason = CASE WHEN :done = max(total, :items) THEN NULL ELSE reason END,
                updated_at = :now
-           WHERE job_id = :parent""",
+           WHERE job_id = :parent AND status <> 'running'""",
         {"done": completed, "items": items, "now": _now(), "parent": parent_id},
     )
 

@@ -105,22 +105,16 @@ function formula(metric, sample) {
     <p class="wx-muted">公式版本 <code>${metric.formula}</code>。均线随查询计算，没有单独的 ${metric.name} 存储列。</p>`;
 }
 
-function indexViewEndpoint(money) {
-  return money ? "/api/market-activity/{series_id}/view" : "/api/index-series/{index_id}/view";
+function indexViewEndpoint() {
+  return "/api/overview?period=day";
 }
 
 function queryExplanation(source, metric, sample) {
-  const endpoint = indexViewEndpoint(sample.money);
-  const version = sample.money
-    ? "activity_id、observation_id 和绑定的 price_snapshot_id"
-    : "snapshot_id 和 observation_id";
-  const options = ["detail=range", "frequency=daily", "ma=" + (metric.period || "none")];
-  if (sample.money) options.push("field=" + sample.field.metric);
+  const endpoint = indexViewEndpoint();
   const conditions = information([
-    [sample.money ? "series_id" : "index_id", `<code>${source.instrument}</code>`],
+    ["周期", "period 可选 day、week、month"],
     ["取值区间", sample.span],
-    ["查询示例", `<code>${options.join(" · ")}</code>，另传 start、end 和 formula_version。这里仅选择当前指标。`],
-    ["固定版本", version + "。这些标识取自本次页面实际使用的版本。"]
+    ["对应版本", "同一行 inputs 列出来源、日期、版本与原件编号。"]
   ]);
   const result = `<pre class="wx-pre">${metric.selector} = ${sample.value} ${sample.field.unit}</pre>
     <p class="wx-muted">按交易日定位返回行 i，和原始响应的行号分别核对。</p>`;
@@ -130,13 +124,13 @@ function queryExplanation(source, metric, sample) {
 
 function storedReading(source, metric, sample) {
   const {money, field, span} = sample;
-  const relation = money ? "量额日文档 → metric_projection.row_id → daily_metric.id" : "price_projection.row_id → price_row.id";
-  const note = money ? "先锁定量额发布及其绑定的价格版本，再取同日的 amount 行。"
+  const relation = "index_daily_price.original_id → original_object.original_id";
+  const note = money ? "价格和量额取同一行的原始版本。"
     : "从指定价格版本选择行，同一天有修订时按版本取值。";
   const target = information([
     ["目标字段", `<code>${field.target}</code> · ${field.unit}`],
     ["标的", `<code>${source.instrument}</code>`],
-    ["条件", `<code>${money ? "metric = " + field.metric : "price_type = index_points"}</code>`],
+    ["条件", `<code>${"source = mairui.hsindex.history"}</code>`],
     ["交易日期", span]
   ]);
   return `<p>${note}${metric.period ? "读取五条原始日线，查询时再求平均。" : ""}</p>
@@ -146,9 +140,9 @@ function storedReading(source, metric, sample) {
 
 function evidenceTrail(sample) {
   const steps = [
-    ["row_provenance", `按 <code>kind = ${sample.money ? "metric" : "price"}</code> 及事实行 id 找来源关系。`],
-    ["source_observation", "用 observation_id 关联获取记录，结合版本核对来源、获取时间和原件标识。请求地址保存在来源元数据中。"],
-    ["original_object", "按 object_id 核对内容指纹，按 locator 定位至 kline 对应行。实际行号随请求区间而变化。"]
+    ["index_daily_price", "按市场、代码和交易日取麦蕊原始精度的价格与量额。"],
+    ["inputs", "核对来源、所属日、披露时间、取得时间和版本。"],
+    ["original_object", "按 original_id 关联原件、脱敏请求参数和内容指纹。"]
   ];
   const records = steps.map(([title, text], i) =>
     `<li><span>${i + 1}</span><div><strong>${title}</strong><p>${text}</p></div></li>`).join("");

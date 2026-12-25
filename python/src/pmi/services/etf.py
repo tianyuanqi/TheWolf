@@ -244,14 +244,17 @@ def institution(holders: dict) -> dict | None:
             "basis": batch[0]["disclosure_url"]}
 
 
-def pool(db: Connection, first: date, last: date) -> dict:
+def pool(db: Connection, first: date, last: date, *, focus: date | None = None) -> dict:
     """观察池不查目录或自选。成员和详情走相同查询，只累计当日有效成员。"""
     members = {}
     amounts = []
     for sid in POOL:
         rows = series(db, sid, first, last)
         holders = materials(db, sid)["holders"]
-        members[sid] = {"rows": rows, "totals": totals(rows), "institution": institution(holders)}
-        if rows and rows[-1].flow_yuan is not None:
-            amounts.append(rows[-1].flow_yuan)
+        window = [row for row in rows if row.date <= focus] if focus else rows
+        if focus and (not window or window[-1].date != focus):
+            window = []
+        members[sid] = {"rows": rows, "totals": totals(window), "institution": institution(holders)}
+        if window and window[-1].flow_yuan is not None:
+            amounts.append(window[-1].flow_yuan)
     return {"members": members, "amount_yuan": sum(amounts) if amounts else None, "valid_members": len(amounts)}
