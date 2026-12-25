@@ -20,7 +20,7 @@ const featureList = [
       "行情": [
         {
           "id": "index", "name": "指数日 K", "icon": "candle", "indexDaily": true,
-          "tests": ["test_overview_history.py", "test_index_close_update.py", "test_index_series_contract.py", "overview_price_text.test.cjs"],
+          "tests": ["test_sources.py", "test_overview_history.py", "test_index_close_update.py", "test_index_series_contract.py", "overview_price_text.test.cjs"],
           "alsoCheck": ["overview/averages", "overview/turnover", "overview/refresh", "fund-flows/member"],
           "steps": [
             ["exchange", "官方日行情", "沪深交易所，深市早期用国证"],
@@ -60,7 +60,7 @@ const featureList = [
         },
         {
           "id": "turnover", "name": "三市成交额", "icon": "pie", "guide": true,
-          "tests": ["test_three_market.py", "test_market_activity.py", "test_two_market.py"],
+          "tests": ["test_sources_supplements.py", "test_three_market.py", "test_market_activity.py", "test_two_market.py"],
           "alsoCheck": ["overview/refresh", "fund-flows/member"],
           "steps": [
             ["exchange", "沪深北交易所", "分别取得各市场的日报"],
@@ -95,7 +95,7 @@ const featureList = [
       "观察池": [
         {
           "id": "flow", "name": "净申赎估算", "icon": "flow",
-          "tests": ["test_etf_flow_calculation.py", "test_etf_flow_context.py", "test_etf_shared.py", "etf_display.test.mjs"],
+          "tests": ["test_sources_supplements.py", "test_etf_flow_calculation.py", "test_etf_flow_context.py", "test_etf_shared.py", "etf_display.test.mjs"],
           "alsoCheck": ["fund-flows/member", "fund-flows/events", "stock-query/etf-shares"],
           "guide": {
             "focus": "pool-day",
@@ -121,7 +121,7 @@ const featureList = [
         },
         {
           "id": "institution", "name": "机构持仓", "icon": "pie",
-          "tests": ["test_etf_institutions.py", "test_etf_holders.py"],
+          "tests": ["test_sources_supplements.py", "test_etf_institutions.py", "test_etf_holders.py"],
           "alsoCheck": ["stock-query/etf-holders"],
           "guide": {
             "focus": "pool-institution",
@@ -175,7 +175,7 @@ const featureList = [
         },
         {
           "id": "events", "name": "事件与折算", "icon": "calendar",
-          "tests": ["test_etf_notice_replay.py", "test_etf_shared.py", "etf_markers.test.mjs"],
+          "tests": ["test_sources_supplements.py", "test_etf_notice_replay.py", "test_etf_shared.py", "etf_markers.test.mjs"],
           "alsoCheck": ["fund-flows/flow", "fund-flows/member", "stock-query/etf-shares", "data-console/runs"],
           "guide": {
             "focus": "pool-adjusted",
@@ -206,7 +206,7 @@ const featureList = [
       "个股": [
         {
           "id": "market-cap", "name": "个股市值", "icon": "bars",
-          "tests": ["test_stock_share_capital.py", "test_stock_szse_closing_capital.py", "test_stock_structured_page.py"],
+          "tests": ["test_sources.py", "test_stock_share_capital.py", "test_stock_szse_closing_capital.py", "test_stock_structured_page.py"],
           "alsoCheck": ["stock-query/valuation", "stock-query/stock-chart", "stock-query/search", "data-console/preview"],
           "guide": {
             "focus": "stock-cap",
@@ -234,7 +234,7 @@ const featureList = [
         },
         {
           "id": "stock-chart", "name": "走势概览", "icon": "lines",
-          "tests": ["test_etf_stock_close_update.py", "test_stock_research.py", "test_szse_price_recovery.py"],
+          "tests": ["test_sources.py", "test_etf_stock_close_update.py", "test_stock_research.py", "test_szse_price_recovery.py"],
           "alsoCheck": ["stock-query/market-cap", "stock-query/valuation", "stock-query/search", "data-console/inventory", "data-console/history"],
           "guide": {
             "focus": "szse-stock-close",
@@ -263,7 +263,7 @@ const featureList = [
         },
         {
           "id": "business", "name": "经营分析", "icon": "pie",
-          "tests": ["test_stock_business_f10.py", "test_stock_structured_page.py"],
+          "tests": ["test_sources_supplements.py", "test_stock_business_f10.py", "test_stock_structured_page.py"],
           "alsoCheck": ["stock-query/download"],
           "guide": {
             "focus": "business-income",
@@ -286,7 +286,7 @@ const featureList = [
         },
         {
           "id": "peers", "name": "行业对比", "icon": "flow",
-          "tests": ["test_stock_research.py", "test_stock_structured_page.py", "test_stock_on_demand.py"],
+          "tests": ["test_sources_supplements.py", "test_stock_research.py", "test_stock_structured_page.py", "test_stock_on_demand.py"],
           "alsoCheck": ["stock-query/valuation", "stock-query/download"],
           "guide": {
             "focus": "peer-market_value",
@@ -310,7 +310,7 @@ const featureList = [
         },
         {
           "id": "finance", "name": "财务趋势", "icon": "chart",
-          "tests": ["test_store.py", "test_stock_finance_local.py", "test_stock_quarter_eps.py", "test_stock_exchange_reports.py", "test_stock_filing_extraction.py"],
+          "tests": ["test_sources.py", "test_sources_supplements.py", "test_store.py", "test_stock_finance_local.py", "test_stock_quarter_eps.py", "test_stock_exchange_reports.py", "test_stock_filing_extraction.py"],
           "alsoCheck": ["stock-query/valuation", "stock-query/download", "data-console/inventory", "data-console/quota"],
           "guide": {
             "focus": "finance-quarter",
@@ -365,7 +365,7 @@ const featureList = [
       "ETF": [
         {
           "id": "etf-quotes", "name": "行情概览", "icon": "candle",
-          "tests": ["test_store.py", "test_etf_price_change.py", "test_etf_query_view.py", "test_etf_manager_nav.py"],
+          "tests": ["test_sources.py", "test_sources_supplements.py", "test_store.py", "test_etf_price_change.py", "test_etf_query_view.py", "test_etf_manager_nav.py"],
           "alsoCheck": ["stock-query/search", "stock-query/etf-shares", "stock-query/etf-return", "fund-flows/member", "data-console/history"],
           "guide": {
             "focus": "fund-premium",
@@ -395,7 +395,7 @@ const featureList = [
         },
         {
           "id": "etf-shares", "name": "份额与申赎", "icon": "flow",
-          "tests": ["test_etf_query_share_flow.py", "test_etf_shared.py", "test_etf_query_download.py"],
+          "tests": ["test_sources_supplements.py", "test_etf_query_share_flow.py", "test_etf_shared.py", "test_etf_query_download.py"],
           "alsoCheck": ["stock-query/etf-quotes", "stock-query/etf-return", "stock-query/download", "fund-flows/flow", "fund-flows/member", "fund-flows/events", "data-console/inventory", "data-console/history", "data-console/runs"],
           "guide": {
             "focus": "fund-flow",
@@ -420,7 +420,7 @@ const featureList = [
         },
         {
           "id": "etf-portfolio", "name": "ETF 持仓", "icon": "pie",
-          "tests": ["test_etf_query_view.py", "test_etf_query_download.py"],
+          "tests": ["test_sources_supplements.py", "test_etf_query_view.py", "test_etf_query_download.py"],
           "alsoCheck": ["stock-query/etf-holders", "stock-query/download"],
           "guide": {
             "focus": "fund-holding",
@@ -496,7 +496,7 @@ const featureList = [
         },
         {
           "id": "etf-profile", "name": "基金档案", "icon": "book",
-          "tests": ["test_etf_query_catalog.py", "test_etf_history_sync.py", "test_etf_query_view.py"],
+          "tests": ["test_sources.py", "test_etf_query_catalog.py", "test_etf_history_sync.py", "test_etf_query_view.py"],
           "alsoCheck": ["stock-query/search", "stock-query/download", "data-console/history"],
           "guide": {
             "focus": "fund-management",
@@ -522,7 +522,7 @@ const featureList = [
       "共用": [
         {
           "id": "search", "name": "搜索与自选", "icon": "search",
-          "tests": ["test_stock_lookup.py", "test_stock_catalog_daily.py", "test_stock_catalog_manual.py", "test_etf_query_catalog.py"],
+          "tests": ["test_sources.py", "test_stock_lookup.py", "test_stock_catalog_daily.py", "test_stock_catalog_manual.py", "test_etf_query_catalog.py"],
           "alsoCheck": ["stock-query/download", "stock-query/etf-quotes", "data-console/preview"],
           "guide": {
             "focus": "all-symbols",
@@ -547,7 +547,7 @@ const featureList = [
         },
         {
           "id": "download", "name": "下载与更新", "icon": "download",
-          "tests": ["test_stock_download_status.py", "test_stock_on_demand.py", "test_etf_query_download.py", "operation_session.test.mjs"],
+          "tests": ["test_sources.py", "test_sources_supplements.py", "test_stock_download_status.py", "test_stock_on_demand.py", "test_etf_query_download.py", "operation_session.test.mjs"],
           "alsoCheck": ["stock-query/search", "data-console/preview", "data-console/history", "data-console/runs", "data-console/quota"],
           "guide": {
             "focus": "job-part",
@@ -640,7 +640,7 @@ const featureList = [
         },
         {
           "id": "runs", "name": "更新记录与重试", "icon": "refresh",
-          "tests": ["test_store_jobs.py", "test_data_console.py", "test_stock_download_status.py", "operation_session.test.mjs"],
+          "tests": ["test_store_jobs.py", "test_sources.py", "test_data_console.py", "test_stock_download_status.py", "operation_session.test.mjs"],
           "alsoCheck": ["data-console/preview", "data-console/quota", "stock-query/download"],
           "guide": {
             "focus": "run-processed",
@@ -661,7 +661,7 @@ const featureList = [
         },
         {
           "id": "quota", "name": "麦蕊额度", "icon": "calc",
-          "tests": ["test_store_jobs.py", "test_data_console.py", "test_stock_finance_local.py"],
+          "tests": ["test_sources.py", "test_store_jobs.py", "test_data_console.py", "test_stock_finance_local.py"],
           "alsoCheck": ["data-console/preview", "data-console/runs", "stock-query/finance"],
           "guide": {
             "focus": "quota-remaining",

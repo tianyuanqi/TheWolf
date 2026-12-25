@@ -293,7 +293,7 @@ registerSource({...shIndex, id:"star-dayk", title:"科创 50 日 K", code:"00068
 
 const indexEvidence = "按 publication 选定价格或量额版本。由价格或指标投影的 row_id 沿 row_provenance → source_observation → original_object 核对原件指纹、地址与行号。量额还要核对 publication_binding 指向的价格版。";
 const indexStorage = [
-  record("price","指数四价","price_projection.row_id → price_row","限定 instrument_id 和 trade_date，取 opening、high、low、closing。原始精度另见 source_price_value 和 source_price_binding。",["priceRow","snapshots","indexStore"]),
+  record("price","指数四价","price_projection.row_id → price_row","限定 instrument_id 和 trade_date，取 opening、high、low、closing。原始精度另见 source_price_value 和 source_price_binding。"+storeStage+"四指数均读 hsindex/history，按代码、市场、日期与来源写 index_daily_price。盘中剔除未收盘行，仅缺今日时保留历史并标明尚未发布。",["priceRow","snapshots","indexStore","sourceIndex"]),
   record("metric","指数成交量额","metric_projection.row_id → daily_metric.value","按指数、交易日和 metric = volume / amount 分行。手乘 100 为股，金额以元保留到分。按被选量额版本的整份日文档定位，不能借用其他价格版本。",["metricRow","activityStore","bound"])
 ];
 
@@ -453,7 +453,7 @@ registerSource({
     ...[1,2,3,4,5].map(n=>column("d"+n,"前"+n+"日合计","components → total.value",String((13000+(3-n)*100)*1e8),"元","baseline","parts","使用该日应有市场的全部分项。仅在查询时汇总，选基准时排除观察日。"))
   ],
   stores:[
-    record("parts","市场分项","metric_projection.row_id → daily_metric.id","instrument_id = cn-a-turnover。按 trade_date 取同日分项，metric 为市场加序号，例如 sse:0。按日文档的 locator 核对类别。daily_metric.value 已统一为元，unit 记录单位，空值看 missing_reason。",["activityStore","activitySnapshot","metricRow","marketRows"]),
+    record("parts","市场分项","metric_projection.row_id → daily_metric.id","instrument_id = cn-a-turnover。按 trade_date 取同日分项，metric 为市场加序号，例如 sse:0。按日文档的 locator 核对类别。daily_metric.value 已统一为元，unit 记录单位，空值看 missing_reason。"+storeStage+"沪深按 A 股板块将亿元换为元，2021-04-06 前深市还需计入中小板。北市只读股票日报，按市场分别存 market_turnover。",["activityStore","activitySnapshot","metricRow","marketRows","sourceTurnover"]),
     record("resume","已核实断点","state.revision → document → original_object","activity 域的 overview-daily/市场/交易日 保存尚可重放的原件引用。发布前复核 URL、指纹、日期与分项。断点不等于已发布的合计。",["marketCache","stateRead","origPool"]),
     record("version","日文档与发布","publication → publication_row → document","同日所有应有分项都可用时才提供完整合计。由选定 activity_id 读取相应版本，比较与全市场合计随查询计算。",["select","marketAvg","readMetric"])
   ],
@@ -879,7 +879,7 @@ registerSource({
   flow:[
     step("window","按表查缺与更正","search","先检查保存的时间窗和更正线索，核对本次预览允许的范围。",["finRequest","stockDisclosure"]),
     step("request","逐表取数记账","send","每次出站前登记所选证书的用量。日期查询和分红端点分别处理。",["stockMairui","stockLimit"],
-      exception("retry","失败或额度不足",storeStage+"每次重发再计数。按配置顺序选择下一张有效证书，全部不足时暂停该来源。",["storeSend","stockNet"],"refresh")),
+      exception("retry","失败或额度不足",storeStage+"每次重发再计数。全部证书不足时暂停。正文超出 16 MiB 或截断不入池，429 和 503 显示有效的 Retry-After。",["storeSend","stockNet","sourceRun","sourceHttp"],"refresh")),
     step("version","匹配披露版本","calendar","用 jzrq（股本用 bdrq）、plrq 和来源披露链接选版，核对更正和字段冲突。",["stockTable","stockRelease"],
       exception("missing","时间未核","缺公开时间不能证明过去已知。保留当前可用字段，历史按观察时点选合法版本。",["finAtClose","knownTime"],"time")),
     step("save","保存可比输入","db","累计金额、期末存量和比率分别保存。相同期次的修订需要独立判断。",["finRequest","finVersion"]),
@@ -1562,8 +1562,8 @@ function consoleGuide(id,title,code,data) {
   return registerSource({id,feature:"data-console/"+id,title,code,exchange:"本机服务",local:true,refs:{},
     read:consoleReadRule,evidence:consoleProof,note:"接口样例取自旧页面的合成数据。方案 1 的独立关系库尚未接入页面。",...data});
 }
-const inventoryStore = record("stock","个股缓存","stock_catalog · stock_daily_price · stock_capital · stock_finance_fact · stock_supplement",storeStage+"股本生效日、报告期分别存为所属日，披露时间独立保存。分红登记日、除权日和进度可按原文存入 text_value。",["storeSchema","storeHistory","storeOriginal"]);
-const inventoryFund = record("fund","ETF 缓存","etf_catalog · etf_daily_fact · etf_report_fact",storeStage+"单只 ETF 和观察池共用日值。行情、份额、净值分别留缺和更正。来源未披露币种时 currency 留空，明确披露人民币才存 CNY。",["storeSchema","storeHistory"]);
+const inventoryStore = record("stock","个股缓存","stock_catalog · stock_daily_price · stock_capital · stock_finance_fact · stock_supplement",storeStage+"麦蕊目录按市场后缀或 jys 识别沪深，跳过北市。日线 pc 存为前收，sf 标记停牌。股本按生效日、四表按报告期筛选。缺报告期的分红按事件单列。行业明细以本股在内的实收成员为准。",["storeSchema","storeHistory","storeOriginal","sourceCatalog","sourcePrice","sourceCapital","sourceFinance","sourceDividends","sourceBusiness","sourcePeers","sourceNotices"]);
+const inventoryFund = record("fund","ETF 缓存","etf_catalog · etf_daily_fact · etf_report_fact",storeStage+"单只 ETF 和观察池共用日值。麦蕊提供原名和档案，净值按 st、et 请求，币种未披露时留空。管理人只补净值缺项。行情及份额由两所提供，定期报告和折算单独核实。",["storeSchema","storeHistory","sourceCatalog","sourceProfile","sourceNav","sourceManagers","sourceManagerTables","sourceEtfPrice","sourceShares","sourceReports","sourceEtfReports","sourceConversion"]);
 const consoleFix = step("window","固定本次盘点范围","db","在同一读事务固定目录、任务、用量和资料版本，以及 ETF 事实追加序号上限和月回执。旧池可以证明本地有缓存，不能证明单只资料已齐。",["consoleInputs","consoleRead"]);
 consoleGuide("inventory","缓存清单与本机占用","本地盘点",{
   see:["preview","history","runs","quota","catalog","fund-list"],

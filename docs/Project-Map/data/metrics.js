@@ -18,10 +18,10 @@ const metricList = [
     "feature": "overview/index", "source": "sse-dayk", "field": "amount",
     "place": "指数副图切换到「成交额」后的当日读数", "unit": "亿元",
     "selector": "series.rows[i].total.value",
-    "read": "取同一交易日、同一指数及对应价格版本的量额。日线的 total 只覆盖当天，沪深北市场合计使用另一套数据。",
+    "read": "取同一交易日、同一指数及对应价格版本的量额。日线的 total 只覆盖当天，沪深北市场合计使用另一套数据。"+storeStage+"指数 a 按元存为 amount_yuan，v 按手记录并保留来源。三市成交额分别来自交易所日报。",
     "operation": "后端返回单位为元的十进制金额。前端移八位小数点换成亿元，最后四舍五入到两位。",
     "missing": "量额缺失、版本不匹配或日期未对齐时不能显示该值。价格仍可能可用。",
-    "links": ["chart","scale","sum"]
+    "links": ["chart","scale","sum","sourceIndex","sourceTurnover"]
   },
   {
     "id": "ma5", "name": "MA5", "kind": "派生计算",
@@ -131,8 +131,8 @@ for (const key of exchangeIndex) {
       [prefix+"historic","早期收盘","series.rows[i].close","old","点","国证四位原值进入价格版本，仅显示时保留两位。",missing,null,2,date]
     ]);
     readings(key,"overview/index",activityApi+"&field={amount或volume}",["earlier","readMetric","chart"],[
-      [prefix+"oldamt","早期成交额","series.rows[i].total.value · amount","oldamt","亿元","取早期日 K 的 F57，除以一亿。",absent,inYi,2,date],
-      [prefix+"oldvol","早期成交量","series.rows[i].total.value · volume","oldvol","万股","取早期日 K 的 F56 手数，乘 100 转股，显示为万股。",absent,dailyVolume,2,date]
+      [prefix+"oldamt","早期成交额","series.rows[i].total.value · amount","oldamt","亿元","旧服务取 F57，除以一亿。"+storeStage+"按麦蕊 a 的元金额保留原值。",absent,inYi,2,date],
+      [prefix+"oldvol","早期成交量","series.rows[i].total.value · volume","oldvol","万股","旧服务取 F56，乘 100 转股后显示万股。"+storeStage+"麦蕊 v 按手存储并标记单位。",absent,dailyVolume,2,date]
     ]);
   }
   // 跨指数切换保留所选读数。上证早期书签没有指数前缀，继续使用原 id。
@@ -156,7 +156,7 @@ const marketApi = overviewAmountQuery;
 const marketRules = {
   sum:"同一交易日的沪市 A 股成交额 ＋ 深市 A 股成交额 ＋ 北交所股票成交额",
   amount:"沪深日报以亿元计，入库前乘 1 亿。北交所直接用元。相加时用本地的元值，最后才换算为亿元或万亿元。",
-  history:"北交所自 2021-11-15 起计入。此前只合计沪深。沪市新旧表按日期二选一，深市合并前另含中小板。",
+  history:"北交所自 2021-11-15 起计入。此前只合计沪深。沪市新旧表按日期二选一，深市在 2021-04-06 前另含中小板，中小企业板为同一分项。",
   ma:"取含当天的连续 N 个交易日合计求平均，任一天缺值或期数不足时留空。三市成交额只按日计算。",
   compare:"（当日合计 ÷ 基准金额 − 1）× 100%。日变化与前一交易日相比。5 日、20 日、60 日和近一年与此前日均额相比，均不含当天。",
   year:"近一年从去年同日算到前一交易日。闰日对齐二月底，遇非交易日回退到此前最近一个交易日。区间内缺值或基准为零，比较结果留空。"
@@ -281,7 +281,7 @@ readings("fund-list","stock-query/search",listApi,["catalogFind","fundSave","cat
 ]);
 readings("watch","stock-query/search","GET /api/stocks/favorites?include_etf=1",["watchUI","watchList"],[
   ["favorites","我的自选","items.length","sid sid2","只","合成示例中一只股票和一只 ETF 都已收藏。实际读取对收藏项按当前身份去重，再取数组长度。","未读到列表先显示占位，已确认空列表才是零。",(...items)=>items.length,0],
-  ["watch-pct","列表涨跌幅","items[id].change_pct","pct szse-stock:close szse-stock:prev","%","按列表返回行的实际交易日核对。合成示例用深市股票当日收盘与前收算出涨跌幅，列表直接显示返回值。","缺少连续前收、参考价不明或身份错配时不能计算。",null,2,
+  ["watch-pct","列表涨跌幅","items[id].change_pct","pct szse-stock:close szse-stock:prev","%","按列表返回行的实际交易日核对。合成示例用深市股票当日收盘与前收算出涨跌幅，列表直接显示返回值。"+storeStage+"麦蕊日 K 的 pc 为来源前收，个股保留在 previous_close，指数保留在原件中。","缺少连续前收、参考价不明或身份错配时不能计算。",null,2,
     {api:"GET /api/stocks/quotes?ids=000001.SZ&quick=1",via:["szse-stock-pct"],links:["watchPrices","stockList","stockDayChange"]}],
   ["watch-close","列表最新价","items[id].close","close szse-stock:close","元","列表按身份取最近已核实的收盘。新一单只补到中间的历史行时，保留最近已核实的目标日和收盘价。","未下载或未核实的行情保留空缺。",null,2,{api:"GET /api/stocks/quotes?ids=000001.SZ&quick=1",links:["watchPrices","stockTarget","stockPriceView","stockList","catalogUI"]}]
 ]);

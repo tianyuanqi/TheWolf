@@ -41,6 +41,7 @@
 | 连同本地某次提交之后到 HEAD 的改动 | `npm run check -- --base HEAD~1`，可将 `HEAD~1` 换成本地提交号 |
 | 只查文档、本地链接和地图关联，不启动浏览器 | `npm run check:docs` |
 | 方案 1 独立关系库、原件、任务与额度（仅临时合成库） | `PYTHONPATH=python/src python/.venv/bin/python -B -S -m unittest discover -s python/tests -p 'test_store*.py' -v` |
+| 方案 1 来源适配器（临时库、合成回包，不发外部请求） | `PYTHONPATH=python/src python/.venv/bin/python -B -m unittest discover -s python/tests -p 'test_sources*.py' -v` |
 | 个股，或单只 ETF 与大资金动向 | `npm run check:stock` 或 `npm run check:etf` |
 | 行情总览（含三市和周期更新），或数据控制台 | `npm run check:overview` 或 `npm run check:console` |
 | 美债及其依赖的存储完整性、原件同步、导入、写入与恢复 | `npm run check:treasury` |

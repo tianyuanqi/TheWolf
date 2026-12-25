@@ -2,6 +2,27 @@
 
 // 以文件和可检索的符号定位，避免源码增删几行就把读者引到别处。
 const evidenceFiles = {
+  sourceHttp: ["sources/core.py","def _response_body("],
+  sourceManagerTables: ["sources/manager_tables.py","class NavSource:"],
+  sourceEtfReports: ["sources/etf_reports.py","def extract_report("],
+  sourceRun: ["sources/core.py","def run("],
+  sourceIndex: ["sources/mairui.py","def index_history("],
+  sourceCatalog: ["sources/mairui.py","def catalog("],
+  sourcePrice: ["sources/mairui.py","def stock_history("],
+  sourceCapital: ["sources/mairui.py","def capital("],
+  sourceFinance: ["sources/mairui.py","def finance("],
+  sourceDividends: ["sources/mairui.py","def dividends("],
+  sourceNav: ["sources/mairui.py","def nav("],
+  sourceProfile: ["sources/mairui.py","def profile("],
+  sourceEtfPrice: ["sources/exchange.py","def etf_history("],
+  sourceShares: ["sources/exchange.py","def shares("],
+  sourceTurnover: ["sources/exchange.py","def turnover("],
+  sourceManagers: ["sources/managers.py","def gap("],
+  sourceReports: ["sources/disclosures.py","def report("],
+  sourceNotices: ["sources/disclosures.py","def notices("],
+  sourceConversion: ["sources/disclosures.py","def conversion("],
+  sourceBusiness: ["sources/f10.py","def business("],
+  sourcePeers: ["sources/f10.py","def peers("],
   storeSchema: ["store/schema.py","SCHEMA ="],
   storeOriginal: ["store/originals.py","def save_original("],
   storeHistory: ["store/facts.py","def latest("],
@@ -336,7 +357,7 @@ const evidenceFiles = {
 
 /** 浏览器的实现依据和本地检查使用同一条仓库相对路径。 */
 function evidencePath(file) {
-  if (file.startsWith("store/")) return "python/src/pmi/" + file;
+  if (file.startsWith("store/") || file.startsWith("sources/")) return "python/src/pmi/" + file;
   const root = file.endsWith(".py") ? "python/src/pmi/market_data/" :
     file.endsWith(".yaml") ? "contracts/" : "apps/desktop/src/";
   return root + file;
