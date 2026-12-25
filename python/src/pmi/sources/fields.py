@@ -18,6 +18,14 @@ class Incomplete(Invalid):
     """来源有数据，但本次返回尚不足以覆盖已知范围。"""
 
 
+class ShortPage(Invalid):
+    """总数、页码和页长可核实，但实收行数不足，可由任务执行者缩小日期范围。"""
+
+    def __init__(self, total: int):
+        super().__init__("深交所公告分页不完整")
+        self.total = total
+
+
 def check(ok, reason):
     if not ok:
         raise Invalid(reason)

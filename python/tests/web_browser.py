@@ -2,6 +2,7 @@
 
 import socket
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -26,6 +27,10 @@ class Fixture(Isolated):
         if req.target in ("SH", "SZ", "BJ"):
             return Market.reply(self, req)
         if req.source in ("mairui.hslt.list", "mairui.fd.list.etf"):
+            # 隔离测试可暂缓单次合成响应，以便浏览器在它返回前取消两笔不同的任务。
+            deadline = time.monotonic() + 30
+            while (Path(root) / "hold-catalog").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
             rows = super().reply(req)
             for row in rows:
                 row["ssrq"] = "2024-11-01" if req.source == "mairui.hslt.list" else "2025-01-02"

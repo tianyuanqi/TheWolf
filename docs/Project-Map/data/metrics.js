@@ -175,7 +175,7 @@ readings("market-daily","overview/turnover",marketApi,["marketRows","marketAvg",
 ]);
 readings("overview-run","overview/refresh","GET /api/updates/{job_id}",["webOverview","webTasks","r3Plan"],[
   ["updated-days","已完成分项","completed","count","项","按最新尝试计已补入或无新增的分项数。","中断保留已完成进度。",null,0],
-  ["run-state","运行状态","status","state","","由本机任务回执读取，页面显示对应进度。","查不到记录时显示原因。",null,null]
+  ["run-state","运行状态","status","state","","按本机回执显示进度。cancelling 表示正在保存当前请求，cancelled 表示已取消。","查不到记录时显示原因。",null,null]
 ]);
 
 
@@ -459,11 +459,11 @@ readings("history","data-console/history",consoleGet,["webConsole","r3Plan","r3I
   ["history-start","日常起点","近期首个缺日","first inventory:last","","从已存末日向后接续。",missingWindow,null,null],
   ["history-years","统一年限","years","years","年","四页共用 3、5、10 年。","设置不触发更新。",null,0,{api:"GET /api/settings"}]
 ]);
-readings("runs","data-console/runs","GET /api/updates",["webTasks","r3Retry","storeJobs"],[
+readings("runs","data-console/runs","GET /api/updates",["webTasks","r4Cancel","r3Retry","storeJobs"],[
   ["run-processed","已完成项目","completed","done","项","每项只看最后一次尝试。","失败和暂停不算完成。",null,0],
   ["run-usage","本单麦蕊用量","sent_requests","used","次","逐项累加本单实际发送次数。","含失败和重试。",null,0],
   ["run-items","分项总数","total","count","项","按实际任务进度读取。","分页或补充项可改变总数。",null,0],
-  ["run-retry","可重试","retryable","retry","","按原范围重查，明确失败可立即重试。停止后未完成的任务也可重试。","不重发已完成分项。",null,null]
+  ["run-retry","可重试","retryable","retry","","按原范围重查，明确失败可立即重试。取消中等待当前请求保存，已取消或停机中断的任务均可续办。","不重发已完成分项。",null,null]
 ]);
 const localBalance = (limit,used)=>Math.max(0,limit-used);
 const noCertificate = "本机没有当天记录时按已用 0 次计算。";

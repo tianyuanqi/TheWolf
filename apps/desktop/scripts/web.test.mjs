@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -89,8 +89,27 @@ try {
   await page.getByText(/4 只标的/).waitFor();
   await click("取消");
   await nav("标的查询");
+  const hold = join(temp, "hold-catalog");
+  await writeFile(hold, "");
+  const top = page.locator(".web-result");
   await click("更新目录");
+  await top.getByText(/#\d+ 更新中/).waitFor();
+  await click("更新目录");
+  await top.getByText(/#\d+ 排队中/).waitFor();
+  await top.getByRole("button", {name:"取消", exact:true}).click();
+  await finish("已取消");
+  await nav("数据控制台");
+  await click("更新记录");
+  await page.locator(".web-record").filter({hasText:"更新中"}).getByRole("button", {name:"取消", exact:true}).click();
+  await top.getByText(/#\d+ 取消中/).waitFor();
+  assert.equal(await top.getByRole("button", {name:"重试"}).count(), 0);
+  await rm(hold);
+  await top.getByText(/#\d+ 已取消/).waitFor();
+  await top.getByText("用户手动取消").waitFor();
+  await top.getByRole("button", {name:"重试"}).click();
   await finish("已补入");
+  assert.equal(calls.filter(s => /^POST \/api\/updates\/\d+\/cancel$/.test(s)).length, 2);
+  await nav("标的查询");
   await page.getByRole("searchbox").fill("SLKJ");
   await page.getByRole("button", {name:/示例科技/}).click();
   assert.equal(await page.locator("dialog").count(), 0);
@@ -184,7 +203,7 @@ try {
   await click("自选");
   await page.getByRole("button", {name:/示例科技.*2025-01-07/}).waitFor();
   assert.deepEqual(errors, []);
-  console.log("已通过四页空库、目录前观察池更新、下载与重试、缩放选日、停牌标记、股权登记日、切换标的、独立报告、额度与年限、重启复用和跨日批量增量检查。");
+  console.log("已通过四页空库、目录前观察池更新、排队与运行中取消、下载与重试、缩放选日、停牌标记、股权登记日、切换标的、独立报告、额度与年限、重启复用和跨日批量增量检查。");
 } finally {
   await browser?.close();
   await stop();

@@ -45,6 +45,7 @@ export const api = {
   calibrate: (body: Model["Calibration"]) => write<Model["Balance"][]>("/api/balances/calibrate", body),
   preview: (body: Model["Selection"]) => write<Model["Estimate"]>("/api/updates/preview", body),
   execute: (body: Model["Confirm"]) => write<Model["Receipt"]>("/api/updates", body),
+  cancel: (id: number) => write<Model["Receipt"]>("/api/updates/{job_id}/cancel", undefined, id),
   retry: (id: number) => write<Model["Receipt"]>("/api/updates/{job_id}/retry", undefined, id),
   record: (id: number) => request<Model["Receipt"]>(endpoint("/api/updates/{job_id}", id), {}),
 };

@@ -144,9 +144,12 @@ class Services:
     def enqueue_retry(self, job_id: int) -> Receipt:
         return self._runner.retry(job_id)
 
-    def run_queued(self, job_id: int) -> Receipt:
+    def cancel(self, job_id: int) -> Receipt:
+        return self._runner.cancel(job_id)
+
+    def run_queued(self, job_id: int, queued_at: str | None = None) -> Receipt:
         with self._queue:
-            return self._runner.process(job_id)
+            return self._runner.process(job_id, queued_at)
 
     def execute(self, preview: Preview) -> Receipt:
         """在原窗口内重查缺口，复用已入库结果，未发送不扣额。"""

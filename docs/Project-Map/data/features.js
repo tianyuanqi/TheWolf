@@ -18,7 +18,7 @@ const localPages = {
   overview: ["webOverview","GET /api/overview · POST /api/overview/update"],
   "fund-flows": ["webFlows","GET /api/flows · POST /api/flows/update · POST /api/flows/reports"],
   "stock-query": ["webLookup","POST /api/catalog/update · GET /api/securities · /api/favorites · /api/recent · GET /api/stocks/{sid} · GET /api/etfs/{sid} · POST /api/securities/{sid}/update · POST /api/etfs/{sid}/reports"],
-  "data-console": ["webConsole","GET /api/inventory · /api/balances · /api/balances/calibrate · /api/settings · /api/updates/preview · /api/updates · /api/updates/{job_id}/details · /api/updates/{job_id}/retry"]
+  "data-console": ["webConsole","GET /api/inventory · /api/balances · /api/balances/calibrate · /api/settings · /api/updates/preview · /api/updates · /api/updates/{job_id}/details · POST /api/updates/{job_id}/cancel · POST /api/updates/{job_id}/retry"]
 };
 
 const featureList = [
@@ -72,7 +72,7 @@ const featureList = [
           "alsoCheck": ["overview/refresh", "fund-flows/member"],
           "steps": [
             ["exchange", "沪深北交易所", "分别取得各市场的日报"],
-            ["check", "核实 A 股分项", "按交易日检查市场范围与单位"],
+            ["check", "核实 A 股分项", "核准日期与单位，深市先去除类别名的 HTML 缩进，北市仅计股票"],
             ["db", "保存核实进度", "保留各市场已核实的日期"],
             ["fund-screen", "全市场成交额", "汇总当日应覆盖的市场"]
           ],
@@ -632,15 +632,15 @@ const featureList = [
           "ref": ["产品需求 §7.3 · 补缺范围", "PRD-V0.1.md#daily-price-fill"]
         },
         {
-          "id": "runs", "name": "更新记录与重试", "icon": "refresh",
+          "id": "runs", "name": "更新记录、取消与重试", "icon": "refresh",
           "tests": ["test_services_review.py", "test_services.py", "test_store_jobs.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["data-console/preview", "data-console/quota", "stock-query/download"],
           "guide": {
             "focus": "run-processed",
             "process": "runs",
-            "title": "如何确认进度和重试范围",
-            "lead": "明确失败保留原因，当天即可按原范围重试未完成项并跳过失败缓存。每项按最后一次尝试计进度。停止服务时保留在途请求的结果，未完成和排队任务可在重启后手动续办。",
-            "policies": ["轮询", "回执不明", "重试"]
+            "title": "如何取消一笔任务或续办",
+            "lead": "顶部任务条和更新记录都能取消单笔任务。排队中立即取消，运行中先保存当前请求。取消不影响其他任务。已取消或明确失败后可按原范围重试，保留已完成项和实际用量。",
+            "policies": ["轮询", "取消", "回执不明", "重试"]
           },
           "steps": [
             ["db", "原任务记录", "保留原请求号、范围和分项结果"],

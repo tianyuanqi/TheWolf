@@ -288,6 +288,52 @@ class Web(Isolated):
                 self.assertEqual(result["sent_requests"], 0)
                 self.assertIn(field, result["reason"])
 
+    def test_cancel_queued_and_running_then_resume_only_the_missing_part(self):
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def hold(req):
+            entered.set()
+            release.wait(timeout=10)
+            return self.reply(req)
+
+        self.responses["mairui.hslt.list"] = hold
+        current = self.call("POST", "catalog/update", status=202)["job_id"]
+        self.assertTrue(entered.wait(timeout=5))
+        queued = self.call("POST", "catalog/update", status=202)["job_id"]
+        self.responses["sh.notices"] = index([])
+        other = self.call("POST", "flows/reports", status=202)["job_id"]
+        ticket = self.call("POST", f"updates/{queued}/cancel")
+        self.assertEqual((ticket["status"], ticket["reason"], ticket["retryable"], ticket["sent_requests"]),
+                         ("cancelled", "用户手动取消", True, 0))
+        self.assertEqual(self.get(f"updates/{current}")["status"], "running")
+        child = self.get(f"updates/{current}/details")[0]["job_id"]
+        self.call("POST", f"updates/{child}/cancel", status=400)
+        pending = self.call("POST", f"updates/{current}/cancel")
+        self.assertEqual((pending["status"], pending["retryable"]), ("cancelling", False))
+        self.call("POST", f"updates/{current}/retry", status=400)
+        release.set()
+        self.web.state.worker.submit(lambda: None).result(timeout=5)
+        self.assertEqual(self.sources, ["mairui.hslt.list"] + ["sh.notices"] * 4)
+        self.assertEqual(self.get(f"updates/{other}")["status"], "no_change")
+        self.assertFalse(self.get(f"updates/{queued}/details"))
+        self.assertEqual(self.get("securities?q=科技")[0]["sid"], STOCK)
+        self.assertEqual(self.get("securities?q=hcjj"), [])
+        self.disconnect()
+        self.calls.clear()
+        self.responses.clear()
+        self.connect(self.start())
+        self.assertEqual({r["job_id"]: r["status"] for r in self.get("updates")},
+                         {queued: "cancelled", current: "cancelled", other: "no_change"})
+        saved = self.get(f"updates/{current}")
+        self.assertEqual((saved["completed"], saved["total"], saved["sent_requests"], saved["reason"],
+                          saved["retryable"]), (1, 2, 1, "用户手动取消", True))
+        self.assertEqual(self.run_job(f"updates/{current}/retry")["status"], "succeeded")
+        self.assertEqual(self.sources, ["mairui.fd.list.etf"])
+        self.call("POST", f"updates/{current}/cancel", status=400)
+        self.assertEqual(self.run_job(f"updates/{queued}/retry")["status"], "succeeded")
+        self.assertEqual(self.sources[1:], ["mairui.hslt.list", "mairui.fd.list.etf"])
+
     def test_shutdown_preserves_progress_and_cancels_waiting_jobs(self):
         entered = Event()
 

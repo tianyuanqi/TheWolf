@@ -1,6 +1,6 @@
 # 当前架构（方案 1 · 关系型干净底座）
 
-2026-12-25 修订（R4）。[接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
+2026-12-25 修订（R4）。[首次试运行前正文](archive/r4-trial-20261225/Architecture-V0.1.md.txt) · [接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
 
 ## 总体架构
 
@@ -11,7 +11,8 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 - [工作台](../apps/desktop/src/App.tsx)用一次 `GET /api/health` 读取 `instance_id`、`db_id`、`schema_version`、`writable`。四页共用[本机客户端](../apps/desktop/src/web/client.ts)，无版本请求头、旧契约校验或特殊验收载荷。浏览器不直接访问库和原件。
 - [FastAPI 路由](../python/src/pmi/web/__init__.py)以[输入与输出模型](../python/src/pmi/web/models.py)和服务已有的数据类定义契约，十进制数以字符串输出。[自动导出](../tools/contracts/web.mjs)生成 [OpenAPI](../contracts/web.openapi.json) 和 [TS 类型](../apps/desktop/src/web.d.ts)。导出只构造路由，不启动服务器、不初始化数据库、不读取本机清单。新入口不导入旧 `api.py`、`http_contract` 或 `market_data`。
 - 读取覆盖总览、观察池、统一搜索、自选与最近浏览、股票与 ETF 详情、缓存缺口、余额、设置和更新记录。写入偏好、可选校准和设置不取数。手动下载、更新、加载报告或重试先持久化任务范围，返回 HTTP 202 和记录号。批量与历史补缺在确认时复查标的范围及起止日期，执行时再查实际缺口。
-- 单个工作线程按顺序执行已提交的任务，无后台调度器。[进度与重试](../apps/desktop/src/web/Jobs.tsx)只轮询当前记录。退出时设置停止信号并取消排队任务。执行中的单次请求先保存结果，停止后续分页、报告和其他分项，保留原范围与进度。被中断及尚未执行的任务均可手动重试。意外退出时由下次启动回收，不自动发送。
+- 单个工作线程按顺序执行已提交的任务，无后台调度器。[顶部任务条](../apps/desktop/src/web/Jobs.tsx)与[控制台](../apps/desktop/src/web/Console.tsx)通过 `POST /api/updates/{job_id}/cancel` 取消指定父单。排队时立即取消，旧队列按记录号和入队时间跳过失效项。运行中单独设置该任务的 `Event`，在途请求落库后停止后续分页、报告和其他分项。接口先返回 `cancelling`，结束后返回 `cancelled`，此时可重试。
+- 沿用结构版本 2。主动取消保留 `incomplete` 与固定原因“用户手动取消”，重试只续原范围内未完成项。服务退出使用全局停止信号，排队和中断任务标为未完成。意外退出由下次启动回收，不自动发送。
 
 <a id="data-relationships"></a>
 
@@ -49,6 +50,10 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 [个股估值](../python/src/pmi/services/stock.py)只用麦蕊不复权收盘与实际生效股本。日常页面读取最新入库数据，仍保留原始披露时间和修订版本。ETF 默认更新只取净值、档案、场内日线、份额和管理人净值补缺。`load_reports` 独立查公告和解析报告，单只和四只核心 ETF 共用[日值与机构持仓计算](../python/src/pmi/services/etf.py)。
 
 单次响应上限为 16 MiB。声明正文长度时核对实收字节数，截断或超限的正文不入池。HTTP 429 和 503 若附有效的 `Retry-After`，任务原因保留建议等待时间，不自动重发。日 K 仅缺当天时，已核实的历史与当天未发布状态一起提交。若故障期间任务状态也无法落库，返回首次失败原因和未写入提示，留给重启恢复处理。
+
+深市股票与 ETF 的 [annList](../python/src/pmi/sources/disclosures.py) 每页 50 条，沪市仍为 100 条。深市页码、页长和总数有效但行数不足时，按自然日二分，最多 5 层。只记拆段边界和声明总数，截短的行不入库。复用完整页和空回执，核对分段合计与分页总数。单日仍截断、达到上限或总数冲突时保留失败原因，等待人工重试。
+
+深市 1803 日报先解码 HTML 实体再清理板块名空白。北交所日报使用统计页 Referer、JSON Accept 和 TheWolf 客户端标识。两者均只直连一次。HTTP 302 不跟随，仅对公开来源保留已知的主机与路径，隐藏查询参数和未知路径。板块匹配异常只显示简短类别名或代码。
 
 1. 确认范围并查本地缺口后，麦蕊请求在发送前单独提交[额度账本](../python/src/pmi/store/quota.py)的 `record_send`。返回可用证书别名才发送，失败保留计数。其他来源不扣麦蕊额度。外部请求在事务外进行。适配器校验身份、字段、单位、日期并排除异常、残缺及回显凭据的响应后，在同一短事务中保存[原件](../python/src/pmi/store/originals.py)、事实与[任务结果](../python/src/pmi/store/jobs.py)。原件按原始字节的 SHA-256 去重，正文压缩留在库中，重复取得保留各次来源、公开参数与时间。
 2. 每项用短事务独立提交。明确失败可当天重试并跳过失败缓存。执行中只展示已完成的分项数，待后续分页与公告发现的 PDF 也处理完毕，才按各分项最后一次结果结算整单。单机服务启动时，在领取任务前显式调用 `recover_interrupted`，把中断项标为未完成并释放未发送预扣，保留进度和实发次数，不自动重发。

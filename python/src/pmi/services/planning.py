@@ -53,32 +53,70 @@ def _successful(db: Connection, sid: str, source: str) -> list[dict]:
             (sid, source))]
 
 
-def _notices(db: Connection, work: Work) -> list[Request]:
+def notice_requests(db: Connection, work: Work) -> list[Request]:
     """已验过的披露日期不重发。分页中断只续缺页，包括空回执的覆盖区间。"""
     sid = work.target
     fund = work.kind == "reports"
     category = "etf" if fund else "stock"
     history = _successful(db, sid, sid[-2:].lower() + ".notices")
-    loaded = {(p["start"], p["end"], p["page"]) for p in history if p["kind"] == category}
-    intervals = []
-    requests = []
-    for item in history:
-        if item["kind"] != category or item["page"] != 1:
+    loaded = defaultdict(set)
+    totals, pages, splits = {}, {}, {}
+    children = set()
+    for p in history:
+        if p["kind"] != category:
             continue
-        a, b = date.fromisoformat(item["start"]), date.fromisoformat(item["end"])
+        span = a, b = date.fromisoformat(p["start"]), date.fromisoformat(p["end"])
+        if "split_total" in p:
+            middle = a + (b - a) // 2
+            splits[span] = (a, middle), (middle + DAY, b)
+            children.update(splits[span])
+            totals[span] = p["split_total"]
+            continue
+        # 旧版每页 100 条。已核实的页不再取，末页缺失时先取前半页核对总数。
+        legacy = sid.endswith(".SZ") and "page_size" not in p
+        page = p["page"]
+        if legacy:
+            loaded[span].update((2 * page - 1, 2 * page))
+        else:
+            loaded[span].add(page)
+        if page == 1:
+            count = p.get("pages", 1)
+            pages[span] = 2 * count - 1 if legacy else count
+        if "notice_total" in p:
+            totals[span] = p["notice_total"]
+
+    requests = []
+
+    def schedule(span, depth=0, parent=None, sibling=None):
+        a, b = span
+        if a > work.last or b < work.first:
+            return
+        if span in splits:
+            left, right = splits[span]
+            schedule(left, depth + 1, totals[span], right)
+            schedule(right, depth + 1, totals[span], left)
+            return
+        expected = totals.get(span)
+        if sibling in totals:
+            expected = parent - totals[sibling]
+        count = pages.get(span, 1)
+        if span in totals:
+            count = (totals[span] + disclosures.SZ_PAGE_SIZE - 1) // disclosures.SZ_PAGE_SIZE
+        for page in range(1, count + 1):
+            if page not in loaded[span]:
+                requests.append(disclosures.notices(sid, a, b, etf=fund, page=page, depth=depth,
+                                                    expected_total=expected, parent_total=parent))
+
+    start = work.first
+    for a, b in sorted((pages.keys() | splits.keys()) - children):
         if a > work.last or b < work.first:
             continue
-        intervals.append((a, b))
-        for page in range(2, item.get("pages", 1) + 1):
-            if (item["start"], item["end"], page) not in loaded:
-                requests.append(disclosures.notices(sid, a, b, etf=fund, page=page))
-    start = work.first
-    for a, b in sorted(intervals):
         if start < a:
-            requests.append(disclosures.notices(sid, start, a - DAY, etf=fund))
+            schedule((start, a - DAY))
+        schedule((a, b))
         start = max(start, b + DAY)
     if start <= work.last:
-        requests.append(disclosures.notices(sid, start, work.last, etf=fund))
+        schedule((start, work.last))
     return requests
 
 
@@ -120,7 +158,7 @@ def _stock(db: Connection, work: Work, infer: bool) -> list[Request]:
                 requests.append(mairui.finance(sid, table, a, b))
         if not any(p.get("end", "") >= work.last.isoformat() for p in _successful(db, sid, "mairui.hscp.jnfh")):
             requests.append(replace(mairui.dividends(sid), params={"end": work.last.isoformat()}))
-        requests.extend(_notices(db, work))
+        requests.extend(notice_requests(db, work))
     if work.business:
         covered = _dimensions(db, sid)
         for on in periods:
@@ -246,7 +284,7 @@ def requests_for(db: Connection, work: Work, *, retry_nav: set[date] | None = No
     if work.kind == "overview":
         return _history(db, work)
     if work.kind == "reports" and work.target in etf.POOL:
-        return _notices(db, work)
+        return notice_requests(db, work)
     # 观察池有固定身份，空库无需先下载全市场目录。
     pool = work.kind == "etf" and work.target in etf.POOL
     item = catalog.find(db, work.target) if pool else catalog.lookup(db, work.target)
@@ -258,7 +296,7 @@ def requests_for(db: Connection, work: Work, *, retry_nav: set[date] | None = No
     if work.first > work.last:
         return []
     if work.kind == "reports":
-        return _notices(db, work)
+        return notice_requests(db, work)
     infer = not work.daily and not (item and item.listed)
     return _stock(db, work, infer) if work.kind == "stock" else _fund(db, work, retry_nav or set(), infer)
 

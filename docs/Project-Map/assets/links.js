@@ -25,6 +25,8 @@ const evidenceFiles = {
   r3Performance: ["services/etf.py","def performance("],
   r3Plan: ["services/planning.py","def requests_for("],
   r3Retry: ["services/runner.py","def retry("],
+  r4Cancel: ["services/runner.py","def cancel("],
+  r4Notices: ["services/planning.py","def notice_requests("],
   r4Watch: ["services/catalog.py","def watchlist("],
   r3Catalog: ["services/catalog.py","def search("],
   r3Chart: ["services/overview.py","def chart("],

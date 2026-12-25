@@ -91,6 +91,15 @@ class Isolated(unittest.TestCase):
 
 
 class Workflow(Isolated):
+    def test_cancelled_queue_slot_cannot_start_a_later_retry(self):
+        old = self.app.enqueue(self.app.preview_catalog("stock"))
+        self.assertEqual(self.app.cancel(old.job_id).status, "cancelled")
+        other = self.app.enqueue(self.app.preview_catalog("etf"))
+        retry = self.app.enqueue_retry(old.job_id)
+        for ticket in (old, other, retry):
+            self.app.run_queued(ticket.job_id, ticket.updated_at)
+        self.assertEqual(self.sources, ["mairui.fd.list.etf", "mairui.hslt.list"])
+
     def test_empty_catalog_failure_manual_retry_increment_restart(self):
         app = self.app
         self.assertEqual((app.search(), app.records(), app.inventory().items, app.preview_batch().count),

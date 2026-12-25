@@ -63,7 +63,7 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
         return JSONResponse({"detail": f"本地数据库操作失败（{reason}）"}, 503)
 
     def dispatch(ticket: Receipt) -> Receipt:
-        app.state.worker.submit(services.run_queued, ticket.job_id)
+        app.state.worker.submit(services.run_queued, ticket.job_id, ticket.updated_at)
         return ticket
 
     def start(plan: Preview) -> Receipt:
@@ -194,6 +194,10 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
     @app.get("/api/updates/{job_id}/details", response_model=list[m.JobDetail])
     def details(job_id: int):
         return services.details(job_id)
+
+    @app.post("/api/updates/{job_id}/cancel")
+    def cancel(job_id: int) -> Receipt:
+        return services.cancel(job_id)
 
     @app.post("/api/updates/{job_id}/retry", status_code=202)
     def retry(job_id: int) -> Receipt:

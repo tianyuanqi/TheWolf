@@ -5,10 +5,12 @@ import { ReadState, Table } from "./shared";
 type Ticket = Model["Receipt"];
 const names: Record<string, string> = {
   queued: "排队中", running: "更新中", succeeded: "已补入", no_change: "无新增", failed: "失败",
+  cancelling: "取消中", cancelled: "已取消",
   partial: "部分完成", not_published: "尚未发布", incomplete: "未完成", quota_paused: "额度暂停", unconfirmed: "结果待确认",
 };
 export const status = (key: string) => names[key] ?? key;
-export const active = (job?: Ticket) => job?.status === "queued" || job?.status === "running";
+const cancellable = (job?: Ticket) => job?.status === "queued" || job?.status === "running";
+export const active = (job?: Ticket) => cancellable(job) || job?.status === "cancelling";
 
 const Jobs = createContext<{
   revision: number; sending: boolean; current?: Ticket;
@@ -26,7 +28,9 @@ export function JobProvider({children}: {children: ReactNode}) {
     setSending(true);
     setError("");
     try {
-      setCurrent(await start());
+      const ticket = await start();
+      setCurrent(ticket);
+      if (!active(ticket)) refresh(n => n + 1);
       return true;
     } catch (e) {
       setError(message(e));
@@ -62,6 +66,7 @@ export function Job({job}: {job: Ticket}) {
     <div className="web-line" role="status">
       <strong>#{job.job_id} {status(job.status)}</strong>
       {job.reason && <span className="web-reason">{job.reason}</span>}
+      {cancellable(job) && <button className="outline-button" disabled={sending} onClick={() => run(() => api.cancel(job.job_id))}>取消</button>}
       {job.retryable && <button className="web-primary" disabled={sending} onClick={() => run(() => api.retry(job.job_id))}>重试</button>}
       <button className="outline-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "收起明细" : "查看明细"}</button>
     </div>

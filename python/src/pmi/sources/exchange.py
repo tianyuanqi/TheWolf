@@ -11,7 +11,7 @@ from pmi.store.facts import EtfDaily, FactKey, MarketTurnover
 
 from .calendar import is_session
 from .core import Point, Request
-from .fields import check, day, decode, number, prices, records, symbol, window
+from .fields import Invalid, check, day, decode, number, prices, records, symbol, window
 
 SH = "https://query.sse.com.cn/commonQuery.do?"
 SZ = "https://www.szse.cn/api/report/ShowReport/data?"
@@ -20,11 +20,12 @@ SZ_CURRENT = "szse.1815_stock_snapshot"
 SZ_ARCHIVE = "szse.1815_stock"
 SZ_SHARES = "szse.scsj_fund_jjgm"
 SNAPSHOT_DAYS = 5
-REFERERS = {"SH": "https://www.sse.com.cn/", "SZ": "https://www.szse.cn/", "BJ": "https://www.bse.cn/"}
+REFERERS = {"SH": "https://www.sse.com.cn/", "SZ": "https://www.szse.cn/",
+            "BJ": "https://www.bse.cn/static/statisticdata.html"}
 
 
 def _clean(value):
-    return unescape(re.sub(r"<[^>]*>|\s+", "", str(value))).replace("（", "(").replace("）", ")")
+    return re.sub(r"<[^>]*>|\s+", "", unescape(str(value))).replace("（", "(").replace("）", ")")
 
 
 def _sz_tab(raw, catalog, tab):
@@ -119,7 +120,7 @@ def _sz_etf(sid, first, last, *, shares, page, archive=False):
 
     return Request("szse." + catalog, sid, SZ + urlencode(query), dict(window(first, last), page=page),
                    parse, referer=REFERERS[market], archive_date=None if shares else boundary,
-                   page_count=lambda raw: int(_sz_tab(raw, catalog, tab)[0]["pagecount"]))
+                   pagination=lambda raw: (int(_sz_tab(raw, catalog, tab)[0]["pagecount"]), None))
 
 
 def etf_history(sid: str, first: date, last: date, *, page=1, archive=False) -> Request:
@@ -211,9 +212,13 @@ def next_page(request: Request, page: int) -> Request:
 def _board_sum(rows, key, amount, required):
     if not rows:
         return None
-    selected = [r for r in rows if _clean(r.get(key)) in required]
-    check(len(selected) == len(required) and {_clean(r[key]) for r in selected} == required,
-          "A 股板块缺失或重复")
+    labels = [_clean(r.get(key)) for r in rows]
+    selected = [r for r, label in zip(rows, labels) if label in required]
+    if len(selected) != len(required) or not required.issubset(labels):
+        # 只显示短板块名或沪市类别码，不能把任意远端文本写入更新记录。
+        visible = [s if re.fullmatch(r"[\u4e00-\u9fffAB]{1,16}|ETF|LOF|ABS|[0-9]{1,2}", s) else "未知"
+                   for s in labels[:20]]
+        raise Invalid(f"A 股板块缺失或重复（收到：{'、'.join(visible)}）")
     values = [number(r.get(amount), "板块成交金额") for r in selected]
     check(all(x == x.quantize(Decimal("0.01")) for x in values), "板块金额超出亿元两位精度")
     return sum(values) * 100000000

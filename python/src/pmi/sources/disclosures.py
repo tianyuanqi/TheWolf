@@ -13,11 +13,12 @@ from pmi.store.facts import EtfDaily, EtfReport, FactKey, StockFinance
 from .core import Point, Request
 from .etf_reports import extract_report
 from .exchange import REFERERS, SH
-from .fields import Invalid, check, day, decode, missing, number, publication, records, symbol, text, window
+from .fields import Invalid, ShortPage, check, day, decode, missing, number, publication, records, symbol, text, window
 
 SZ_ANN = "https://www.szse.cn/api/disc/announcement/annList"
 SH_ANN = "COMMON_PL_JJXX_JJGG_L"
-PAGE_SIZE = 100
+SZ_PAGE_SIZE = 50
+MAX_SPLIT_DEPTH = 5
 
 
 def _official(market, value, etf):
@@ -61,14 +62,16 @@ def _period(title, published):
     return period
 
 
-def notices(sid: str, first: date, last: date, *, etf: bool, page=1) -> Request:
+def notices(sid: str, first: date, last: date, *, etf: bool, page=1, depth=0,
+            expected_total: int | None = None, parent_total: int | None = None) -> Request:
     """解析指定页公告，区分报告期、披露时点和正式链接。"""
     code, market = symbol(sid)
     params = dict(window(first, last), page=page, kind="etf" if etf else "stock")
+    size = 100 if market == "SH" else SZ_PAGE_SIZE
     check(page > 0, "公告页次无效")
     body = None
     if market == "SH":
-        paging = {"isPagination": "true", "pageHelp.pageNo": page, "pageHelp.pageSize": PAGE_SIZE,
+        paging = {"isPagination": "true", "pageHelp.pageNo": page, "pageHelp.pageSize": size,
                   "pageHelp.beginPage": page, "pageHelp.endPage": page, "pageHelp.cacheSize": 1}
         if etf:
             url = SH + urlencode(dict(paging, sqlId=SH_ANN, SECURITY_CODE=code, START_DATE=first,
@@ -79,8 +82,9 @@ def notices(sid: str, first: date, last: date, *, etf: bool, page=1) -> Request:
                 beginDate=first, endDate=last, reportType="ALL", reportType2="ALL", jsonCallBack="wolfStockReports"))
     else:
         url = SZ_ANN
+        params["page_size"] = size
         body = json.dumps(dict(stock=[code], channelCode=["etfNotice_disc" if etf else "listedNotice_disc"],
-                               seDate=[first.isoformat(), last.isoformat()], pageNum=page, pageSize=PAGE_SIZE)).encode()
+                               seDate=[first.isoformat(), last.isoformat()], pageNum=page, pageSize=size)).encode()
 
     def content(raw):
         raw = raw.strip()
@@ -89,10 +93,10 @@ def notices(sid: str, first: date, last: date, *, etf: bool, page=1) -> Request:
             raw = raw.rstrip(b";")[len(b"wolfStockReports("):-1]
         return decode(raw)
 
-    def pages(raw):
+    def pagination(raw):
         doc = content(raw)
         count = int(doc["pageHelp"]["total"] if market == "SH" else doc["announceCount"])
-        return (count + PAGE_SIZE - 1) // PAGE_SIZE
+        return (count + size - 1) // size, count if market == "SZ" else None
 
     def parse(raw, at):
         doc = content(raw)
@@ -100,12 +104,20 @@ def notices(sid: str, first: date, last: date, *, etf: bool, page=1) -> Request:
             check(not doc.get("actionErrors") and (not etf or doc.get("sqlId") == SH_ANN), "上交所公告报表不符")
             meta, rows = doc["pageHelp"], records(doc.get("result"))
             total = int(meta["total"])
-            check(int(meta["pageNo"]) == page and int(meta["pageSize"]) == PAGE_SIZE, "上交所公告页次不符")
+            check(int(meta["pageNo"]) == page and int(meta["pageSize"]) == size, "上交所公告页次不符")
         else:
-            total, rows = int(doc["announceCount"]), records(doc.get("data"))
-            check(doc.get("pageNum", page) == page and doc.get("pageSize", PAGE_SIZE) == PAGE_SIZE, "深交所公告页次不符")
-        check(0 <= total and (page == 1 or total > (page - 1) * PAGE_SIZE)
-              and len(rows) == min(PAGE_SIZE, total - (page - 1) * PAGE_SIZE), "交易所公告分页不完整")
+            total, rows = doc.get("announceCount"), records(doc.get("data"))
+            check(type(total) is int and total >= 0, "深交所公告总数无效")
+            check(all(type(doc.get(k, v)) is int and doc.get(k, v) == v
+                      for k, v in (("pageNum", page), ("pageSize", size))), "深交所公告页次不符")
+            check((expected_total is None or total == expected_total)
+                  and (parent_total is None or total <= parent_total), "深交所公告分页或拆段总数不符")
+        remaining = total - (page - 1) * size
+        check(remaining >= 0 and (page == 1 or remaining > 0), "交易所公告页次超出总数")
+        expected = min(size, remaining)
+        if market == "SZ" and len(rows) < expected and first < last and depth < MAX_SPLIT_DEPTH:
+            raise ShortPage(total)
+        check(len(rows) == expected, "交易所公告分页不完整")
         for row in rows:
             if market == "SH":
                 check(row.get("SECURITY_CODE") == code, "公告证券代码不符")
@@ -127,7 +139,7 @@ def notices(sid: str, first: date, last: date, *, etf: bool, page=1) -> Request:
                             StockFinance(text_value=title, disclosure_url=link), public)
 
     return Request(market.lower() + ".notices", sid, url, params, parse, body, "application/json",
-                   REFERERS[market], page_count=pages, empty_is_complete=True)
+                   REFERERS[market], pagination=pagination, empty_is_complete=True)
 
 
 def report(sid: str, period: date, published: date, url: str) -> Request:

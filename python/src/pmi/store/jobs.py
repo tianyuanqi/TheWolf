@@ -11,6 +11,7 @@ Outcome = Literal[
     "succeeded", "no_change", "failed", "not_published", "incomplete",
     "partial", "quota_paused", "unconfirmed",
 ]
+USER_CANCELLED = "用户手动取消"
 
 
 def _now() -> str:
@@ -45,6 +46,21 @@ def start(db: sqlite3.Connection, job_id: int) -> None:
     )
     if not changed.rowcount:
         raise ValueError("任务不在排队中")
+
+
+def requeue(db: sqlite3.Connection, job_id: int) -> None:
+    """父单沿用原号，刷新入队时间以区分取消前后的两次排队。"""
+    db.execute("""UPDATE jobs SET status='queued',retryable=0,reason=NULL,updated_at=?
+                  WHERE job_id=? AND kind='update'""", (_now(), job_id))
+
+
+def cancel(db: sqlite3.Connection, job_id: int, completed: int, total: int, *, pending=False) -> None:
+    """沿用 v2 的可续办未完成状态，按固定原因区分主动取消。请求在途时不开放重试。"""
+    changed = db.execute("""UPDATE jobs SET status=?,reason=?,completed=?,total=?,retryable=?,updated_at=?
+        WHERE job_id=? AND kind='update' AND status IN ('queued','running')""",
+        ("running" if pending else "incomplete", USER_CANCELLED, completed, total, not pending, _now(), job_id))
+    if not changed.rowcount:
+        raise ValueError("只能取消排队中或运行中的更新")
 
 
 def progress(db: sqlite3.Connection, job_id: int, completed: int) -> None:

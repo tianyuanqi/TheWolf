@@ -1,12 +1,13 @@
 """ETF 默认路径与按需报告相互独立，四只成员复用同一张日值表。"""
 
+import json
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from pmi.services import etf
 from pmi.sources import disclosures
-from pmi.store import facts, read, write
+from pmi.store import facts, jobs, read, write
 from pmi.store.originals import save_original
 
 from test_services import A, B, C, ETF, Isolated, interval
@@ -21,6 +22,109 @@ def notice(sid, title="2023年年度报告", url=LINK):
 
 def index(rows):
     return dict(sqlId=disclosures.SH_ANN, pageHelp=dict(pageNo=1, pageSize=100, total=len(rows)), result=rows)
+
+
+class ShenzhenNotices(Isolated):
+    sid = "159123.SZ"
+
+    def setUp(self):
+        super().setUp()
+        self.app.update_catalog("etf")
+        self.calls.clear()
+
+    def page(self, on, total, start, count, page=1):
+        rows = [dict(secCode=[self.sid[:6]], title=f"普通公告{i}", publishTime=str(on),
+                     attachPath=f"/disc/disk03/finalpage/{on}/{i}.pdf") for i in range(start, start + count)]
+        return dict(announceCount=total, pageNum=page, pageSize=50, data=rows)
+
+    @property
+    def windows(self):
+        return [(p["start"], p["end"], p["page"]) for source, _, p, _ in self.calls if source == "sz.notices"]
+
+    def test_split_then_resume_missing_page_only_and_extend_by_one_day(self):
+        def respond(req):
+            query = json.loads(req.body)
+            self.assertEqual(query["pageSize"], 50)
+            first, last = query["seDate"]
+            if first != last:
+                return self.page(A, 52, 999, 1)  # 不得保存截断页
+            if first == str(A):
+                if query["pageNum"] == 2:
+                    raise TimeoutError()
+                return self.page(A, 51, 0, 50)
+            return self.page(B, 1, 51, 1)
+
+        self.responses["sz.notices"] = respond
+        failed = self.app.load_reports(self.sid)
+        self.assertEqual(failed.status, "partial")
+        self.assertIn("超时", failed.reason)
+        self.assertEqual(self.windows, [(str(A), str(B), 1), (str(A), str(A), 1),
+                                        (str(A), str(A), 2), (str(B), str(B), 1)])
+        self.calls.clear()
+        self.responses["sz.notices"] = self.page(A, 51, 50, 1, page=2)
+        self.app = self.start()
+        self.assertEqual(self.app.retry(failed.job_id).status, "succeeded")
+        self.assertEqual(self.windows, [(str(A), str(A), 2)])
+        with read(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM etf_report_fact WHERE kind='notice'").fetchone()[0], 52)
+        self.calls.clear()
+        self.assertEqual(self.app.load_reports(self.sid).status, "no_change")
+        self.assertFalse(self.calls)
+        self.at += timedelta(days=1)
+        self.responses["sz.notices"] = self.page(C, 0, 0, 0)
+        self.assertEqual(self.app.load_reports(self.sid).status, "no_change")
+        self.assertEqual(self.windows, [(str(C), str(C), 1)])
+
+    def test_short_second_page_reroutes_remaining_pages_and_checks_split_sum(self):
+        def respond(req):
+            p = req.params
+            if p["start"] != p["end"]:
+                return self.page(A, 101, 0, 50 if p["page"] == 1 else 0, p["page"])
+            if p["start"] == str(A):
+                return self.page(A, 50, 0, 50)
+            return self.page(B, 0, 0, 0)
+
+        self.responses["sz.notices"] = respond
+        result = self.app.load_reports(self.sid)
+        self.assertTrue(result.retryable)
+        self.assertIn("总数不符", result.reason)
+        self.assertEqual(self.windows, [(str(A), str(B), 1), (str(A), str(B), 2),
+                                        (str(A), str(A), 1), (str(B), str(B), 1)])
+        self.calls.clear()
+        self.responses["sz.notices"] = lambda r: (self.page(B, 51, 50, 50) if r.params["page"] == 1
+                                                  else self.page(B, 51, 100, 1, 2))
+        self.assertEqual(self.app.retry(result.job_id).status, "succeeded")
+        self.assertEqual(self.windows, [(str(B), str(B), 1), (str(B), str(B), 2)])
+        with read(self.root) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM etf_report_fact WHERE kind='notice'").fetchone()[0], 101)
+
+    def test_stop_after_split_keeps_boundaries_for_restart(self):
+        self.at += timedelta(days=2)
+
+        def stop(req):
+            self.app.stopping.set()
+            return self.page(A, 1, 0, 0)
+
+        self.responses["sz.notices"] = stop
+        ticket = self.app.load_reports(self.sid)
+        self.assertEqual(ticket.status, "incomplete")
+        self.calls.clear()
+        self.responses["sz.notices"] = lambda r: (self.page(A, 1, 0, 1) if r.params["start"] == str(A)
+                                                  else self.page(C, 0, 0, 0))
+        self.assertEqual(self.start().retry(ticket.job_id).status, "succeeded")
+        self.assertEqual(self.windows, [(str(A), str(B), 1), (str(C), "2024-01-05", 1)])
+
+    def test_previous_hundred_row_receipt_only_needs_the_unseen_part(self):
+        with write(self.root) as db:
+            scope = dict(start=str(A), end=str(B), kind="etf", page=1, pages=2)
+            old = jobs.enqueue(db, kind="sz.notices", target=self.sid, scope=json.dumps(scope))
+            jobs.start(db, old)
+            jobs.finish(db, old, "succeeded")
+        self.responses["sz.notices"] = lambda r: (self.page(B, 151, 100, 50, 3) if r.params["page"] == 3
+                                                  else self.page(B, 151, 150, 1, 4))
+        self.assertEqual(self.app.load_reports(self.sid).status, "succeeded")
+        self.assertEqual(self.windows, [(str(A), str(B), 3), (str(A), str(B), 4)])
+        self.assertEqual(self.app.preview_reports(self.sid).total, 0)
 
 
 class Funds(Isolated):

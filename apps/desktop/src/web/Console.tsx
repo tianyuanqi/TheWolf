@@ -141,7 +141,7 @@ function Records() {
     {result.data?.length === 0 && <p>暂无更新记录</p>}
     {result.data?.map(ticket => <div className="web-record" key={ticket.job_id}>
       <p className="subtitle">{beijing(ticket.created_at)}　{ticket.target}　麦蕊已发送 {ticket.sent_requests} 次</p>
-      {current?.job_id === ticket.job_id ? <p>#{ticket.job_id} {status(current.status)} · 见上方当前记录</p> : <Job job={ticket}/>}
+      <Job job={current?.job_id === ticket.job_id ? current : ticket}/>
     </div>)}
   </section>;
 }

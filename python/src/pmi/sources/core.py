@@ -9,13 +9,13 @@ from email.utils import format_datetime, parsedate_to_datetime
 from functools import partial
 from http.client import HTTPException, HTTPSConnection, IncompleteRead
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 from pmi.store import facts, jobs, quota, write
 from pmi.store.database import BEIJING, beijing
 from pmi.store.originals import save_original
 
-from .fields import Incomplete, Invalid, check, day
+from .fields import Incomplete, Invalid, ShortPage, check, day
 
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
@@ -47,7 +47,7 @@ class Request:
     content_type: str = "application/x-www-form-urlencoded"
     referer: str | None = None
     last_session: date | None = None
-    page_count: Callable[[bytes], int] | None = None
+    pagination: Callable[[bytes], tuple[int, int | None]] | None = None  # 页数、公告总条数
     empty_is_complete: bool = False
     expected_dates: tuple[date, ...] = ()
     archive_date: Callable[[bytes], date | None] | None = None
@@ -72,7 +72,8 @@ class Result:
 def request_scope(params: dict | str) -> str:
     """重试只比较请求条件。页码是请求条件，页数和覆盖边界来自回包。"""
     data = json.loads(params) if isinstance(params, str) else params
-    return json.dumps({k: v for k, v in data.items() if k not in ("pages", "archive_date", "available_from")},
+    return json.dumps({k: v for k, v in data.items()
+                       if k not in ("pages", "archive_date", "available_from", "notice_total", "split_total")},
                       sort_keys=True, ensure_ascii=False)
 
 
@@ -109,10 +110,32 @@ def _retry_after(value: str | None) -> str:
     return ""
 
 
-def _response_body(response) -> bytes:
+def _redirect_hint(request: Request, location: str | None) -> str:
+    """只显示公开来源的已知主机和路径，不回显鉴权地址、查询串或未知路径段。"""
+    if request.paid or not isinstance(location, str) or not location:
+        return ""
+    try:
+        origin = urlsplit(request.url)
+        target = urlsplit(urljoin(request.url, location))
+        if target.scheme not in ("https", "http") or not target.hostname:
+            return ""
+        if target.hostname != origin.hostname:
+            return "（跳转至其他主机）"
+        path = target.path
+        if path not in ("/", "/login", "/index.html", "/error", "/captcha") and not (
+                request.source.endswith(".turnover") and path == origin.path):
+            path = "/…"
+        return f"（跳转至 {target.hostname}{path}）"
+    except ValueError:
+        return ""
+
+
+def _response_body(response, request: Request) -> bytes:
     """对有无长度声明的响应都限制读取量，截断数据不得进入原件池。"""
     if response.status != 200:
         hint = _retry_after(response.getheader("Retry-After")) if response.status in (429, 503) else ""
+        if response.status == 302:
+            hint = _redirect_hint(request, response.getheader("Location"))
         raise Invalid(f"来源返回 HTTP {response.status}{hint}")
     length = response.getheader("Content-Length")
     if length is not None:
@@ -158,6 +181,8 @@ def https(request: Request, alias: str | None, *, credential: Callable[[str], st
     if url.query:
         path += "?" + url.query
     headers = {"User-Agent": "Mozilla/5.0", "Accept-Encoding": "identity"}
+    if request.source == "bj.turnover":
+        headers.update({"Accept": "application/json", "User-Agent": "TheWolf/0.1"})
     if request.referer:
         headers["Referer"] = request.referer
     if request.body is not None:
@@ -165,7 +190,7 @@ def https(request: Request, alias: str | None, *, credential: Callable[[str], st
     conn = HTTPSConnection(url.hostname, url.port, timeout=30)
     try:
         conn.request("POST" if request.body is not None else "GET", path, request.body, headers)
-        raw = _response_body(conn.getresponse())
+        raw = _response_body(conn.getresponse(), request)
         if key:
             folded = raw.lower()
             check(key.lower().encode() not in folded and quote(key, safe="").lower().encode() not in folded,
@@ -208,11 +233,15 @@ def _save(db, request, rows, raw, at, job_id):
 
 def run(root: Path, request: Request, send: Callable[[Request, str | None], bytes] | HttpsSender, *,
         certificates: Sequence[quota.Certificate] = (), retry_of: int | None = None,
-        parent_id: int | None = None, clock: Callable[[], datetime] | None = None) -> Result:
+        parent_id: int | None = None, clock: Callable[[], datetime] | None = None,
+        check_stop: Callable[[], None] | None = None) -> Result:
     """执行一个已确定要取的分项。调用方可传合成回包或绑定凭据的 https。"""
     scope = request_scope(request.params)
     alias = None
     with write(root) as db:
+        # 取消和领取分项共用写锁。等待写锁期间若已取消，不建新分项、不预扣。
+        if check_stop:
+            check_stop()
         if retry_of is None:
             job_id = jobs.enqueue(db, kind=request.source, target=request.target, scope=scope,
                                   estimated_requests=int(request.paid), parent_id=parent_id)
@@ -249,11 +278,22 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
         raw = send(request, alias)
         at = beijing(clock()) if clock else datetime.now(BEIJING)
         check(isinstance(raw, bytes) and raw.strip(), "来源返回空响应")
-        rows = list(request.parse(raw, at))
+        try:
+            rows = list(request.parse(raw, at))
+        except ShortPage as short:
+            if parent_id is None:
+                raise
+            # 截断页不入原件池，不视为覆盖。只保存拆段线索，重启后仍按子区间续办。
+            reason = f"深交所公告分页不完整，按日期拆分核对 {short.total} 条"
+            with write(root) as db:
+                db.execute("UPDATE jobs SET scope=json_set(scope,'$.split_total',?) WHERE job_id=?",
+                           (short.total, job_id))
+                jobs.finish(db, job_id, "no_change", reason=reason)
+            return Result(job_id, "no_change", reason=reason)
         boundary = request.archive_date(raw) if request.archive_date else None
         start = _available_from(request, rows, at)
         if rows or request.empty_is_complete or boundary:
-            pages = request.page_count(raw) if request.page_count else 1
+            pages, total = request.pagination(raw) if request.pagination else (1, None)
             outcome, reason = "succeeded", None
             if not rows and boundary:
                 # 表内无行但分界已移动时，由本单改查另一张表。
@@ -280,6 +320,8 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
                 metadata = {}
                 if pages > 1 and request.params.get("page") == 1:
                     metadata["pages"] = pages
+                if total is not None:
+                    metadata["notice_total"] = total
                 if boundary:
                     metadata["archive_date"] = boundary.isoformat()
                 if start:

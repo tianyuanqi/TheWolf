@@ -406,8 +406,8 @@ registerSource({
   exchange:"沪深北交易所",code:"cn-a-turnover",refs:{sh:"R3a",sz:"R3b",bj:"R3c"},
   markets:[["sh","沪市","sse"],["sz","深市","szse"],["bj","北市","bse"]],
   note:"三个市场分别核对。沪市旧表只演示历史分界，不与新表同日相加。",
-  read:"本地 series_id = cn-a-turnover，取同一 activity_id 与 observation_id。按日期选行后汇总分项，不能拿某一指数的量额替代。",
-  evidence:indexEvidence.replace("量额还要核对 publication_binding 指向的价格版。","三市合计独立于指数价格。按市场、日期及 locator 找回各自日报，核对原始分项和单位。"),
+  read:"按市场和交易日从 market_turnover 读取，核齐当日分项才汇总。",
+  evidence:"用市场、日期与 original_id 查日报原件，核对原始类别、金额和单位。",
   calls:[
     example("sh","上交所 · 新表","GET https://query.sse.com.cn/commonQuery.do?sqlId=COMMON_SSE_SJ_GPSJ_CJGK_MRGK_C&PRODUCT_CODE=01,02,03,11,17&type=inParams&SEARCH_DATE=2026-12-14",
       '{"result":[{"TRADE_DATE":"20261214","PRODUCT_CODE":"01","TRADE_AMT":"{{main}}"},\n{"TRADE_DATE":"20261214","PRODUCT_CODE":"03","TRADE_AMT":"{{star}}"}]}',
@@ -416,11 +416,11 @@ registerSource({
       '{"result":[{"CAL_DATE":"2021-12-24","PRODUCT_TYPE":"1","TX_AMOUNT":"{{old}}"},\n{"CAL_DATE":"2021-12-24","PRODUCT_TYPE":"48","TX_AMOUNT":"{{oldstar}}"}]}',
       "截至 2021-12-24。校验每条 CAL_DATE 的日期部分，2019-07-22 起才要求 48。",["marketSh"]),
     example("sz","深交所","GET https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&CATALOGID=1803_sczm&TABKEY=tab1&txtQueryDate=2026-12-14",
-      '[{"metadata":{"catalogid":"1803_sczm","tabkey":"tab1","subname":"2026-12-14","cols":{"lbmc":"证券类别","cjje":"成交金额<br>(亿元)"}},"data":[{"lbmc":"主板A股","cjje":"{{szmain}}"},{"lbmc":"创业板A股","cjje":"{{growth}}"}]}]',
-      "按元数据核对表、页签、日期和列名。2021-04-06 前加中小板，早期创业板也可能名为「创业板」。",["marketUrls","marketSz"]),
+      '[{"metadata":{"catalogid":"1803_sczm","tabkey":"tab1","subname":"2026-12-14","cols":{"lbmc":"证券类别","cjje":"成交金额<br>(亿元)"}},"data":[{"lbmc":"&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;主板A股","cjje":"{{szmain}}"},{"lbmc":"&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;创业板A股","cjje":"{{growth}}"}]}]',
+      "先解码 HTML 实体再去空白。主板 A 股和创业板 A 股各一次，2021-04-06 前另加中小板。缺失或重复时显示脱敏类别名。",["sourceTurnover"]),
     example("bj","北交所","GET https://www.bse.cn/marketStatController/dailyReport.do?HQJSRQ=20261214",
       'null([{"rq":"20261214","xxzrlx":"2","hqcjje":"{{bj}}"}])',
-      "只剥离固定 null(...) 外壳。校验全表日期、记录条数和唯一主记录。2021-11-15 之前不要求北市。",["marketBj"]),
+      "Referer 用 https://www.bse.cn/static/statisticdata.html，Accept 用 application/json，客户端标识 TheWolf/0.1。只解析 null(...) 和唯一股票行，302 不跟随。",["sourceTurnover","sourceHttp"]),
     example("baseline","区间基线",overviewAmountQuery,
       '前五个交易日合计（元，依次列出）\n{{d5}} · {{d4}} · {{d3}} · {{d2}} · {{d1}}\n此前第 6～20 日各 {{p15}} 元\n第 21～60 日各 {{p40}} 元\n第 61～242 日各 {{p182}} 元',
       "前五日逐日列出，更早的交易日按相同金额分段简写。按项目日历，2025-12-12 至 2026-12-11 共 242 个交易日。页面读取对应窗口的比较值。",["marketRows","marketAvg"])
@@ -438,31 +438,30 @@ registerSource({
     ...[1,2,3,4,5].map(n=>column("d"+n,"前"+n+"日合计","components → total.value",String((13000+(3-n)*100)*1e8),"元","baseline","parts","使用该日应有市场的全部分项。仅在查询时汇总，选基准时排除观察日。"))
   ],
   stores:[
-    record("parts","市场分项","metric_projection.row_id → daily_metric.id","instrument_id = cn-a-turnover。按 trade_date 取同日分项，metric 为市场加序号，例如 sse:0。按日文档的 locator 核对类别。daily_metric.value 已统一为元，unit 记录单位，空值看 missing_reason。"+storeStage+"沪深按 A 股板块将亿元换为元，2021-04-06 前深市还需计入中小板。北市只读股票日报，按市场分别存 market_turnover。",["activityStore","activitySnapshot","metricRow","marketRows","sourceTurnover"]),
-    record("resume","已核实断点","state.revision → document → original_object","activity 域的 overview-daily/市场/交易日 保存尚可重放的原件引用。发布前复核 URL、指纹、日期与分项。断点不等于已发布的合计。",["marketCache","stateRead","origPool"]),
-    record("version","日文档与发布","publication → publication_row → document","同日所有应有分项都可用时才提供完整合计。由选定 activity_id 读取相应版本，比较与全市场合计随查询计算。",["select","marketAvg","readMetric"])
+    record("parts","市场分项","market_turnover","按市场和交易日保存金额原值换算的元数，保留原件与版本。",["sourceTurnover","storeSchema","storeOriginal"]),
+    record("resume","已核实进度","jobs","每个请求单独保存结果，重试先查已入库的市场和日期。",["sourceRun","r3Plan","r3Retry"])
   ],
   policy:[
-    ["单次范围","一站一天一份。按实际日历剔除已完成和可复用资料，站内从新到旧串行，站间可并行。"],
-    ["请求间隔","单日不预等。连续两次日请求起点通常至少相隔 0.35 秒。深市待取超过 45 份时改为 1.2 秒，每 40 份后下一次留 8 秒。"],
-    ["传输","单份最多 64 KiB。多日复用连接时连接 7 秒、读 20 秒，单日独立连接超时 15 秒，传输时限 60 秒。"],
-    ["重试","单日或合法空表短试 0.5、1.5、3 秒。批量连接故障可再等 30、120、300、900、1,800 秒。429 需可解析 Retry-After，单次通道上限 30 秒，批量 1,800 秒，取与基础等待的较大值。"],
-    ["停止","日期错误、类别重复、拒绝访问或结构不符直接失败。目标日仍未发布才进入收盘等待，历史空报不能当作有效零值。"]
+    ["单次范围","一站一天一份，按当地交易日查缺，从新到旧串行。"],
+    ["请求间隔","北交所日报沿用普通更新的请求头，单次直连。未验证批量限速阈值。"],
+    ["传输","连接超时 30 秒，正文上限 16 MiB。302 不跟随，只显示可公开的主机和路径。"],
+    ["重试","失败时查看原因再手动重试。429 或 503 有合法 Retry-After 时显示等待建议。"],
+    ["停止","取消任务后保留当前结果，停止后面的请求。空表不当作零值。"]
   ],
-  trial:{label:"全部市场当日应开，扣除已核实断点",cases:[
-    ["整周都缺",15,"5 个交易日 × 3 站 = 15 份。"],["缺两市一天",2,"两站各查 1 次。"],["北市开市前",2,"1 个沪深交易日 × 2 站。"],["全已核实",0,"只读本地发布或重放断点。"]
-  ],note:"站间并行会缩短等待，不减少请求数。此处不计重试。"},
+  trial:{label:"按交易日和市场扣除已入库日报",cases:[
+    ["整周都缺",15,"5 个交易日 × 3 站 = 15 份。"],["缺两市一天",2,"两站各查 1 次。"],["北市开市前",2,"1 个沪深交易日 × 2 站。"],["全已核实",0,"读取本地资料。"]
+  ],note:"此处不计人工重试。"},
   flow:[
-    step("window","按市场展开日历","calendar","交易日按市场计算，早于北市开市日的合计仅含沪深，沪深内部还需按制度变更日拆分。",["marketBj","marketRows"]),
-    step("cache","核对缺少的日报","search","先查已发布的日期和可重放断点。同一站、同一天、同一地址的原件需再次校验。",["marketFlow","marketCache"],
-      exception("reuse","本地复用","校验过的原件直接重放，损坏的断点不能视为已完成。",["marketCache"],"skip","teal")),
-    step("request","分站逐日请求","send","各站独立排队。每站只给一份日报安排一次首发，优先最近缺日。北市日常更新不再每次预等一分钟。",["marketNet","marketFlow"],
-      exception("retry","断线或空表","只重发原站原日。合法空表走短重试，批量断线有延长等待。某站失败时已核实的其他日期可留作断点。",["retry","marketNet"],"refresh")),
-    step("check","匹配日期和类别","check","解析沪市新旧表、深市类别和北市唯一主记录。排除 B 股、基金、债券与回购。",["marketSh","marketSz","marketBj"],
-      exception("late","末日迟到",shIndex.policy[6][1],["wait","marketFlow"],"time")),
-    step("save","分项转元并留证","db","沪深亿元乘一亿，北市为元。保存定位符、来源及原件，校验通过才发布。",["normalize","marketCache","activityStore"]),
-    step("read","汇总和比较","chart","应有分项齐全才按元相加。按所选观察区间计算此前均值，观察日不参加基线。",["marketRows","marketAvg","marketCard"],
-      exception("missing","分项未齐","不能用指数成交额或零补齐；当日无完整值还会影响包含该日的比较窗口。",["marketRows","marketAvg"],"minusCircle","violet"))
+    step("window","按市场展开日历","calendar","北市开市前只计沪深。",["r3Plan","r3Turnover"]),
+    step("cache","核对缺少的日报","search","按市场和交易日查缺。",["r3Plan"],
+      exception("reuse","本地复用","有记录的日期不再请求。",["r3Plan"],"skip","teal")),
+    step("request","分站逐日请求","send","深市取 1803_sczm 的 tab1，北市取 dailyReport.do。",["sourceTurnover","sourceHttp"],
+      exception("retry","来源请求失败","保留脱敏原因，人工重试未完成的市场与日期。",["r3Retry","sourceHttp"],"refresh")),
+    step("check","匹配日期和类别","check","按日期选择沪市报表，深市清理 HTML 缩进后匹配，北市只取股票行。",["sourceTurnover"],
+      exception("late","尚未发布","保留缺口，稍后可手动重试。",["sourceRun"],"time")),
+    step("save","分项转元并留证","db","沪深亿元乘一亿，北市直接用元。",["sourceTurnover","storeOriginal"]),
+    step("read","汇总和比较","chart","应有分项齐全才按元相加。",["r3Turnover","webOverview"],
+      exception("missing","分项未齐","不能用指数成交额或零补齐。",["r3Turnover"],"minusCircle","violet"))
   ]
 });
 
@@ -610,7 +609,7 @@ Object.assign(stockSZ,{
   policy:[
     ["一次多少","现行表每段最多五个自然日，归档表按天。股本按一股一日核对，财报按公司、报表和期间分开取。"],
     ["间隔与时限",stockTransport+" 单股股本发送次数上限 5。"],
-    ...stockFailures,["财务与公告","利润表、资产负债表按麦蕊通道逐次计数。深市公司公告每页 50 条，不套用 ETF 页长。"]
+    ...stockFailures,["财务与公告","利润表、资产负债表按麦蕊通道逐次计数。深市股票与 ETF 公告均为每页 50 条。"]
   ],
   trial:{label:"仅试算行情，分界已核实，无重试或可重放原件",cases:[
     ["现行五日",1,"同一现行表、连续五个自然日内的一段缺口。"],["归档五日",5,"归档区五个缺少的交易日逐日取。"],
@@ -802,8 +801,8 @@ registerSource({
   calls:[
     example("sz","深市公司公告",'POST https://www.szse.cn/api/disc/announcement/annList\n{"stock":["000001"],"seDate":["2026-03-01","2026-03-31"],"channelCode":["listedNotice_disc"],"pageSize":50,"pageNum":1}',
       '{"pageNum":1,"pageSize":50,"announceCount":1,"data":[{"secCode":["000001"],"secName":["示例公司"],"publishTime":"{{public}} 18:00:00","title":"{{title}}","attachPath":"disc/finalpage/2026-03-25/demo.pdf"}]}',
-      "从 1 开始。secCode 与 secName 同长，目标代码只能出现一次；只接收时间范围内的公告。",["stockDirectory","stockDisclosure"]),
-    example("sh","沪市公司公告","GET https://query.sse.com.cn/security/stock/queryCompanyBulletin.do?isPagination=true&pageHelp.pageSize=25&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.endPage=1&pageHelp.cacheSize=1&productId=600000&securityType=0101,120100,020100,020200,120200&reportType2=ALL&reportType=ALL&keyWord=报告&beginDate=2026-03-01&endDate=2026-03-31&jsonCallBack=wolfStockReports",
+      "每页 50 条，目标代码只能出现一次。总数有效但缺行时按日期二分，重试复用已核实的日期段和分页。",["sourceNotices","r4Notices"]),
+    example("sh","沪市公司公告","GET https://query.sse.com.cn/security/stock/queryCompanyBulletin.do?isPagination=true&pageHelp.pageSize=100&pageHelp.pageNo=1&pageHelp.beginPage=1&pageHelp.endPage=1&pageHelp.cacheSize=1&productId=600000&securityType=0101,120100,020100,020200,120200&reportType2=ALL&reportType=ALL&keyWord=报告&beginDate=2026-03-01&endDate=2026-03-31&jsonCallBack=wolfStockReports",
       '{"SECURITY_CODE":"600000","SECURITY_NAME":"示例公司","SSEDATE":"{{shdate}}","TITLE":"2025年年度报告","URL":"/示例报告.pdf"}',
       "按 pageHelp 核实页码、页长、总数、页数与实际行数。仅使用核准地址下的链接。",["filingSh"]),
     example("bj","北市公司公告","GET https://www.bse.cn/disclosureInfoController/companyAnnouncement.do?disclosureType[]=5&disclosureSubtype[]=&xxfcbj[]=2&isNewThree=1&companyCd=920001&startTime=2026-03-01&endTime=2026-03-31&keyword=报告&page=0&sortfield=xxssdq&sorttype=asc&callback=wolfReports",
@@ -816,10 +815,10 @@ registerSource({
     column("shdate","沪市披露日","SSEDATE","2026-03-26","","sh","links","校验 SECURITY_CODE、名称、披露区间、标题和 URL。"),
     column("bjdate","北市披露日","publishDate","2026-03-27","","bj","links","核对公司代码、名称、标题、文件类型和官方路径，换码按同一证券处理。")
   ],
-  policy:[["每页多少","沪市 25 条、深市公司 50 条、北市 20 条。首个请求取得总数，再核对每一页。ETF 公告另有适配器。"],
-    ["间隔与上限",stockTransport+" 公告索引每份上限 2 MiB。"],...stockFailures,
+  policy:[["每页多少","沪市 100 条、深市 50 条，股票和 ETF 共用分页规则。北市个股公告暂关。"],
+    ["传输与重试","公告索引每份上限 16 MiB。单页明确失败后，手动重试未完成部分。"],
     ["深市截断","只在总数可核且页行数被截断等条件满足时拆不重叠日期段，递归深度上限 5。单日仍截断不能认定完整。"]],
-  trial:{label:"同一公司、同一区间有 101 条公告",cases:[["沪市",5,"101 ÷ 25 向上取整。"],["深市",3,"101 ÷ 50 向上取整。"],["北市",6,"101 ÷ 20 向上取整，页码 0～5。"]],note:"不含分段重查、重试、详情附件或麦蕊请求。"},
+  trial:{label:"同一公司、同一区间有 101 条公告",cases:[["沪市",2,"101 ÷ 100 向上取整。"],["深市",3,"101 ÷ 50 向上取整。"],["北市",6,"101 ÷ 20 向上取整，页码 0～5。"]],note:"不含分段重查、重试、详情附件或麦蕊请求。"},
   flow:[
     step("window","限定公司和期间","calendar","按市场、代码和本次截至时间确定披露区间。先检查可复用目录与更正记录。",["stockDisclosure","filingSh"]),
     step("request","分页取公告","send","首末页都核实公司、页码、条数、总数及重复项。北市页码和沪深起点不同。",["filingSh","stockDirectory","filingBj"],priceProblem),
@@ -1151,9 +1150,9 @@ fundSource({
     example("sh","沪市目录",fundShNotices+"&START_DATE=2026-08-01&END_DATE=2026-08-31&type=inParams"+fundShPage,
       '{"sqlId":"COMMON_PL_JJXX_JJGG_L","pageHelp":{"pageNo":1,"pageSize":100,"total":1,"pageCount":1},"result":[{"SECURITY_CODE":"510300","SSEDATE":"{{public}}","TITLE":"示例基金2026年中期报告","URL":"'+fundReportPath+'"}]}',
       "按披露日查询，原题和地址用于定位报告。核对查询标识、证券、各页总数和交易所公告路径。",["fundIndex","fundReceipt"]),
-    example("sz","深市目录","POST https://www.szse.cn/api/disc/announcement/annList\n"+'{"stock":["159919"],"channelCode":["etfNotice_disc"],"seDate":["2026-08-01","2026-08-31"],"pageNum":1,"pageSize":100}',
-      '{"pageNum":1,"pageSize":100,"announceCount":1,"data":[{"secCode":["159919"],"publishTime":"{{szDate}} 09:00:00","title":"示例基金中期报告","attachPath":"/disc/finalpage/2026-08-27/demo.pdf"}]}',
-      "基金频道每页 100 条，与股票公告频道的每页 50 条分开。核准 attachPath 后定位深市正文。",["fundIndex","fundIndexRead"]),
+    example("sz","深市目录","POST https://www.szse.cn/api/disc/announcement/annList\n"+'{"stock":["159919"],"channelCode":["etfNotice_disc"],"seDate":["2026-08-01","2026-08-31"],"pageNum":1,"pageSize":50}',
+      '{"pageNum":1,"pageSize":50,"announceCount":1,"data":[{"secCode":["159919"],"publishTime":"{{szDate}} 09:00:00","title":"示例基金中期报告","attachPath":"/disc/finalpage/2026-08-27/demo.pdf"}]}',
+      "深市每页 50 条。总数有效但缺行时按日期二分，最多 5 层，核对两段合计。截断页不入库。",["sourceNotices","r4Notices"]),
     example("empty","已查零条",fundShNotices+"&START_DATE=2026-12-12&END_DATE=2026-12-14&type=inParams"+fundShPage,
       '{"sqlId":"COMMON_PL_JJXX_JJGG_L","pageHelp":{"pageNo":1,"pageSize":100,"total":{{total}},"pageCount":0},"result":[]}',
       "若回执完整、无更正或待决事件，本例相邻份额可按普通日比例 1 比较。仅有空数组或缺页不能证明已查无事件。",["fundIndex","fundNotices","fundConversion"]),
@@ -1167,10 +1166,10 @@ fundSource({
     column("total","公告总数","pageHelp.total","0","条","empty","review","完整回执显示零条才可作为该范围的证据。不能仅凭本地没有公告就认定未折算。"),
     column("factor","实际折算比例","正文 · 每一份原份额折算为","2","倍","split","event","检查基金、事件类型、生效日、换算方向和唯一正比例。计划、最小申赎单位调整不能视为实际折算。")
   ],stores:[fundIndexRecord,fundReviewRecord,fundEventRecord,fundSegments],
-  policy:[["按披露日","按自然月查目录，近期公告优先。两市每页 100 条，沪市总数不超过 100,000，深市不超过 30,000。正文另按需读取。"],["传输",fundWait],...fundRetry,["本地复查","只复核已存页与原件，不会自动发网络请求。需要新增原件时由下载流程处理。"]],
-  trial:{label:"一个月的完整目录加需要新读的原件。",cases:[["明确为零条",1,"查询第一页，核实总数为 0 并保存回执。"],["125 条，缺 2 份",4,"两页目录再取两份正文。"],["本地复核",0,"重放已存的分页和原件。"]],note:"同一篇公告不重复取用，失败重发另计。"},
+  policy:[["按披露日","按未覆盖的日期查目录，沪市每页 100 条、深市每页 50 条。正文另按需读取。"],["传输",fundWait],...fundRetry,["本地复查","只复核已存页与原件，不会自动发网络请求。需要新增原件时由下载流程处理。"]],
+  trial:{label:"一个月的完整目录加需要新读的原件。",cases:[["明确为零条",1,"查询第一页，核实总数为 0 并保存回执。"],["沪市 125 条，缺 2 份",4,"两页目录再取两份正文。"],["深市 125 条，缺 2 份",5,"三页目录再取两份正文。"],["本地复核",0,"重放已存的分页和原件。"]],note:"同一篇公告不重复取用，失败重发另计。"},
   flow:[
-    step("window","按市场定位公告窗口","calendar","确认证券、披露日区间和已保存页。当天查过的最后一日可能还有新披露，续查要覆盖。",["fundTask","fundIndex"]),
+    step("window","按市场定位公告窗口","calendar","确认证券、披露日区间和已保存页。重试只查未覆盖的日期和缺页。",["sourceNotices","r4Notices"]),
     step("request","读齐目录与相关正文","send","逐页核证券、日期、条数和链接，保留完整零条页。抽取相应的定期报告、产品文件、折算及分红正文。",["fundIndex","fundNotices"],exception("retry","页不全或文件失败","保留已存页、待取文件和未决区间。已核实的零条页可以使用，读取失败或缺页不能视作零条。",["fundNotices","fundTask","stockNet"],"refresh")),
     step("check","比对计划、结果和更正","check","按生效日匹配实际结果。取消和更正先核对原安排。相邻份额之间多日发生事件时按生效日连乘，每个生效日只接受唯一正比例。",["fundEvent","fundConversion","fundContext"],exception("risk","疑点留空","折算计划未落地、日期不明、比例冲突或反向跳变待查时不算。反向跳变检查同时看净值变动至少 25%、份额变化方向相反，二者比值乘积距 1 不超过 15%。",["fundDaily","fundConversion"])),
     step("save","绑定回执和事件原件","db","同一个区间、版本的全套分页与原件一起核对。保留普通区间、未决原因、分红复核状态及已更正的事件。",["fundNotices","fundSaveBatch"]),
@@ -1179,7 +1178,7 @@ fundSource({
 });
 
 // 同一份基金文件可以供多个页面读取，目录、正文、原值、页面各自定位。
-const fundReportPolicy = [["每次","优先解析已存原件。两市均按月查公告目录、每页 100 条，从核实的链接按需逐份下载正文。"],["传输",fundWait],...fundRetry,
+const fundReportPolicy = [["每次","优先解析已存原件。沪市公告每页 100 条，深市每页 50 条，从核实的链接按需逐份下载正文。"],["传输",fundWait],...fundRetry,
   ["文件未齐","能确认的字段可先用。已登记但未取得的文件单独保留，不能把漏取报告当作当期没有披露。"]];
 const reportTrial = {label:"按一个公告区间和本页需要的正文计数。",cases:[
   ["已有正文",0,"所需原件已存，直接重新解析。"],["一页和一份",2,"公告目录一页，加一份正文。"],["两份均缺",3,"同一页中有两份待下载正文，目录只算一次。"]
@@ -1539,11 +1538,12 @@ consoleGuide("history","日常更新和历史补缺",{
   policy:[["范围","日常只续近期，历史补缺重查整个设置窗口。"],["发送","已齐部分跳过。"],["失败","成功分项可复用。"]],
   flow:[step("request","选历史范围","calendar","按年限和上市日查缺。",["r3Plan"],exception("retry","手动续补","按原范围重查。",["r3Retry"]))]
 });
-consoleGuide("runs","更新记录与重试",{
+consoleGuide("runs","更新记录、取消与重试",{
   see:["preview","history","quota"],
   calls:[example("record","更新记录","GET /api/updates\nGET /api/updates/{job_id}/details",
       '[{"job_id":12,"status":"partial","completed":{{done}},"total":{{count}},"sent_requests":{{used}},"reason":"来源连接或读取超时","retryable":{{retry}}}]',
       "分项详情按需加载。",["webTasks","r3Retry"]),
+    example("cancel","取消单笔任务","POST /api/updates/12/cancel",'{"job_id":12,"status":"cancelled","reason":"用户手动取消","retryable":true}',"排队时立即取消。运行中先返回 cancelling，当前请求保存后才能重试。",["webTasks","webConsole","r4Cancel"]),
     example("retry","重试原范围","POST /api/updates/12/retry",'{"job_id":12,"status":"queued"}',"只续未完成项。",["webClient","r3Retry"])],
   fields:[
     column("done","已完成","completed",2,"项","record","run","已补入或无新增。"),
@@ -1551,7 +1551,7 @@ consoleGuide("runs","更新记录与重试",{
     column("count","分项总数","total",3,"项","record","run","按最后一次尝试。"),
     column("retry","允许重试","retryable","true","","record","run","原单保留失败原因。")
   ],stores:[consoleRunRecord],
-  policy:[["轮询","受理后只读任务状态。"],["回执不明","在更新记录查原单，不自动重发。"],["重试","点击重试时绕过失败缓存。"],["退出","停止后不再发下一次请求。已完成的分项保留，未完成和排队任务重启后可手动重试。"]],
+  policy:[["轮询","受理后只读任务状态。"],["取消","仅停止指定任务，保留进度、数据与实发次数。"],["回执不明","在更新记录查原单，不自动重发。"],["重试","点击重试时绕过失败缓存。"],["退出","停止后不再发下一次请求。已完成的分项保留，未完成和排队任务重启后可手动重试。"]],
   flow:[step("request","提交入队","send","按范围顺序执行。",["webApi","r3Retry"],
     exception("retry","明确失败","保留原因和已成功的分项。",["webTasks","storeJobs"]))]
 });

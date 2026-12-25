@@ -8,8 +8,8 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from pmi.sources import disclosures, exchange, f10, mairui, managers
-from pmi.sources.fields import Invalid
+from pmi.sources import disclosures, exchange, f10, https, mairui, managers, run
+from pmi.sources.fields import Invalid, ShortPage
 
 from test_sources import A, B, SID, SourceCase
 
@@ -25,6 +25,52 @@ def sz(catalog, tab, columns, row):
 
 
 class ExchangeTests(SourceCase):
+    def test_sz_daily_indented_labels_and_safe_failure(self):
+        # 1803_sczm 的 tab1 有实体缩进且 recordcount 为 0，tab2 为空。金额为合成值。
+        cols = dict(lbmc="证券类别", cjje="成交金额<br>(亿元)")
+        meta = dict(catalogid="1803_sczm", tabkey="tab1", recordcount=0, subname=str(A), cols=cols)
+        indent = "&nbsp;" * 6
+        rows = [dict(lbmc="股票", cjje="99"), dict(lbmc=indent + "主板A股", cjje="1.23"),
+                dict(lbmc=indent + "主板B股", cjje="20"), dict(lbmc=indent + "创业板A股", cjje="2.00")]
+        tabs = [dict(metadata=meta, data=rows), dict(metadata=dict(meta, tabkey="tab2", subname=""), data=[])]
+        req = exchange.turnover("SZ", A)
+        self.fetch(req, tabs)
+        self.assertEqual(self.rows("market_turnover")[0]["amount_yuan"], "323000000.00")
+        rows.append(dict(lbmc="secret?token=private"))
+        rows.append(rows[1])
+        for _ in range(2):
+            reason = self.fetch(req, tabs, expected="failed").reason
+            self.assertIn("主板A股、主板B股", reason)
+            self.assertNotIn("secret", reason)
+            self.assertNotIn("private", reason)
+            del rows[3:]
+
+    @patch("pmi.sources.core.HTTPSConnection")
+    def test_bse_daily_public_headers_and_redacted_redirect(self, connection):
+        req = exchange.turnover("BJ", A)
+        conn = connection.return_value
+        response = conn.getresponse.return_value
+        response.status = 302
+        path = "/marketStatController/dailyReport.do"
+        for location, visible in (("https://user:secret@www.bse.cn" + path + "?token=private#secret", path),
+                                  ("/private/secret?token=secret", "/…")):
+            response.getheader.return_value = location
+            reason = run(self.root, req, https).reason
+            self.assertEqual(reason, f"来源返回 HTTP 302（跳转至 www.bse.cn{visible}）")
+        self.assertEqual(conn.request.call_count, 2)
+        args = conn.request.call_args.args
+        self.assertEqual(args[:3], ("GET", path + "?HQJSRQ=20240102", None))
+        self.assertEqual(args[3], {"Referer": "https://www.bse.cn/static/statisticdata.html",
+                                  "User-Agent": "TheWolf/0.1", "Accept": "application/json",
+                                  "Accept-Encoding": "identity"})
+        # 按官网 null(...)、日期、类别和量额字段构造，数值及股票行均为合成样本。
+        response.status = 200
+        response.getheader.return_value = None
+        rows = [dict(xxzrlx=k, rq="20240102", hqcjje=12.34, hqcjsl=2) for k in ("XJX", "X", "M", "C", "B", "2")]
+        response.read.return_value = b"null(" + json.dumps(rows).encode() + b")"
+        self.assertEqual(run(self.root, req, https).status, "succeeded")
+        self.assertEqual(self.rows("market_turnover")[0]["amount_yuan"], "12.34")
+
     def test_sz_includes_sme_board_only_before_merge(self):
         before, after = date(2021, 4, 2), date(2021, 4, 6)
         cols = dict(lbmc="证券类别", cjje="成交金额<br>(亿元)")
@@ -188,6 +234,23 @@ class ManagerTests(SourceCase):
 
 
 class DisclosureTests(SourceCase):
+    def test_sz_only_splits_a_valid_short_page_in_a_multi_day_window(self):
+        req = disclosures.notices(SID, A, B, etf=False)
+        self.assertEqual(json.loads(req.body)["pageSize"], 50)
+        valid = dict(announceCount=51, pageNum=1, pageSize=50, data=[])
+        with self.assertRaises(ShortPage):
+            list(req.parse(json.dumps(valid).encode(), None))
+        for doc in (dict(valid, pageNum=2), dict(valid, pageSize=100), dict(valid, announceCount=-1),
+                    dict(valid, announceCount=True), dict(valid, announceCount=1.5), dict(valid, data=None)):
+            with self.assertRaises(Invalid) as error:
+                list(req.parse(json.dumps(doc).encode(), None))
+            self.assertNotIsInstance(error.exception, ShortPage)
+        for blocked in (disclosures.notices(SID, A, A, etf=False),
+                        disclosures.notices(SID, A, B, etf=False, depth=disclosures.MAX_SPLIT_DEPTH)):
+            with self.assertRaises(Invalid) as error:
+                list(blocked.parse(json.dumps(valid).encode(), None))
+            self.assertNotIsInstance(error.exception, ShortPage)
+
     def test_two_exchanges_formal_links_and_no_stock_pdf(self):
         meta = dict(pageNo=1, pageSize=100, total=1)
         row = dict(SECURITY_CODE="510123", SSEDATE="2024-01-03", TITLE="2023年年度报告", URL=SH_LINK)

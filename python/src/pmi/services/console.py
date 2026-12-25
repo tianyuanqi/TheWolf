@@ -37,7 +37,7 @@ WITH facts(kind,market,code,part,stamp,fetched) AS (
     SELECT kind,market,code FROM catalog UNION SELECT kind,market,code FROM coverage
 ), requests AS (
     SELECT job_id,target,kind,status,reason,
-           json_remove(scope,'$.pages','$.archive_date','$.available_from') AS scope
+           json_remove(scope,'$.pages','$.archive_date','$.available_from','$.notice_total','$.split_total') AS scope
     FROM jobs WHERE parent_id IS NOT NULL AND json_valid(scope)
 ), attempts AS (
     SELECT job_id,target,kind,scope,status,reason,
