@@ -139,7 +139,10 @@ function checkDetails({page, feature}) {
   });
   const files = feature.tests.map(name =>
     `<a href="../../${testFile(name)}" target="_blank" rel="noopener">${name} ↗</a>`);
+  const [component, endpoints] = localPages[page.id];
   return overviewFold("关联检查", `
+    <p>本机接口 · GET /api/health · ${endpoints}</p>
+    ${fileLinks(["webHealth","webApi","webModels","webContract","webTypes","webClient",component,"webTasks"])}
     <nav class="wi-links" aria-label="关联页面"><strong>一起核对</strong>${related.join("")}</nav>
     <div class="evidence"><span>本功能测试</span>${files.join("")}</div>
     <div class="wi-links">

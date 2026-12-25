@@ -1,0 +1,457 @@
+"""在进程内调用 FastAPI 的 ASGI 接口，运行真实生命周期，来源只使用合成回包。"""
+
+import asyncio
+import json
+import sys
+import time
+from datetime import datetime, timedelta
+from threading import Event
+from unittest.mock import patch
+from urllib.parse import quote
+
+from pmi.services import etf
+from pmi.store.schema import SCHEMA_VERSION
+from pmi.web import create_app
+from pmi.web.local import local_services
+
+from test_services import A, B, C, ETF, STOCK, Isolated, bar
+from test_services_etf import index, notice
+import test_services_overview
+import test_services_stock
+
+
+async def request(app, method, path, body, origin):
+    route, _, query = path.partition("?")
+    headers = [(b"host", b"127.0.0.1"), (b"content-type", b"application/json")]
+    if origin:
+        headers.append((b"origin", origin.encode()))
+    scope = {"type": "http", "method": method, "path": "/api/" + route, "scheme": "http",
+             "headers": headers, "query_string": quote(query, safe="=&").encode()}
+    incoming = asyncio.Queue()
+    incoming.put_nowait({"type": "http.request", "body": json.dumps(body).encode() if body is not None else b""})
+    responses = []
+
+    async def send(message):
+        responses.append(message)
+
+    await app(scope, incoming.get, send)
+    raw = b"".join(part["body"] for part in responses[1:])
+    return responses[0]["status"], json.loads(raw)
+
+
+class Web(Isolated):
+    def setUp(self):
+        super().setUp()
+        self.loop = self.enterContext(asyncio.Runner())
+        self.lifespan = None
+        self.addCleanup(self.disconnect)
+        self.connect(self.app)
+
+    def connect(self, services):
+        self.disconnect()
+        self.web = create_app(services)
+        self.lifespan = self.web.router.lifespan_context(self.web)
+        self.loop.run(self.lifespan.__aenter__())
+
+    def disconnect(self):
+        if self.lifespan:
+            self.loop.run(self.lifespan.__aexit__(None, None, None))
+            self.lifespan = None
+
+    def call(self, method, path, body=None, *, status=200, origin=None):
+        code, result = self.loop.run(request(self.web, method, path, body, origin))
+        self.assertEqual(code, status, str(result)[:300] if code != status else "")
+        return result
+
+    def reply(self, req):
+        if req.target in ("SH", "SZ", "BJ"):
+            return test_services_overview.Market.reply(self, req)
+        return super().reply(req)
+
+    def get(self, path):
+        return self.call("GET", path)
+
+    def run_job(self, path, body=None):
+        ticket = self.call("POST", path, body, status=202)
+        self.assertEqual(ticket["status"], "queued")
+        deadline = time.monotonic() + 90
+        while ticket["status"] in ("queued", "running"):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01 if path != "overview/update" else 0.2)
+            ticket = self.get(f"updates/{ticket['job_id']}")
+        return ticket
+
+    def test_empty_to_retry_increment_and_restart(self):
+        health = self.get("health")
+        self.assertEqual(set(health), {"instance_id", "db_id", "schema_version", "writable"})
+        self.assertTrue(health["writable"])
+        self.assertEqual(health["schema_version"], SCHEMA_VERSION)
+        self.assertEqual(self.get("inventory")["items"], [])
+        self.assertEqual(self.get("securities"), [])
+        self.assertEqual(self.get("updates"), [])
+        self.assertEqual([b["used"] for b in self.get("balances")], [0, 0])
+        self.assertEqual(self.get("settings"), {"years": 3})
+        self.assertEqual(self.get("overview")["indices"]["000001.SH"]["bars"], [])
+        self.assertFalse(self.calls)
+        self.assertEqual(self.run_job("catalog/update")["status"], "succeeded")
+        for query in ("00001", "科技", "SLKJ"):
+            self.assertEqual(self.get("securities?q=" + query)[0]["sid"], STOCK)
+        self.assertEqual(len(self.get("securities?q=hcjj")), 6)
+        self.call("PUT", "favorites/" + STOCK, {"enabled": True})
+        self.call("POST", "recent/" + STOCK)
+        self.assertEqual(len(self.calls), 2)
+
+        capital = "mairui.hsstock.financial.capital"
+        self.responses[capital] = TimeoutError()
+        failed = self.run_job(f"securities/{STOCK}/update")
+        self.assertTrue(failed["retryable"])
+        self.assertEqual(failed["status"], "partial")
+        self.assertIn("超时", failed["reason"])
+        self.assertEqual(self.get("stocks/" + STOCK)["chart"]["bars"][0]["amount_yuan"], "123.456")
+        self.assertTrue(self.get("inventory?pending=true&kind=stock")["items"][0]["gaps"])
+        self.calls.clear()
+        del self.responses[capital]
+        job = failed["job_id"]
+        self.assertEqual(self.run_job(f"updates/{job}/retry")["status"], "succeeded")
+        self.assertEqual(self.sources, [capital])
+        details = self.get(f"updates/{job}/details")
+        self.assertEqual(details[-1]["retry_of"], details[-2]["job_id"])
+        self.call("POST", f"updates/{job}/retry", status=400)
+        self.assertEqual(self.get("stocks/" + STOCK)["valuations"][-1]["market_cap"], "10000")
+        self.assertEqual(self.run_job(f"securities/{ETF}/update")["status"], "succeeded")
+        self.assertEqual(self.get("etfs/" + ETF)["rows"][-1]["flow_yuan"], "40000")
+        self.assertFalse(any("notices" in name for name in self.sources))
+        self.at += timedelta(days=1)
+        self.calls.clear()
+        self.assertEqual(self.get("balances")[0]["used"], 0)
+        self.assertEqual(self.get("inventory?q=科技")["items"][0]["gaps"][0]["dates"], [str(C)])
+        preview = self.call("POST", "updates/preview", {})
+        self.assertEqual((preview["count"], preview["estimated_requests"]), (2, 3))
+        body = {k: preview[k] for k in ("first", "last", "targets")}
+        self.assertFalse(self.calls)
+        self.assertEqual(self.run_job("updates", body)["status"], "succeeded")
+        self.assertEqual(self.calls[0][2], {"start": str(C), "end": str(C)})
+        self.assertEqual(self.get("inventory")["pending"], 0)
+        # 批量只接续行情，单只再确认一次跨日股本，重启后两者均已齐。
+        self.calls.clear()
+        self.assertEqual(self.run_job(f"securities/{STOCK}/update")["sent_requests"], 1)
+        self.assertEqual(self.sources, [capital])
+        self.calls.clear()
+        self.connect(self.start())
+        self.assertEqual(self.get("health")["db_id"], health["db_id"])
+        self.assertNotEqual(self.get("health")["instance_id"], health["instance_id"])
+        self.assertEqual(self.get("favorites"), self.get("recent"))
+        self.assertEqual(self.get("favorites")[0]["traded_on"], str(C))
+        self.assertEqual(self.get("etfs/" + ETF)["rows"][-1]["flow_yuan"], "0")
+        self.assertEqual(self.run_job(f"securities/{STOCK}/update")["status"], "no_change")
+        self.assertFalse(self.calls)
+
+    def test_market_all_indices_and_turnover_then_increment(self):
+        # 合成三所日报使用两板合并后的表头，窗口从 2022 年起。
+        self.at = self.at.replace(year=2025, day=2)
+        self.assertEqual(self.run_job("overview/update")["status"], "succeeded")
+        data = self.get("overview")
+        self.assertEqual(len(data["indices"]), 4)
+        self.assertEqual(data["turnover"][-1]["amounts"]["BJ"], "0")
+        self.assertEqual(data["turnover"][-1]["total_yuan"], "646000000.00")
+        self.assertEqual(len(data["indices"]["000001.SH"]["bars"][-1]["averages"]), 8)
+        self.calls.clear()
+        self.connect(self.start())
+        self.assertTrue(self.get("overview?period=month")["indices"]["000688.SH"]["bars"])
+        self.assertEqual(self.run_job("overview/update")["status"], "no_change")
+        self.assertFalse(self.calls)
+        self.at += timedelta(days=1)
+        self.assertEqual(self.run_job("overview/update")["sent_requests"], 4)
+        self.assertEqual(len(self.calls), 7)
+
+    def test_pool_and_reports_independent_of_daily_download(self):
+        self.assertEqual(set(self.get("flows")["members"]), set(etf.POOL))
+        self.assertFalse(self.calls)
+        self.run_job("catalog/update")
+        self.calls.clear()
+        self.assertEqual(self.run_job("flows/update")["status"], "succeeded")
+        self.assertFalse(any("notices" in name for name in self.sources))
+        data = self.get("flows")
+        self.assertEqual(data["valid_members"], 4)
+        self.assertEqual(data["amount_yuan"], "160000")
+        self.assertEqual(self.get("flows?focus=" + str(A))["valid_members"], 0)
+        sid = etf.POOL[0]
+        self.assertEqual(data["members"][sid]["rows"], self.get("etfs/" + sid)["rows"])
+        self.calls.clear()
+        self.responses["sh.notices"] = index([])
+        self.run_job("flows/reports")
+        self.assertEqual(self.sources, ["sh.notices"] * 4)
+        self.responses["sh.notices"] = index([notice(ETF)])
+        self.responses["sh.etf.report"] = TimeoutError()
+        self.assertIn("超时", self.run_job(f"etfs/{ETF}/reports")["reason"])
+        self.assertTrue(self.get("etfs/" + ETF)["notices"])
+        self.assertEqual(self.get("flows")["valid_members"], 4)
+
+    def test_settings_optional_calibration_and_preview_scope(self):
+        for years in [5, 10, 3]:
+            self.assertEqual(self.call("PUT", "settings", {"years": years}), {"years": years})
+        for value in (-1, True):
+            self.call("POST", "balances/calibrate", {"alias": "甲", "used": value}, status=422)
+        balances = self.call("POST", "balances/calibrate", {"alias": "甲", "used": 2})
+        self.assertEqual(balances[1]["status"], "当前")
+        self.assertFalse(self.calls)
+        self.run_job("catalog/update")
+        self.assertEqual(self.calls[0][3], "乙")
+        self.call("PUT", "settings", {"years": 4}, status=422)
+        self.call("POST", f"securities/{ETF}/update", {"finance": True}, status=400)
+        self.call("POST", f"etfs/{STOCK}/reports", status=400)
+        self.call("GET", "stocks/920001.BJ", status=400)
+        self.call("POST", "catalog/update", origin="https://invalid.test", status=403)
+        self.assertEqual(len(self.calls), 2)
+        args = {"sid": STOCK, "history": True}
+        pre = self.call("POST", "updates/preview", args)
+        self.at += timedelta(days=1)
+        args.update({k: pre[k] for k in ("first", "last", "targets")})
+        self.call("POST", "updates", args, status=400)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_retry_waits_for_discovered_pdf(self):
+        self.run_job("catalog/update")
+        self.responses["sh.notices"] = TimeoutError()
+        failed = self.run_job(f"etfs/{ETF}/reports")
+        job = failed["job_id"]
+        self.responses["sh.notices"] = index([notice(ETF)])
+        during = []
+
+        def pdf(_):
+            during.append(self.app.record(job).status)
+            raise TimeoutError()
+
+        self.responses["sh.etf.report"] = pdf
+        result = self.run_job(f"updates/{job}/retry")
+        self.assertEqual(during, ["running"])
+        self.assertEqual(result["status"], "partial")
+        self.assertIn("超时", result["reason"])
+        self.assertTrue(result["retryable"])
+
+    def test_bad_manifest_does_not_block_cached_data(self):
+        self.run_job("catalog/update")
+        private = self.root / "synthetic"
+        private.mkdir()
+        (private / "mairui-certificates.json").write_text("{")
+        self.connect(local_services(self.root, private))
+        self.assertTrue(self.get("securities?q=科技"))
+        result = self.run_job("catalog/update")
+        self.assertEqual(result["sent_requests"], 0)
+        self.assertIn("证书清单", result["reason"])
+        self.assertTrue(result["retryable"])
+
+    def test_valid_before_switches_at_beijing_midnight(self):
+        private = self.root / "synthetic"
+        private.mkdir()
+        entries = [
+            dict(alias="备用", account="乙", file="backup.licence", limit=5,
+                 valid_until="2024-01-04", valid_before="2024-01-05"),
+            dict(alias="首选", account="甲", file="first.licence", limit=5, valid_before="2024-01-04"),
+        ]
+        (private / "mairui-certificates.json").write_text(json.dumps(dict(current="first.licence", certificates=entries)))
+        backup = private / "backup.licence"
+        backup.write_text("synthetic-backup-only")
+        backup.chmod(0o600)
+        with patch("pmi.services.datetime") as clock, patch("pmi.sources.core.HTTPSConnection") as connection:
+            clock.now.return_value = datetime.fromisoformat("2024-01-03T15:59:59+00:00")
+            self.connect(local_services(self.root, private))
+            self.assertEqual([(b["alias"], b["status"]) for b in self.get("balances")],
+                             [("首选", "当前"), ("备用", "备用")])
+            clock.now.return_value += timedelta(seconds=1)
+            self.assertEqual([b["status"] for b in self.get("balances")], ["已到期", "当前"])
+            connection.assert_not_called()
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.return_value = None
+            response.will_close = False
+            response.read.side_effect = [b'[{"dm":"000012.SZ","mc":"AB"}]', b'[{"dm":"510123.SH","mc":"CD"}]']
+            job = self.run_job("catalog/update")
+            self.assertEqual(job["status"], "succeeded")
+            connection.assert_called_once()
+            connection.return_value.close.assert_called_once()
+            self.assertEqual([b["used"] for b in self.get("balances")], [0, 2])
+            self.assertEqual([r["cert_alias"] for r in self.get(f"updates/{job['job_id']}/details")], ["备用"] * 2)
+
+    def test_reject_conflicting_dates_or_unknown_current(self):
+        private = self.root / "synthetic"
+        private.mkdir()
+        for current, dates, field in [
+            ("first.licence", {"valid_until": "2024-01-04", "valid_before": "2024-01-04"}, "valid_before"),
+            ("missing.licence", {}, "current"),
+        ]:
+            with self.subTest(field=field):
+                config = dict(current=current, certificates=[
+                    dict(alias="备用", account="乙", file="backup.licence", limit=5),
+                    dict(alias="首选", account="甲", file="first.licence", limit=5, **dates)])
+                (private / "mairui-certificates.json").write_text(json.dumps(config))
+                self.connect(local_services(self.root, private))
+                self.assertEqual(self.get("balances"), [])
+                result = self.run_job("catalog/update")
+                self.assertEqual(result["sent_requests"], 0)
+                self.assertIn(field, result["reason"])
+
+    def test_cancel_queued_and_running_then_resume_only_the_missing_part(self):
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+
+        def hold(req):
+            entered.set()
+            release.wait(timeout=10)
+            return self.reply(req)
+
+        self.responses["mairui.hslt.list"] = hold
+        current = self.call("POST", "catalog/update", status=202)["job_id"]
+        self.assertTrue(entered.wait(timeout=5))
+        queued = self.call("POST", "catalog/update", status=202)["job_id"]
+        self.responses["sh.notices"] = index([])
+        other = self.call("POST", "flows/reports", status=202)["job_id"]
+        ticket = self.call("POST", f"updates/{queued}/cancel")
+        self.assertEqual((ticket["status"], ticket["reason"], ticket["retryable"], ticket["sent_requests"]),
+                         ("cancelled", "用户手动取消", True, 0))
+        self.assertEqual(self.get(f"updates/{current}")["status"], "running")
+        child = self.get(f"updates/{current}/details")[0]["job_id"]
+        self.call("POST", f"updates/{child}/cancel", status=400)
+        pending = self.call("POST", f"updates/{current}/cancel")
+        self.assertEqual((pending["status"], pending["retryable"]), ("cancelling", False))
+        self.call("POST", f"updates/{current}/retry", status=400)
+        release.set()
+        self.web.state.worker.submit(lambda: None).result(timeout=5)
+        self.assertEqual(self.sources, ["mairui.hslt.list"] + ["sh.notices"] * 4)
+        self.assertEqual(self.get(f"updates/{other}")["status"], "no_change")
+        self.assertFalse(self.get(f"updates/{queued}/details"))
+        self.assertEqual(self.get("securities?q=科技")[0]["sid"], STOCK)
+        self.assertEqual(self.get("securities?q=hcjj"), [])
+        self.disconnect()
+        self.calls.clear()
+        self.responses.clear()
+        self.connect(self.start())
+        self.assertEqual({r["job_id"]: r["status"] for r in self.get("updates")},
+                         {queued: "cancelled", current: "cancelled", other: "no_change"})
+        saved = self.get(f"updates/{current}")
+        self.assertEqual((saved["completed"], saved["total"], saved["sent_requests"], saved["reason"],
+                          saved["retryable"]), (1, 2, 1, "用户手动取消", True))
+        self.assertEqual(self.run_job(f"updates/{current}/retry")["status"], "succeeded")
+        self.assertEqual(self.sources, ["mairui.fd.list.etf"])
+        self.call("POST", f"updates/{current}/cancel", status=400)
+        self.assertEqual(self.run_job(f"updates/{queued}/retry")["status"], "succeeded")
+        self.assertEqual(self.sources[1:], ["mairui.hslt.list", "mairui.fd.list.etf"])
+
+    def test_shutdown_preserves_progress_and_cancels_waiting_jobs(self):
+        entered = Event()
+
+        def first_request(req):
+            entered.set()
+            self.app.stopping.wait(timeout=5)
+            return self.reply(req)
+
+        self.responses["mairui.hslt.list"] = first_request
+        current = self.call("POST", "catalog/update", status=202)["job_id"]
+        self.assertTrue(entered.wait(timeout=5))
+        queued = self.call("POST", "catalog/update", status=202)["job_id"]
+        self.disconnect()
+        self.assertEqual(self.sources, ["mairui.hslt.list"])
+        for job in (current, queued):
+            ticket = self.app.record(job)
+            self.assertEqual(ticket.status, "incomplete")
+            self.assertTrue(ticket.retryable)
+        self.assertEqual(self.app.record(current).completed, 1)
+        self.assertEqual(self.app.details(queued), [])
+        self.calls.clear()
+        self.responses.clear()
+        self.connect(self.start())
+        self.assertEqual(self.get("securities?q=科技")[0]["sid"], STOCK)
+        self.assertFalse(self.calls)
+        self.assertEqual(self.run_job(f"updates/{current}/retry")["status"], "succeeded")
+        self.assertEqual(self.sources, ["mairui.fd.list.etf"])
+        self.assertEqual(self.get(f"updates/{queued}")["status"], "incomplete")
+
+    def test_console_can_update_cached_pool_without_directory(self):
+        self.responses["mairui.jj.lsjz"] = [dict(jzrq=str(d), dwjz=2, ljjz=3) for d in (A, B)]
+        self.assertEqual(self.run_job("flows/update")["status"], "succeeded")
+        self.assertEqual(self.get("securities"), [])
+        items = self.get("inventory")["items"]
+        self.assertEqual({r["sid"] for r in items}, set(etf.POOL))
+        self.assertTrue(all(r["name"] is None and r["can_update"] for r in items))
+        self.call("POST", f"securities/{ETF}/update", status=400)
+        self.at += timedelta(days=1)
+        self.responses.clear()
+        self.calls.clear()
+        sid = etf.POOL[0]
+        self.assertEqual(self.run_job(f"securities/{sid}/update", {"daily": True})["status"], "succeeded")
+        self.assertEqual({c[1] for c in self.calls}, {sid})
+        self.assertEqual(self.call("POST", "updates/preview", {"sid": sid, "history": True})["targets"], [sid])
+        preview = self.call("POST", "updates/preview", {})
+        self.assertEqual(set(preview["targets"]), set(etf.POOL))
+        self.calls.clear()
+        self.assertEqual(self.run_job("updates", {k: preview[k] for k in ("first", "last", "targets")})["status"], "succeeded")
+        self.assertEqual({c[1] for c in self.calls}, set(etf.POOL[1:]))
+        self.assertEqual(self.get("flows")["valid_members"], 4)
+
+    def test_financial_precision_and_cutoff_in_http_response(self):
+        test_services_stock.Stocks.prepare_finance(self)
+        self.run_job("catalog/update")
+        job = self.run_job(f"securities/{STOCK}/update", {"finance": True})
+        self.assertEqual(job["status"], "succeeded")
+        result = self.get(f"stocks/{STOCK}?annual=true&quarter=true")
+        self.assertEqual(result["trends"][-1]["metrics"]["revenue"]["value"], "200")
+        self.assertIsNone(result["trends"][-1]["metrics"]["roe"]["value"])
+        self.assertTrue(result["trends"][-1]["links"][0].endswith("/a.pdf"))
+        prior, latest = result["valuations"][-2:]
+        self.assertEqual((prior["period"], latest["period"]), ("2025-03-31", "2025-06-30"))
+        self.assertEqual(latest["pe_ttm"]["denominator"], "60")
+        self.assertTrue(latest["inputs"]["2025-06-30"]["income.yysr"]["original_id"])
+
+    def test_suspension_only_at_selected_day(self):
+        self.run_job("catalog/update")
+        self.responses["mairui.hsstock.history"] = [dict(t=str(A), sf=1), bar(B)]
+        self.run_job(f"securities/{STOCK}/update")
+        for query, expected in [("", None), (f"?focus={A}", str(A)), (f"?focus={B}", None)]:
+            chart = self.get("stocks/" + STOCK + query)["chart"]
+            self.assertEqual(chart["suspended_on"], expected)
+            self.assertEqual([b["date"] for b in chart["bars"]], [str(B)])
+
+    def test_lazy_private_file_no_charge_on_missing_and_no_secret_in_store(self):
+        private = self.root / "synthetic"
+        private.mkdir()
+        config = dict(current="first.licence", certificates=[
+            dict(alias="合成一", account="示例", file="first.licence", limit=1),
+            dict(alias="合成二", account="示例", file="second.licence", limit=3)])
+        (private / "mairui-certificates.json").write_text(json.dumps(config))
+        key = "synthetic-credential-only"
+        target = self.root / "isolated"
+        self.connect(local_services(target, private))
+        self.assertEqual(self.get("balances")[0]["used"], 0)
+        self.assertEqual(self.get("securities"), [])
+        with patch("pmi.sources.core.HTTPSConnection") as connection:
+            failed = self.run_job("catalog/update")
+            self.assertEqual(failed["sent_requests"], 0)
+            self.assertIn("证书文件", failed["reason"])
+            connection.assert_not_called()
+            for item in config["certificates"]:
+                path = private / item["file"]
+                path.write_text(key + item["file"].split(".")[0])
+                path.chmod(0o600)
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.getheader.return_value = None
+            response.read.side_effect = [b'[{"dm":"000012.SZ","mc":"AB"}]', b'[{"dm":"510123.SH","mc":"CD"}]']
+            result = self.run_job(f"updates/{failed['job_id']}/retry")
+            self.assertEqual(result["status"], "succeeded")
+            self.assertEqual([x["used"] for x in self.get("balances")], [1, 1])
+            paths = [call.args[1] for call in connection.return_value.request.call_args_list]
+            self.assertTrue(paths[0].endswith(key + "first") and paths[1].endswith(key + "second"))
+        for endpoint in ("balances", "updates", f"updates/{result['job_id']}/details"):
+            self.assertNotIn(key, str(self.get(endpoint)))
+        for path in target.iterdir():
+            self.assertNotIn(key.encode(), path.read_bytes())
+        self.assertFalse(any(k.startswith(("pmi.market_data", "pmi.http_contract")) for k in sys.modules))
+
+    def test_queued_restart_no_autorun(self):
+        job = self.app.enqueue(self.app.preview_catalog())
+        self.connect(self.start())
+        ticket = self.get(f"updates/{job.job_id}")
+        self.assertTrue(ticket["retryable"])
+        self.assertEqual(ticket["status"], "incomplete")
+        self.assertFalse(self.calls)
+        self.assertEqual(self.run_job(f"updates/{job.job_id}/retry")["status"], "succeeded")

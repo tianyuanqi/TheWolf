@@ -1,11 +1,10 @@
 "use strict";
 
-// 每个样例只展现实际存在的一次请求、一次本地读取或一份报告。跨来源计算在指标页组合。
+// 示例是离线字段摘录。跨日期和跨来源的输入在指标页按各自的原件位置列出。
 function valueFor(source, key) {
   const field = source.fields.find(f => f.id === key);
   if (!field) throw new Error(source.id + " 缺少字段 " + key);
-  if (field.value != null) return field.value;
-  return dataColumn(source, key).values.at(-1);
+  return field.value;
 }
 
 function filled(source, text) {
@@ -46,20 +45,9 @@ function responseBox(source, call) {
 }
 
 function requestHeaders(request) {
-  const local = request.split("\n").filter(line => /^(GET|POST) \/api\//.test(line));
-  if (!local.length) return "";
-  const headers = [...localRequestHeaders];
-  const links = new Set(["localBinding"]);
-  if (local.some(line => line.startsWith("POST "))) headers.push("POST · Content-Type: application/json");
-  for (const line of local) {
-    const action = line.split("?")[0].split("/").at(-1);
-    const profile = responseProfiles[action];
-    if (!profile || request.includes("profile=" + profile)) continue;
-    headers.push(action + " · Accept: application/json;profile=" + profile);
-    links.add(action === "preview" ? "consolePreview" : "stockProfiles");
-  }
-  return fold("本地请求头示例", codeBox(headers.join("\n")) +
-    "<p>实例和配置标识来自当前连接。这里只展示占位符，不读取本机配置。</p>" + fileLinks([...links]));
+  if (!/^(GET|POST|PUT) \/api\//m.test(request)) return "";
+  return fold("本地请求与类型", "<p>工作台通过同源 /api 访问本机服务。打开时仅检查一次 GET /api/health。请求正文使用 JSON。</p>" +
+    fileLinks(["webApi","webContract","webClient"]));
 }
 
 function guideLinks(source) {
@@ -77,7 +65,6 @@ function requestGuide(source, item) {
   const request = filled(source, active.request);
   const method = request.split(" ")[0];
   const label = source.local ? "本地操作" : "请求示例";
-  const strategy = source.queries ? fold("分项请求说明", information(source.queries)) : "";
   return `<div class="wx-doc">
     <nav class="wx-chips" aria-label="选择接口或资料">${choices.join("")}</nav>
     <div class="wx-pair">
@@ -86,9 +73,9 @@ function requestGuide(source, item) {
         ${codeBox(request)}${requestHeaders(request)}
         <p>${textHTML(active.note)}</p>
         ${section("范围与频率", information(source.policy.slice(0,2)))}
-        <div class="wx-foot">${jump(sourceURL(source,"flow","request"),source.trial ? "试算请求次数" : "查看处理流程")}
+        <div class="wx-foot">${jump(sourceURL(source,"flow","request"),"查看处理流程")}
           ${jump(sourceURL(source,"flow",source.failure || "retry"),"查看失败处理")}</div>
-        ${strategy}${references(source,active.links)}
+        ${references(source,active.links)}
       </article>
       <article class="wx-card">
         ${heading("terminal","teal",source.local ? "本地结果摘录" : "返回内容摘录",sampleTag)}
@@ -107,46 +94,15 @@ function requestGuide(source, item) {
   </div>`;
 }
 
-/** 仅试算当前说明里的一种请求，不把页数、文件、交易日或额度错误地混为一项。 */
-function trialBox(source) {
-  const {label, note, cases} = source.trial;
-  const buttons = cases.map(([name], i) => `<button type="button" class="wx-chip" data-trial="${i}">${name}</button>`).join("");
-  return section("", `<div class="wx-trial">
-    <div class="wx-row"><h3>请求次数试算 ${sampleTag}</h3><output class="wx-result" aria-live="polite"></output></div>
-    <p>${label}</p><div class="wx-chips" role="group" aria-label="选择试算情形">${buttons}</div>
-    <p class="wx-equation"></p><p class="wx-muted">${note}</p></div>`);
-}
-
-const trials = new Map();
-function bindTrial(source) {
-  const demo = $(".wx-trial");
-  if (!demo) return;
-  const choose = index => {
-    trials.set(source.id,index);
-    const [, count, detail] = source.trial.cases[index];
-    demo.querySelectorAll("button").forEach((b,i) => b.setAttribute("aria-pressed",i === index));
-    demo.querySelector("output").innerHTML = `共 <b>${count}</b> 次`;
-    demo.querySelector(".wx-equation").textContent = detail;
-  };
-  demo.addEventListener("click", event => {
-    const button = event.target.closest("[data-trial]");
-    if (button) choose(Number(button.dataset.trial));
-  });
-  choose(trials.get(source.id) ?? 0);
-}
-
 function guideFlow(source, item) {
   const nodes = source.flow.flatMap(n => n.branch ? [n,n.branch] : [n]);
   const active = nodes.find(n => n.id === item) || nodes.find(n => n.id === "request") || nodes[0];
   const request = active.id === "request";
   const retry = active.id === (source.failure || "retry");
-  const wait = source.waits?.map(t => `<b>${t} 秒</b>`).join(icon("right"));
-  const demo = source.trial && request ? trialBox(source) : "";
-  const other = !request ? jump(sourceURL(source,"flow","request"),source.trial ? "试算请求次数" : "查看操作") : "";
+  const other = request ? "" : jump(sourceURL(source,"flow","request"),"查看操作");
   const panel = heading(active.icon,active.tone || "blue",active.name,
     request ? jump(sourceURL(source), "接口示例") : tag(source.flow.includes(active) ? "主流程" : "处理规则")) +
-    `<p>${active.body}</p>${demo}` +
-    (retry && wait ? section("短暂故障的等待时间",`<div class="wx-waits">${wait}</div>`) : "") +
+    `<p>${active.body}</p>` +
     (retry || request ? section("范围、间隔与失败处理", information(source.policy))
       : fold("范围、间隔与失败处理", information(source.policy))) +
     `<div class="wx-foot">${other}${jump(sourceURL(source,"fields"),"核对字段")}
@@ -206,18 +162,12 @@ const guideRenderers = {request:requestGuide, flow:guideFlow, fields:fieldGuide,
 /** 同一条指标可能同时使用日线、快照、财报或公告。每个输入保留其独立的表和原始位置。 */
 function traceInputs(source, metric) {
   return metricFields(metric).map(ref => {
-    const [path,back] = ref.split("@");
-    const [a,b] = path.split(":");
+    const [a,b] = ref.split(":");
     const origin = b ? sourceList.find(s => s.id === a) : source;
-    const key = b || a;
-    const original = origin.fields.find(f => f.id === key);
-    const field = back ? {...original,name:dayLabel(origin.rows.at(-1-Number(back))[0])+" "+original.name} : original;
-    const store = origin.stores?.find(t => t.id === field.store);
-    const call = origin.calls?.find(c => c.id === field.call);
-    const position = origin.fields.indexOf(original);
-    const row = (origin.rows?.length || 1) - 1 - Number(back || 0);
-    return {origin,field,store,call,raw:field.raw || `kline[${row}][${position}]`,
-      value:back ? origin.rows[row][position] : valueFor(origin,key)};
+    const field = origin.fields.find(f => f.id === (b || a));
+    const store = origin.stores.find(t => t.id === field.store);
+    const call = origin.calls.find(c => c.id === field.call);
+    return {origin,field,store,call,raw:field.raw,value:field.value};
   });
 }
 
@@ -233,55 +183,9 @@ function guideSample(source, metric) {
   return {field:inputs[0].field,inputs,value,shown,summary};
 }
 
-// 有可比较的多期数值才画趋势。其他卡片用占比环或输入汇合图，不捏造历史点。
-function guideSpark(metric, sample) {
-  let marks, color = "teal";
-  const values = metric.series?.(sample.inputs.map(v => Number(v.value)));
-  if (values?.length > 1) {
-    const low = Math.min(...values), range = Math.max(...values) - low || 1;
-    const points = values.map((v,i) => [4 + 85 * i / (values.length - 1), 36 - 28 * (v - low) / range]);
-    marks = `<path d="M${points.map(p => p.join(" ")).join("L")}" stroke-width="2.4" fill="none" stroke="currentColor"/>` +
-      points.map(([x,y]) => `<circle cx="${x}" cy="${y}" r="3" fill="currentColor"/>`).join("");
-    color = "blue";
-  } else if (metric.share && metric.unit === "%" && sample.value >= 0 && sample.value <= 100) {
-    marks = `<circle cx="70" cy="22" r="17" opacity=".15"/><circle cx="70" cy="22" r="17"
-      pathLength="100" transform="rotate(-90 70 22)" stroke-dasharray="${sample.value} 100"/>`;
-    marks = `<g stroke="currentColor" fill="none" stroke-width="6">${marks}</g>`;
-  } else {
-    const inputs = sample.summary || sample.inputs;
-    const count = inputs.length;
-    color = count > 1 ? "violet" : "blue";
-    marks = inputs.map((_,i) => {
-      const y = count === 1 ? 22 : 5 + i * 34 / (count - 1);
-      return `<circle cx="13" cy="${y}" r="3" fill="currentColor"/>
-        <path d="M18 ${y} C41 ${y} 39 22 60 22 H78" fill="none" stroke="currentColor" stroke-width="2" opacity=".62"/>`;
-    }).join("") + '<circle cx="80" cy="22" r="5" fill="currentColor"/>';
-  }
-  return `<svg class="wx-spark" aria-hidden="true" viewBox="0 0 96 44" style="--spark:var(--wm-${color})">${marks}</svg>`;
-}
-
 function inputRows(inputs) {
   return information(inputs.map(({origin,field,value}) =>
     [jump(sourceURL(origin,"fields",field.id),field.name),`<b>${textHTML(value)}</b> ${field.unit}`]));
-}
-
-function guideChart(metric, sample) {
-  const inputs = sample.summary || sample.inputs;
-  const caption = `<figcaption><span><b>${metric.name}</b></span><span>${textHTML(sample.shown)} ${metric.unit}</span></figcaption>`;
-  const count = inputs.length;
-  const graph = inputs.map(({field, value},i) => {
-    const y = 23 + i * 46;
-    const target = count * 23;
-    return `<path d="M127 ${y} C158 ${y} 148 ${target} 180 ${target}" stroke="var(--wm-blue)" opacity=".6" stroke-width="1.5" fill="none"/>
-      <circle cx="127" cy="${y}" r="2.8" fill="var(--wm-blue)"/>
-      <text x="0" y="${y-4}">${textHTML(field.name)}</text>
-      <text x="0" y="${y+11}" class="wx-spot">${textHTML(value)} ${field.unit}</text>`;
-  }).join("");
-  return `<figure class="wx-chart">${caption}<svg class="wx-inputs" role="img" aria-label="${metric.name}的合成输入"
-    viewBox="0 0 300 ${46*count}">${graph}
-    <rect x="180" y="${count*23-20}" width="119" height="40" rx="8" fill="var(--wm-tint)"/>
-    <text class="wx-spot" x="239" y="${count*23+4}" text-anchor="middle">${textHTML(sample.shown)} ${metric.unit}</text>
-  </svg></figure>`;
 }
 
 function tableTrail(inputs) {
@@ -290,7 +194,7 @@ function tableTrail(inputs) {
     const {field,origin} = inputs.find(x => x.store === store);
     const table = store?.table || field.target;
     const key = store?.id || (field.metric ? "metric" : "price");
-    return codeBox(table) + `<p>${store?.locate || "用发布版本、指数身份与交易日匹配事实行。"}</p>
+    return codeBox(table) + `<p>${store.locate}</p>
       <div class="wx-foot">${jump(sourceURL(origin,"storage",key),"查看" + (store?.name || field.name) + "的存储关系")}</div>`;
   }).join("");
 }
@@ -300,7 +204,7 @@ function originalInputs(inputs) {
   return [...calls].map(call => {
     const group = inputs.filter(x => x.call === call);
     const origin = group[0].origin;
-    const request = call ? filled(origin,call.request) : "GET " + requestURL(origin);
+    const request = filled(origin,call.request);
     return codeBox(request) + information(group.map(({field,raw,value}) =>
       [jump(sourceURL(origin,"fields",field.id),field.name),`<code>${textHTML(raw)} = ${textHTML(value)}</code><br>${field.rule}${field.convert ? " " + field.convert : ""}`])) +
       `<div class="wx-foot">${jump(sourceURL(origin,"request",call?.id),"查看" + (call?.name || origin.title) + "示例")}</div>`;
@@ -334,7 +238,7 @@ function guideTrace(source, metric, sample) {
     ["table","db","violet","本地存储",first.store?.table || first.field.target,first.store?.tag || source.storageTag || "SQLite",links("store"),() =>
       `<p>${metric.storage || "从页面所选范围开始，按下列条件匹配记录。计算结果未必对应一列。"}</p>` + tableTrail(inputs)],
     ["evidence","filecheck","amber",source.local ? "核对依据" : "来源依据",owners.map(s=>s.title).join(" · "),
-      "核对顺序",links("store"),() => owners.map(s => `<p>${s.evidence || "按 row_provenance → source_observation → original_object 找到对应版本的原件与行号。"}</p>
+      "核对顺序",links("store"),() => owners.map(s => `<p>${s.evidence}</p>
         <div class="wx-foot">${jump(sourceURL(s,"flow"),s.title + " · 处理流程")}</div>`).join("")],
     ["original",source.local ? "console" : "exchange","blue",source.local ? "原始记录" : "原始字段",first.raw,
       source.local ? "本机" : "合成示例",links("call"),() => originalInputs(inputs) + drill]

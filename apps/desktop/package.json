@@ -4,13 +4,15 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "start": "node scripts/start_fixed.mjs",
-    "start:fixed": "node scripts/start_fixed.mjs",
-    "dev": "node scripts/start_fixed.mjs",
-    "frontend": "node scripts/frontend.mjs",
-    "backend": "../../python/.venv/bin/python -B ../../python/run_backend.py",
+    "start": "node scripts/start_web.mjs",
+    "start:fixed": "node scripts/start_web.mjs",
+    "dev": "node scripts/start_web.mjs",
+    "frontend": "vite",
+    "backend": "../../python/.venv/bin/python -B ../../python/run_web.py",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test:web": "node scripts/web.test.mjs"
   },
   "dependencies": {
     "echarts": "5.6.0",

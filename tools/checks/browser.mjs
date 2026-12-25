@@ -9,7 +9,8 @@ const map = loadMap();
 const link = linkChecker();
 const {hashes} = checkMap(map, link);
 const {chromium} = await import(pathToFileURL(join(process.env.WOLF_PLAYWRIGHT_MODULE, "index.mjs")).href);
-const browser = await chromium.launch({executablePath:process.env.WOLF_BROWSER_EXECUTABLE, chromiumSandbox:true});
+const browser = await chromium.launch({executablePath:process.env.WOLF_BROWSER_EXECUTABLE, chromiumSandbox:true,
+  args:["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
 try {
   const page = await browser.newPage({viewport:{width:1360, height:900}, colorScheme:"light"});
   page.setDefaultTimeout(5000);

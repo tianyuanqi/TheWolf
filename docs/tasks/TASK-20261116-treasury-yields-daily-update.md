@@ -1,6 +1,6 @@
 # 美债日常更新实施计划
 
-所属切片：STOCK-QUERY／DEFER-STOCK；前置为[已完成的本地接入](TASK-20261115-treasury-yields-storage.md)。本页约定范围及确认标准，当前授权、进度及未关闭问题只见[status](../status.md)。原件保留及备份机制改变按大任务检查，[独立检查](../Independent-Code-Review-Policy.md)须在首次真实删除前完成。
+所属切片：STOCK-QUERY／DEFER-STOCK；前置为[已完成的本地接入](TASK-20261115-treasury-yields-storage.md)。本页约定范围及确认标准，当前授权、进度及未关闭问题只见[status](../status.md)。原件保留及备份机制改变按大任务检查，[独立检查](../../AGENTS.md#任务分级)须在首次真实删除前完成。
 
 1. **已定参数与范围。** 每天北京时间08:00更新财政部10年、30年名义平价收益率；FRED每月核对一次；两源合计每个北京时间自然月最多60次请求。沿用[既有交付](../../.local-data/research/treasury-yields-20261115/work-promotion-20261116/delivery.md)定位的工作库及美国观察日口径，接续2026-11-13之后已发布的新观察日；每轮截止不晚于运行时美国当地日期，取得时间据实记录。旧任务110/110次封存，不清零；新额度从实际启用后的请求计起。
 

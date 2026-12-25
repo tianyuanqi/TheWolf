@@ -1,5 +1,5 @@
 /** 文档检查不打开外部地址。离线页片段按地图清单核对，不能用“文件存在”代替。 */
-import { existsSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { posix as path } from "node:path";
 import { checkMap, loadMap, localFile, mapFile, read, requireItem } from "./map.mjs";
 
@@ -65,8 +65,8 @@ export function linkChecker() {
   };
 }
 
-/** 核对现行文档和本次改动的历史页，避免每次扫描全部历史记录。 */
-export function checkDocs(changed = []) {
+/** 核对现行文档。归档和往期任务保留原文，链接按当时版本追溯。 */
+export function checkDocs() {
   const map = loadMap();
   const checkLink = linkChecker();
   let links = 0;
@@ -74,8 +74,8 @@ export function checkDocs(changed = []) {
     if (checkLink(file, href, ids)) links++;
   };
   const {hashes, tests, code} = checkMap(map, link);
-  const documents = new Set(["AGENTS.md", "README.md", ...readdirSync("docs").filter(n => n.endsWith(".md"))
-    .map(name => "docs/" + name), ...changed.filter(f => /^(docs|design)\/.*\.md$/.test(f) && existsSync(f))]);
+  const documents = ["AGENTS.md", "README.md", "design/README.md",
+    ...readdirSync("docs").filter(name => name.endsWith(".md")).map(name => "docs/" + name)];
   for (const file of documents) {
     const text = read(localFile(file)).replace(/^```.*?^```[ \t]*$/gms, "");
     if (file === "docs/Acceptance-Checklist.md") checkAcceptance(map, text);

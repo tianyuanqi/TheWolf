@@ -1,100 +1,25 @@
-# TheWolf 功能结构
+# 四页功能结构
 
-2026-11-17 初稿经审阅，11-30 更新个股范围，12-08 补入单只 ETF，12-16 按四个正式页面校对。本文说明功能边界和入口。产品要求见 [PRD](PRD-V0.1.md)，来源限制见[取数规范与数据源清单](Data-Sources-V0.1.md)，当前授权、进度与验收见[项目状态](status.md)。
+2026-12-26 修订（R5）。[启动方法](../README.md#启动) · [产品需求](PRD-V0.1.md) · [验收清单](Acceptance-Checklist.md) · [清理前正文](archive/r5-20261226/Functional-Structure.md.txt)
 
-## 正式页面速查
+[工作台](../apps/desktop/src/App.tsx)共用[本地接口](../apps/desktop/src/web/client.ts)和[任务条](../apps/desktop/src/web/Jobs.tsx)。打开页面、切换标的和预览不访问外部来源。选中标的会保存最近浏览记录。取目录、下载、更新、加载报告和重试由用户发起。
 
-| 入口 | 可以查看或操作什么 | 相关文档 |
+| 页面 | 可以做什么 | 代码与计算 |
 |---|---|---|
-| 市场研究 → [行情总览](Project-Map/index.html#overview/index) | 四指数日 K 和量额、周期与均线、三市成交额、按缺项更新 | [指数接口和时间](Update-Mechanism/index.html#index) |
-| 市场研究 → [大资金动向](Project-Map/index.html#fund-flows/flow) | 观察池、成员走势、净申赎估算、机构持仓、事件与折算 | [单只和全池对照](Metric-Comparison/index.html#flow) |
-| 市场研究 → [标的查询](Project-Map/index.html#stock-query/search) | 股票和 ETF 共用搜索、自选及下载入口，详情按种类展示 | [市值排查](Troubleshooting.md#capital) · [基金更新](Update-Mechanism/index.html#etf) |
-| 工作台 → [数据控制台](Project-Map/index.html#data-console/inventory) | 盘点、预览、历史补缺、额度、记录与重试 | [控制台验收](Acceptance-Checklist.md#console) |
+| [行情总览](Project-Map/index.html#overview/index) | 查看四指数日、周、月 K 线和均线，切换副图，查看沪深北 A 股成交额。手动更新时按指数或市场补缺 | [总览页面](../apps/desktop/src/web/Overview.tsx) · [总览服务](../python/src/pmi/services/overview.py) |
+| [大资金动向](Project-Map/index.html#fund-flows/flow) | 可在更新目录前更新四只核心 ETF。查看单只走势、份额、申赎有效小计和折算依据。机构持仓另点“加载报告” | [观察池页面](../apps/desktop/src/web/Flows.tsx) · [ETF 服务](../python/src/pmi/services/etf.py) |
+| [标的查询](Project-Map/index.html#stock-query/search) | 更新沪深股票与 ETF 目录，按代码、名称或拼音缩写搜索，管理自选，查看最近浏览，下载或更新单只标的 | [查询入口](../apps/desktop/src/web/Lookup.tsx) · [目录服务](../python/src/pmi/services/catalog.py) |
+| [数据控制台](Project-Map/index.html#data-console/inventory) | 查覆盖日期、缺口、额度与更新记录。单行更新近期资料，批量或历史补缺先看预览再确认。设置 3、5 或 10 年范围 | [控制台页面](../apps/desktop/src/web/Console.tsx) · [盘点服务](../python/src/pmi/services/console.py) |
 
-[项目地图](Project-Map/index.html)按页面组织功能说明、数据流程、来源详情和指标溯源。下文另列后台能力与设计稿。已接入来源只覆盖对应的资料范围，许可和额外取数仍按原有约束执行。
+## 标的详情
 
-## 1. 行情总览观察
+- [个股](../apps/desktop/src/web/Stock.tsx)默认取不复权日线和股本，可选财务四表与分红、经营分析、行业对比。[市值与估值](../python/src/pmi/services/stock.py)和[财务指标](../python/src/pmi/services/finance.py)由本地服务计算。北交所个股下载暂关，三市日报照常包含适用日期的北交所成交额。
+- [ETF](../apps/desktop/src/web/Etf.tsx)日常更新场内行情、份额、净值和档案。公告与定期报告独立加载。查询范围覆盖目录内的沪深 ETF，观察池固定为 510050、510300、510500、512100，共用同一份日值。
 
-可查看上证指数、深证成指、创业板指、科创50 的日四价与固定版本走势，切换日、周、月 K 线、八档均线（默认 5、10、20、30、250）和指数量额，查看沪深北三市成交额、区间观察及来源与版本说明。应有分项缺失时不算完整合计，缺数不填零。价格显示两位，官方原精度参与计算。指数日 K 页列出四个指数的首次和增量接口，指数量额并入同页。历史年限默认 3 年，可设为 5 年或 10 年。按缺项更新见[需求 §2](PRD-V0.1.md#2-当前交付范围)，实际验证范围见[项目状态](status.md)。
+## 一笔更新怎样完成
 
-原有总览及北交所扩展已经用户验收。统一存储与加载性能 11-10 用户验收通过，首页完整可见门槛 ≤2.1 秒。沪深300、中证1000 仅有身份／价格适配登记，清单状态为待核，不承诺当前完整走势。旧沪深300／002245 专用切片已退役。原验收时量额采用已批准的官方单源，独立核对未验证，许可事项 L1—L3 待核。现行指数来源、补充量额和许可限制见下方取数清单。
+1. [本地路由](../python/src/pmi/web/__init__.py)受理后返回记录号。服务按年限、交易日历与已存资料[查缺](../python/src/pmi/services/planning.py)，单个工作线程依次执行。
+2. 可在顶部任务条或“数据控制台 → 更新记录”看进度、取消或重试。运行中取消会等在途请求处理完。主源成功的资料可直接查看。
+3. 重启可复用资料与记录，中断任务等手动重试。看不懂空白或失败时，按[排查说明](Troubleshooting.md)查分项原因。
 
-对应页面：正式页 `apps/desktop` 行情总览；设计稿 `design/market/overview.html`。设计模块中市场概况 `.01` 为定稿，指数 K 线 `.02`、全市场成交额 `.03` 因统一均线曾退回草稿——设计稿状态不否定正式总览已验收。
-
-文档入口：[PRD §2–3](PRD-V0.1.md)、[指数与成交额取数清单](Data-Sources-V0.1.md#数据源清单)、[数据模型](Data-Model-V0.1.md)、[status 行情总览／存储行](status.md)。
-
-## 2. 大资金动向（ETF 净申赎与机构持仓）
-
-能观察：由配置决定的四只观察池（510300、510050、510500、512100）按当前池事后回算。包括观察范围与版本标识；当日及近 5／20 日净申赎摘要（页面另有 60 日累计与 5／20／60 日单只净流入小字）；默认 60 日、可选 20／60／120／260 日的日度金额柱与区间累计；当日状态及 C1／C2 实际值（参数只读）；单只上图总份额／收盘价双轴、下图份额增减或成交额，以及总份额、份额日变化、同日 NAV、资金净流入；右侧观察池成员三列（ETF／跟踪指数、机构持仓占比、机构份额较上期变化）与圆环；事件时间线、折算标记与可定位证据；数据时点、来源与版本。金额属于 ETF 或观察池的份额变化估算，不能称为机构实际买卖或现金净流入。红增绿减，缺失与零值分开。
-
-**当前读取方式。** 观察池和单只 ETF 查询可共用本地日值。观察池还要核对有效成员、相邻交易日、同日净值和折算依据。单只页允许标明暂估或有效日小计，观察池完整合计另行判断。查看[有效成员和启用成员的区别](Metric-Comparison/index.html#members)、[折算核验及窗口实测](status.md#etf-share-replay-20261216)。C1、C2 参数待本人确认，股东持股明细 `.15` 暂缓，保留旧入口和弹窗。
-
-**原交付记录。** 首只基金 11-10 用户验收通过。`.09` 观察池成员 11-15 本人验收并标记已开发。D1—D5 增量和加载优化 11-17 用户验收通过。当批四只资料截至 11-13，有效 4／4，自然日启用且不倒签。该日指数和市场成交额背景缺失，保留原结果。当批取数已结束，当时授权仅分别本地提交，暂不合并或推送。后续进展以[当前状态](status.md)为准。
-
-对应页面为[大资金动向](Project-Map/index.html#fund-flows/flow)（`EtfFlowPage`）。设计稿 `design/market/fund-flows.html`。设计模块 `.01／.06／.07／.08／.10／.13／.14` 为定稿，`.09` 已开发，`.15` 为草稿。设计稿始终使用假数据；正式开发依据为 [11-14 定稿包](../design/versions/fund-flows-20261114.zip)，其中 `.09` 以 [11-15 成员确认包](../design/versions/fund-flows-members-20261115.zip) 为准。
-
-文档入口：[ETF 需求附件](tasks/ETF-Requirements-Draft-20261105.md)、[PRD §3](PRD-V0.1.md)、[取数清单 R9a–d、R10a–c、R11、R12](Data-Sources-V0.1.md#数据源清单)、[status 大资金动向／ETF 持仓设计稿行](status.md)、[TASK-20261111](tasks/TASK-20261111-etf-flow-design-update.md)。
-
-## 3. 美债收益率本地事实与日常更新
-
-能观察：已入库的美国 10 年、30 年名义平价收益率日度事实（年化百分数、两位）；30 年停发期留空，不补主源；FRED 仅核对新增日期，估算值与预期差异单列，不因该项使对账失败。历史回补约 1990-01-02—2026-11-13 共 18,446 条；11 月原交付记录中的日更截至 11-16。62 日缺行及 1994-04-01 已知有上午交易但来源缺值已由本人接受列清单、不造行不补值。正式详情页未交付，不能在产品里当作已上线的观察页。
-
-历史交付中，本地存储和接入技术完成（自检通过／独审通过），已写入工作库，最终用户验收未记录。11 月当时已恢复调度，FRED 切换边界为 11-16，该轮新增请求 0 次，11 月记录为 6／60 次。上述数字仅说明当批结果。当前任务条件见[美债日更与 FRED 核对](Update-Mechanism/index.html#treasury)，实际回执和未核事项见[当前状态](status.md#open-issues)。
-
-对应页面：无正式详情页，也无对应设计稿页面。能力在本地工作库、日更调度与交付记录中，不在 App 路由里。
-
-文档入口：[PRD §4](PRD-V0.1.md)、[取数清单 R8a/b](Data-Sources-V0.1.md#数据源清单)、[TASK-20261115](tasks/TASK-20261115-treasury-yields-storage.md)、[TASK-20261116](tasks/TASK-20261116-treasury-yields-daily-update.md)、[美债未核事项](status.md#open-issues)、[架构中的 treasury-yields 域](Architecture-V0.1.md)。
-
-## 4. 标的查询
-
-### 个股
-
-正式入口为“市场研究 → 标的查询”。可从沪、深、北交易所普通 A 股目录搜索公司，加入自选或点击下载。完成后页面自动刷新，从本地 SQLite 展示走势概览、经营分析、行业对比、财务趋势和估值参考，缺项显示原因。交易所提供目录和行情，财务采用结构化接口，行业对比沿用同花顺 F10，财报保留披露链接。[数据来源](Data-Sources-V0.1.md#stock-query-page-sources)
-
-三家样本在隔离库验证了下载及自动刷新，仍有历史财务和经营分项缺口。[固定 15 只随机验收](tasks/ACCEPTANCE-20261209-stock-etf-availability.md#random-remediation)记录正常 0 只、部分可用 5 只、不通过 10 只。12-10 本人另试五只后认可为本地开发基线，原随机验收结论保留。[验收范围](tasks/TASK-20261118-stock-query-development.md#stock-query-structured-download-acceptance) · [个股当前状态](status.md#stock-query-open-decisions) · [详情定稿](../design/versions/stock-query-detail-20261121.zip)
-
-### 沪深场内 ETF
-
-股票和 ETF 共用搜索、自选和最近浏览。从本地目录选中一只 ETF 后，右侧可查看行情概览、投资组合、跟踪表现、持有人与公告、基金档案。首次下载、手动更新和盘后更新登记均针对所选基金。行情卡下可按日期翻看历史净值和估算，展开「同步记录与历史覆盖」可查下载结果和缺项。[单只 ETF 的来源与字段](Data-Model-V0.1.md#etf-query-data) · [正式页](http://127.0.0.1:5173/?etf=510300) · [单只下载与增量更新](PRD-V0.1.md#stock-query-etf-download) · [验收进度](status.md#stock-query-etf-current)
-
-## 工作台—数据控制台
-
-从侧栏「工作台 → 数据控制台」查看本机股票和 ETF 缓存、已知待补日期及报告期、麦蕊逐证书额度。单只和批量更新先预览，从更新记录可按原证书重试仍可执行的未完成项。[盘点和重试条件](Update-Mechanism/index.html#console) · [正式页面](http://127.0.0.1:5173/?page=data-console) · [产品需求与验收标准](PRD-V0.1.md#data-console)
-
-## 5. 仅有设计稿、尚无正式交付的栏目
-
-以下栏目的假数据 HTML 原型仍为草稿。
-
-- 量价分析（`design/market/volume-price.html`，`.01—.05`）：四指数量价草稿，含同范围成交额、相对强度、涨跌分布、趋势与逐日对照。
-- 题材概念（`design/market/themes.html`，`.01—.03`）。
-- 大事新闻（`design/market/news.html`，`.01—.03`）。
-- 持仓总览、买入理由与假设记录、复核清单（`design/decision/` 下三页，各 `.01—.03`）。
-
-文档入口：[设计稿规则](../design/README.md)、[共用导航说明](../design/shared/navigation.md)、[CHANGELOG](../design/CHANGELOG.md)。
-
-## 6. 后续标的查询与暂缓来源
-
-黄金、石油、美债等其他品种的查询页留待以后。§3 记录已接入的美债数据基础。
-
-黄金 T+D、白银 T+D、布伦特、美元指数 DXY、美元／离岸人民币（清单 R13—R17）均为暂缓：已有调研或少量样本，主源未确认，付费方案已排除，不能自动恢复或列为可用候选。股东持股明细新增范围（R12）同样暂缓。
-
-文档入口：[取数清单相应行](Data-Sources-V0.1.md#数据源清单)、[status 未关闭问题](status.md)、[七品种调研](tasks/TASK-20261115-stock-query-data-sources.md)（仅历史证据）、[PRD标的查询范围](PRD-V0.1.md#stock-query-requirements)。
-
-## 跨页面共享能力
-
-- **导航与入口。** 设计稿侧栏保留市场研究六项、持仓与决策三项，并在底部提供「数据控制台」。共用导航仍为草稿，可从离线首页进入各栏目。[离线首页](../design/index.html) · [共用导航说明](../design/shared/navigation.md)
-- **图表**：正式前端用 ECharts。总览承担 K 线、均线与量额图；大资金动向承担净申赎趋势、份额／价格双轴、圆环与事件标记。派生指标（涨跌幅、均线、周月 K、净申赎等）由后端按固定输入现算，前端不计算金融比率。
-- **主题与展示约束**：正式总览已交付明暗主题与桌面窄窗口。设计稿要求两套主题均可用；A 股涨跌红涨绿跌，ETF 份额变化红增绿减，红绿不作装饰色。
-- **取数规范**：所有外部数据以 [Data-Sources-V0.1.md](Data-Sources-V0.1.md) 为唯一清单与流程；主源／核对源／四种状态只在该文件维护。2026-11-17 规范整理为技术完成（自检通过），授权仅整理文档，未扩品种或换源。
-- **存储、版本与证据**：单一 SQLite 工作库；页面在只读事务内固定发布版本；原件按内容去重，查看证据时核验指纹。缺数不填零；更换数据范围不能冒充原结果。11-10 用户验收通过。清理周期尚未批准，不自动压缩或删除。
-- **更新、预算与操作记录**。总览、单只下载与控制台各自显示进度或回执。具体触发、等待、停机和预算规则见[数据更新机制](Update-Mechanism/index.html)。关键校验由本地服务执行，浏览器不采集、不直连库。产品内不接入 AI，不输出交易建议。
-- **日常启动**：固定 5173 查看当前工作区，11-17 用户验收通过（日常启动、退出后重开、端口占用提示）。命令见 [README](../README.md)。
-
-## 读此结构图时需一并看见的边界
-
-- 已接入行的许可待核（L1—L3、L6 等）仍然存在，不能用既有成功调用解除。
-- ETF 异常参数未确认；`.15` 暂缓；市场背景缺失需如实显示。
-- 美债无详情页，旧接入最终用户验收未记录；新增区间实际取数与长期可用性未验证。
-- 固定 15 只随机验收已经执行，原结果未通过。后续本地开发基线的认可范围与原随机验收分别记录。仅有设计稿的栏目仍处于原型阶段。
-
-下一步见[项目状态](status.md)。本文不启动补查、恢复暂缓品种或新增取数。
+[项目地图](Project-Map/index.html) · [系统架构图](System-Architecture/index.html) · [更新机制](Update-Mechanism/index.html) · [指标对照](Metric-Comparison/index.html)
