@@ -6,9 +6,9 @@
 
 ## 最小必读入口
 
-- 开工先看[协作规则](AGENTS.md)和[本次范围](docs/status.md)，旧决定按需查[历史](docs/status.md#timeline)。按[自主边界](AGENTS.md#自主边界)执行，推送、切换 GitHub 默认分支和删除分支均须本人明确授权。
-- 涉及产品或金融行为，再看 [PRD §1–3](docs/PRD-V0.1.md) 和[业务约束](docs/Business-Constraints.md)。涉及外部数据的开发或更新，先查[取数规范](docs/Data-Sources-V0.1.md#取数规范)和[来源清单](docs/Data-Sources-V0.1.md#数据源清单)。
-- HTTP 结构只编辑 [OpenAPI 契约](contracts/openapi.yaml)，禁止手改生成物。源码测试和合成夹具纳入版本管理。审查报告、截图、日志、来源原件、真实数据和私有配置仅在本地保全，不纳入发布内容。
+- 开工先看[协作规则与 8 条工程底线](AGENTS.md)和[当前状态](docs/status.md)。按[自主边界](AGENTS.md#自主边界)执行，推送、合并主分支和删分支均须本人明确授权。
+- 涉及产品或金融行为，查 [PRD](docs/PRD-V0.1.md) 和[业务约束](docs/Business-Constraints.md)。涉及外部数据，查[麦蕊优先数据源总表](docs/Data-Sources-V0.1.md#数据源清单)。
+- 方案 1 阶段由本地 FastAPI/Pydantic 定义接口并自动导出精简 OpenAPI 与 TS 类型，禁止手改生成物；旧版手写契约与历史规则快照见[归档说明](docs/archive/rules-20261225/README.md)。源码与合成夹具纳入版本管理，审查报告、截图、日志、原件、真实数据和私有配置仅在本地保全。
 
 <a id="固定验收与日常入口"></a>
 
@@ -70,8 +70,8 @@
 | 来源是否准入，当前授权到哪一步 | [来源唯一清单](docs/Data-Sources-V0.1.md#数据源清单) · [进度与未关闭问题](docs/status.md#open-issues) |
 | 如何启动、排错或对照设计稿 | [热更新](#热更新) · [配置示例](#启动配置和旧入口) · [页面与设计稿对照](#页面与设计稿对照) |
 | 如何更新本地资料 | [历史年限](#配置历史下载年限) · [总览更新](#行情总览手动更新) · [盘后补数](#指数日-k-盘后补数) · [股票和 ETF](#标的查询) · [数据控制台](#数据控制台与麦蕊证书) |
-| 如何维护美债或恢复数据 | [美债日更](#美债日常更新) · [历史导入](#美债本地接入与手动增量) · [备份与恢复](#基线与恢复) |
-| 如何开发和交接 | [架构](docs/Architecture-V0.1.md) · [任务树](docs/Roadmap-Tree.md) · [编码规范](docs/Coding-Standards.md) · [任务流程](docs/Task-Workflow.md) · [独审规范](docs/Independent-Code-Review-Policy.md) |
+| 如何维护美债或恢复数据 | 美债已停用待 R5 退役（旧说明：[美债日更](#美债日常更新) · [历史导入](#美债本地接入与手动增量)）· [备份与恢复](#基线与恢复) |
+| 如何开发、交接与查旧规则 | [架构](docs/Architecture-V0.1.md) · [路线图](docs/Roadmap-Tree.md) · [编码规范](docs/Coding-Standards.md) · [协作规则/独审/交接](AGENTS.md) · [2026-12-25 规则归档](docs/archive/rules-20261225/README.md) |
 
 地图维护按[协作规则](AGENTS.md#默认做法)执行。[功能](docs/Project-Map/data/features.js)里的 `tests`、`alsoCheck` 仅供查阅。更改编号或规则时，对照[来源](docs/Project-Map/data/sources.js)、[指标](docs/Project-Map/data/metrics.js)和[实现依据](docs/Project-Map/assets/links.js)，核对相关验收场景、指标对照、更新时间、异常和架构关系。
 
