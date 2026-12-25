@@ -182,7 +182,7 @@ class Funds(Isolated):
         self.assertEqual(row.inputs["unit_nav"].source, "mairui.jj.lsjz")
         self.assertEqual(row.inputs["cumulative_nav"].source, "huatai_pb.nav")
 
-    def test_manual_retry_primary_after_manager_filled_days(self):
+    def test_retry_reuses_manager_values_after_restart_without_charging_again(self):
         self.responses["mairui.jj.jjgk"] = dict(glr="华泰柏瑞基金")
         self.responses["mairui.jj.lsjz"] = TimeoutError()
         self.responses["huatai_pb.nav"] = lambda req: dict(
@@ -191,12 +191,45 @@ class Funds(Isolated):
         failed = self.app.update(ETF)
         self.assertEqual(self.app.etf_detail(ETF)["rows"][-1].unit_nav, Decimal("1.98"))
         self.assertIn("超时", failed.reason)
+        used = sum(b.used for b in self.app.balances())
+        self.calls.clear()
+        reopened = self.start()
+        done = reopened.retry(failed.job_id)
+        self.assertEqual((done.status, done.retryable, done.completed), ("succeeded", False, done.total))
+        self.assertFalse(self.calls)
+        self.assertEqual(done.sent_requests, failed.sent_requests)
+        self.assertEqual(sum(b.used for b in reopened.balances()), used)
+        self.assertEqual(reopened.etf_detail(ETF)["rows"][-1].unit_nav, Decimal("1.98"))
+        last = reopened.details(failed.job_id)[-1]
+        self.assertEqual((last["status"], last["sent_requests"]), ("no_change", 0))
+        self.assertEqual(reopened.inventory().pending, 0)
+
+    def test_retry_only_requests_dates_missing_either_nav_field(self):
+        self.at += timedelta(days=2)
+        last = self.at.date()
+        self.responses["mairui.jj.jjgk"] = dict(glr="华泰柏瑞基金")
+        self.responses["mairui.jj.lsjz"] = TimeoutError()
+
+        def manager(req):
+            stamp = req.params["date"]
+            row = dict(fundcode=ETF[:6], date=stamp, netvalue="1.98", totalnetvalue=3)
+            if stamp == str(B):
+                del row["totalnetvalue"]
+            if stamp == str(last):
+                del row["netvalue"]
+            return dict(totalCount=1, totalPage=1, isHb=False, currentPage=1, dataList=[row])
+
+        self.responses["huatai_pb.nav"] = manager
+        failed = self.app.update(ETF)
+        self.assertTrue(failed.retryable)
         self.calls.clear()
         del self.responses["mairui.jj.lsjz"]
-        self.assertEqual(self.app.retry(failed.job_id).status, "succeeded")
-        self.assertEqual(self.sources, ["mairui.jj.lsjz"])
-        self.assertEqual(self.app.etf_detail(ETF)["rows"][-1].unit_nav, 2)
-        self.assertEqual(self.app.details(failed.job_id)[-1]["bypass_failure_cache"], 1)
+        done = self.app.retry(failed.job_id)
+        self.assertEqual((done.status, done.retryable), ("succeeded", False))
+        self.assertEqual(self.sources, ["mairui.jj.lsjz"] * 2)
+        self.assertEqual([r[2] for r in self.calls], [dict(start=str(d), end=str(d)) for d in (B, last)])
+        self.assertEqual(done.sent_requests - failed.sent_requests, 2)
+        self.assertEqual(self.app.inventory().pending, 0)
 
     def test_report_failure_retry_and_holder_merging(self):
         self.app.update(CORE)

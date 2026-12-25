@@ -755,10 +755,10 @@ registerSource({
   calls:[
     example("members","三级行业名单","GET https://basic.10jqka.com.cn/000001/field.html",
       peerTable,
-      "按代表股核实页面标题及三级行业表。名称、行业、表期与目录身份分别留存。",["peerMember","peerJob"]),
+      "优先按 UTF-8 解码并去掉开头的 BOM，解码失败时按 GB18030 读取，兼容 GBK。核实标题中的证券代码及三级行业表。",["sourceIndustry","sourceHttp"]),
     ...peerFields.map(([key,name,channel,unit,value])=>example(key,name,"GET https://basic.10jqka.com.cn/basicapi/index/industry/detail?code=000001&index="+key+"&source="+channel,
       peerResponse(key,channel,unit,value),
-      "按代表股和一个指标返回整个行业。示例保留 5 名成员，rank.that 与明细本股的读数和排名必须一致。",["peerInput","peerJob"])),
+      "Referer 与该证券的 field.html 地址相同。每次返回一项指标的同行数据，rank.that 与明细本股的读数和排名必须一致。",["sourcePeers","sourceIndustry"])),
     example("job","同行任务状态","POST /api/securities/000001.SZ/update\n{\"peers\":true}",
       '{"requested_id":"000001.SZ","as_of":"2026-12-14","enabled":true,"active":{{active}},"note":"正在获取同花顺 F10 同行数据","request_id":"demo-peer-1"}',
       "点击获取时提交一次。页面可见时读取本地状态，任务进行中每隔 1.6 秒再查，结束后刷新资料。轮询只查本地，不计作同花顺请求。",["peerCheck","peerClient","peerStatus"])
@@ -772,7 +772,7 @@ registerSource({
     column("active","同行任务进行中","active",true,"","job","task","先核对 requested_id。只有状态为 loading 且未过期才算进行中。enabled 决定能否发起，active 只说明任务状态，不能据此判定资料齐全。")
   ],
   policy:[["范围","每次取一份成员页或一个指标的行业全表。三项行情和三项财务分批保存，符合条件可复用同业资料。"],
-    ["频率","同站串行，读取器单份上限 8 MiB。已有名单满足条件且核对距今不超过 7 天可复用；主动刷新或名单变化另核。"],...stockFailures],
+    ["传输","请求指定 identity。若收到 gzip，先核对传输长度，再限量解压。传输正文和解压结果各限 16 MiB，损坏、截断或超限的响应不入库。"],...stockFailures],
   trial:{label:"首次获取同一只代表股的完整行业资料",cases:[["全缺",7,"名单 1 份 + 行情 3 份 + 财务 3 份。"],["只补行情",3,"名单和财务已核实，仅补 3 项当日行情。"],["均复用",0,"不需要另取行业输入。"]],note:"不含重试和本股独立财报。"},
   stores:[
     stockRecord("members","行业与名单","f10-industry:{证券} → f10-members:{行业}","按三级行业定位成员名单、来源与观察日。",["peerMember","peerJob"]),
@@ -1083,7 +1083,7 @@ fundSource({
     column("product","产品编号","产品页 product_id","123456","","js","mapping","同一产品页必须唯一指向目标代码，内部编号应为数字。已存对应关系不符时重新核对。")
   ],stores:[fundNavRecord,
     record("mapping","产品映射","etf_report_fact","按产品页与场内代码核对嘉实产品编号。",["sourceManagers"])],
-  policy:[["来源顺序","麦蕊优先，已齐零请求。四家管理人只补主源缺项。"],...fundRetry],
+  policy:[["来源顺序","麦蕊优先，四家管理人只补主源缺项。重试原失败区间时按日期核对两项净值，主辅源合计已齐的日期跳过，仍有缺项的连续交易日分段补取。"],...fundRetry],
   flow:[
     step("request","查缺后取麦蕊净值","send","先校验和保存主源，按当前基金档案判断管理人补缺。",["r3Plan","sourceNav"],exception("retry","管理人失败","保留已取得的净值，失败项可重试。",["sourceManagers","r3Retry"])),
     step("check","日期与币种","calendar","沪深基金缺原始币种时读取默认人民币，明确不同币种不得拼接。",["sourceNav","r3Daily"]),

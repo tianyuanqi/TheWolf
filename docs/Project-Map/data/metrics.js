@@ -299,9 +299,9 @@ readings("etf-quotes","stock-query/etf-quotes",etfApi,fundQuotePath,[
   ["fund-sz-volume","深市成交量","rows[i].volume","szVolume","万份","本表万份先还原为份。示例在图中再次按万份缩放。",noQuote],
   ["fund-sz-amount","深市成交额","rows[i].amount","szAmount","万元","本表万元先还原为元，再按页面量级显示。",noQuote]
 ]);
-readings("etf-nav","stock-query/etf-quotes",etfApi,["webFund","sourceNav","r3Daily"],[
+readings("etf-nav","stock-query/etf-quotes",etfApi,["webFund","sourceNav","r3Daily","r3Plan","r3Retry"],[
   ["fund-nav","单位净值","rows[].unit_nav","nav","元/份","同日麦蕊净值优先，按字段补缺。","缺值留空，盘中参考净值不能代替日终净值。",null,4],
-  ["fund-cumulative","累计净值","rows[].cumulative_nav","cumulative","元/份","读取来源披露值。","未披露留空。",null,4],
+  ["fund-cumulative","累计净值","rows[].cumulative_nav","cumulative","元/份","按归属日单独核对累计净值，管理人补齐的值也计入本地覆盖。","未披露留空。",null,4],
   ...[["js","嘉实"],["hx","华夏"],["south","南方"]].map(([key,name])=>
     ["fund-nav-"+key,name+"净值","rows[].unit_nav",key,"元/份","麦蕊缺项时可采用同日"+name+"净值。","补缺失败不影响已取得的其他数据。",null,4])
 ]);

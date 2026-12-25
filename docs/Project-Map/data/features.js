@@ -280,13 +280,13 @@ const featureList = [
         },
         {
           "id": "peers", "name": "行业对比", "icon": "flow",
-          "tests": ["test_services_stock.py", "test_sources_supplements.py", "test_web.py", "web.test.mjs"],
+          "tests": ["test_services_stock.py", "test_sources_supplements.py", "test_sources.py", "test_web.py", "web.test.mjs"],
           "alsoCheck": ["stock-query/valuation", "stock-query/download"],
           "guide": {
             "focus": "peer-market_value",
             "lead": "用同花顺 F10 的三级行业名单和六张指标表做对比。行情看同一交易日，财务看同一报告期。名次和中位数也取对应批次的原值。",
             "rows": [
-              ["同行范围", "peers", ["members", "job"], "核对本股、三级行业和成员。同行业可以复用已核实的完整批次。"],
+              ["同行范围", "peers", ["members", "job"], "从同花顺 field.html 核对本股、三级行业和成员。同行指标请求引用同一页。"],
               ["行情指标", "peers", ["market_value", "change_rate_5_days", "pe_ttm"], "保留来源的行情日期和数值。这里的市值与个股页头的本地计算分开。"],
               ["财务指标", "peers", ["operating_income_total", "parent_holder_net_profit", "index_weighted_avg_roe"], "保留财务表的原报告期、单位和范围，不与其他期的同行拼表。"]
             ],
@@ -368,7 +368,7 @@ const featureList = [
             "rows": [
               ["沪市场内价", "etf-quotes", ["sh"], "首次按全窗口请求，保存有效行，再倒序补连续缺口，每批最多 60 个交易日。后续只查缺口。"],
               ["深市场内价", "etf-quotes", ["sz", "archive"], "按基金栏回包保存和复用归档分界。分界日及以前逐日查，之后每组最多 5 个自然日。分页中断只续缺页。"],
-              ["单位净值", "etf-nav", ["primary", "ht", "south", "hx", "js"], "麦蕊净值优先，管理人仅补缺。"],
+              ["单位净值", "etf-nav", ["primary", "ht", "south", "hx", "js"], "麦蕊净值优先，管理人仅补缺。单位和累计净值已齐的日期，重试时不再向麦蕊请求。"],
               ["基金规模", "etf-shares", ["today", "sz", "scale"], "同日份额 × 单位净值得到估算规模。上交所披露的规模单列。"]
             ],
             "rules": ["净值日期和币种怎样对齐", "etf-nav", "check", "read"],

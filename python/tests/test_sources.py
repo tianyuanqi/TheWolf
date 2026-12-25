@@ -1,5 +1,6 @@
 """纯合成响应。每条测试从独立临时空库开始，不启动服务。"""
 
+import gzip
 import json
 import sqlite3
 import tempfile
@@ -295,6 +296,39 @@ class RequestHandling(SourceCase):
     @staticmethod
     def send(req, alias):
         return https(req, alias, credential=lambda _: "synthetic")
+
+    @patch("pmi.sources.core.HTTPSConnection")
+    def test_gzip_checks_wire_length_then_limits_decoded_body(self, connection):
+        req = mairui.catalog("stock")
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        headers = {"Content-Encoding": "GZip"}
+        response.getheader.side_effect = headers.get
+        body = b'[{"dm":"000012.SZ","mc":"test"}]' + b" " * 4096
+        compressed = gzip.compress(body)
+        response.read.return_value = compressed
+        headers["Content-Length"] = str(len(compressed) + 1)
+        wrong = run(self.root, req, self.send, certificates=CERTS)
+        self.assertIn("Content-Length", wrong.reason)
+        del headers["Content-Length"]
+        for broken in (compressed[:-1], b"bad gzip", compressed[:-8] + b"0" * 8):
+            response.read.return_value = broken
+            failed = run(self.root, req, self.send, certificates=CERTS)
+            self.assertIn("gzip", failed.reason)
+        with patch.object(core, "MAX_RESPONSE_BYTES", len(body)):
+            for oversized in (gzip.compress(body + b" "), compressed + gzip.compress(b" ")):
+                response.read.return_value = oversized
+                failed = run(self.root, req, self.send, certificates=CERTS)
+                self.assertIn("上限", failed.reason)
+            self.assertFalse(self.rows("original_object"))
+            self.assertFalse(self.rows("stock_catalog"))
+            response.read.return_value = compressed
+            headers["Content-Length"] = str(len(compressed))
+            result = run(self.root, req, self.send, certificates=CERTS)
+        self.assertEqual(result.status, "succeeded")
+        self.assertEqual(connection.return_value.request.call_args.args[3]["Accept-Encoding"], "identity")
+        with read(self.root) as db:
+            self.assertEqual(read_original(db, 1), body)
 
     @patch("pmi.sources.core.HTTPSConnection")
     def test_length_and_bounded_reads(self, connection):

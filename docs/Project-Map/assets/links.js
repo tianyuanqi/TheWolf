@@ -59,6 +59,7 @@ const evidenceFiles = {
   sourceNotices: ["sources/disclosures.py","def notices("],
   sourceConversion: ["sources/disclosures.py","def conversion("],
   sourceBusiness: ["sources/f10.py","def business("],
+  sourceIndustry: ["sources/f10.py","def industry("],
   sourcePeers: ["sources/f10.py","def peers("],
   storeSchema: ["store/schema.py","SCHEMA ="],
   storeOriginal: ["store/originals.py","def save_original("],

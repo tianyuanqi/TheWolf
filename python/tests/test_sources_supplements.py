@@ -141,6 +141,20 @@ class ExchangeTests(SourceCase):
 
 
 class F10Tests(SourceCase):
+    def test_industry_url_encodings_and_peer_referer(self):
+        req = f10.industry(SID)
+        self.assertEqual(req.url, "https://basic.10jqka.com.cn/000012/field.html")
+        self.assertEqual(f10.peers(SID, "丙", "market_value").referer, req.url)
+        html = """<title>合成(000012)</title><p class="threecate">三级行业分类：甲--乙--丙（共1家）</p>
+        <table id="hy3_table_1"><tr><td>000012</td></tr></table>"""
+        for encoding in ("utf-8-sig", "gbk", "gb18030"):
+            with self.subTest(encoding=encoding):
+                page = html.replace("甲", "𠀀" if encoding == "gb18030" else "甲")
+                self.assertEqual(f10.FieldPage(page.encode(encoding)).title, "合成(000012)")
+                self.fetch(req, page.encode(encoding))
+        self.assertEqual({r["item"] for r in self.rows("stock_supplement")}, {"甲 / 乙 / 丙", "𠀀 / 乙 / 丙"})
+        self.assertIn("解码", self.fetch(req, b"\xff", expected="failed").reason)
+
     def test_peer_detail_needs_owner_and_unique_codes_not_matching_total(self):
         req = f10.peers(SID, "合成行业", "market_value")
         owner = dict(code=SID[:6], market_id=33, rank=2, value="100")

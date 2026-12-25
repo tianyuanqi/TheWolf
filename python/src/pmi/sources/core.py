@@ -1,13 +1,16 @@
 """一个请求对应一个分项。只在发送前和落库时持有写事务。"""
 
+import gzip
 import json
 import sqlite3
+import zlib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from functools import partial
 from http.client import HTTPException, HTTPSConnection, IncompleteRead
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -149,6 +152,14 @@ def _response_body(response, request: Request) -> bytes:
         raise Invalid("来源响应截断，未收到完整正文") from None
     check(len(raw) <= MAX_RESPONSE_BYTES, "响应正文超过 16 MiB 上限")
     check(length is None or len(raw) == length, "来源响应截断或正文与 Content-Length 不符")
+    if (response.getheader("Content-Encoding") or "").strip().lower() == "gzip":
+        # Content-Length 对应压缩后的传输字节。解压时最多多读一个字节判断是否超限。
+        try:
+            with gzip.GzipFile(fileobj=BytesIO(raw), mode="rb") as stream:
+                raw = stream.read(MAX_RESPONSE_BYTES + 1)
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            raise Invalid("来源 gzip 响应损坏或截断") from None
+        check(len(raw) <= MAX_RESPONSE_BYTES, "gzip 解压后正文超过 16 MiB 上限")
     return raw
 
 

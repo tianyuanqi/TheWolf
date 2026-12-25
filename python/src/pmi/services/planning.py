@@ -196,8 +196,6 @@ def fund_days(db: Connection, sid: str) -> dict[str, set[date]]:
         if kind == "nav":
             if row["unit_nav"] is not None:
                 coverage["nav"].add(on)
-                if row["source"] == mairui.NAV_SOURCE:
-                    coverage["primary"].add(on)
             if row["cumulative_nav"] is not None:
                 coverage["acc"].add(on)
         elif row["close" if kind == "price" else "total_shares"] is not None:
@@ -246,11 +244,13 @@ def _fund(db: Connection, work: Work, retry_nav: set[date], infer: bool) -> list
     saved = fund_days(db, sid)
     requests = []
     if work.nav:
-        # 辅源已填的值仍可展示。手动重试失败的主源时，只重查缺麦蕊原值的日期。
-        retry_nav = {on for on in retry_nav if work.first <= on <= work.last}
-        covered = saved["nav"] - (retry_nav - saved["primary"])
-        expected = set(_expected(work, covered)) | retry_nav
-        for a, b in gaps(sorted(expected), covered):
+        expected = _expected(work, saved["nav"])
+        missing = set(expected) - saved["nav"]
+        if retry_nav:
+            # 原失败段按字段合并主辅源。日常续更也需回看原缺段，已齐日期隔开相邻请求。
+            missing.update(retry_nav - (saved["nav"] & saved["acc"]))
+            expected = days(work.first, work.last)
+        for a, b in gaps(expected, set(expected) - missing):
             requests.append(replace(mairui.nav(sid, a, b), expected_dates=days(a, b),
                                     infer_start=infer and not saved["nav"]))
         if not any(p.get("end", "") >= work.last.isoformat() for p in _successful(db, sid, "mairui.jj.jjgk")):

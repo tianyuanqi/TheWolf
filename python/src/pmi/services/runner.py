@@ -1,7 +1,7 @@
 """一条本地任务队列。父单冻结标的和窗口，子项仍由 R2 逐请求提交。"""
 
 import json
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
@@ -179,6 +179,12 @@ class Runner:
                    for r in prior if r["retryable"]}
         completed = {(r["kind"], r["target"], request_scope(r["scope"]))
                      for r in prior if r["status"] in DONE}
+        # 按标的保留失败净值请求的日期范围，是否仍需发送由规划时的本地覆盖决定。
+        retry_nav = defaultdict(set)
+        for source, target, scope in retries:
+            if source == mairui.NAV_SOURCE:
+                p = json.loads(scope)
+                retry_nav[target].update(days(date.fromisoformat(p["start"]), date.fromisoformat(p["end"])))
 
         def fetch(request: Request) -> Result | None:
             check_stop()
@@ -198,13 +204,8 @@ class Runner:
 
         for item in work:
             check_stop()
-            retry_nav = set()
-            for source, target, scope in retries:
-                if source == mairui.NAV_SOURCE and target == item.target:
-                    p = json.loads(scope)
-                    retry_nav.update(days(date.fromisoformat(p["start"]), date.fromisoformat(p["end"])))
             with read(self.root) as db:
-                requests = deque(planning.requests_for(db, item, retry_nav=retry_nav))
+                requests = deque(planning.requests_for(db, item, retry_nav=retry_nav.get(item.target)))
             processed = set()
             boundary = None
             while requests:

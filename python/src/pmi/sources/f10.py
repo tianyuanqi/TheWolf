@@ -8,9 +8,10 @@ from urllib.parse import urlencode
 from pmi.store.facts import FactKey, StockSupplement
 
 from .core import Point, Request
-from .fields import check, day, decode, number, records, symbol, text
+from .fields import Invalid, check, day, decode, number, records, symbol, text
 
 THS = "https://basic.10jqka.com.cn"
+FIELD_URL = THS + "/{code}/field.html"
 METRICS = {
     "market_value": ("quote", "元"), "change_rate_5_days": ("iwencai", "%"), "pe_ttm": ("quote", "倍"),
     "operating_income_total": ("finance", "元"), "parent_holder_net_profit": ("finance", "元"),
@@ -91,7 +92,14 @@ class FieldPage(HTMLParser):
         self.table = self.row = self.cell = None
         self.section = None
         self.tables = {}
-        self.feed(raw.decode("utf-8-sig"))
+        try:
+            html = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            try:
+                html = raw.decode("gb18030")
+            except UnicodeDecodeError:
+                raise Invalid("同花顺行业页无法按 UTF-8 或 GB18030 解码") from None
+        self.feed(html)
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
@@ -149,7 +157,7 @@ def industry(sid: str) -> Request:
             yield Point(FactKey(market, at.date(), code, "industry_members", path, member),
                         StockSupplement(value=None, unit=None, report_date=period))
 
-    return Request("ths.industry", sid, THS + f"/{code}/field/", {}, parse)
+    return Request("ths.industry", sid, FIELD_URL.format(code=code), {}, parse)
 
 
 def peers(sid: str, industry_name: str, metric: str) -> Request:
@@ -199,4 +207,4 @@ def peers(sid: str, industry_name: str, metric: str) -> Request:
                     ".median", unit)
 
     return Request("ths.peers", sid, url, {"kind": metric, "industry": industry_name}, parse,
-                   referer=THS + f"/{code}/field/")
+                   referer=FIELD_URL.format(code=code))
