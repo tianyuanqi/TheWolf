@@ -14,6 +14,8 @@
 
 ## 启动
 
+> [精简版 R3 服务](python/src/pmi/services/__init__.py)只接受手动操作，ETF 报告由 `load_reports` 单独加载。本阶段尚未切换 API 和前端。以下启动命令、页面及定时行为描述的是旧运行服务，离线验证 R3 只用[隔离测试](#验证入口)。
+
 ### 本地数据与环境
 
 - 使用已有 Node 22.12+、`apps/desktop/node_modules` 和 `python/.venv`。前后端使用同一份[本机私有配置](#启动配置和旧入口)，只监听 `127.0.0.1`。日常、开发与验收共用当前工作区的一套服务，已启动时直接打开 [5173 首页](http://127.0.0.1:5173/)。
@@ -42,6 +44,7 @@
 | 只查文档、本地链接和地图关联，不启动浏览器 | `npm run check:docs` |
 | 方案 1 独立关系库、原件、任务与额度（仅临时合成库） | `PYTHONPATH=python/src python/.venv/bin/python -B -S -m unittest discover -s python/tests -p 'test_store*.py' -v` |
 | 方案 1 来源适配器（临时库、合成回包，不发外部请求） | `PYTHONPATH=python/src python/.venv/bin/python -B -m unittest discover -s python/tests -p 'test_sources*.py' -v` |
+| 精简版 R3 独立业务服务（手动更新、独立报告、临时空库、合成回包） | `PYTHONPATH=python/src python/.venv/bin/python -B -m unittest discover -s python/tests -p 'test_services*.py' -v` |
 | 个股，或单只 ETF 与大资金动向 | `npm run check:stock` 或 `npm run check:etf` |
 | 行情总览（含三市和周期更新），或数据控制台 | `npm run check:overview` 或 `npm run check:console` |
 | 美债及其依赖的存储完整性、原件同步、导入、写入与恢复 | `npm run check:treasury` |
@@ -249,7 +252,7 @@ PYTHONPATH=python/src python/.venv/bin/python -B -m pmi.market_data.after_close 
 - 个股每次点击按北京时间确定最近收盘日。同日且目标收盘日相同的未完成任务继续补缺。首单与更新直接保存 F10 收入明细。「我的自选」先按添加倒序找有缓存的公司，再查最近浏览。主动点选的最近十家公司保存在本地。见[自选与浏览](docs/PRD-V0.1.md#stock-query-favorites-requirements)。
 - 单只 ETF 可从[沪市 510050](http://127.0.0.1:5173/?etf=510050) 或[深市 159919](http://127.0.0.1:5173/?etf=159919) 进入。点「下载数据」或「更新数据」入库。首次遵循[统一年限](#配置历史下载年限)，成立较晚的从成立日起取净值，场内日 K 和交易份额不早于上市日。在「数据说明 → 同步记录与历史覆盖」查看实际日期和缺项。见[字段与来源](docs/Data-Sources-V0.1.md#stock-query-etf-detail-sources)。
 
-<details><summary>单只 ETF 盘后更新和两市目录</summary>
+<details><summary>旧运行服务的单只 ETF 设置和两市目录</summary>
 
 在「数据说明」勾选「盘后自动更新」后下载或更新。取消勾选再点更新即可停用。下载中可改选并点「保存盘后设置」，当前下载继续，取消后不再自动重试。服务按北京时间交易日 18:00、每日 23:30 和 09:30 检查，唤醒或开机后按记录追补。已登记基金请求或保存失败时，在 30 分钟重试期满后的定时检查补缺，也可手动更新。断网仍能读本地资料。见[验收用例](docs/tasks/TASK-20261118-stock-query-development.md#stock-query-etf-acceptance)。
 

@@ -21,7 +21,7 @@ const metricList = [
     "read": "取同一交易日、同一指数及对应价格版本的量额。日线的 total 只覆盖当天，沪深北市场合计使用另一套数据。"+storeStage+"指数 a 按元存为 amount_yuan，v 按手记录并保留来源。三市成交额分别来自交易所日报。",
     "operation": "后端返回单位为元的十进制金额。前端移八位小数点换成亿元，最后四舍五入到两位。",
     "missing": "量额缺失、版本不匹配或日期未对齐时不能显示该值。价格仍可能可用。",
-    "links": ["chart","scale","sum","sourceIndex","sourceTurnover"]
+    "links": ["chart","scale","sum","r3Turnover","sourceIndex","sourceTurnover"]
   },
   {
     "id": "ma5", "name": "MA5", "kind": "派生计算",
@@ -30,28 +30,11 @@ const metricList = [
     "selector": "series.rows[i].ma[].value", "period": 5,
     "formula": "close-sma-half-up-4-v1",
     "read": "按 parameters.period = \"5\" 找均线，并用 input_ref 核对取值区间。即使只看最后一天，后端也会读取所需的前四个交易日。",
-    "operation": "含当天在内的五个连续交易日，先对同一价格版本的原精度收盘点位求平均。后端按四舍五入保留四位，前端文字再保留两位。",
-    "missing": "样本不足时返回空值和 insufficient_samples，界面留空或显示缺值符号。周 K、月 K 按周、月取样。",
-    "links": ["chart","series","sma","range"]
+    "operation": "含当天在内的五个连续交易日，先对同一价格版本的原精度收盘点位求平均。计算用原精度，显示保留两位。",
+    "missing": "样本不足时返回空值，界面留空或显示缺值符号。周 K、月 K 按周、月取样。",
+    "links": ["r3Chart","chart","series","sma","range"]
   },
-  {
-    id:"stock-cap", name:"总市值", kind:"同日计算", unit:"亿元",
-    feature:"stock-query/market-cap", source:"szse-stock", field:"shares", selector:"valuation.cap",
-    operation:"不复权收盘价 × 交易所总股数。沪市 TOTAL_DOMESTIC_VOL 按万股、深市 now_zgb 按亿股、北市 xxzgb 按股换算。页面才换为亿元。",
-    missing:"收盘与股数须同股同日，不能借用旧快照。历史缺日不阻止当天计算。",
-    equation:(price,shares)=>price+" 元 × "+shares+" 亿股",
-    links:["stockShares","stockValuation","stockQuote"]
-  },
-  ...[
-    ["pe","市盈率 TTM","parent","近四季归母净利润","归母净利润为负显示亏损，为零显示利润为零。"],
-    ["pb","市净率","equity","期末普通股净资产","净资产非正时不计算倍数。"],
-    ["ps","市销率 TTM","sales","近四季营业收入","收入非正时不计算倍数。"]
-  ].map(([key,name,field,base,rule])=>({
-    id:"stock-"+key, name, field, kind:"估值计算", unit:"倍", feature:"stock-query/valuation", source:"szse-stock",
-    equation:(price,shares,base)=>price+" × "+shares+" × 100000000 ÷ "+base,
-    selector:"valuation.items[key="+key+"].value", operation:"当日未舍入总市值 ÷ "+base+"。",
-    missing:"缺少总市值或"+base+"时，本项留空。"+rule, links:["stockValuation","stockFinance","stockCards"]
-  }))
+
 ];
 
 // 一个读数可以引用多份响应。跨来源的字段写成「来源 id:字段 id」，默认取本来源。
@@ -198,7 +181,16 @@ readings("overview-run","overview/refresh","GET /api/overview-update/run?request
 
 
 const stockApi = "GET /api/stocks/{stock_id}/research";
-const stockValLinks = ["stockQuote","stockValuation","stockClient"];
+const stockValLinks = ["sourcePrice","r3Capital","r3Valuation"];
+readings("mairui-stock","stock-query/market-cap","Services.stock_detail",stockValLinks,[
+  ["stock-cap","总市值","valuations[].market_cap","close shares","亿元","麦蕊不复权收盘价乘适用总股本，元除以一亿。","停牌、缺生效股本或同版冲突时留空。",(price,shares)=>inYi(price*shares)],
+  ["stock-shares","适用总股本","valuations[].capital.shares","shares","股","取 bdrq 不晚于成交日的最近生效日，同日取最新 plrq。公告同日或更晚标注事后公告确认。","无基准或已实施送转未反映时留空。取消、停止实施或未通过的预案除外。",null,0]
+]);
+readings("mairui-stock","stock-query/valuation","Services.stock_detail",stockValLinks,[
+  ...[["pe","市盈率 TTM","parent","四季归母净利润"],["pb","市净率","equity","期末普通股权益"],["ps","市销率 TTM","sales","四季营业收入"]].map(([id,name,field,label])=>
+    ["stock-"+id,name,"valuations[]."+(id==="pe"?"pe_ttm":id)+".value","close shares finance:"+field,"倍",
+     "同一未舍入总市值除以"+label+"。","缺分母或分母非正时留空。",(price,shares,base)=>price*shares/base,2,{via:["stock-cap"],links:["r3Valuation","r3Finance"]}])
+]);
 const priceMissing = "缺少相应日线不能借其他日期。意外缺日打断涨跌、前收和均线，含缺日的周月线暂不汇总。";
 for (const [id,market,scale] of [["szse-stock","深市",1e8],["sse-stock","沪市",1e4],["bse-stock","北市",1]]) {
   const sz = id === "szse-stock";
@@ -225,14 +217,7 @@ for (const [id,market,scale] of [["szse-stock","深市",1e8],["sse-stock","沪�
       priceMissing,(first,...v)=>(first*15+v.reduce((a,b)=>a+b,0))/20,2,
       {via:[prefix+"close"],series:([first,...v])=>[...Array(15).fill(first),...v],equation:(first,...v)=>"("+first+" × 15 + "+v.join(" + ")+") ÷ 20"}]
   ]);
-  const cap = ["shares","close"];
-  const rule = "先把交易所公布总数换为整数股，再乘实际收盘日的不复权收盘，显示时除以一亿。";
-  const missing = "股本与收盘日不一致时不计算市值，不能借用旧快照。";
-  readings(id,"stock-query/market-cap",stockApi,stockValLinks,[
-    ...sz ? [] : [[prefix+"cap","总市值","valuation.cap",cap.join(" "),"亿元",rule,missing,(s,p)=>inYi(s*scale*p),2,
-      {equation:(s,p)=>s+(scale===1 ? "" : " × "+scale)+" × "+p+" ÷ 100000000"}]],
-    [prefix+"shares","计价股数","valuation.shares","shares","亿股","按本次实际股本单位换为股，示例按亿股列示。境内外合并范围以交易所指定字段为准。",missing,s=>inYi(s*scale)]
-  ]);
+
 }
 
 readings("business","stock-query/business",stockApi,["bizUI","bizUse","bizSave"],[
@@ -288,10 +273,9 @@ readings("watch","stock-query/search","GET /api/stocks/favorites?include_etf=1",
 
 const etfApi = "GET /api/stocks/{stock_id}/etf-query?days=60&nav_page=1";
 readings("stock-job","stock-query/download","GET /api/stocks/{stock_id}/details",["jobItems","jobStatus","stockJob"],[
-  ["job-part","已保存交易日数","materials[kind=prices].count","rows","个交易日","按有效日线计数。北市响应可能覆盖整段，只有本次获准的有效缺日才会新增。财务资料按已存报告期数显示。","下载明细列出未核实的日期。财务缺期和指标缺值分别说明，累计与单季都缺的同一指标每期只计一次。",null,0,{links:["jobStatus","jobCoverage","jobReasons","jobItems"]}],
+  ["job-part","已保存交易日数","count","rows","个交易日","按已存麦蕊日线计数。北交所个股下载关闭。","下载明细列出未核实的日期。财务缺期和指标缺值分别说明，累计与单季都缺的同一指标每期只计一次。",null,0,{links:["r3Plan","r3Inventory"]}],
   ["job-years","计划年限","history_years","years","年","按本机历史范围生成本单说明。日线回溯和完整财年加本年已披露期间各按自己的日期划分。","计划缺失时保留可用范围提示。",null,0],
-  ["job-saved","基金新增","job.result.saved","saved","条","按本单实际新增汇总，和全部已存条数区分。同步记录的文案和结果来自同次任务。","中断且结果无条数时只保留状态，不填零。",null,0,{api:etfApi,links:["etfJob","etfViewUI","etfClient"]}],
-  ["job-auto","基金盘后更新","job.after_close","enabled","","开关打开并实际提交后登记该基金。仅切换页面开关还未保存。","提交结果不确定时先查原任务。",null,null,{api:etfApi,links:["etfJob","etfViewUI","etfClient"]}]
+  ["job-saved","基金完成项","completed","saved","项","主任务按各分项最后一次尝试汇总。","中断且结果无条数时只保留状态，不填零。",null,0,{api:etfApi,links:["r3Daily","r3Reports"]}],
 ]);
 
 // ETF 行情和份额。跨来源引用使用「来源:字段」，同一字段只在 sources.js 里写一次合成原值。
@@ -381,7 +365,7 @@ readings("etf-holders","stock-query/etf-holders",etfApi,["fundHolderUI","fundHol
   ["fund-public","报告披露日","holders.public","period etf-review:public","","先按报告期定位中报，再取配对的交易所披露日。",fundReportMissing,null,null,{displayInput:1}]
 ]);
 const returnWindow = "本例用三天简化路径，假设无分红或折算。先检查卡片自己的区间，实际查询按选择的窗口计算。";
-const noWindow = "资料缺少时可独立查最近可用的完整窗口并标注日期。没有可用区间则留空。";
+const noWindow = "跳过首尾缺净值的日期。有效区间中间断档或不足两个净值时留空。";
 function maximumLoss(...values) {
   let peak = values[0];
   return Math.max(...values.map(v => {
@@ -424,7 +408,7 @@ readings("pool-member","fund-flows/member",flowApi,flowLinks,[
   ["member-ratio","成交额占净资产","members[i].metrics.turnover_ratio","turnover shares nav","%","成交额 ÷（当日份额 × 同日单位净值）× 100。","分母必须为正，同日资料缺项不计算。",(a,b,c)=>fundPart(a,b*c),2,{via:["member-amount","member-shares","member-nav"]}],
   ...[5,20,60].map(n=>["member-days-"+n,n+" 日净流入","members[i].amount_"+n,"amount",n===5?"万元":"亿元",
     "含观察日逐日汇总 "+n+" 个实际交易日的成员金额。本合成示例每日金额相同，实际按各日值相加。",
-    "单只累计期间缺任何一天金额都留空，和全池有效名单筛选分别处理。",v=>v*n/(n===5?1e4:1e8),2,{via:["member-day"],links:["poolTotals","poolMemberUI","poolRead"]}])
+    "只累计有可比份额与同日人民币净值的日期，列出有效天数。",v=>v*n/(n===5?1e4:1e8),2,{via:["member-day"],links:["r3Daily","r3Pool"]}])
 ]);
 readings("pool-holders","fund-flows/institution",flowApi,["poolHolderUI","poolHolding","poolFeeder","poolRead"],[
   ["pool-institution","机构持仓占比","members[].holder_reports.reports[].institution.ratio","reported extra total","%","示例脚注明确联接单列未包含。机构原列加联接，再除以同口径期末总份额。接口返回小数比值，圆环转为百分数。","缺机构汇总、关系待核或分母非正则留缺。",institutionRate,0,{share:true,equation:institutionEquation}],
@@ -458,14 +442,14 @@ readings("inventory","data-console/inventory",localSnapshot,["consoleListUI","co
   ["stock-cached","已缓存股票","assets.filter(cached && stock).length","stocks","只","先取 cached 为真的标的，再按 kind = stock 计数。",pendingInventory,null,0],
   ["etf-cached","已缓存 ETF","assets.filter(cached && etf).length","funds","只","已缓存总只数减去已缓存股票数，等同于按已缓存 ETF 去重计数。",pendingInventory,null,0],
   ["catalog-only","仅有目录","assets.length − cached.length","all stocks funds","只","整份标的列表数量减去已缓存股票和基金数量。",pendingInventory,(n,s,f)=>n-s-f,0],
-  ["inventory-pending","待处理标的","cached.filter(pending).length","pending","只","每只已缓存标的，只要任一资料种类有缺日、缺期或问题就计一次。",pendingInventory,null,0],
+  ["inventory-pending","待处理标的","cached.filter(pending).length","pending","只","每只标的如有缺日、过披露截止日的缺期或未解决的失败就计一次。跨窗口补齐后不再计入。",pendingInventory,null,0],
   ["material-count","待补项目","materials → missing.length","types","项","同一标的按资料种类统计 gaps 或 issue 有值的项目。例中缺三天行情，只算一个种类。","额度暂停和最近更新失败会优先展示相应状态。",null,0,{links:["consoleKindsUI","consoleStocks","consoleFunds"]}],
   ["cache-through","行情缓存末日","assets[].materials.price.last","last","","取已观测日期的最大值。现行股票行情取同口径发布和分段中的实存日期，旧回执和未完成记录不能单独推进末日。入库时间另列。","中间缺日要展开明细，只有目录时没有覆盖区间。",null,null],
   ["disk-total","本地数据占用","disk_bytes / 1 000 000 000","bytes","GB","本机最近盘点的字节数除以十亿，保留一位小数。150 GB 是软上限，用于显示占用比例。","未完成盘点时显示占位，不能当作零占用。",b=>b/1e9,1,{links:["consoleUI","consoleDisk","consoleSize"]}]
 ]);
 readings("preview","data-console/preview",consoleScope,["consolePlanUI","consoleSelect","consolePlan","consolePreview"],[
   ["preview-assets","涉及标的","assets","assets","只","只对本次已选择且适用的标的去重。本例一只股票和一只 ETF 共两只。","清单筛选不决定批量范围。跳过已移出挂牌目录的 ETF。没有可执行项时不能提交。",null,0],
-  ["preview-cost","预计麦蕊请求","estimated","tables","次","各只股票尚需请求的财务分表数相加，本例三张表。按计划估算，预览自身 0 次，实际重发另算。","未选财报或无剩余表时为零。没有证书不能办理相应请求。",null,0],
+  ["preview-cost","预计麦蕊请求","estimated","tables","次","各标的计划内的麦蕊请求数相加，例如股票日线、ETF 净值和档案各一次。预览自身 0 次，实际重发另算。","无麦蕊缺口时为零。没有证书不能办理相应请求。",null,0],
   ["preview-items","资料项数","items","items","项","每只标的每种适用资料一项。两只各有两项，区别于两只标的和三次估算。","范围改变时重新预览。",null,0],
   ["preview-balance","本次证书可用","certificate.remaining","estimate quota:limit quota:used","次","有麦蕊估算且存在当前证书时，取上限减本机已用、下限为零。是否不足另比较预留旧账后的余量。","预计无需该来源或证书缺失时留空。",(_,limit,used)=>Math.max(0,limit-used),0]
 ]);

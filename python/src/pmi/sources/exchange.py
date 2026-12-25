@@ -4,6 +4,7 @@ import re
 from datetime import date
 from decimal import Decimal
 from html import unescape
+from itertools import groupby
 from urllib.parse import urlencode
 
 from pmi.store.facts import EtfDaily, FactKey, MarketTurnover
@@ -15,6 +16,10 @@ from .fields import check, day, decode, number, prices, records, symbol, window
 SH = "https://query.sse.com.cn/commonQuery.do?"
 SZ = "https://www.szse.cn/api/report/ShowReport/data?"
 SCALE = "COMMON_SSE_ZQPZ_ETFZL_ETFJBXX_JJGM_SEARCH_L"
+SZ_CURRENT = "szse.1815_stock_snapshot"
+SZ_ARCHIVE = "szse.1815_stock"
+SZ_SHARES = "szse.scsj_fund_jjgm"
+SNAPSHOT_DAYS = 5
 REFERERS = {"SH": "https://www.sse.com.cn/", "SZ": "https://www.szse.cn/", "BJ": "https://www.bse.cn/"}
 
 
@@ -57,7 +62,25 @@ def _sz_etf(sid, first, last, *, shares, page, archive=False):
     else:
         query.update(txtDMorJC=code, txtBeginDate=first)
         if not archive:
+            check((last - first).days < SNAPSHOT_DAYS, "深市现行行情一次最多查五个自然日")
             query.update(txtEndDate=last)
+
+    def boundary(raw):
+        """只从本次基金栏取分界。回显的代码、日期或两种分界互相冲突时拒绝采信。"""
+        meta, _ = _sz_tab(raw, catalog, tab)
+        conditions = meta.get("conditions") or []
+        if isinstance(conditions, list):
+            echoed = {c["name"]: c.get("defaultValue", c.get("value")) for c in conditions}
+            check(len(echoed) == len(conditions), "深交所查询条件重复")
+        else:
+            echoed = conditions
+        for key in ("txtDMorJC", "txtBeginDate", "txtEndDate"):
+            if key in query and echoed.get(key):
+                check(echoed[key] == str(query[key]), "深交所回显的基金或日期不符")
+        values = {day(data[k], "深交所归档分界") for data in (meta, echoed)
+                  for k in ("txtHistoryMaxDate", "archiveDate") if data.get(k)}
+        check(len(values) <= 1, "深交所报表归档日期相互冲突")
+        return next(iter(values), None)
 
     def parse(raw, at):
         meta, rows = _sz_tab(raw, catalog, tab)
@@ -95,14 +118,15 @@ def _sz_etf(sid, first, last, *, shares, page, archive=False):
             yield Point(FactKey(market, on, code, "shares" if shares else "price"), value, None if shares else on)
 
     return Request("szse." + catalog, sid, SZ + urlencode(query), dict(window(first, last), page=page),
-                   parse, referer=REFERERS[market])
+                   parse, referer=REFERERS[market], archive_date=None if shares else boundary,
+                   page_count=lambda raw: int(_sz_tab(raw, catalog, tab)[0]["pagecount"]))
 
 
 def etf_history(sid: str, first: date, last: date, *, page=1, archive=False) -> Request:
     """按市场构造上交所日 K 或深交所 1815 指定页。"""
     code, market = symbol(sid)
     if market == "SZ":
-        return _sz_etf(sid, first, last, shares=False, page=page, archive=archive)
+        return _sz_etf(sid, first, first if archive else last, shares=False, page=page, archive=archive)
     url = f"https://yunhq.sse.com.cn:32042/v1/sh1/dayk/{code}?" + urlencode(dict(
         begin=first.strftime("%Y%m%d"), end=last.strftime("%Y%m%d"), period="day",
         select="date,open,high,low,close,volume,amount"))
@@ -127,6 +151,23 @@ def etf_history(sid: str, first: date, last: date, *, page=1, archive=False) -> 
     return Request("sse.yunhq", sid, url, window(first, last), parse, referer=REFERERS[market])
 
 
+def sz_price_requests(sid: str, dates: tuple[date, ...], boundary: date | None) -> list[Request]:
+    """由近及远，归档截至日当天也逐日查。现行表区间包含首尾和休市日。"""
+    requests = []
+    stop = len(dates)
+    while stop:
+        i = stop - 1
+        end = dates[i]
+        archive = boundary is not None and end <= boundary
+        if not archive:
+            while (i and (end - dates[i - 1]).days < SNAPSHOT_DAYS
+                   and (not boundary or dates[i - 1] > boundary)):
+                i -= 1
+        requests.append(etf_history(sid, dates[i], end, archive=archive))
+        stop = i
+    return requests
+
+
 def shares(sid: str, on: date) -> Request:
     """按代码与日期核实 ETF 日终总份额，万份换成份。"""
     code, market = symbol(sid)
@@ -147,6 +188,24 @@ def shares(sid: str, on: date) -> Request:
             yield Point(FactKey(market, on, code, "shares"), EtfDaily(total_shares=total))
 
     return Request("sse.JJGM_SEARCH_L", sid, url, {"date": on.isoformat()}, parse, referer=REFERERS[market])
+
+
+def share_requests(sid: str, dates: tuple[date, ...]) -> list[Request]:
+    """沪市逐日取，深市按连续缺段分月取第一页，后续按原表页数补齐。"""
+    _, market = symbol(sid)
+    if market == "SH":
+        return [shares(sid, on) for on in reversed(dates)]
+    return [_sz_etf(sid, month[0], month[-1], shares=True, page=1)
+            for _, dates_in_month in groupby(dates, key=lambda d: (d.year, d.month))
+            if (month := list(dates_in_month))]
+
+
+def next_page(request: Request, page: int) -> Request:
+    """保留原深市报表类别和日期。"""
+    p = request.params
+    return _sz_etf(request.target, date.fromisoformat(p["start"]), date.fromisoformat(p["end"]),
+                   shares=request.source == SZ_SHARES, page=page,
+                   archive=request.source == SZ_ARCHIVE)
 
 
 def _board_sum(rows, key, amount, required):

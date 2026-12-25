@@ -1,5 +1,6 @@
 """麦蕊主源。按证券请求，所有沪深 ETF 共用同一净值和档案接口。"""
 
+from bisect import bisect_right
 from datetime import date
 from urllib.parse import urlencode
 
@@ -56,6 +57,23 @@ def _rows(raw, sid=None, *, profile=False):
         yield row
 
 
+# GBK 中按拼音排列的一级汉字，各首字母区间从这些字开始。
+_INITIALS = "ABCDEFGHJKLMNOPQRSTWXYZ"
+_STARTS = tuple(c.encode("gbk") for c in "啊芭擦搭蛾发噶哈击喀垃妈拿哦啪期然撒塌挖昔压匝")
+
+
+def _initials(name: str) -> str | None:
+    result = []
+    for char in name:
+        if char.isascii() and char.isalnum():
+            result.append(char.upper())
+            continue
+        code = char.encode("gbk", errors="ignore")
+        if _STARTS[0] <= code <= b"\xd7\xf9" and code[1] >= 0xa1:
+            result.append(_INITIALS[bisect_right(_STARTS, code) - 1])
+    return "".join(result) or None
+
+
 def catalog(kind: str) -> Request:
     """生成沪深股票或 ETF 全表请求，代码始终按文本处理。"""
     check(kind in ("stock", "etf"), "目录类型不支持")
@@ -74,8 +92,9 @@ def catalog(kind: str) -> Request:
             code, market = symbol(f"{code}.{market}")
             check((market, code) not in seen, "目录代码重复")
             seen.add((market, code))
-            yield Listing(market, code, text(row.get("mc"), "证券简称"),
-                          None if missing(row.get("py")) else text(row["py"], "拼音"))
+            name = text(row.get("mc"), "证券简称")
+            pinyin = _initials(name) if missing(row.get("py")) else text(row["py"], "拼音")
+            yield Listing(market, code, name, pinyin, day(row.get("ssrq"), "上市日", optional=True))
 
     return Request("mairui." + path.replace("/", "."), kind, HOST + "/" + path, {}, parse)
 
@@ -224,7 +243,8 @@ def dividends(sid: str) -> Request:
         if error and not accepted:
             raise error
 
-    return Request("mairui.hscp.jnfh", sid, f"{HOST}/hscp/jnfh/{code}", {}, parse)
+    return Request("mairui.hscp.jnfh", sid, f"{HOST}/hscp/jnfh/{code}", {}, parse,
+                   empty_is_complete=True)
 
 
 def nav_value(unit, cumulative, currency=None) -> EtfDaily:

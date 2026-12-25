@@ -36,8 +36,18 @@ def _official(market, value, etf):
     return url._replace(scheme="https").geturl()
 
 
+_REPORT = re.compile(r"(20\d\d)年(?:年度|度|第?([一二三四1234])季度|半年度|中期)报告")
+
+
+def is_report(title: str) -> bool:
+    """定期报告正本才可作为财报链接或进入 PDF 解析。其他公告仍保留在索引。"""
+    title = re.sub(r"\s", "", title)
+    return bool(_REPORT.search(title)) and not any(
+        word in title for word in ("提示", "更正", "补充", "说明", "公告", "摘要", "英文版"))
+
+
 def _period(title, published):
-    match = re.search(r"(20\d\d)年(?:年度|度|第?([一二三四1234])季度|半年度|中期)报告", re.sub(r"\s", "", title))
+    match = _REPORT.search(re.sub(r"\s", "", title))
     if not match:
         return published
     q = match[2]
@@ -72,12 +82,20 @@ def notices(sid: str, first: date, last: date, *, etf: bool, page=1) -> Request:
         body = json.dumps(dict(stock=[code], channelCode=["etfNotice_disc" if etf else "listedNotice_disc"],
                                seDate=[first.isoformat(), last.isoformat()], pageNum=page, pageSize=PAGE_SIZE)).encode()
 
-    def parse(raw, at):
+    def content(raw):
         raw = raw.strip()
         if market == "SH" and raw.startswith(b"wolfStockReports("):
             check(raw.rstrip(b";").endswith(b")"), "上交所公告响应截断")
             raw = raw.rstrip(b";")[len(b"wolfStockReports("):-1]
-        doc = decode(raw)
+        return decode(raw)
+
+    def pages(raw):
+        doc = content(raw)
+        count = int(doc["pageHelp"]["total"] if market == "SH" else doc["announceCount"])
+        return (count + PAGE_SIZE - 1) // PAGE_SIZE
+
+    def parse(raw, at):
+        doc = content(raw)
         if market == "SH":
             check(not doc.get("actionErrors") and (not etf or doc.get("sqlId") == SH_ANN), "上交所公告报表不符")
             meta, rows = doc["pageHelp"], records(doc.get("result"))
@@ -108,7 +126,8 @@ def notices(sid: str, first: date, last: date, *, etf: bool, page=1) -> Request:
                 yield Point(FactKey(market, period, code, "notice", link),
                             StockFinance(text_value=title, disclosure_url=link), public)
 
-    return Request(market.lower() + ".notices", sid, url, params, parse, body, "application/json", REFERERS[market])
+    return Request(market.lower() + ".notices", sid, url, params, parse, body, "application/json",
+                   REFERERS[market], page_count=pages, empty_is_complete=True)
 
 
 def report(sid: str, period: date, published: date, url: str) -> Request:

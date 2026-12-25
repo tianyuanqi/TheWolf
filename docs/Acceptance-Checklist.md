@@ -21,9 +21,9 @@
 
 | 功能 | 正常操作与预期 | 边界情况与预期 |
 |---|---|---|
-| [净申赎估算](Project-Map/index.html#fund-flows/flow) | 变更观察日与窗口，按当日成员、可比份额差与同日净值复算并核对 5/20/60 日有效天数 | 缺前日份额、净值或折算依据时注明排除原因，部分小计标明范围 |
-| [机构持仓](Project-Map/index.html#fund-flows/institution) | 同报告期检查机构、个人、联接归并与总份额口径 | 联接已包含不重复加；缺可比上期时变化项留缺 |
-| [单只走势](Project-Map/index.html#fund-flows/member) | 核对成员份额、收盘、成交额与单只页同观察日完全一致 | 取消自选或移出目录不破坏观察池历史；仅有净值时不借旧份额 |
+| [净申赎估算](Project-Map/index.html#fund-flows/flow) | 在图上选择交易日与窗口，按当日成员、可比份额差与同日净值复算并核对 5/20/60 日有效天数 | 缺前日份额、净值或折算依据时注明排除原因，部分小计标明范围 |
+| [机构持仓](Project-Map/index.html#fund-flows/institution) | 单独加载定期报告后，同报告期检查机构、个人、联接归并与总份额口径 | 联接已包含不重复加；缺可比上期时变化项留缺 |
+| [单只走势](Project-Map/index.html#fund-flows/member) | 核对成员份额、收盘、成交额与单只页同交易日完全一致 | 取消自选或移出目录不破坏观察池历史；仅有净值时不借旧份额 |
 | [事件与折算](Project-Map/index.html#fund-flows/events) | 核对已确认折算倍率、尾差与调整后前份额 | 折算依据不全或存在疑点时保留原始差、金额留空，不强填倍率 1 |
 
 <a id="lookup"></a>
@@ -34,12 +34,12 @@
 | 功能 | 正常操作与预期 | 边界情况与预期 |
 |---|---|---|
 | [搜索与自选](Project-Map/index.html#stock-query/search) | 按代码、简称或拼音缩写搜索麦蕊全市场股票与 ETF 目录，切换自选与最近浏览 | 仅目录无行情可正常识别；保留前导零；搜索、收藏与浏览零外部请求 |
-| [下载与更新](Project-Map/index.html#stock-query/download) | 从空库一键下载（个股默认日线+股本，财务/经营/同行可选；ETF 统一一键“下载数据 / 更新数据”，无后台分项下拉框） | 部分失败保留已成功项并透出原因，允许随时手动重试且绕过失败缓存；已齐零请求 |
-| [个股市值](Project-Map/index.html#stock-query/market-cap) | 同日不复权收盘价 × 适用总股本（股），核对单位转换 | 缺有效基准或存在冲突时留缺；同日或晚公告标注事后确认 |
+| [下载与更新](Project-Map/index.html#stock-query/download) | 从空库一键下载（个股默认日线+股本，财务/经营/同行可选；ETF 统一一键“下载数据 / 更新数据”，不查公告、不解析 PDF、无盘后设置） | 部分失败保留已成功项并透出原因，失败显示一句原因，随时手动重试且绕过失败缓存；已齐零请求 |
+| [个股市值](Project-Map/index.html#stock-query/market-cap) | 只用麦蕊收盘价 × 当日生效股本，两者均来自麦蕊，不请求交易所股数 | 缺有效基准或存在冲突时留缺；同日或晚公告标注事后确认 |
 | [走势概览](Project-Map/index.html#stock-query/stock-chart) | 核对不复权日/周/月 K、前收、涨跌、量额（手/元）与均线 | **停牌日仅在图表定位到当天时显示停牌标记**，不造 K 线，均线跳过停牌日 |
 | [经营分析](Project-Map/index.html#stock-query/business) | 按报告期切换产品、行业、地区三维收入构成与来源占比 | 缺维度独立留缺，不阻断行情/财务；不同维度不合并相加 |
 | [行业对比](Project-Map/index.html#stock-query/peers) | 核对同花顺三级行业同行名单、六项指标、原排名与中位数 | 缺批次时不以本地个股值顶替，标注行情日与报告期 |
-| [财务趋势](Project-Map/index.html#stock-query/finance) | 检查八项指标、累计/单季切换、同比与披露链接；回看仅取当时已公开版本 | 区分行业不适用项；不把累计 ROE 直接相减，不以报告期末冒充披露日 |
+| [财务趋势](Project-Map/index.html#stock-query/finance) | 检查八项指标、累计/单季切换、同比与披露链接；按报告期翻看最新入库数据，逐日估值仅用当时已公开的财报 | 区分行业不适用项；不把累计 ROE 直接相减，不以报告期末冒充披露日 |
 | [估值参考](Project-Map/index.html#stock-query/valuation) | 用同日市值和适用财务分母核对 PE-TTM、PB、PS 与依据日期 | 区分亏损、零值与资料缺失；按实际生效日复盘口径标注事后公告确认 |
 
 ### 单只 ETF
@@ -47,8 +47,8 @@
 | 功能 | 正常操作与预期 | 边界情况与预期 |
 |---|---|---|
 | [行情概览](Project-Map/index.html#stock-query/etf-quotes) | 对照场内收盘价、单位净值、折溢价率、成交额与规模估算 | 缺当日净值仍保留收盘、成交额与份额；缺币种默认按人民币 |
-| [份额与申赎](Project-Map/index.html#stock-query/etf-shares) | 对照相邻交易日份额、折算、净值与 5/20/60 日有效天数 | 缺日、暂估与真实零值严格区分；不以零填缺 |
-| [ETF 持仓](Project-Map/index.html#stock-query/etf-portfolio) | 按报告期核对前十大重仓、资产配置（占净资产）与行业分布 | 缺报告或暂未披露时独立留缺，不阻断日值行情与净值 |
+| [份额与申赎](Project-Map/index.html#stock-query/etf-shares) | 对照相邻交易日份额、折算、净值与 5/20/60 日有效天数 | 缺值留空，真实零值计入有效日 |
+| [ETF 持仓](Project-Map/index.html#stock-query/etf-portfolio) | 单独点击「加载定期报告」，按报告期核对前十大重仓、资产配置（占净资产）与行业分布 | 缺报告或暂未披露时独立留缺，不阻断日值行情与净值 |
 | [跟踪表现](Project-Map/index.html#stock-query/etf-return) | 核对区间基金收益、基准收益、收益差与最大回撤 | 缺基准或币种不可比时仅对应项留缺 |
 | [持有人与公告](Project-Map/index.html#stock-query/etf-holders) | 核对机构/个人占比、联接归并及公告原文链接 | 上期不可比时仅显示本期；报告获取失败不影响已存行情 |
 | [基金档案](Project-Map/index.html#stock-query/etf-profile) | 核对麦蕊 `jj/jjgk` 等提供的管理人、费率、基准、跟踪标的 | 字段局部缺失不阻断其他展示 |

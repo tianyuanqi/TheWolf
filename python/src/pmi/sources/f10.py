@@ -64,6 +64,11 @@ def business(sid: str, period: date, *, eastmoney=False) -> Request:
         check(period <= at.date(), "经营报告期晚于取得日")
         doc = decode(raw)
         rows = _em(doc, sid, period) if eastmoney else _ths(doc, period)
+        if not eastmoney and isinstance(doc, dict):
+            intro = doc.get("product_introduction")
+            if isinstance(intro, str) and intro.strip():
+                yield Point(FactKey(market, period, code, "introduction", intro.strip(), "text"),
+                            StockSupplement(value=None, unit=None, report_date=period))
         seen = set()
         for kind, label, amount, scale, ratio in rows:
             name = text(label, "经营分项")

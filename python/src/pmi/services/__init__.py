@@ -1,0 +1,203 @@
+"""方案 1 本地业务入口。显式启动一次，只在用户提交更新、加载报告或重试时调用发送端。"""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from sqlite3 import Connection
+from threading import Lock
+
+from pmi.sources import mairui
+from pmi.store import initialize, jobs, quota, read, write
+from pmi.store.database import BEIJING, beijing
+
+from . import catalog, console, etf, finance, overview, stock
+from .common import closed_day, history_start, years
+from .planning import Work, requests_for
+from .runner import Receipt, Runner, Send
+
+
+@dataclass(frozen=True)
+class Preview:
+    targets: tuple[str, ...]
+    estimated_requests: int
+    balances: tuple[console.Balance, ...]
+    work: tuple[Work, ...]
+    total: int
+
+    @property
+    def count(self) -> int:
+        return len(self.targets)
+
+
+class Services:
+    """单机单队列。路径、发送端与证书元数据由本地调用方提供，不读取私有配置。"""
+
+    def __init__(self, root: Path, send: Send, certificates: Sequence[quota.Certificate] = (), *,
+                 accounts: Mapping[str, str] | None = None, clock: Callable[[], datetime] | None = None):
+        self.root = root
+        self.clock = clock or (lambda: datetime.now(BEIJING))
+        self.certificates = tuple(certificates)
+        self.accounts = accounts or {}
+        self.db_id = initialize(root)
+        with write(root) as db:
+            self.recovered = jobs.recover_interrupted(db)
+        self._queue = Lock()
+        self._runner = Runner(root, send, self.certificates, self.clock)
+
+    def window(self, db: Connection) -> tuple[date, date]:
+        last = closed_day(self.clock())
+        return history_start(last, years(db)), last
+
+    def set_years(self, value: int) -> None:
+        """四页共用周年窗口，改设置不触发下载。"""
+        history_start(closed_day(self.clock()), value)
+        with write(self.root) as db:
+            db.execute("UPDATE user_prefs SET value_json=? WHERE name='history_years'", (str(value),))
+
+    def search(self, query: str = "") -> list[catalog.Security]:
+        with read(self.root) as db:
+            return catalog.search(db, query)
+
+    def favorite(self, sid: str, enabled: bool = True) -> None:
+        with write(self.root) as db:
+            catalog.remember(db, sid, "favorites", enabled)
+
+    def visit(self, sid: str) -> None:
+        with write(self.root) as db:
+            catalog.remember(db, sid, "recent")
+
+    def watchlist(self, name: str = "favorites") -> list[catalog.Security]:
+        with read(self.root) as db:
+            return catalog.watchlist(db, name)
+
+    def balances(self) -> tuple[console.Balance, ...]:
+        with read(self.root) as db:
+            return console.balances(db, self.certificates, self.accounts, self.clock())
+
+    def calibrate(self, alias: str, used: int) -> None:
+        """可选校准，只记账外偏移，不覆盖本机实发次数。"""
+        cert = next((item for item in self.certificates if item.alias == alias), None)
+        if cert is None or type(used) is not int:
+            raise ValueError("请指定有效证书别名和整数用量")
+        with write(self.root) as db:
+            quota.calibrate(db, cert, used, at=self.clock())
+
+    def _preview(self, db: Connection, work: tuple[Work, ...]) -> Preview:
+        estimated = total = 0
+        for item in work:
+            requests = requests_for(db, item)
+            estimated += sum(req.paid for req in requests)
+            total += len(requests)
+        return Preview(tuple(w.target for w in work), estimated,
+                       console.balances(db, self.certificates, self.accounts, self.clock()), work, total)
+
+    def preview(self, sid: str, *, finance: bool = False, business: bool = False,
+                peers: bool = False, daily: bool = False) -> Preview:
+        """单标的手动预览。只有股票可选财务、经营和行业资料。"""
+        with read(self.root) as db:
+            item = catalog.lookup(db, sid)
+            first, last = self.window(db)
+            first = max(first, catalog.available_from(db, item) or first)
+            if item.kind == "etf" and (finance or business or peers):
+                raise ValueError("财务、经营和行业对比仅适用于个股")
+            work = Work(item.kind, sid, first, last, finance, business, peers, daily=daily)
+            return self._preview(db, (work,))
+
+    def preview_batch(self, *, history: bool = False, finance: bool = False, nav: bool = True) -> Preview:
+        """批量默认接续已缓存标的行情、ETF 份额和净值，历史补缺另选。"""
+        with read(self.root) as db:
+            first, last = self.window(db)
+            saved = console.inventory(db, self.root, last)
+            work = tuple(Work(item.kind, item.sid, first, last, finance=finance and item.kind == "stock",
+                              batch=True, daily=not history, nav=nav and item.kind == "etf")
+                         for item in saved.items if item.coverage and item.name)
+            return self._preview(db, work)
+
+    def preview_overview(self) -> Preview:
+        with read(self.root) as db:
+            return self._preview(db, (Work("overview", "overview", *self.window(db)),))
+
+    def execute(self, preview: Preview) -> Receipt:
+        """在原窗口内重查缺口，复用已入库结果，未发送不扣额。"""
+        with self._queue:
+            return self._runner.execute(preview.work, preview.estimated_requests, preview.total)
+
+    def update_catalog(self, kind: str | None = None) -> Receipt:
+        """手动取全目录。两类目录各自提交，任一失败不影响另一类。"""
+        with read(self.root) as db:
+            first, last = self.window(db)
+            kinds = (kind,) if kind is not None else ("stock", "etf")
+            plan = self._preview(db, tuple(Work("catalog", k, first, last) for k in kinds))
+        return self.execute(plan)
+
+    def update(self, sid: str, *, finance: bool = False, business: bool = False, peers: bool = False) -> Receipt:
+        """一键下载或续补。ETF 默认操作没有公告或 PDF 分项。"""
+        return self.execute(self.preview(sid, finance=finance, business=business, peers=peers))
+
+    def update_overview(self) -> Receipt:
+        return self.execute(self.preview_overview())
+
+    def load_reports(self, sid: str | None = None) -> Receipt:
+        """单独请求 ETF 公告和报告。不指定标的时只加载四只核心 ETF 的报告。"""
+        with read(self.root) as db:
+            targets = (sid,) if sid is not None else etf.POOL
+            last = beijing(self.clock()).date()
+            first = history_start(last, years(db))
+            plan = self._preview(db, tuple(Work("reports", t, first, last) for t in targets))
+        return self.execute(plan)
+
+    def retry(self, job_id: int) -> Receipt:
+        with self._queue:
+            return self._runner.retry(job_id)
+
+    def inventory(self, *, query: str = "", kind: str | None = None, pending_only: bool = False) -> console.Inventory:
+        with read(self.root) as db:
+            return console.inventory(db, self.root, closed_day(self.clock()), query=query,
+                                     kind=kind, pending_only=pending_only)
+
+    def records(self) -> list[Receipt]:
+        with read(self.root) as db:
+            return console.records(db)
+
+    def details(self, job_id: int) -> list[dict]:
+        with read(self.root) as db:
+            return console.details(db, job_id)
+
+    def market(self, period: str = "day") -> dict:
+        """四指数和三市成交额在同一只读快照取数。"""
+        with read(self.root) as db:
+            a, b = self.window(db)
+            return {"indices": {sid: overview.chart(db, sid, a, b, period=period) for sid in mairui.INDICES},
+                    "turnover": overview.turnover(db, a, b)}
+
+    def stock_detail(self, sid: str, *, period: str = "day", focus: date | None = None,
+                     quarter: bool = False, annual: bool = False) -> dict:
+        """图上选日只影响停牌标记，财报按报告期翻看。"""
+        with read(self.root) as db:
+            a, b = self.window(db)
+            item = catalog.lookup(db, sid)
+            if item.kind != "stock":
+                raise ValueError("请选择股票")
+            start = catalog.available_from(db, item)
+            a = max(a, start or a)
+            return {"chart": overview.chart(db, sid, a, b, period=period, stock=True, focus=focus, listed=start),
+                    "valuations": stock.valuations(db, sid, a, b),
+                    "dividends": finance.dividends(db, sid),
+                    "trends": finance.trends(db, sid, quarter=quarter, annual=annual),
+                    "supplements": stock.supplements(db, sid)}
+
+    def etf_detail(self, sid: str) -> dict:
+        with read(self.root) as db:
+            a, b = self.window(db)
+            item = catalog.lookup(db, sid)
+            if item.kind != "etf":
+                raise ValueError("请选择 ETF")
+            rows = etf.series(db, sid, a, b)
+            materials = etf.materials(db, sid)
+            return {"rows": rows, "totals": etf.totals(rows), "performance": etf.performance(rows),
+                    "institution": etf.institution(materials["holders"]), **materials}
+
+    def flows(self) -> dict:
+        with read(self.root) as db:
+            return etf.pool(db, *self.window(db))

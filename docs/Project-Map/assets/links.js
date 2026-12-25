@@ -2,6 +2,26 @@
 
 // 以文件和可检索的符号定位，避免源码增删几行就把读者引到别处。
 const evidenceFiles = {
+  r3Update: ["services/__init__.py","def update("],
+  r3Batch: ["services/__init__.py","def preview_batch("],
+  r3Boundary: ["services/planning.py","def sz_boundary("],
+  r3SzGroups: ["sources/exchange.py","def sz_price_requests("],
+  r3Due: ["services/common.py","def due_quarters("],
+  r3Scope: ["sources/core.py","def request_scope("],
+  r3Performance: ["services/etf.py","def performance("],
+  r3Plan: ["services/planning.py","def requests_for("],
+  r3Retry: ["services/runner.py","def retry("],
+  r3Catalog: ["services/catalog.py","def search("],
+  r3Chart: ["services/overview.py","def chart("],
+  r3Turnover: ["services/overview.py","def turnover("],
+  r3Valuation: ["services/stock.py","def valuations("],
+  r3Capital: ["services/stock.py","def _capital("],
+  r3Finance: ["services/finance.py","def trends("],
+  r3Reports: ["services/__init__.py","def load_reports("],
+  r3Daily: ["services/etf.py","def series("],
+  r3Pool: ["services/etf.py","def pool("],
+  r3Inventory: ["services/console.py","def inventory("],
+  r3Quota: ["services/console.py","def balances("],
   sourceHttp: ["sources/core.py","def _response_body("],
   sourceManagerTables: ["sources/manager_tables.py","class NavSource:"],
   sourceEtfReports: ["sources/etf_reports.py","def extract_report("],
@@ -357,7 +377,7 @@ const evidenceFiles = {
 
 /** 浏览器的实现依据和本地检查使用同一条仓库相对路径。 */
 function evidencePath(file) {
-  if (file.startsWith("store/") || file.startsWith("sources/")) return "python/src/pmi/" + file;
+  if (file.startsWith("services/") || file.startsWith("store/") || file.startsWith("sources/")) return "python/src/pmi/" + file;
   const root = file.endsWith(".py") ? "python/src/pmi/market_data/" :
     file.endsWith(".yaml") ? "contracts/" : "apps/desktop/src/";
   return root + file;

@@ -11,10 +11,10 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from pmi.store import facts, jobs, quota, write
-from pmi.store.database import BEIJING
+from pmi.store.database import BEIJING, beijing
 from pmi.store.originals import save_original
 
-from .fields import Incomplete, Invalid, check
+from .fields import Incomplete, Invalid, check, day
 
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
@@ -32,6 +32,7 @@ class Listing:
     code: str
     name: str
     pinyin: str | None = None
+    listed_on: date | None = None
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,11 @@ class Request:
     content_type: str = "application/x-www-form-urlencoded"
     referer: str | None = None
     last_session: date | None = None
+    page_count: Callable[[bytes], int] | None = None
+    empty_is_complete: bool = False
+    expected_dates: tuple[date, ...] = ()
+    archive_date: Callable[[bytes], date | None] | None = None
+    infer_start: bool = False
 
     @property
     def paid(self):
@@ -57,6 +63,33 @@ class Result:
     status: str
     count: int = 0
     reason: str | None = None
+    pages: int = 1
+    archive_date: date | None = None
+    available_from: date | None = None
+
+
+def request_scope(params: dict | str) -> str:
+    """重试只比较请求条件。页码是请求条件，页数和覆盖边界来自回包。"""
+    data = json.loads(params) if isinstance(params, str) else params
+    return json.dumps({k: v for k, v in data.items() if k not in ("pages", "archive_date", "available_from")},
+                      sort_keys=True, ensure_ascii=False)
+
+
+def _available_from(request: Request, rows: list, at: datetime) -> date | None:
+    """目录缺上市日时，只从首次完整请求取覆盖下限，绝不把分段或日常增量当成上市日。"""
+    if not request.infer_start or not rows:
+        return None
+    if request.source == "mairui.jj.jjgk":
+        pub = next((row.value.text_value for row in rows if row.key.item == "pub"), None)
+        try:
+            start = day(pub, optional=True)
+        except Invalid:
+            return None
+        return start if start and start <= at.date() else None
+    if request.source == "mairui.hsstock.financial.capital":
+        return min(row.key.as_of_date for row in rows)
+    first = min(row.key.as_of_date for row in rows)
+    return first if request.expected_dates and first > request.expected_dates[0] else None
 
 
 def _retry_after(value: str | None) -> str:
@@ -133,17 +166,20 @@ def _save(db, request, rows, raw, at, job_id):
     elif request.target in ("SH", "SZ", "BJ"):
         params["market"] = request.target
     ref = save_original(db, source=request.source, body=raw, params=params, fetched_at=at)
+    before = db.total_changes
     for row in rows:
         if isinstance(row, Listing):
             table = "stock_catalog" if request.source == "mairui.hslt.list" else "etf_catalog"
             db.execute(f"""INSERT INTO {table}
-                (market, code, name, pinyin, source, batch_id, updated_at, original_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (market, code, name, pinyin, listed_on, source, batch_id, updated_at, original_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(market, code) DO UPDATE SET
                 name=excluded.name, pinyin=coalesce(excluded.pinyin, pinyin),
+                listed_on=coalesce(excluded.listed_on, listed_on),
                 source=excluded.source, batch_id=excluded.batch_id,
                 updated_at=excluded.updated_at, original_id=excluded.original_id""",
-                       (row.market, row.code, row.name, row.pinyin, ref.source, str(job_id), at.isoformat(),
+                       (row.market, row.code, row.name, row.pinyin,
+                        row.listed_on.isoformat() if row.listed_on else None, ref.source, str(job_id), at.isoformat(),
                         ref.original_id))
         else:
             facts.append(db, row.key, row.value, original=ref, published_at=row.published)
@@ -151,13 +187,14 @@ def _save(db, request, rows, raw, at, job_id):
                 column = "manager" if row.key.item == "glr" else "tracking_index"
                 db.execute(f"UPDATE etf_catalog SET {column}=? WHERE market=? AND code=?",
                            (row.value.text_value, row.key.market, row.key.code))
+    return db.total_changes > before
 
 
 def run(root: Path, request: Request, send: Callable[[Request, str | None], bytes], *,
         certificates: Sequence[quota.Certificate] = (), retry_of: int | None = None,
-        parent_id: int | None = None) -> Result:
+        parent_id: int | None = None, clock: Callable[[], datetime] | None = None) -> Result:
     """执行一个已确定要取的分项。调用方可传合成回包或绑定凭据的 https。"""
-    scope = json.dumps(request.params, sort_keys=True, ensure_ascii=False)
+    scope = request_scope(request.params)
     alias = None
     with write(root) as db:
         if retry_of is None:
@@ -165,11 +202,13 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
                                   estimated_requests=int(request.paid), parent_id=parent_id)
         else:
             old = db.execute("SELECT kind,target,scope FROM jobs WHERE job_id=?", (retry_of,)).fetchone()
-            check(old and tuple(old) == (request.source, request.target, scope), "重试范围与原任务不符")
+            check(old and (old["kind"], old["target"], request_scope(old["scope"])) ==
+                  (request.source, request.target, scope), "重试范围与原任务不符")
             job_id = jobs.retry(db, retry_of)
+            db.execute("UPDATE jobs SET scope=? WHERE job_id=?", (scope, job_id))
         jobs.start(db, job_id)
         if request.paid:
-            alias = quota.record_send(db, job_id, certificates)
+            alias = quota.record_send(db, job_id, certificates, at=clock() if clock else None)
             if alias is None:
                 reason = "无有效证书或当日可用额度不足，未发送"
                 jobs.finish(db, job_id, "quota_paused", reason=reason)
@@ -178,18 +217,48 @@ def run(root: Path, request: Request, send: Callable[[Request, str | None], byte
     status = "failed"
     try:
         raw = send(request, alias)
-        at = datetime.now(BEIJING)
+        at = beijing(clock()) if clock else datetime.now(BEIJING)
         check(isinstance(raw, bytes) and raw.strip(), "来源返回空响应")
         rows = list(request.parse(raw, at))
-        if rows:
+        boundary = request.archive_date(raw) if request.archive_date else None
+        start = _available_from(request, rows, at)
+        if rows or request.empty_is_complete or boundary:
+            pages = request.page_count(raw) if request.page_count else 1
             outcome, reason = "succeeded", None
+            if not rows and boundary:
+                # 表内无行但分界已移动时，由本单改查另一张表。
+                archived = request.params["start"] <= boundary.isoformat()
+                if archived == (request.source == "szse.1815_stock"):
+                    outcome, reason = "not_published", "来源暂无所请求区间的数据"
             if request.last_session == at.date() and all(row.key.as_of_date != at.date() for row in rows):
                 outcome = "not_published"
                 reason = "今日尚未收盘，历史日线已保存" if at.hour < 15 else "今日日线尚未发布，历史日线已保存"
+            if request.expected_dates:
+                missing = {d for d in request.expected_dates if not start or d >= start}
+                missing.difference_update(row.key.as_of_date for row in rows)
+                if missing:
+                    outcome = "not_published" if missing == {at.date()} else "incomplete"
+                    reason = f"已保存有效行，仍缺 {len(missing)} 日，首个缺日 {min(missing)}"
             with write(root) as db:
-                _save(db, request, rows, raw, at, job_id)
+                changed = _save(db, request, rows, raw, at, job_id)
+                if start and request.source == "mairui.hsstock.financial.capital" and db.execute(
+                        "SELECT 1 FROM stock_daily_price WHERE market=? AND code=? LIMIT 1",
+                        (request.target[-2:], request.target[:6])).fetchone():
+                    start = None  # 股本只在没有成交历史时作后备依据。
+                if not changed and outcome == "succeeded" and (parent_id is not None or not rows):
+                    outcome = "no_change"
+                metadata = {}
+                if pages > 1 and request.params.get("page") == 1:
+                    metadata["pages"] = pages
+                if boundary:
+                    metadata["archive_date"] = boundary.isoformat()
+                if start:
+                    metadata["available_from"] = start.isoformat()
+                if metadata:
+                    recorded = json.dumps({**request.params, **metadata}, sort_keys=True, ensure_ascii=False)
+                    db.execute("UPDATE jobs SET scope=? WHERE job_id=?", (recorded, job_id))
                 jobs.finish(db, job_id, outcome, reason=reason)
-            return Result(job_id, outcome, len(rows), reason)
+            return Result(job_id, outcome, len(rows), reason, pages, boundary, start)
         status, reason = "not_published", "来源暂无所请求区间的数据"
     except Incomplete as error:
         status, reason = "incomplete", str(error)
