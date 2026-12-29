@@ -34,6 +34,7 @@ function write<T>(path: keyof paths, body?: object, id?: string | number, method
 
 export const api = {
   overview: () => write<Model["Receipt"]>("/api/overview/update"),
+  anchors: (body: Model["AnchorInput"]) => write<Model["Anchors"]>("/api/overview/anchors", body, undefined, "PUT"),
   flows: () => write<Model["Receipt"]>("/api/flows/update"),
   poolReports: () => write<Model["Receipt"]>("/api/flows/reports"),
   catalog: () => write<Model["Receipt"]>("/api/catalog/update"),

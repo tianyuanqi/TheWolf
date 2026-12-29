@@ -11,7 +11,7 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 - [工作台](../apps/desktop/src/App.tsx)用一次 `GET /api/health` 读取 `instance_id`、`db_id`、`schema_version`、`writable`。四页共用[本机客户端](../apps/desktop/src/web/client.ts)，无版本请求头、旧契约校验或特殊验收载荷。浏览器不直接访问库和原件。
 - [FastAPI 路由](../python/src/pmi/web/__init__.py)以[输入与输出模型](../python/src/pmi/web/models.py)和服务已有的数据类定义契约，十进制数以字符串输出。[自动导出](../tools/contracts/web.mjs)生成 [OpenAPI](../contracts/web.openapi.json) 和 [TS 类型](../apps/desktop/src/web.d.ts)。导出只构造路由，不启动服务器、不初始化数据库、不读取本机清单。[统一检查](../README.md#验证入口)比对生成结果。
 - 读取覆盖总览、观察池、统一搜索、自选与最近浏览、股票与 ETF 详情、缓存缺口、余额、设置和更新记录。写入偏好、可选校准和设置不取数。手动下载、更新、加载报告或重试先持久化任务范围，返回 HTTP 202 和记录号。批量与历史补缺在确认时复查标的范围及起止日期，执行时再查实际缺口。
-- 单个工作线程按顺序执行已提交的任务，无后台调度器。[顶部任务条](../apps/desktop/src/web/Jobs.tsx)与[控制台](../apps/desktop/src/web/Console.tsx)通过 `POST /api/updates/{job_id}/cancel` 取消指定父单。排队时立即取消，旧队列按记录号和入队时间跳过失效项。运行中单独设置该任务的 `Event`，在途请求落库后停止后续分页、报告和其他分项。接口先返回 `cancelling`，结束后返回 `cancelled`，此时可重试。
+- 单个工作线程按顺序执行已提交的任务，无后台调度器。[页头任务胶囊及明细弹窗](../apps/desktop/src/web/Jobs.tsx)与[控制台](../apps/desktop/src/web/Console.tsx)通过 `POST /api/updates/{job_id}/cancel` 取消指定父单。排队时立即取消，旧队列按记录号和入队时间跳过失效项。运行中单独设置该任务的 `Event`，在途请求落库后停止后续分页、报告和其他分项。接口先返回 `cancelling`，结束后返回 `cancelled`，此时可重试。
 - 沿用结构版本 2。主动取消保留 `incomplete` 与固定原因“用户手动取消”，重试只续原范围内未完成项。服务退出使用全局停止信号，排队和中断任务标为未完成。意外退出由下次启动回收，不自动发送。
 
 <a id="data-relationships"></a>
@@ -26,7 +26,7 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 | | `original_object` | 原件留底：脱敏参数、来源、SHA-256、取得时间、压缩正文（按内容去重） |
 | | `jobs` | 主任务与分项共用，记录类型、标的、范围、状态、进度、失败原因、预计与实发次数、最近实发证书别名及重试标记。按 `parent_id` 和 `created_at` 分别建立索引 |
 | | `quota_usage` | 多证书自动账本：`(cert_alias, beijing_date)` 主键、默认从 `0` 自动累加、预扣数、可选人工校准偏移量、有效期元数据（不存密钥） |
-| | `user_prefs` | 自选、最近浏览、统一年限（3/5/10 年） |
+| | `user_prefs` | 自选、最近浏览、统一年限（3/5/10 年）、总览各指数锚点日期与同步开关 |
 | **目录（2 张）** | `stock_catalog` | `(market, code)` 主键、简称、拼音缩写、上市状态、来源批次、更新时间 |
 | | `etf_catalog` | `(market, code)` 主键、麦蕊原名、交易所简称/扩位简称（仅搜索）、管理人、跟踪指数、更新时间 |
 | **业务事实（8 张）** | `stock_daily_price` | 个股不复权日 K：开/高/低/收/前收/成交量(手)/成交额(元)/`sf` 停牌标记 + 版本与来源 |

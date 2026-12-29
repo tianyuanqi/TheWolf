@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from pmi.services import Preview, Receipt, Services
+from pmi.services import Preview, Receipt, Services, overview as market
 from pmi.services.catalog import Security
 from pmi.services.console import Balance, Inventory
 from pmi.store.database import FILENAME, SCHEMA_VERSION
@@ -76,8 +76,14 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
                         writable=os.access(root, os.W_OK) and os.access(root / FILENAME, os.W_OK))
 
     @app.get("/api/overview", response_model=m.Market)
-    def overview(period: m.Period = "day"):
-        return services.market(period)
+    def overview(period: m.Period = "day", pct_mode: market.PercentileMode = "1y",
+                 pct_anchor_sid: str | None = None, pct_start: date | None = None, pct_end: date | None = None):
+        return services.market(period, pct_mode=pct_mode, pct_anchor_sid=pct_anchor_sid,
+                               pct_start=pct_start, pct_end=pct_end)
+
+    @app.put("/api/overview/anchors")
+    def save_anchors(body: m.AnchorInput) -> market.Anchors:
+        return services.save_overview_anchors(**body.model_dump())
 
     @app.post("/api/overview/update", status_code=202)
     def update_overview() -> Receipt:

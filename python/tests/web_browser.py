@@ -3,13 +3,14 @@
 import socket
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
+from math import sin
 from pathlib import Path
 
 import uvicorn
 from fastapi.staticfiles import StaticFiles
 
-from pmi.services import Services
+from pmi.services import Services, etf
 from pmi.store.database import BEIJING
 from pmi.web import create_app
 from test_services import CERTS, Isolated, bar, interval
@@ -24,7 +25,30 @@ def offline(event, args):
 
 class Fixture(Isolated):
     def reply(self, req):
-        if req.target in ("SH", "SZ", "BJ"):
+        # 跨日增量时分批发布。未到的来源返回对应格式的空结果。
+        if (Path(root) / "pending-close").exists():
+            if req.target == "000688.SH" or req.source == "mairui.jj.lsjz":
+                return []
+            if req.source == "bj.turnover":
+                return b"null([])"
+            if req.source == "sse.JJGM_SEARCH_L":
+                return {**super().reply(req), "result": []}
+        # 给总览可辨的区间走势、正负方向和分位水位，便于核对缩放与同轴对齐。
+        if req.source == "mairui.hsindex.history":
+            rows = []
+            for on in interval(req):
+                n = on.toordinal() + int(req.target[3:6])
+                close = round(3200 + 190 * sin(n / 67) + 65 * sin(n / 10) + 18 * sin(n * 1.7), 2)
+                opening = round(close + 26 * sin(n / 1.3), 2)
+                rows.append(dict(t=str(on), o=opening, h=max(opening, close) + 15, l=min(opening, close) - 10,
+                                 c=close, v=40000000 + n, a=450000000000 + n))
+            return rows
+        if req.target == "SH":
+            stamp = req.params["date"]
+            n = date.fromisoformat(stamp).toordinal()
+            value = round(6800 + 1200 * sin(n / 31) + 500 * sin(n / 3), 2)
+            return dict(result=[dict(TRADE_DATE=stamp, PRODUCT_CODE=k, TRADE_AMT=str(value)) for k in ("01", "03")])
+        if req.target in ("SZ", "BJ"):
             return Market.reply(self, req)
         if req.source in ("mairui.hslt.list", "mairui.fd.list.etf"):
             # 隔离测试可暂缓单次合成响应，以便浏览器在它返回前取消两笔不同的任务。
@@ -38,6 +62,12 @@ class Fixture(Isolated):
         if req.source == "mairui.jj.lsjz":
             # 观察池先于目录下载，净值历史从合成基金成立日起算。
             return [r for r in super().reply(req) if r["jzrq"] >= "2025-01-02"]
+        if req.source == "sse.JJGM_SEARCH_L" and req.target in etf.POOL:
+            daily = super().reply(req)
+            n = etf.POOL.index(req.target)
+            on = date.fromisoformat(req.params["date"]).day
+            daily["result"][0]["TOT_VOL"] = 300000 + (n - 1) * 10000 * (on % 5)
+            return daily
         if req.source == "mairui.hsstock.history":
             return [dict(t=str(day), sf=1) if str(day) == "2025-01-03" else bar(day) for day in interval(req)]
         if req.source == "mairui.hsstock.financial.capital" and self.sources.count(req.source) == 1:

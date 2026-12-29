@@ -52,6 +52,72 @@
               "default": "day",
               "title": "Period"
             }
+          },
+          {
+            "name": "pct_mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1y",
+                "3y",
+                "anchor",
+                "custom"
+              ],
+              "type": "string",
+              "default": "1y",
+              "title": "Pct Mode"
+            }
+          },
+          {
+            "name": "pct_anchor_sid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pct Anchor Sid"
+            }
+          },
+          {
+            "name": "pct_start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pct Start"
+            }
+          },
+          {
+            "name": "pct_end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Pct End"
+            }
           }
         ],
         "responses": {
@@ -74,6 +140,44 @@
               }
             },
             "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/overview/anchors": {
+      "put": {
+        "summary": "Save Anchors",
+        "operationId": "save_anchors_api_overview_anchors_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnchorInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Anchors"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            }
           }
         }
       }
@@ -1141,6 +1245,79 @@
   },
   "components": {
     "schemas": {
+      "AnchorInput": {
+        "properties": {
+          "sid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sid"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "high"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "sync": {
+            "type": "boolean",
+            "title": "Sync"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sync"
+        ],
+        "title": "AnchorInput"
+      },
+      "Anchors": {
+        "properties": {
+          "sync": {
+            "type": "boolean",
+            "title": "Sync"
+          },
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/IndexAnchors"
+            },
+            "type": "object",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sync",
+          "items"
+        ],
+        "title": "Anchors"
+      },
       "Balance": {
         "properties": {
           "alias": {
@@ -1827,6 +2004,26 @@
         ],
         "title": "Daily"
       },
+      "DailyClose": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "close": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Close"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "close"
+        ],
+        "title": "DailyClose"
+      },
       "Dividend": {
         "properties": {
           "as_of_date": {
@@ -2222,6 +2419,348 @@
         ],
         "title": "Health"
       },
+      "IndexAnchors": {
+        "properties": {
+          "low_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Date"
+          },
+          "low_close": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Close"
+          },
+          "low_return_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Return Pct"
+          },
+          "high_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Date"
+          },
+          "high_close": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Close"
+          },
+          "high_return_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Return Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "low_date",
+          "low_close",
+          "low_return_pct",
+          "high_date",
+          "high_close",
+          "high_return_pct"
+        ],
+        "title": "IndexAnchors"
+      },
+      "IndexBar": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "open": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Open"
+          },
+          "high": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "High"
+          },
+          "low": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Low"
+          },
+          "close": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Close"
+          },
+          "previous_close": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Close"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          },
+          "volume_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Unit"
+          },
+          "amount_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Yuan"
+          },
+          "averages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Averages"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "type": "array",
+            "title": "Inputs"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "amount_averages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Amount Averages"
+          },
+          "volume_averages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Volume Averages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "open",
+          "high",
+          "low",
+          "close",
+          "previous_close",
+          "change",
+          "change_pct",
+          "volume",
+          "volume_unit",
+          "amount_yuan",
+          "averages",
+          "inputs",
+          "from_date",
+          "amount_averages",
+          "volume_averages"
+        ],
+        "title": "IndexBar"
+      },
+      "IndexChart": {
+        "properties": {
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/IndexBar"
+            },
+            "type": "array",
+            "title": "Bars"
+          },
+          "missing": {
+            "items": {
+              "type": "string",
+              "format": "date"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "suspended_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended On"
+          },
+          "latest_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "daily_closes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DailyClose"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Closes"
+          },
+          "day_change_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Change Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bars",
+          "missing",
+          "suspended_on",
+          "latest_date",
+          "daily_closes",
+          "day_change_pct"
+        ],
+        "title": "IndexChart"
+      },
       "Indicator": {
         "properties": {
           "value": {
@@ -2480,9 +3019,33 @@
       },
       "Market": {
         "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "四指数中最新有效收盘日"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
           "indices": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/Chart"
+              "$ref": "#/components/schemas/IndexChart"
             },
             "type": "object",
             "title": "Indices"
@@ -2493,12 +3056,34 @@
             },
             "type": "array",
             "title": "Turnover"
+          },
+          "turnover_bars": {
+            "items": {
+              "$ref": "#/components/schemas/TurnoverBar"
+            },
+            "type": "array",
+            "title": "Turnover Bars"
+          },
+          "turnover_percentile": {
+            "$ref": "#/components/schemas/TurnoverPercentile"
+          },
+          "anchors": {
+            "$ref": "#/components/schemas/Anchors"
+          },
+          "national_team": {
+            "$ref": "#/components/schemas/NationalTeam"
           }
         },
         "type": "object",
         "required": [
+          "as_of",
+          "updated_at",
           "indices",
-          "turnover"
+          "turnover",
+          "turnover_bars",
+          "turnover_percentile",
+          "anchors",
+          "national_team"
         ],
         "title": "Market"
       },
@@ -2594,6 +3179,92 @@
         ],
         "title": "Multiple"
       },
+      "NationalTeam": {
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "title": "Pool Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "enabled_count": {
+            "type": "integer",
+            "title": "Enabled Count"
+          },
+          "valid_count": {
+            "type": "integer",
+            "title": "Valid Count"
+          },
+          "day_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Yuan"
+          },
+          "totals": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Total"
+            },
+            "type": "object",
+            "title": "Totals"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewPoolMember"
+            },
+            "type": "array",
+            "title": "Members"
+          },
+          "other_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Yuan"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewFlowPoint"
+            },
+            "type": "array",
+            "title": "Daily"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pool_id",
+          "as_of",
+          "enabled_count",
+          "valid_count",
+          "day_yuan",
+          "totals",
+          "members",
+          "other_yuan",
+          "daily"
+        ],
+        "title": "NationalTeam"
+      },
       "Options": {
         "properties": {
           "daily": {
@@ -2620,6 +3291,74 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Options"
+      },
+      "OverviewFlowPoint": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Yuan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "amount_yuan"
+        ],
+        "title": "OverviewFlowPoint"
+      },
+      "OverviewPoolMember": {
+        "properties": {
+          "sid": {
+            "type": "string",
+            "title": "Sid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "tracking_index": {
+            "type": "string",
+            "title": "Tracking Index"
+          },
+          "flow_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Yuan"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sid",
+          "name",
+          "tracking_index",
+          "flow_yuan",
+          "status"
+        ],
+        "title": "OverviewPoolMember"
       },
       "Performance": {
         "properties": {
@@ -3355,6 +4094,237 @@
           "inputs"
         ],
         "title": "Turnover"
+      },
+      "TurnoverBar": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "amount_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Yuan"
+          },
+          "amount_averages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Amount Averages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "date",
+          "amount_yuan",
+          "amount_averages"
+        ],
+        "title": "TurnoverBar"
+      },
+      "TurnoverPercentile": {
+        "properties": {
+          "effective_mode": {
+            "type": "string",
+            "enum": [
+              "1y",
+              "3y",
+              "anchor",
+              "custom"
+            ],
+            "title": "Effective Mode"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "sample_days": {
+            "type": "integer",
+            "title": "Sample Days",
+            "default": 0
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "today_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today Yuan"
+          },
+          "percentile": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percentile"
+          },
+          "p80_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P80 Yuan"
+          },
+          "p20_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P20 Yuan"
+          },
+          "avg_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Yuan"
+          },
+          "max_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Yuan"
+          },
+          "max_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Date"
+          },
+          "min_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Yuan"
+          },
+          "min_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Date"
+          },
+          "ratio_20d": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio 20D"
+          }
+        },
+        "type": "object",
+        "required": [
+          "effective_mode",
+          "start",
+          "end"
+        ],
+        "title": "TurnoverPercentile"
       },
       "Valuation": {
         "properties": {

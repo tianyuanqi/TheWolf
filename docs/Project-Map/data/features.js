@@ -2,50 +2,77 @@
 
 // 页面、离线说明和验收表共用功能路径。关联测试只供查看，统一命令运行全部现行组。
 const localPages = {
-  overview: ["webOverview","GET /api/overview · POST /api/overview/update"],
+  overview: ["webOverview","GET /api/overview · PUT /api/overview/anchors · POST /api/overview/update"],
   "fund-flows": ["webFlows","GET /api/flows · POST /api/flows/update · POST /api/flows/reports"],
   "stock-query": ["webLookup","POST /api/catalog/update · GET /api/securities · /api/favorites · /api/recent · GET /api/stocks/{sid} · GET /api/etfs/{sid} · POST /api/securities/{sid}/update · POST /api/etfs/{sid}/reports"],
   "data-console": ["webConsole","/api/inventory · /api/balances · /api/balances/calibrate · /api/settings · /api/updates/preview · /api/updates · /api/updates/{job_id}/details · /api/updates/{job_id}/cancel · /api/updates/{job_id}/retry"]
 };
 
 const featureList = [
-  { id:"overview", name:"行情总览", art:"price-screen", hint:"看指数走势和市场成交额", groups:{
+  { id:"overview", name:"行情总览", art:"price-screen", hint:"看四指数、成交额分位和国家队动向", groups:{
       "行情":[
         {
           id:"index", name:"指数日 K", icon:"candle", indexDaily:true,
-          guide:{focus:"close", title:"四指数共用麦蕊日线", lead:"按指数代码和交易日核对开高低收、成交量与成交额。"},
-          steps:[["db","本地依据","index_daily_price"],["filecheck","核对","对齐交易日"],["candle","结果","显示已核实的日线"]],
-          question:"为什么图上会断开？", answer:"历史交易日缺线会中断连续窗口。今天尚未发布时，已核实的历史仍会保存。",
+          guide:{focus:"close", title:"四指数共用麦蕊日线", lead:"每条指数取自身开高低收齐全的最新交易日。页头取四者中最晚的日期，滞后的卡片在代码旁标月日。迷你走势和区间涨跌随主图缩放。"},
+          steps:[["db","本地依据","index_daily_price"],["filecheck","核对","分指数核对最新有效收盘日"],["candle","结果","按各自收盘日显示日涨跌和周期线"]],
+          question:"今天的日线还没到，周月线怎么办？", answer:"周月线只算到该指数已发布的最后一天。历史缺日仍会中断连续窗口。日涨跌始终与紧邻的前一交易日比，缺前收时留空。",
           ref:["指数日 K · 验收场景","Acceptance-Checklist.md#overview"],
           tests:["test_services_overview.py","test_sources.py","test_web.py","web.test.mjs"],
-          alsoCheck:["overview/averages","overview/turnover","overview/refresh","fund-flows/member"]
+          alsoCheck:["overview/averages","overview/anchors","overview/turnover","overview/refresh"]
         },
         {
           id:"averages", name:"周期与均线", icon:"average",
-          guide:{focus:"ma5", title:"周期线与八档均线", lead:"先按日历分组，再计算每个周期的收盘均值。"},
-          steps:[["db","本地依据","index_daily_price"],["filecheck","核对","按日、周或月分组"],["average","结果","按有效收盘计算均线"]],
-          question:"停牌和缺数据的处理相同吗？", answer:"已确认的个股停牌跳过。应有行情却缺数据时，整个周期跳过，均线重新累计。",
+          guide:{focus:"ma5", title:"周期线与八档均线", lead:"按交易日、周或月分组。价格默认 5/10/20/30/250 期，成交额和成交量默认 5/10 期。成交量柱和均线按原始单位显示为万手或万股。"},
+          steps:[["db","本地依据","指数日线和三市日报"],["filecheck","核对","按交易日历分组"],["average","结果","逐项计算连续均线"]],
+          question:"为什么有价格均线却没有量额均线？", answer:"量额分别累计，缺值或成交量单位变化只重算受影响的一项。可预读窗口前最多 250 个本地交易日，样本不足时对应选项禁用。",
           ref:["周期与均线 · 验收场景","Acceptance-Checklist.md#overview"],
           tests:["test_services_overview.py","test_web.py","web.test.mjs"],
-          alsoCheck:["overview/index"]
+          alsoCheck:["overview/index","overview/turnover"]
+        },
+        {
+          id:"anchors", name:"图上锚点", icon:"calendar",
+          guide:{focus:"anchor-low", title:"起点与高点", lead:"单击锁定后设置锚点，也可直接选日期。周、月线锁定该周期末交易日，参考线落在包含锚点日的周期。"},
+          steps:[["db","本地依据","user_prefs · overview_anchors"],["calendar","核对","查所选日和各指数自身最新收盘价"],["chart","结果","计算距起点与高点涨跌幅"]],
+          question:"同步开关会覆盖已有日期吗？", answer:"单独切换不会改日期。默认同步，设置或清除只作用于所选槽位。关闭同步后只改当前指数。首次没有预填日期。",
+          ref:["图上锚点 · 验收场景","Acceptance-Checklist.md#overview"],
+          tests:["test_services_overview.py","test_web.py","web.test.mjs"],
+          alsoCheck:["overview/index","overview/percentile"]
         },
         {
           id:"turnover", name:"三市成交额", icon:"pie",
           guide:{focus:"market-total", title:"沪深北交易所日报", lead:"按同一交易日汇总 A 股成交额，各市原始单位分开核对。"},
           steps:[["db","本地依据","market_turnover"],["filecheck","核对","换算为元"],["pie","结果","按开市范围求和"]],
-          question:"少一份日报怎么办？", answer:"保留可用分项，完整合计留空。北交所开市前只合计沪深。",
+          question:"少一份日报怎么办？", answer:"副图截至页头指数日。应有日报未齐，当日及包含这一天的周月合计留空。北交所开市前只合计沪深。",
           ref:["三市成交额 · 验收场景","Acceptance-Checklist.md#overview"],
           tests:["test_services_overview.py","test_sources.py","test_sources_supplements.py","test_web.py","web.test.mjs"],
-          alsoCheck:["overview/refresh","fund-flows/member"]
+          alsoCheck:["overview/averages","overview/percentile","overview/refresh"]
+        },
+        {
+          id:"percentile", name:"成交额分位", icon:"chart",
+          guide:{focus:"market-rank", title:"全市场成交额历史分位", lead:"卡头标明区间内最近一个三市齐全的收盘日。近 1 年、近 3 年、自起点和自选均按日统计。指数先后到达、缩放和锁定不改变取样规则。"},
+          steps:[["db","本地依据","market_turnover"],["calendar","核对","按窗口选取完整交易日"],["chart","结果","计算分位、均额、极值和倍数"]],
+          question:"为什么没有 80% 和 20% 线？", answer:"两条线只在日 K 的全市场成交额副图且样本至少 5 天时绘制。未设起点或起点晚于最新完整日时，自起点查询回到近 1 年。",
+          ref:["成交额分位 · 验收场景","Acceptance-Checklist.md#overview"],
+          tests:["test_services_overview.py","test_web.py","web.test.mjs"],
+          alsoCheck:["overview/anchors","overview/turnover"]
+        },
+        {
+          id:"national-team", name:"国家队动向", icon:"flow",
+          guide:{focus:"home-day", title:"首页核心 ETF 观察池", lead:"右栏标出最近至少一只有效净申赎的交易日。须有可比份额差和同日人民币净值，仅场内价到账时保留此前的日期和读数。底部同轴柱在未发布日留空。"},
+          steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","逐日核对成员有效性"],["flow","结果","当日小计和完整窗口累计"]],
+          question:"为什么当日有金额，近 5 日却空着？", answer:"单日可显示有效成员小计。近 5/20 日和周月柱须逐日全员有效。成员超过 4 只时按当日绝对变动列前 4 只，其余合计。",
+          ref:["国家队动向 · 验收场景","Acceptance-Checklist.md#overview"],
+          tests:["test_services_overview.py","test_web.py","web.test.mjs"],
+          alsoCheck:["fund-flows/flow","fund-flows/member","overview/refresh"]
         },
         {
           id:"refresh", name:"按缺项更新", icon:"refresh",
-          guide:{focus:"run-state", title:"总览手动更新", lead:"点击更新后，四个指数查缺段，三市日报分别查缺日。"},
-          steps:[["db","本地依据","jobs"],["filecheck","核对","确认更新范围"],["refresh","结果","按来源记录进度"]],
+          guide:{focus:"run-state", title:"总览一键更新", lead:"同一任务先补四指数和三市，再补首页核心 ETF 行情、份额、净值与档案。不查目录、公告或 PDF，不续更其他缓存标的。"},
+          steps:[["db","本地依据","jobs"],["filecheck","核对","确认更新范围"],["refresh","结果","页头看进度，点开查看分项"]],
           question:"一个来源连续断连会怎样？", answer:"达到暂停条件后跳过该来源本单余下请求，继续其他来源。手动重试按缺口续办。",
           ref:["按缺项更新 · 验收场景","Acceptance-Checklist.md#overview"],
           tests:["test_services_overview.py","test_sources.py","test_web.py","web.test.mjs"],
-          alsoCheck:["overview/index","overview/turnover","data-console/history"]
+          alsoCheck:["overview/index","overview/turnover","overview/national-team","data-console/runs","data-console/history"]
         }
       ]
   }},
@@ -254,7 +281,7 @@ const featureList = [
         },
         {
           id:"runs", name:"更新记录、取消与重试", icon:"refresh",
-          guide:{focus:"run-retry", title:"任务进度与恢复", lead:"单队列顺序办理。按记录号查看分项、原因与实发次数。"},
+          guide:{focus:"run-retry", title:"任务进度与恢复", lead:"四页的任务进度都在页头右侧，正文位置不变。点胶囊看原因、七列分项与实发次数，关窗后任务继续。更新记录保留每笔任务，可展开查看。"},
           steps:[["db","本地依据","jobs"],["filecheck","核对","核对原单状态"],["refresh","结果","只续未完成项"]],
           question:"取消或重启后怎么办？", answer:"排队取消立即生效。运行中的请求先保存，重启后未完成项可手动重试。",
           ref:["更新记录、取消与重试 · 验收场景","Acceptance-Checklist.md#console"],

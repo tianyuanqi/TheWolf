@@ -45,30 +45,51 @@ function source(id, feature, title, exchange, refs, request, table, links, scope
 
 const indices = [
   ["sse-dayk","上证指数","000001.SH","R1a / R2a",3200],
-  ["star-dayk","科创 50","000688.SH","R1a / R2a",1020],
   ["szse-dayk","深证成指","399001.SZ","R1b / R1d / R2c",11200],
-  ["chinext-dayk","创业板指","399006.SZ","R1b / R1d / R2c",2400]
+  ["chinext-dayk","创业板指","399006.SZ","R1b / R1d / R2c",2400],
+  ["star-dayk","科创 50","000688.SH","R1a / R2a",1020]
 ];
 for (const [id,name,sid,refs,c] of indices) {
   source(id,"overview/index",name+"日线","麦蕊",refs,"hsindex/history · "+sid,
-    "index_daily_price",["sourceIndex","r3Chart"],"总览手动更新。按交易日缺段请求，科创 50 起点受基日限制。",
-    "价格与量额来自同一根日线。核对交易日、四价、手和元。早期深市隐含单位仍待独立核实。",
+    "index_daily_price",["sourceIndex","r6IndexDates","r6Timestamps","r3Chart"],"总览手动更新。按交易日缺段请求，科创 50 起点受基日限制。",
+    "仅在该指数开高低收齐全时推进收盘日。价格与量额来自同一根日线。核对交易日、四价、手和元。早期深市隐含单位仍待独立核实。",
     [["open","开盘","o",c-4,"点"],["high","最高","h",c+8,"点"],["low","最低","l",c-12,"点"],
       ["close","收盘","c",c,"点"],["volume","成交量","v","580000","手"],["amount","成交额","a","812000000","元"],
-      ...[1,2,3,4].map(n=>["prev"+n,"前 "+n+" 期","前 "+n+" 期 c",c-n*2,"点","同一标的连续有效周期的收盘点位。"])],
-    ["overview/averages","overview/refresh"]);
+      ["on","交易日","t",id==="star-dayk" ? "2026-12-11" : "2026-12-14","","本例有一条指数尚未发布最新日线。"],
+      ...[1,2,3,4].map(n=>["prev"+n,"前 "+n+" 期","前 "+n+" 期 c",c-n*2,"点","同一标的连续有效周期的收盘点位。"]),
+      ["priorAmount","前四期成交额之和","前四期 a 合计",3200000000,"元"],
+      ["priorVolume","前四期成交量之和","前四期 v 合计",2220000,"手"]],
+    ["overview/averages","overview/anchors","overview/refresh"]);
 }
+source("anchor-days","overview/anchors","指数锚点","本机服务","","PUT /api/overview/anchors",
+  "user_prefs · index_daily_price",["r6Save","r6IndexDates","r6Anchors","webAnchors"],
+  "只保存 overview_anchors 同步开关和各指数起点、高点日期。下例为已选日期的上证指数。",
+  "读取和保存后都按各指数自身的最新有效收盘日计算。锚点只取所选日收盘，晚于该指数最新日、非正或缺失时保留日期，涨跌幅留空。",
+  [["sync","同步到其他指数","sync","true",""],["low","起点日期","items[000001.SH].low","2026-10-09",""],
+   ["high","高点日期","items[000001.SH].high","2026-12-01",""],
+   ["lowClose","起点收盘","low_date → close",3000,"点"],["highClose","高点收盘","high_date → close",3400,"点"]],
+  ["overview/percentile"]);
 source("market-daily","overview/turnover","三市 A 股成交额","沪深北交易所","R3a–c",
   "上交所市场统计 · 深交所 1803 · 北交所股票日报","market_turnover",["sourceTurnover","r3Turnover","r4Pacing"],
   "按市场和缺日逐个请求。深交所同单计划超过 45 条时，发起间隔至少 1.2 秒，每满 40 条加等 8 秒。",
   "沪深亿元换算为元。2021-11-15 起计北市，应有分项缺失则当日合计留空。",
   [["sh","沪市 A 股","TRADE_AMT 或 TX_AMOUNT 合计","5200.25","亿元","按日期选择主板 A 与已开市的科创板。"],
    ["sz","深市 A 股","cjje 合计","6100.50","亿元","主板 A 加创业板 A，2021-04-06 前另计中小板一次。"],
-   ["bj","北市 A 股","hqcjje","7310000000","元","仅股票日报 xxzrlx=2。"]],["overview/refresh"]);
+   ["bj","北市 A 股","hqcjje","7310000000","元","仅股票日报 xxzrlx=2。"]],["overview/percentile","overview/refresh"]);
+
+source("market-window","overview/percentile","完整日成交额样本","本机服务","","GET /api/overview",
+  "market_turnover",["r3Turnover","r6Market","r6MarketBars","r6Percentile"],
+  "合成例取连续五个完整交易日。副图截至最新指数日，无指数时取窗口内最近日报。右栏另取样本内最新完整日。",
+  "分位起始日取所选起点和统一年限窗口起点中较晚的一天。缺报日剔出分位样本，但会中断均线和前 20 日比较。真实零值有效。窗口前的预读数据可补足比较基数。",
+  [...[980000000000,1200000000000,1080000000000,1060000000000,1137385000000].map((v,i)=>
+    ["d"+i,"第 "+(i+1)+" 日合计","turnover["+i+"].total_yuan",v,"元"]),
+   ["prior20","前 20 日均额","严格早于所选末日的连续 20 个交易日均额",1100000000000,"元"],
+   ["on","最近完整日","turnover_percentile.as_of","2026-12-11",""]],
+  ["overview/turnover","overview/averages"]);
 
 source("overview-run","overview/refresh","总览更新回执","本机服务","","POST /api/overview/update",
-  "jobs",["webOverview","webTasks","r4Runner","r4Pacing","sourceSession"],
-  "点击后按四指数和三市分别查缺。相同主机和端口在同一任务内复用完整读完的 HTTPS 连接。",
+  "jobs",["webOverview","webTasks","webPill","r6Plan","r4Runner","r4Pacing","sourceSession"],
+  "同一队列先补四指数和三市日报，再按首页绑定成员逐只补 ETF 行情、份额、净值和档案。排除目录、公告、PDF 及其他缓存标的。",
   "同来源连续三次断连、传输截断或 HTTP 429、503，暂停本单该来源，其余来源继续。重试只续缺项。",
   [["status","任务状态","status","partial",""],["done","已完成","completed",5,"项"],["total","计划","total",7,"项"]]);
 
@@ -138,20 +159,20 @@ source("etf-quotes","stock-query/etf-quotes","场内交易","沪深交易所","R
   "沪市按区间，深市现行每段最多五个自然日，按实际返回的归档分界查缺。",
   "核对代码、日期和单位。下列为沪市日 K 节选，深市按表头单位换算，参考价缺失时不补造。",
   [["close","场内收盘","kline[][4]","1.270","元/份"],["volume","成交量","kline[][5]","500000","份"],
-   ["amount","成交额","kline[][6]","630000","元"]],["fund-flows/member"]);
+   ["amount","成交额","kline[][6]","630000","元"]],["fund-flows/member","overview/refresh"]);
 source("etf-nav","stock-query/etf-quotes","单位与累计净值","麦蕊 / 管理人","R21c / R9b",
   "jj/lsjz · 华夏、华泰柏瑞、南方、嘉实按需补缺","etf_daily_fact",["sourceNav","sourceManagers","sourceManagerTables","r3Daily"],
   "按净值归属日优先取麦蕊。可支持的管理人只补缺失的净值，复用已核实结果。",
   "单位、累计两列独立选择，检查币种。未披露币种时计算默认人民币，原记录保留缺失。",
   [["unit","单位净值","dwjz","1.2500","元/份"],["cumulative","累计净值","ljjz","1.4800","元/份"],
    ["prior","前期净值","上个交易日 dwjz","1.2400","元/份"],["date","归属日","jzrq","2026-12-14",""]],
-  ["stock-query/etf-shares","stock-query/etf-return","fund-flows/member","fund-flows/flow"]);
+  ["stock-query/etf-shares","stock-query/etf-return","fund-flows/member","fund-flows/flow","overview/national-team","overview/refresh"]);
 source("etf-shares","stock-query/etf-shares","日终份额","沪深交易所","R21b / R9a",
   "沪市 JJGM_SEARCH_L · 深市 scsj_fund_jjgm","etf_daily_fact",["sourceShares","r3Daily","r3Pool"],
   "沪市按日核对，深市按月分段翻页。示例取沪市相邻两个交易日。",
   "沪市 TOT_VOL 单位为万份，乘以一万。深市按列名换算。连续交易日才可比。",
   [["shares","当日份额","TOT_VOL","1012.50","万份"],["prev","前日份额","上个交易日 TOT_VOL","1000","万份"]],
-  ["fund-flows/member","fund-flows/flow","fund-flows/events"]);
+  ["fund-flows/member","fund-flows/flow","fund-flows/events","overview/national-team","overview/refresh"]);
 source("etf-review","fund-flows/events","折算公告","沪深交易所","R11 / R21h",
   "交易所公告目录及折算原文","etf_daily_fact · etf_report_fact",["sourceConversion","sourceNotices","r4Notices","etfRatio"],
   "加载报告时查公告并按需解析正文。区间内已核实的折算只应用一次。",
@@ -162,7 +183,7 @@ source("etf-profile","stock-query/etf-profile","ETF 档案","麦蕊","R21a","jj/
   "etf_report_fact",["sourceProfile","etfMaterials"],"按基金代码获取档案，逐字段保留来源原文。",
   "档案按取得日存为 profile。比较基准名称不等于可计算的基准行情。",
   [["base","比较基准","bjjz","示例指数收益率",""],["track","跟踪标的","gzbd","示例指数",""],
-   ["fee","管理费率","glfv","0.50%",""],["custody","托管费率","tgfl","0.10%",""]]);
+   ["fee","管理费率","glfv","0.50%",""],["custody","托管费率","tgfl","0.10%",""]],["overview/refresh"]);
 source("etf-portfolio","stock-query/etf-portfolio","投资组合","沪深交易所","R21d–f",
   "公告索引 → 正式定期报告 PDF","etf_report_fact",["sourceReports","sourceEtfReports","etfMaterials"],
   "加载报告时核对基金代码、封面报告期和表格。按同一原件读取各期持仓。",
@@ -187,7 +208,14 @@ source("pool-flow","fund-flows/flow","观察池汇总","本机服务","R9a–b /
   "四只核心成员为 510050、510300、510500、512100。以下合成例中三只有有效估算，一只缺净值。",
   "只加总选定日可比金额，缺值不算零。成员日值与单只查询共用。",
   [["a","有效成员一","510050.SH · flow_yuan",200000,"元"],["b","有效成员二","510300.SH · flow_yuan",156250,"元"],
-   ["c","有效成员三","510500.SH · flow_yuan",-75000,"元"],["count","有效成员数","valid_members",3,"只"]]);
+   ["c","有效成员三","510500.SH · flow_yuan",-75000,"元"],["count","有效成员数","valid_members",3,"只"]],
+  ["overview/national-team"]);
+source("home-window","overview/national-team","首页观察池累计","本机服务","","GET /api/overview",
+  "etf_daily_fact",["r3Daily","r3Pool","r6Team"],
+  "首页绑定 national_team_core。下例为五个交易日全员有效的一周，零金额算有效。",
+  "至少一个成员有可比份额差与同日人民币净值时才推进日期。5/20 日累计截至该日。底部柱跟随指数，尾部未发布留空。周、月和 5/20 日须逐日全员有效。",
+  [...[200000,-31250,0,75000,281250].map((v,i)=>["d"+i,"第 "+(i+1)+" 日净申赎","全员有效日小计",v,"元"]),
+   ["on","最近有效净申赎日","national_team.as_of","2026-12-11",""]]);
 source("pool-member","fund-flows/member","成员与单只窗口","本机服务","R9a–d","GET /api/flows · GET /api/etfs/{sid}",
   "etf_daily_fact",["r3Pool","r3Daily","etfTotals","webFlows"],
   "选日只改变成员汇总窗口的截止日。单只详情按所读区间末日汇总。",
@@ -254,9 +282,9 @@ consoleGuide("history","日常更新和历史补缺",{
 });
 consoleGuide("runs","更新记录、取消与重试",{
   see:["preview","history","quota"],
-  calls:[example("record","更新记录","GET /api/updates\nGET /api/updates/{job_id}/details",
+  calls:[example("record","更新记录","GET /api/updates\nGET /api/updates/{job_id}\nGET /api/updates/{job_id}/details",
       '[{"job_id":12,"status":"partial","completed":{{done}},"total":{{count}},"sent_requests":{{used}},"reason":"来源连接或读取超时","retryable":{{retry}}}]',
-      "分项详情按需加载。",["webTasks","r3Retry"]),
+      "四页页头与控制台共用任务记录。弹窗和记录列表按需加载分项详情。",["webTasks","webPill","webJobDialog","webConsole","r3Retry"]),
     example("cancel","取消单笔任务","POST /api/updates/12/cancel",'{"job_id":12,"status":"cancelled","reason":"用户手动取消","retryable":true}',"排队时立即取消。运行中先返回 cancelling，当前请求保存后才能重试。",["webTasks","webConsole","r4Cancel"]),
     example("retry","重试原范围","POST /api/updates/12/retry",'{"job_id":12,"status":"queued"}',"只续未完成项。",["webClient","r3Retry"])],
   fields:[
@@ -265,7 +293,11 @@ consoleGuide("runs","更新记录、取消与重试",{
     column("count","分项总数","total",3,"项","record","run","按最后一次尝试。"),
     column("retry","允许重试","retryable","true","","record","run","原单保留失败原因。")
   ],stores:[consoleRunRecord],
-  policy:[["轮询","受理后只读任务状态。"],["取消","仅停止指定任务，保留进度、数据与实发次数。"],["回执不明","在更新记录查原单，不自动重发。"],["重试","点击重试时绕过失败缓存。"],["退出","停止后不再发下一次请求。已完成的分项保留，未完成和排队任务重启后可手动重试。"]],
+  policy:[["轮询","受理后只读任务状态。读取失败时点“重读进度”，不会重发更新。"],
+    ["完成","已补入或无新增时自动收起胶囊，底部轻提示约 3.5 秒后消失。"],
+    ["提醒","尚未发布、仅因未发布而部分完成、已取消显示中性提醒。明确异常显示琥珀色。点开可查原因，关闭提醒保留记录。"],
+    ["取消","只有点击取消才停止指定任务，保留进度、数据与实发次数。"],["回执不明","在更新记录查原单，不自动重发。"],
+    ["重试","点击重试时绕过失败缓存。"],["退出","停止后不再发下一次请求。已完成的分项保留，未完成和排队任务重启后可手动重试。"]],
   flow:[step("request","提交入队","send","按范围顺序执行。",["webApi","r3Retry"],
     exception("retry","明确失败","保留原因和已成功的分项。",["webTasks","storeJobs"]))]
 });

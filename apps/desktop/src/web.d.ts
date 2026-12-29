@@ -34,6 +34,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/overview/anchors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Anchors */
+        put: operations["save_anchors_api_overview_anchors_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/overview/update": {
         parameters: {
             query?: never;
@@ -448,6 +465,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AnchorInput */
+        AnchorInput: {
+            /** Sid */
+            sid?: string | null;
+            /** Slot */
+            slot?: ("low" | "high") | null;
+            /** Date */
+            date?: string | null;
+            /** Sync */
+            sync: boolean;
+        };
+        /** Anchors */
+        Anchors: {
+            /** Sync */
+            sync: boolean;
+            /** Items */
+            items: {
+                [key: string]: components["schemas"]["IndexAnchors"];
+            };
+        };
         /** Balance */
         Balance: {
             /** Alias */
@@ -616,6 +653,16 @@ export interface components {
                 [key: string]: components["schemas"]["Evidence"];
             };
         };
+        /** DailyClose */
+        DailyClose: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Close */
+            close: string;
+        };
         /** Dividend */
         Dividend: {
             /**
@@ -742,6 +789,83 @@ export interface components {
             /** Writable */
             writable: boolean;
         };
+        /** IndexAnchors */
+        IndexAnchors: {
+            /** Low Date */
+            low_date: string | null;
+            /** Low Close */
+            low_close: string | null;
+            /** Low Return Pct */
+            low_return_pct: string | null;
+            /** High Date */
+            high_date: string | null;
+            /** High Close */
+            high_close: string | null;
+            /** High Return Pct */
+            high_return_pct: string | null;
+        };
+        /** IndexBar */
+        IndexBar: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Open */
+            open: string;
+            /** High */
+            high: string;
+            /** Low */
+            low: string;
+            /** Close */
+            close: string;
+            /** Previous Close */
+            previous_close: string | null;
+            /** Change */
+            change: string | null;
+            /** Change Pct */
+            change_pct: string | null;
+            /** Volume */
+            volume: string | null;
+            /** Volume Unit */
+            volume_unit: string | null;
+            /** Amount Yuan */
+            amount_yuan: string | null;
+            /** Averages */
+            averages: {
+                [key: string]: string | null;
+            };
+            /** Inputs */
+            inputs: components["schemas"]["Evidence"][];
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /** Amount Averages */
+            amount_averages: {
+                [key: string]: string | null;
+            };
+            /** Volume Averages */
+            volume_averages: {
+                [key: string]: string | null;
+            };
+        };
+        /** IndexChart */
+        IndexChart: {
+            /** Bars */
+            bars: components["schemas"]["IndexBar"][];
+            /** Missing */
+            missing: string[];
+            /** Suspended On */
+            suspended_on: string | null;
+            /** Latest Date */
+            latest_date: string | null;
+            /** Daily Closes */
+            daily_closes: components["schemas"]["DailyClose"][] | null;
+            /** Day Change Pct */
+            day_change_pct: string | null;
+        };
         /** Indicator */
         Indicator: {
             /** Value */
@@ -824,12 +948,24 @@ export interface components {
         };
         /** Market */
         Market: {
+            /**
+             * As Of
+             * @description 四指数中最新有效收盘日
+             */
+            as_of: string | null;
+            /** Updated At */
+            updated_at: string | null;
             /** Indices */
             indices: {
-                [key: string]: components["schemas"]["Chart"];
+                [key: string]: components["schemas"]["IndexChart"];
             };
             /** Turnover */
             turnover: components["schemas"]["Turnover"][];
+            /** Turnover Bars */
+            turnover_bars: components["schemas"]["TurnoverBar"][];
+            turnover_percentile: components["schemas"]["TurnoverPercentile"];
+            anchors: components["schemas"]["Anchors"];
+            national_team: components["schemas"]["NationalTeam"];
         };
         /** Member */
         Member: {
@@ -851,6 +987,29 @@ export interface components {
             reason: string | null;
             /** Estimate */
             estimate?: string | null;
+        };
+        /** NationalTeam */
+        NationalTeam: {
+            /** Pool Id */
+            pool_id: string;
+            /** As Of */
+            as_of: string | null;
+            /** Enabled Count */
+            enabled_count: number;
+            /** Valid Count */
+            valid_count: number;
+            /** Day Yuan */
+            day_yuan: string | null;
+            /** Totals */
+            totals: {
+                [key: string]: components["schemas"]["Total"];
+            };
+            /** Members */
+            members: components["schemas"]["OverviewPoolMember"][];
+            /** Other Yuan */
+            other_yuan: string | null;
+            /** Daily */
+            daily: components["schemas"]["OverviewFlowPoint"][];
         };
         /** Options */
         Options: {
@@ -874,6 +1033,29 @@ export interface components {
              * @default false
              */
             peers?: boolean;
+        };
+        /** OverviewFlowPoint */
+        OverviewFlowPoint: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount Yuan */
+            amount_yuan: string | null;
+        };
+        /** OverviewPoolMember */
+        OverviewPoolMember: {
+            /** Sid */
+            sid: string;
+            /** Name */
+            name: string;
+            /** Tracking Index */
+            tracking_index: string;
+            /** Flow Yuan */
+            flow_yuan: string | null;
+            /** Status */
+            status: string;
         };
         /** Performance */
         Performance: {
@@ -1103,6 +1285,64 @@ export interface components {
                 [key: string]: components["schemas"]["Evidence"];
             };
         };
+        /** TurnoverBar */
+        TurnoverBar: {
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Amount Yuan */
+            amount_yuan: string | null;
+            /** Amount Averages */
+            amount_averages: {
+                [key: string]: string | null;
+            };
+        };
+        /** TurnoverPercentile */
+        TurnoverPercentile: {
+            /**
+             * Effective Mode
+             * @enum {string}
+             */
+            effective_mode: "1y" | "3y" | "anchor" | "custom";
+            /** Start */
+            start: string | null;
+            /** End */
+            end: string | null;
+            /**
+             * Sample Days
+             * @default 0
+             */
+            sample_days?: number;
+            /** As Of */
+            as_of?: string | null;
+            /** Today Yuan */
+            today_yuan?: string | null;
+            /** Percentile */
+            percentile?: string | null;
+            /** P80 Yuan */
+            p80_yuan?: string | null;
+            /** P20 Yuan */
+            p20_yuan?: string | null;
+            /** Avg Yuan */
+            avg_yuan?: string | null;
+            /** Max Yuan */
+            max_yuan?: string | null;
+            /** Max Date */
+            max_date?: string | null;
+            /** Min Yuan */
+            min_yuan?: string | null;
+            /** Min Date */
+            min_date?: string | null;
+            /** Ratio 20D */
+            ratio_20d?: string | null;
+        };
         /** Valuation */
         Valuation: {
             /**
@@ -1172,6 +1412,10 @@ export interface operations {
         parameters: {
             query?: {
                 period?: "day" | "week" | "month";
+                pct_mode?: "1y" | "3y" | "anchor" | "custom";
+                pct_anchor_sid?: string | null;
+                pct_start?: string | null;
+                pct_end?: string | null;
             };
             header?: never;
             path?: never;
@@ -1186,6 +1430,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Market"];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    save_anchors_api_overview_anchors_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnchorInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Anchors"];
                 };
             };
             /** @description Client Error */

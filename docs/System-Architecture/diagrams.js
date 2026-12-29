@@ -29,8 +29,8 @@
           [service("services/__init__.py","服务入口"),guide("stock-query/market-cap","市值依据")]),
         node("store","SQLite","WAL · 版本 2","db","原件、事实、任务和额度分别落表。按分项短事务提交。","页面只能通过本机接口读取。",
           [schema,["#database","数据库关系"]],"teal"),
-        node("receipt","结果与重试","更新记录","refresh","顶部任务条和更新记录读取同一份进度，按需展开分项。","取消保留已完成数据、进度和实发次数。",
-          [app("web/Jobs.tsx","任务条"),guide("data-console/runs","更新记录")],"teal"),
+        node("receipt","结果与重试","更新记录","refresh","页头任务胶囊和更新记录读取同一份进度，按需查看分项。","关闭弹窗后任务继续。取消保留已完成数据、进度和实发次数。",
+          [app("web/Jobs.tsx","任务胶囊与明细"),guide("data-console/runs","更新记录")],"teal"),
         node("views","本地视图","已存版本","chart","行情、经营资料与 ETF 报告可以独立查看。","缺值留空，核对所选日期和版本。",
           [app("web/Lookup.tsx","标的查询"),fix("display","排查显示问题")],"teal")
       ],
@@ -49,8 +49,8 @@
           [service("store/originals.py","保存原件"),schema]),
         node("facts","八张事实表","版本与所属日","db","个股四表、ETF 两表、指数日线和市场成交额保留日期、来源、版本和原件号。","报告期、披露时间和取得时间分别保存。金额按十进制文本存储。",
           [service("store/facts.py","版本选择"),["../Data-Model-V0.1.md#facts","事实表清单"]]),
-        node("prefs","个人偏好","user_prefs","book","自选、最近浏览和历史年限保存在本机。","修改年限只改变后续范围，不删历史。",
-          [service("services/catalog.py","偏好读写"),guide("data-console/history","历史范围")],"teal"),
+        node("prefs","个人偏好","user_prefs","book","自选、最近浏览、历史年限及总览锚点日期和同步开关保存在本机。","修改年限只改变后续范围，不删历史。",
+          [service("services/catalog.py","偏好读写"),guide("overview/anchors","图上锚点"),guide("data-console/history","历史范围")],"teal"),
         node("quota","额度账本","quota_usage","calc","按证书别名与北京日期记录上限、实发、调整和预扣。","校准只修正偏移，账本不含凭据正文。",
           [service("store/quota.py","额度计量"),guide("data-console/quota","查看额度")],"teal"),
         node("jobs","任务与分项","jobs","time","父任务与子项同表。parent_id 标记归属，retry_of 关联上次尝试。","未发送的预扣在中断回收时释放。",
@@ -81,7 +81,7 @@
         node("retry","重试","仅续缺口","refresh","明确失败可随时手动重试，按原范围复查。","重试新建关联记录，保留原始原因。",
           [fix("gap","核对缺日"),guide("data-console/runs","更新记录")],"amber"),
         node("stop","取消或退出","保留已完成项","minusCircle","排队取消立即生效，运行中等在途请求保存后停止，重启不补跑。","取消中结束后再重试。",
-          [app("web/Jobs.tsx","任务条"),service("store/jobs.py","回收中断项")],"amber")
+          [app("web/Jobs.tsx","任务胶囊与明细"),service("store/jobs.py","回收中断项")],"amber")
       ],
       edges:[["submit","accept","入队"],["accept","plan","领取"],["plan","send","有缺口"],["send","check","响应"],
         ["check","save","通过"],["save","retry","有未完成项",true],["check","stop","停止后续请求",true],["stop","retry","手动续办",true]],

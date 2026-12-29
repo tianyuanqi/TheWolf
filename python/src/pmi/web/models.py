@@ -1,10 +1,10 @@
 """HTTP 边界。沿用服务的 dataclass，Decimal 由 Pydantic 以十进制字符串输出。"""
 
-from datetime import date
+from datetime import date as Date
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pmi.services import etf, finance, overview, stock
 from pmi.services.console import Balance
@@ -59,8 +59,8 @@ class Estimate(BaseModel):
     targets: tuple[str, ...]
     estimated_requests: int
     balances: tuple[Balance, ...]
-    first: date | None
-    last: date | None
+    first: Date | None
+    last: Date | None
 
 
 class Confirm(Selection):
@@ -84,13 +84,37 @@ class JobDetail(BaseModel):
     updated_at: str
 
 
+class AnchorInput(Input):
+    sid: str | None = None
+    slot: overview.Slot | None = None
+    date: Date | None = None
+    sync: bool
+
+    @field_validator("date", mode="before")
+    @classmethod
+    def parse_date(cls, value):
+        # 严格输入只接受日历日期，不允许时间戳被隐式换算成日期。
+        if isinstance(value, str):
+            parsed = Date.fromisoformat(value)
+            if parsed.isoformat() != value:
+                raise ValueError("请使用 YYYY-MM-DD 日期")
+            return parsed
+        return value
+
+
 class Market(BaseModel):
-    indices: dict[str, overview.Chart]
+    as_of: Date | None = Field(description="四指数中最新有效收盘日")
+    updated_at: str | None
+    indices: dict[str, overview.IndexChart]
     turnover: list[overview.Turnover]
+    turnover_bars: list[overview.TurnoverBar]
+    turnover_percentile: overview.TurnoverPercentile
+    anchors: overview.Anchors
+    national_team: overview.NationalTeam
 
 
 class Fact(BaseModel):
-    as_of_date: date
+    as_of_date: Date
     published_at: str | None
     fetched_at: str
     version: int
@@ -109,7 +133,7 @@ class Dividend(Fact):
 
 class Supplement(Fact):
     metric: str
-    report_date: date | None
+    report_date: Date | None
     batch_id: str | None
 
 
@@ -117,7 +141,7 @@ class Supplements(BaseModel):
     business: dict[str, dict[str, list[Supplement]]]
     industry: str | None
     members: list[str]
-    as_of: date | None
+    as_of: Date | None
     peers: dict[str, list[Supplement]]
 
 
@@ -135,7 +159,7 @@ class Report(Dividend):
 
 
 class Institution(BaseModel):
-    period: date
+    period: Date
     scope: str
     values: dict[str, Decimal]
     change_shares: Decimal | None

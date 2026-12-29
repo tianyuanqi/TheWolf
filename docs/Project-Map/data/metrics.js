@@ -15,7 +15,7 @@ const stockApi = "GET /api/stocks/{sid}";
 const fundApi = "GET /api/etfs/{sid}";
 const flowApi = "GET /api/flows";
 const gap = "缺项留空，不能用零或其他日期替代。";
-const priceLinks = ["r3Chart","webOverview","sourceIndex"];
+const priceLinks = ["r6IndexDates","r3Chart","webIndexCards","webOverviewChart","sourceIndex"];
 for (const [src,name,sid] of indices) {
   const prefix = src.split("-")[0];
   const path = "indices[" + sid + "].bars[].";
@@ -26,22 +26,85 @@ for (const [src,name,sid] of indices) {
       name+" · "+["收盘","开盘","最高","最低","成交量","成交额"][i],
       path+(key==="amount" ? "amount_yuan" : key),key,["点","点","点","点","手","元"][i],
       "取选中周期的"+["最后收盘","首次开盘","最高点","最低点","同单位成交量合计","成交额合计"][i]+"。",gap,null,i>=4 ? 0 : 2]),
+    [prefix+"-date",name+" · 最新收盘日","indices["+sid+"].latest_date","on","",
+      "窗口内该指数开高低收齐全的最后一天，周月线也算到这一天。","无有效日线时留空。",null,null],
+    [prefix+"-daily",name+" · 卡片日涨跌幅","indices["+sid+"].day_change_pct","close prev1","%",
+      "本指数最新日收盘与紧邻前一交易日的收盘比较，切换周月线仍按日计算。","缺前一交易日时留空。",(c,p)=>(c-p)*100/p],
     [prefix+"-change",name+" · 涨跌幅",path+"change_pct","close prev1","%",
-      "本期收盘相对前一连续周期收盘的变化。","首期或缺前一周期时留空。",(c,p)=>(c/p-1)*100]
+      "本期收盘相对前一连续周期收盘的变化。","首期或缺前一周期时留空。",(c,p)=>(c/p-1)*100],
+    [prefix+"-range",name+" · 区间涨跌幅","indices["+sid+"].daily_closes 或日 K bars","close prev4","%",
+      "按主图可见起止日取同版日线，末日收盘相对首日收盘计算。示例为五个交易日。",
+      "不足两个点时涨跌幅和迷你线留空。",(c,p)=>(c-p)*100/p]
   ]);
   readings(src,"overview/averages",overviewApi,priceLinks,[
     [prefix==="sse" ? "ma5" : prefix+"-ma5",name+" · MA5",path+"averages.5",
       "close prev1 prev2 prev3 prev4","点","取最近五个连续有效周期收盘的算术平均。可选 5、10、20、30、60、120、180、250 期。",
-      "周期缺线则重新累计。样本不足留空。",(...v)=>v.reduce((a,b)=>a+b)/5,2,{series:v=>v.slice().reverse()}]
+      "周期缺线则重新累计。样本不足留空。",(...v)=>v.reduce((a,b)=>a+b)/5,2,{series:v=>v.slice().reverse()}],
+    [prefix+"-amount-ma5",name+" · 成交额 MA5",path+"amount_averages.5","amount priorAmount","元",
+      "本期与此前四期成交额之和除以五。","缺金额或缺周期后重新累计。",(a,p)=>(a+p)/5],
+    [prefix+"-volume-ma5",name+" · 成交量 MA5",path+"volume_averages.5","volume priorVolume","万手",
+      "本期与此前四期同单位成交量之和除以五。接口保留原单位，副图显示时再除以一万，本例从手换算为万手。","缺量、缺周期或单位改变后重新累计。",(a,p)=>(a+p)/5/1e4]
   ]);
 }
+readings("sse-dayk","overview/index",overviewApi,["r6IndexDates","r6Timestamps","webOverview"],[
+  ["header-date","页头收盘日","as_of","on szse-dayk:on chinext-dayk:on star-dayk:on","",
+    "取四指数中最新的收盘日。本例前三条均为 12 月 14 日，科创 50 仅到 12 月 11 日。更新时间另取指数、三市日报和首页 ETF 日值的最近取得时间。",
+    "没有有效指数日线时留空。",null,null]
+]);
+readings("anchor-days","overview/anchors",overviewApi,["r6IndexDates","r6Anchors","r6Save","webAnchors","webIndexCards"],[
+  ...["low","high"].map((slot,i)=>["anchor-"+slot,"距"+(i?"高点":"起点")+"涨跌幅",
+    "anchors.items[000001.SH]."+slot+"_return_pct",slot+"Close sse-dayk:close","%",
+    "该指数最新有效日收盘减去所选日收盘，再除以所选日收盘并乘 100。仅使用对应日期的最新版本。",
+    "未设日期、无有效收盘或基数非正时留空。",(base,c)=>(c-base)*100/base,2,{via:["close"]}]),
+  ["anchor-sync","同步到其他指数","anchors.sync","sync","","开启时设定或清除同步四指数的同一槽位。","偏好缺省时开启，两日期均为空。",null,null]
+]);
 readings("market-daily","overview/turnover",overviewApi,["r3Turnover","sourceTurnover","webOverview"],[
   ["market-total","三市成交额","turnover[].total_yuan","sh sz bj","元","沪深以亿元计，先乘一亿，再加北市元金额。","应有分项缺失时合计为空。",(a,b,c)=>(a+b)*1e8+c,0],
   ...["SH","SZ","BJ"].map((m,i)=>["market-"+m.toLowerCase(),["沪市","深市","北市"][i]+"成交额",
     "turnover[].amounts."+m,m.toLowerCase(),"元",i===2?"取股票日报元金额。":"所需板块合计乘一亿。",gap,i===2?null:v=>v*1e8,0])
 ]);
-readings("overview-run","overview/refresh","GET /api/updates/{job_id}",["webTasks","r4Runner","r4Cancel"],[
-  ["run-state","任务状态","status","status","","按受理记录号查看，本例部分完成。","回执不明时先查更新记录。",null,null],
+const fiveDays = "d0 d1 d2 d3 d4";
+const sumDays = (...values) => values.reduce((a,b)=>a+b,0);
+const meanDays = (...values) => sumDays(...values)/values.length;
+readings("market-window","overview/turnover",overviewApi,["r3Turnover","r6MarketBars","webOverviewChart"],[
+  ["market-week","全市场周成交额","turnover_bars[].amount_yuan",fiveDays,"元",
+    "本例一周五个交易日的完整成交额求和，月线按月内交易日处理。","任一交易日缺报则整个周期留空。",sumDays,0,{via:["market-total"]}]
+]);
+readings("market-window","overview/averages",overviewApi,["r6MarketBars","webOverviewChart"],[
+  ["market-ma5","全市场成交额 MA5","turnover_bars[].amount_averages.5",fiveDays,"元",
+    "本例按日计算最近五个连续完整周期的平均成交额。","缺一个周期即从头累计。",meanDays,2,{via:["market-total"]}]
+]);
+const noSample = "无完整日时样本数为零，读数留空。";
+readings("market-window","overview/percentile",overviewApi,["r6Market","r6Percentile","webPercentile","webOverviewChart"],[
+  ["market-date","分位卡收盘日","turnover_percentile.as_of","on","",
+    "按样本区间内应有市场全部齐备的最近交易日标注，独立于页头收盘日。",noSample,null,null],
+  ["market-rank","当日成交额分位","turnover_percentile.percentile",fiveDays,"%",
+    "区间内小于等于最新完整日成交额的样本数除以完整样本数，再乘 100。",noSample,
+    (...v)=>v.filter(x=>x<=v.at(-1)).length*100/v.length,1,{via:["market-total"]}],
+  ...[80,20].map(p=>["market-p"+p,p+"% 水位线","turnover_percentile.p"+p+"_yuan",fiveDays,"元",
+    "样本升序排列，从第 0 项起取（样本数减一）乘 "+p+"% 后向下取整的位置。",noSample,
+    (...v)=>v.sort((a,b)=>a-b)[Math.floor((v.length-1)*p/100)],0]),
+  ["market-mean","区间均额","turnover_percentile.avg_yuan",fiveDays,"元","完整日成交额之和除以有效样本数。",noSample,meanDays],
+  ...["max","min"].map((key,i)=>["market-"+key,i?"区间最低":"区间最高","turnover_percentile."+key+"_yuan",fiveDays,"元",
+    "在完整日样本中取极值，同额取较近交易日。",noSample,Math[key],0]),
+  ["market-ratio","较前 20 日均","turnover_percentile.ratio_20d","d4 prior20","倍",
+    "最新完整日成交额除以前 20 个连续交易日的均额，不含当日。","不足 20 日、有缺报或均额非正时留空。",(a,b)=>a/b]
+]);
+readings("pool-flow","overview/national-team",overviewApi,["r3Pool","r3Daily","r6Team","webNational"],[
+  ["home-day","当日净申赎估算","national_team.day_yuan","a b c","元","截至最近有净申赎估算的交易日，合计当日有效成员的可比份额差乘同日人民币单位净值。",
+    "无有效成员时留空。",sumDays,2,{via:["member-day"]}],
+  ["home-valid","当日有效成员数","national_team.valid_count","count","只","逐只检查有效金额，零金额计入。","无有效成员时为零。",null,0]
+]);
+readings("home-window","overview/national-team",overviewApi,["r6Team","webNational","webOverviewChart"],[
+  ["home-date","国家队卡收盘日","national_team.as_of","on","",
+    "取至少一只成员净申赎有效的最近交易日，零金额有效。仅有场内价格时日期不前移。","窗口内没有有效净申赎时留空。",null,null],
+  ["home-five","近 5 日净申赎","national_team.totals.5.amount_yuan",fiveDays,"元","截至国家队卡标注日，连续五个交易日须逐日全员有效，20 日同理。",
+    "缺日时留空，保留有效天数。",sumDays,2,{via:["home-day"]}],
+  ["home-week","周净申赎柱","national_team.daily[].amount_yuan",fiveDays,"元","本例为一周五个交易日。周月按日历汇总，日线取有效成员小计。",
+    "周月内缺一日或有成员不可比时留空。",sumDays,2,{via:["home-day"]}]
+]);
+readings("overview-run","overview/refresh","GET /api/updates/{job_id}",["r6Plan","webTasks","webPill","webJobDialog","r4Runner","r4Cancel"],[
+  ["run-state","任务状态","status","status","","按受理记录号查看。本例部分完成，点页头胶囊查看原因和未完成分项。","回执不明时先查更新记录。",null,null],
   ["updated-days","已完成分项","completed","done","项","以已完成分项计数，不代表交易日数。","暂停的剩余请求未完成。",null,0]
 ]);
 

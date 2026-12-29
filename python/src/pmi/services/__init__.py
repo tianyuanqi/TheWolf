@@ -7,7 +7,6 @@ from pathlib import Path
 from sqlite3 import Connection
 from threading import Event, Lock
 
-from pmi.sources import mairui
 from pmi.store import initialize, jobs, quota, read, write
 from pmi.store.database import BEIJING, beijing
 
@@ -130,8 +129,11 @@ class Services:
             return self._preview(db, work)
 
     def preview_overview(self) -> Preview:
+        """先补指数和三市，再逐只补首页观察池的日值，不进入公告和报告流程。"""
         with read(self.root) as db:
-            return self._preview(db, (Work("overview", "overview", *self.window(db)),))
+            first, last = self.window(db)
+            funds = tuple(Work("etf", sid, first, last) for sid in overview.home_members())
+            return self._preview(db, (Work("overview", "overview", first, last), *funds))
 
     def preview_flows(self) -> Preview:
         """四只观察池成员共用单只 ETF 的日值查缺，机构报告另取。"""
@@ -204,12 +206,18 @@ class Services:
         with read(self.root) as db:
             return console.details(db, job_id)
 
-    def market(self, period: str = "day") -> dict:
-        """四指数和三市成交额在同一只读快照取数。"""
+    def market(self, period: str = "day", *, pct_mode: overview.PercentileMode = "1y",
+               pct_anchor_sid: str | None = None, pct_start: date | None = None, pct_end: date | None = None) -> dict:
+        """总览横卡、主图、分位与观察池共用一份快照。"""
         with read(self.root) as db:
-            a, b = self.window(db)
-            return {"indices": {sid: overview.chart(db, sid, a, b, period=period) for sid in mairui.INDICES},
-                    "turnover": overview.turnover(db, a, b)}
+            return overview.market(db, *self.window(db), period, pct_mode, pct_anchor_sid, pct_start, pct_end)
+
+    def save_overview_anchors(self, *, sync: bool, sid: str | None = None,
+                              slot: overview.Slot | None = None, date: date | None = None) -> overview.Anchors:
+        """在同一事务写入偏好并按实际收盘日返回四指数的锚点读数。"""
+        with write(self.root) as db:
+            overview.save_anchors(db, sync=sync, sid=sid, slot=slot, date=date)
+            return overview.anchors(db, overview.index_dates(db, *self.window(db)))
 
     def stock_detail(self, sid: str, *, period: str = "day", focus: date | None = None,
                      quarter: bool = False, annual: bool = False) -> dict:

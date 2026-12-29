@@ -2,11 +2,11 @@
 
 2026-12-26 修订（R5）。[启动方法](../README.md#启动) · [产品需求](PRD-V0.1.md) · [验收清单](Acceptance-Checklist.md) · [清理前正文](archive/r5-20261226/Functional-Structure.md.txt)
 
-[工作台](../apps/desktop/src/App.tsx)共用[本地接口](../apps/desktop/src/web/client.ts)和[任务条](../apps/desktop/src/web/Jobs.tsx)。打开页面、切换标的和预览不访问外部来源。选中标的会保存最近浏览记录。取目录、下载、更新、加载报告和重试由用户发起。
+[工作台](../apps/desktop/src/App.tsx)共用[本地接口](../apps/desktop/src/web/client.ts)和[页头任务胶囊](../apps/desktop/src/web/Jobs.tsx)。打开页面、切换标的和预览不访问外部来源。选中标的会保存最近浏览记录。取目录、下载、更新、加载报告和重试由用户发起。
 
 | 页面 | 可以做什么 | 代码与计算 |
 |---|---|---|
-| [行情总览](Project-Map/index.html#overview/index) | 查看四指数日、周、月 K 线和均线，切换副图，查看沪深北 A 股成交额。手动更新时按指数或市场补缺 | [总览页面](../apps/desktop/src/web/Overview.tsx) · [总览服务](../python/src/pmi/services/overview.py) |
+| [行情总览](Project-Map/index.html#overview/index) | 四指数卡与日、周、月 K 线同步缩放，锁定日期设锚点。切换量额副图，查看三市成交额分位和国家队动向。一次更新补齐四指数、三市和核心 ETF 日值 | [总览页面](../apps/desktop/src/web/Overview.tsx) · [总览服务](../python/src/pmi/services/overview.py) |
 | [大资金动向](Project-Map/index.html#fund-flows/flow) | 可在更新目录前更新四只核心 ETF。查看单只走势、份额、申赎有效小计和折算依据。机构持仓另点“加载报告” | [观察池页面](../apps/desktop/src/web/Flows.tsx) · [ETF 服务](../python/src/pmi/services/etf.py) |
 | [标的查询](Project-Map/index.html#stock-query/search) | 更新沪深股票与 ETF 目录，按代码、名称或拼音缩写搜索，管理自选，查看最近浏览，下载或更新单只标的 | [查询入口](../apps/desktop/src/web/Lookup.tsx) · [目录服务](../python/src/pmi/services/catalog.py) |
 | [数据控制台](Project-Map/index.html#data-console/inventory) | 查覆盖日期、缺口、额度与更新记录。单行更新近期资料，批量或历史补缺先看预览再确认。设置 3、5 或 10 年范围 | [控制台页面](../apps/desktop/src/web/Console.tsx) · [盘点服务](../python/src/pmi/services/console.py) |
@@ -19,7 +19,7 @@
 ## 一笔更新怎样完成
 
 1. [本地路由](../python/src/pmi/web/__init__.py)受理后返回记录号。服务按年限、交易日历与已存资料[查缺](../python/src/pmi/services/planning.py)，单个工作线程依次执行。
-2. 可在顶部任务条或“数据控制台 → 更新记录”看进度、取消或重试。运行中取消会等在途请求处理完。主源成功的资料可直接查看。
+2. 点页头任务胶囊或进入“数据控制台 → 更新记录”看分项、取消或重试。关闭弹窗后任务继续。运行中取消会等在途请求处理完。主源成功的资料可直接查看。
 3. 重启可复用资料与记录，中断任务等手动重试。看不懂空白或失败时，按[排查说明](Troubleshooting.md)查分项原因。
 
 [项目地图](Project-Map/index.html) · [系统架构图](System-Architecture/index.html) · [更新机制](Update-Mechanism/index.html) · [指标对照](Metric-Comparison/index.html)

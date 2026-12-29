@@ -244,11 +244,12 @@ def institution(holders: dict) -> dict | None:
             "basis": batch[0]["disclosure_url"]}
 
 
-def pool(db: Connection, first: date, last: date, *, focus: date | None = None) -> dict:
+def pool(db: Connection, first: date, last: date, *, focus: date | None = None,
+         sids: tuple[str, ...] | None = None) -> dict:
     """观察池不查目录或自选。成员和详情走相同查询，只累计当日有效成员。"""
     members = {}
     amounts = []
-    for sid in POOL:
+    for sid in POOL if sids is None else sids:
         rows = series(db, sid, first, last)
         holders = materials(db, sid)["holders"]
         window = [row for row in rows if row.date <= focus] if focus else rows

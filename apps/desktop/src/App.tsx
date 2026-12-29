@@ -27,18 +27,18 @@ export function App() {
     history.pushState(null, "", next === "overview" ? "/" : "/?page=" + next);
     setPage(next);
   }
-  return <Workspace page={page} navigate={navigate}>
+  return <JobProvider><Workspace page={page} navigate={navigate}>
     <div className="web">
       <ReadState result={health}/>
-      {health.data && <JobProvider>
+      {health.data && <>
         {!health.data.writable && <p role="alert">本地库不可写，请检查目录权限。</p>}
         <Suspense fallback={<p>正在打开…</p>}>
-          {page === "overview" && <Overview/>}
+          {page === "overview" && <Overview openFlows={() => navigate("fund-flows")}/>}
           {page === "fund-flows" && <Flows/>}
           {page === "stock-query" && <Lookup/>}
           {page === "data-console" && <Console/>}
         </Suspense>
-      </JobProvider>}
+      </>}
     </div>
-  </Workspace>;
+  </Workspace></JobProvider>;
 }
