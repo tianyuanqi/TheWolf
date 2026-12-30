@@ -13,14 +13,12 @@ from pmi.sources.fields import symbol
 from pmi.sources.mairui import INDICES
 from pmi.store import facts
 
-from . import etf
+from . import etf, pools
 from .common import BJ_OPEN, DAY, FIRST, Evidence, days, decimal, latest
 
 AVERAGES = (5, 10, 20, 30, 60, 120, 180, 250)
 DEFAULT_AVERAGES = (5, 10, 20, 30, 250)
 INDEX_ORDER = ("000001.SH", "399001.SZ", "399006.SZ", "000688.SH")
-HOME_POOL_ID = "national_team_core"
-TRACKING = {"510050.SH": "上证50", "510300.SH": "沪深300", "510500.SH": "中证500", "512100.SH": "中证1000"}
 PercentileMode = Literal["1y", "3y", "anchor", "custom"]
 Slot = Literal["low", "high"]
 
@@ -399,8 +397,9 @@ class OverviewFlowPoint:
 @dataclass(frozen=True)
 class NationalTeam:
     pool_id: str
+    pool_name: str
     as_of: date | None
-    enabled_count: int
+    member_count: int
     valid_count: int
     day_yuan: Decimal | None
     totals: dict[int, etf.Total]
@@ -409,16 +408,20 @@ class NationalTeam:
     daily: list[OverviewFlowPoint]
 
 
-def home_members() -> tuple[str, ...]:
+def home_pool(db: Connection) -> pools.FlowPool:
+    return pools.select(pools.pools(db), None)
+
+
+def home_members(db: Connection) -> tuple[str, ...]:
     """总览读取和更新共用此绑定，不从目录或缓存推断成员。"""
-    return etf.POOL
+    return home_pool(db).members
 
 
 def _member(db: Connection, sid: str, row: etf.Daily | None) -> OverviewPoolMember:
     code, market = symbol(sid)
     catalog = db.execute("""SELECT coalesce(short_name, name), tracking_index FROM etf_catalog
                             WHERE market=? AND code=?""", (market, code)).fetchone()
-    tracking = TRACKING.get(sid) or (catalog and catalog[1]) or code
+    tracking = (catalog and catalog[1]) or etf.TRACKING.get(sid) or (catalog and catalog[0]) or code
     name = (catalog and catalog[0]) or tracking
     value = row.flow_yuan if row else None
     status = "有效" if value is not None else (row and row.reason) or "缺可比份额差或当日人民币净值"
@@ -429,26 +432,24 @@ def national_team(db: Connection, first: date, last: date, period: str, *,
                   chart_last: date | None = None) -> NationalTeam:
     """右栏截至最后有净申赎的交易日，同轴柱则跟随主图，尾部未发布留空。"""
     begin = _begin(first, period)
-    pool = etf.pool(db, begin, last, sids=home_members())
+    pool = home_pool(db)
+    series = {sid: etf.series(db, sid, begin, last) for sid in pool.members}
     flows = {on: [] for on in days(begin, last)}
-    for member in pool["members"].values():
-        for row in member["rows"]:
+    for rows in series.values():
+        for row in rows:
             if row.flow_yuan is not None:
                 flows[row.date].append(row.flow_yuan)
 
     team_as_of = next((on for on in reversed(flows) if on >= first and flows[on]), None)
     amounts = flows[team_as_of] if team_as_of else []
     members = []
-    for sid, member in pool["members"].items():
-        current = next((r for r in reversed(member["rows"]) if r.date == team_as_of), None)
+    for sid, rows in series.items():
+        current = next((r for r in reversed(rows) if r.date == team_as_of), None)
         members.append(_member(db, sid, current))
     count = len(members)
     complete = {on: sum(values) if values and len(values) == count else None for on, values in flows.items()}
-    history = [value for on, value in complete.items() if team_as_of and on <= team_as_of]
-    totals = {}
-    for n in (5, 20):
-        values = [v for v in history[-n:] if v is not None]
-        totals[n] = etf.Total(sum(values) if len(values) == n else None, len(values), n)
+    history = [value for on, value in complete.items() if team_as_of and first <= on <= team_as_of]
+    totals = etf.pool_totals(history, (5, 20))
     if chart_last is None:
         chart_last = _header_date(index_dates(db, first, last))
     daily = []
@@ -470,7 +471,7 @@ def national_team(db: Connection, first: date, last: date, period: str, *,
         rest = [m.flow_yuan for m in members[4:]]
         if None not in rest:
             other = sum(rest)
-    return NationalTeam(HOME_POOL_ID, team_as_of, count, len(amounts),
+    return NationalTeam(str(pool.pool_id), pool.name, team_as_of, count, len(amounts),
                         sum(amounts) if amounts else None, totals, members, other, daily)
 
 
@@ -502,7 +503,7 @@ def timestamps(db: Connection, first: date, last: date, *,
         records.append(db.execute("""SELECT max(fetched_at) FROM index_daily_price
                 WHERE code=? AND market=? AND as_of_date BETWEEN ? AND ? AND source='mairui.hsindex.history'""",
                                   (*symbol(sid), *span)).fetchone())
-    for sid in home_members():
+    for sid in home_members(db):
         records.append(db.execute("""SELECT max(fetched_at) FROM etf_daily_fact
                 WHERE code=? AND market=? AND as_of_date BETWEEN ? AND ? AND kind IN ('price','shares','nav')""",
                                   (*symbol(sid), *span)).fetchone())

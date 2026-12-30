@@ -15,7 +15,6 @@ from pmi.store.database import beijing
 
 from .catalog import AVAILABILITY, CATALOG
 from .common import days, due_quarters, history_start
-from .etf import POOL
 from .runner import Receipt, receipt
 
 INVENTORY = f"""
@@ -60,6 +59,7 @@ WITH facts(kind,market,code,part,stamp,fetched) AS (
     GROUP BY target
 )
 SELECT u.kind,u.code||'.'||u.market AS sid,c.name,coalesce(c.listed_on,a.first) AS available_from,
+       EXISTS(SELECT 1 FROM flow_pool_members m WHERE m.market=u.market AND m.code=u.code) AS in_pool,
        v.part,v.first,v.last,v.fetched,v.dates,
        p.items,(SELECT value_json FROM user_prefs WHERE name='history_years') AS years
 FROM universe u LEFT JOIN catalog c USING(kind,market,code)
@@ -162,7 +162,7 @@ def inventory(db: Connection, root: Path, last: date, *, query: str = "",
         if kind and top["kind"] != kind or pending_only and not gaps:
             continue
         if query.strip().casefold() in (sid + (top["name"] or "")).casefold():
-            can_update = bool(top["name"]) or sid in POOL
+            can_update = bool(top["name"] or top["in_pool"])
             items.append(Cache(sid, top["kind"], top["name"], can_update, cache, latest, gaps))
     size = sum(path.stat().st_size for path in root.rglob("*") if path.is_file() and not path.is_symlink())
     return Inventory(items, stocks, etfs, catalog_only, pending, size)

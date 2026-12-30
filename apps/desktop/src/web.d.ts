@@ -119,6 +119,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/flow-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Pool */
+        post: operations["create_pool_api_flow_pools_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/flow-pools/{pool_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Pool */
+        delete: operations["delete_pool_api_flow_pools__pool_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Pool */
+        patch: operations["update_pool_api_flow_pools__pool_id__patch"];
+        trace?: never;
+    };
+    "/api/flow-pools/{pool_id}/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Home Pool */
+        put: operations["set_home_pool_api_flow_pools__pool_id__home_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Market Events */
+        get: operations["market_events_api_market_events_get"];
+        put?: never;
+        /** New Event */
+        post: operations["new_event_api_market_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market-events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Event */
+        delete: operations["delete_event_api_market_events__event_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Event */
+        patch: operations["update_event_api_market_events__event_id__patch"];
+        trace?: never;
+    };
     "/api/catalog/update": {
         parameters: {
             query?: never;
@@ -577,6 +665,11 @@ export interface components {
             confirmation: string | null;
             basis: components["schemas"]["Evidence"] | null;
         };
+        /** CatalogSelection */
+        CatalogSelection: {
+            /** Kind */
+            kind?: ("stock" | "etf") | null;
+        };
         /** Chart */
         Chart: {
             /** Bars */
@@ -663,6 +756,10 @@ export interface components {
             /** Close */
             close: string;
         };
+        /** DeletedEvent */
+        DeletedEvent: {
+            deleted: components["schemas"]["MarketEvent"];
+        };
         /** Dividend */
         Dividend: {
             /**
@@ -733,6 +830,28 @@ export interface components {
                 [key: string]: components["schemas"]["Report"][];
             };
         };
+        /** EventEdit */
+        EventEdit: {
+            /** Event Date */
+            event_date?: string | null;
+            /** Tag */
+            tag?: ("政策/会议" | "汇金/官方" | "监管规则" | "市场观察" | "其他") | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Starred */
+            starred?: boolean | null;
+        };
+        /** EventList */
+        EventList: {
+            /** Events */
+            events: components["schemas"]["MarketEvent"][];
+            /** Years */
+            years: number[];
+        };
         /** Evidence */
         Evidence: {
             /**
@@ -756,16 +875,124 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
-        /** Flows */
-        Flows: {
-            /** Members */
-            members: {
-                [key: string]: components["schemas"]["Member"];
+        /** FlowMember */
+        FlowMember: {
+            /** Rows */
+            rows: components["schemas"]["FlowMemberDaily"][];
+            /** Totals */
+            totals: {
+                [key: string]: components["schemas"]["Total"];
             };
+            institution: components["schemas"]["Institution"] | null;
+            /** Sid */
+            sid: string;
+            /** Code */
+            code: string;
+            /** Market */
+            market: string;
+            /** Name */
+            name: string;
+            /** Short Name */
+            short_name: string;
+            /** Tracking Index */
+            tracking_index: string | null;
+            /** Cached */
+            cached: boolean;
+            /** Latest Assets Yuan */
+            latest_assets_yuan: string | null;
+        };
+        /** FlowMemberDaily */
+        FlowMemberDaily: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Close */
+            close: string | null;
+            /** Reference Price */
+            reference_price: string | null;
+            /** Volume Shares */
+            volume_shares: string | null;
             /** Amount Yuan */
             amount_yuan: string | null;
-            /** Valid Members */
-            valid_members: number;
+            /** Price Currency */
+            price_currency: string | null;
+            /** Shares */
+            shares: string | null;
+            /** Unit Nav */
+            unit_nav: string | null;
+            /** Cumulative Nav */
+            cumulative_nav: string | null;
+            /** Nav Currency */
+            nav_currency: string | null;
+            /** Premium Pct */
+            premium_pct: string | null;
+            /** Estimated Assets */
+            estimated_assets: string | null;
+            /** Raw Difference */
+            raw_difference: string | null;
+            /** Ratio */
+            ratio: string | null;
+            /** Comparable Difference */
+            comparable_difference: string | null;
+            /** Flow Yuan */
+            flow_yuan: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Dividend */
+            dividend: string | null;
+            /** Inputs */
+            inputs: {
+                [key: string]: components["schemas"]["Evidence"];
+            };
+            /** Amt Ratio 20 */
+            amt_ratio_20: string | null;
+            /** Ma20 Amount Yuan */
+            ma20_amount_yuan: string | null;
+        };
+        /** FlowPool */
+        FlowPool: {
+            /** Pool Id */
+            pool_id: number;
+            /** Name */
+            name: string;
+            /** Is Home */
+            is_home: boolean;
+            /** Members */
+            members: string[];
+        };
+        /** FlowSummary */
+        FlowSummary: {
+            /** Streak */
+            streak: number;
+            /** Total Assets Yuan */
+            total_assets_yuan: string | null;
+            /** Pool Totals */
+            pool_totals: {
+                [key: string]: components["schemas"]["Total"];
+            };
+            inst_summary: components["schemas"]["InstitutionSummary"];
+        };
+        /** Flows */
+        Flows: {
+            /** Pools */
+            pools: components["schemas"]["FlowPool"][];
+            /** Active Pool Id */
+            active_pool_id: number;
+            /** As Of */
+            as_of: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            summary: components["schemas"]["FlowSummary"];
+            /** Daily */
+            daily: components["schemas"]["PoolDaily"][];
+            /** Members */
+            members: components["schemas"]["FlowMember"][];
+            /** Ref Indices */
+            ref_indices: {
+                [key: string]: components["schemas"]["DailyClose"][];
+            };
         };
         /** Gap */
         Gap: {
@@ -896,8 +1123,33 @@ export interface components {
             };
             /** Change Shares */
             change_shares: string | null;
+            /** Change Ratio Pct */
+            change_ratio_pct: string | null;
+            /** Pct Delta */
+            pct_delta: string | null;
+            /** Period Label */
+            period_label: string;
             /** Basis */
             basis: string | null;
+        };
+        /** InstitutionSummary */
+        InstitutionSummary: {
+            /** Avg Pct */
+            avg_pct: string | null;
+            /** Min Pct */
+            min_pct: string | null;
+            /** Max Pct */
+            max_pct: string | null;
+            /** Period Label */
+            period_label: string | null;
+            /** Inc Count */
+            inc_count: number;
+            /** Dec Count */
+            dec_count: number;
+            /** Loaded */
+            loaded: number;
+            /** Total */
+            total: number;
         };
         /** Inventory */
         Inventory: {
@@ -967,15 +1219,36 @@ export interface components {
             anchors: components["schemas"]["Anchors"];
             national_team: components["schemas"]["NationalTeam"];
         };
-        /** Member */
-        Member: {
-            /** Rows */
-            rows: components["schemas"]["Daily"][];
-            /** Totals */
-            totals: {
-                [key: string]: components["schemas"]["Total"];
-            };
-            institution: components["schemas"]["Institution"] | null;
+        /** MarketEvent */
+        MarketEvent: {
+            /** Event Id */
+            event_id: number;
+            /**
+             * Event Date
+             * Format: date
+             */
+            event_date: string;
+            /**
+             * Tag
+             * @enum {string}
+             */
+            tag: "政策/会议" | "汇金/官方" | "监管规则" | "市场观察" | "其他";
+            /** Title */
+            title: string;
+            /** Url */
+            url: string | null;
+            /** Note */
+            note: string | null;
+            /** Starred */
+            starred: boolean;
+            /** Created At */
+            created_at: string;
+            /** Updated At */
+            updated_at: string;
+            /** Trading Date */
+            trading_date: string | null;
+            /** Shifted */
+            shifted: boolean;
         };
         /** Multiple */
         Multiple: {
@@ -992,10 +1265,12 @@ export interface components {
         NationalTeam: {
             /** Pool Id */
             pool_id: string;
+            /** Pool Name */
+            pool_name: string;
             /** As Of */
             as_of: string | null;
-            /** Enabled Count */
-            enabled_count: number;
+            /** Member Count */
+            member_count: number;
             /** Valid Count */
             valid_count: number;
             /** Day Yuan */
@@ -1010,6 +1285,38 @@ export interface components {
             other_yuan: string | null;
             /** Daily */
             daily: components["schemas"]["OverviewFlowPoint"][];
+        };
+        /** NewEvent */
+        NewEvent: {
+            /**
+             * Event Date
+             * Format: date
+             */
+            event_date: string;
+            /**
+             * Tag
+             * @default 政策/会议
+             * @enum {string}
+             */
+            tag?: "政策/会议" | "汇金/官方" | "监管规则" | "市场观察" | "其他";
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Starred
+             * @default false
+             */
+            starred?: boolean;
+        };
+        /** NewPool */
+        NewPool: {
+            /** Name */
+            name: string;
+            /** Members */
+            members?: string[];
         };
         /** Options */
         Options: {
@@ -1069,6 +1376,48 @@ export interface components {
             max_drawdown_pct: string | null;
             /** Reason */
             reason: string | null;
+        };
+        /** PoolDaily */
+        PoolDaily: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Flow Yuan */
+            flow_yuan: string | null;
+            /** Valid Flow */
+            valid_flow: number;
+            /** Total Count */
+            total_count: number;
+            /** Complete Flow */
+            complete_flow: boolean;
+            /** Up Count */
+            up_count: number;
+            /** Down Count */
+            down_count: number;
+            /** Amount Yuan */
+            amount_yuan: string | null;
+            /** Market Yuan */
+            market_yuan: string | null;
+            /** Share Of Market Pct */
+            share_of_market_pct: string | null;
+            /** Amt Ratio 20 */
+            amt_ratio_20: string | null;
+            /** Share Ratio 20 */
+            share_ratio_20: string | null;
+        };
+        /** PoolEdit */
+        PoolEdit: {
+            /** Name */
+            name?: string | null;
+            /** Members */
+            members?: string[] | null;
+        };
+        /** PoolSelection */
+        PoolSelection: {
+            /** Pool Id */
+            pool_id?: number | null;
         };
         /** Receipt */
         Receipt: {
@@ -1148,6 +1497,14 @@ export interface components {
             close?: string | null;
             /** Traded On */
             traded_on?: string | null;
+            /** Short Name */
+            short_name?: string | null;
+            /** Tracking Index */
+            tracking_index?: string | null;
+            /** Cached */
+            cached?: boolean | null;
+            /** Latest Assets Yuan */
+            latest_assets_yuan?: string | null;
         };
         /** Selection */
         Selection: {
@@ -1508,7 +1865,7 @@ export interface operations {
     flows_api_flows_get: {
         parameters: {
             query?: {
-                focus?: string | null;
+                pool_id?: number | null;
             };
             header?: never;
             path?: never;
@@ -1543,7 +1900,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PoolSelection"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -1572,7 +1933,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PoolSelection"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -1594,6 +1959,268 @@ export interface operations {
             };
         };
     };
+    create_pool_api_flow_pools_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewPool"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowPool"];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    delete_pool_api_flow_pools__pool_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pool_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowPool"][];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    update_pool_api_flow_pools__pool_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pool_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PoolEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowPool"];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    set_home_pool_api_flow_pools__pool_id__home_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pool_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowPool"][];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    market_events_api_market_events_get: {
+        parameters: {
+            query?: {
+                year?: number | null;
+                tag?: ("政策/会议" | "汇金/官方" | "监管规则" | "市场观察" | "其他") | null;
+                starred_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventList"];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    new_event_api_market_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEvent"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketEvent"];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    delete_event_api_market_events__event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedEvent"];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
+    update_event_api_market_events__event_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketEvent"];
+                };
+            };
+            /** @description Client Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestError"];
+                };
+            };
+        };
+    };
     update_catalog_api_catalog_update_post: {
         parameters: {
             query?: never;
@@ -1601,7 +2228,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CatalogSelection"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -1627,6 +2258,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string;
+                kind?: ("stock" | "etf") | null;
             };
             header?: never;
             path?: never;

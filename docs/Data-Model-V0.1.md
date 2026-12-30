@@ -1,6 +1,6 @@
 # 数据模型与读取方法
 
-2026-12-30 修订（R6 · 增补 `flow_pools`、`flow_pool_members` 与 `market_events` 三张增量表设计）。[关系图](System-Architecture/index.html#database) · [架构](Architecture-V0.1.md#data-relationships) · [清理前正文](archive/r5-20261226/Data-Model-V0.1.md.txt)
+2026-12-30 修订（R6 · 观察池与大事记）。[升版前正文](archive/r6-fund-flows-20261230/Data-Model-V0.1.md.txt) · [关系图](System-Architecture/index.html#database) · [架构](Architecture-V0.1.md#data-relationships) · [清理前正文](archive/r5-20261226/Data-Model-V0.1.md.txt)
 
 <a id="data-reading"></a>
 
@@ -8,7 +8,7 @@
 
 以总市值为例。在[项目地图](Project-Map/index.html#stock-query/market-cap)选中指标，先看交易日和单位，再追到不复权收盘和已经生效的股本。用各自的 `original_id` 找原始响应。股本变动日和公告日可能不同，事后确认的股本不能当成当时已经知道的信息。
 
-- [存储入口](../python/src/pmi/store/database.py)接收明确指定的目录，使用 SQLite WAL。当前[表定义](../python/src/pmi/store/schema.py)为版本 2，共 15 张表。新服务不扫描旧工作库和验收库。
+- [存储入口](../python/src/pmi/store/database.py)接收明确指定的目录，使用 SQLite WAL。当前[表定义](../python/src/pmi/store/schema.py)为版本 3，共 18 张表。新服务不扫描旧工作库和验收库。
 - 代码用文本保留前导零，市场与代码一起标识证券。金融数值使用十进制文本，缺值用 `NULL`。单位按字段记录或由字段名指定。空白、停牌和真实零值分别处理。
 - 每个业务事实保留所属日或报告期 `as_of_date`、披露时间 `published_at`、取得时间 `fetched_at`、来源 `source`、版本 `version` 和原件引用 `original_id`。
 - [选版规则](../python/src/pmi/store/facts.py)按实体、日期、来源和指标区分记录。更正追加版本。同一组优先取披露时间较晚的记录，同一披露时间再取最高版本。无截止时间且披露时间全缺时取最高版本。指定历史时点时，先排除披露时间未知或晚于该时点的记录。日常四页展示最新入库结果。
@@ -28,9 +28,9 @@
 <a id="flow-pools-schema"></a>
 <a id="market-events-schema"></a>
 
-## R6 增量表设计：`flow_pools`、`flow_pool_members` 与 `market_events`（已确认，随大资金动向开发升至版本 3）
+## 观察池、成员与政策大事记
 
-当前运行库仍为版本 2（15 张表）。本人已确认将「自定义观察池」与「政策与新闻大事记」均以规范关系表落库（`user_prefs` 仅保留纯个人偏好），三张表随 R6 大资金动向后端开发一次性纯增量建表并把库结构版本升至 `3`（总计 18 张表）：
+`flow_pools` 与 `flow_pool_members` 保存观察池及成员关系。`market_events` 保存全市场共用的大事记，图表交易日按本地日历计算。`user_prefs` 仅保留个人偏好。
 
 ### 1. 观察池主表 `flow_pools`
 
@@ -76,7 +76,7 @@
 
 ### 平滑升级规则（`v2 → v3`）
 
-打开已有版本 2 数据库或初始化新库时，在单事务内执行 `CREATE TABLE IF NOT EXISTS` 补齐上述 3 张表与索引，若 `flow_pools` 为空则自动写入默认首页绑定池「国家队核心宽基」（`is_home = 1`）及其 4 只核心宽基成员（`510300.SH`、`510050.SH`、`510500.SH`、`512100.SH`），并将 `store_meta.schema_version` 更新为 `3`。全程为纯增量建表，**不修改既有 15 张表及任何已存数据**，无需人工迁移；大事记删除撤销由前端保留刚删记录在 5 秒窗口内重新写入实现（不引入软删除垃圾状态）。
+打开已有版本 2 数据库或初始化新库时，在单事务内执行 `CREATE TABLE IF NOT EXISTS` 补齐上述 3 张表与索引，若 `flow_pools` 为空则自动写入默认首页绑定池「国家队核心宽基」（`is_home = 1`）及其 4 只核心宽基成员（`510300.SH`、`510050.SH`、`510500.SH`、`512100.SH`），并将 `store_meta.schema_version` 更新为 `3`。全程为纯增量建表，**保留既有 15 张表定义与全部业务数据**，无需人工迁移；大事记删除撤销由前端保留刚删记录在 5 秒窗口内重新写入实现（不引入软删除垃圾状态）。
 
 <a id="facts"></a>
 
@@ -88,7 +88,7 @@
 | `stock_capital` | 一次股本变动 | 股数以股为单位。变动日取 `bdrq`，披露日取 `plrq`，窗口前的有效股本也可作基准 |
 | `stock_finance_fact` | 财务四表、分红或披露链接的一项 | `kind` 和 `item` 区分项目。数值、事件文本和正式披露链接分列，个股财报不保存全文 |
 | `stock_supplement` | 经营分析或行业对比的一项 | 按维度、指标、报告期和批次核对，避免把不同维度的收入重复相加 |
-| `etf_daily_fact` | 一只 ETF 某日的一类资料 | 场内行情、份额、净值、折算和分红可分别更新。单只查询与四只核心 ETF 共用。币种未知时留空 |
+| `etf_daily_fact` | 一只 ETF 某日的一类资料 | 场内行情、份额、净值、折算和分红可分别更新。单只查询与各观察池共用。币种未知时留空 |
 | `etf_report_fact` | 基金档案、公告或定期报告的一项 | 区分报告所属期、公告日和指标，按需读取持仓、行业、配置与持有人结构 |
 | `index_daily_price` | 一条指数日 K | 成交量与单位一起读，成交额为元。与市场日报分开 |
 | `market_turnover` | 一个市场一个交易日的 A 股成交额 | 按沪、深、北适用日期汇总，缺分项时不能用指数成交额替代 |

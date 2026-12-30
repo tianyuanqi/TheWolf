@@ -58,7 +58,7 @@ const featureList = [
         },
         {
           id:"national-team", name:"国家队动向", icon:"flow",
-          guide:{focus:"home-day", title:"首页核心 ETF 观察池", lead:"右栏标出最近至少一只有效净申赎的交易日。须有可比份额差和同日人民币净值，仅场内价到账时保留此前的日期和读数。底部同轴柱在未发布日留空。"},
+          guide:{focus:"home-day", title:"首页绑定观察池", lead:"右栏和同轴柱读取大资金动向中设为首页的观察池。右栏标出最近至少一只有效净申赎的交易日。须有可比份额差和同日人民币净值，仅场内价到账时保留此前的日期和读数。底部同轴柱在未发布日留空。"},
           steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","逐日核对成员有效性"],["flow","结果","当日小计和完整窗口累计"]],
           question:"为什么当日有金额，近 5 日却空着？", answer:"单日可显示有效成员小计。近 5/20 日和周月柱须逐日全员有效。成员超过 4 只时按当日绝对变动列前 4 只，其余合计。",
           ref:["国家队动向 · 验收场景","Acceptance-Checklist.md#overview"],
@@ -67,7 +67,7 @@ const featureList = [
         },
         {
           id:"refresh", name:"按缺项更新", icon:"refresh",
-          guide:{focus:"run-state", title:"总览一键更新", lead:"同一任务先补四指数和三市，再补首页核心 ETF 行情、份额、净值与档案。不查目录、公告或 PDF，不续更其他缓存标的。"},
+          guide:{focus:"run-state", title:"总览一键更新", lead:"同一任务先补四指数和三市，再补首页绑定池的 ETF 行情、份额、净值与档案。不查目录、公告或 PDF，不续更其他缓存标的。"},
           steps:[["db","本地依据","jobs"],["filecheck","核对","确认更新范围"],["refresh","结果","页头看进度，点开查看分项"]],
           question:"一个来源连续断连会怎样？", answer:"达到暂停条件后跳过该来源本单余下请求，继续其他来源。手动重试按缺口续办。",
           ref:["按缺项更新 · 验收场景","Acceptance-Checklist.md#overview"],
@@ -76,20 +76,20 @@ const featureList = [
         }
       ]
   }},
-  { id:"fund-flows", name:"大资金动向", art:"fund-screen", hint:"观察 ETF 份额与机构持仓", groups:{
+  { id:"fund-flows", name:"大资金动向", art:"fund-screen", hint:"自定义观察池，核对资金和政策大事", groups:{
       "观察池":[
         {
           id:"flow", name:"净申赎估算", icon:"flow",
-          guide:{focus:"pool-day", title:"四只核心 ETF", lead:"按所选日汇总有可比份额与同日人民币净值的成员，显示有效只数。"},
-          steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","逐只检查可比性"],["flow","结果","汇总有效金额"]],
-          question:"为什么有效成员少于四只？", answer:"缺相邻份额、净值或可靠折算依据时，成员金额为空。全部缺失时合计也留空。",
+          guide:{focus:"pool-day", title:"观察池与首页绑定", lead:"在管理池子中从本地 ETF 目录选成员。首页跟随绑定池，本页按所选池回算净申赎、成交额与三市比重。下载与报告只更新当前池。"},
+          steps:[["db","本地依据","flow_pools 与 flow_pool_members"],["filecheck","核对","逐日核对份额、净值和折算"],["flow","结果","有效小计、占比和放量倍数"]],
+          question:"为什么有效成员少于池内只数？", answer:"缺相邻份额、净值或可靠折算依据时，成员金额为空。全部缺失时合计也留空。",
           ref:["净申赎估算 · 验收场景","Acceptance-Checklist.md#flow"],
-          tests:["test_services_etf.py","test_sources_supplements.py","test_web.py","web.test.mjs"],
-          alsoCheck:["fund-flows/member","fund-flows/events","stock-query/etf-shares"]
+          tests:["test_store_flows.py","test_services_flows.py","test_web.py","web.test.mjs"],
+          alsoCheck:["overview/national-team","overview/refresh","fund-flows/member","fund-flows/events","stock-query/etf-shares"]
         },
         {
           id:"institution", name:"机构持仓", icon:"pie",
-          guide:{focus:"pool-institution", title:"中报与年报", lead:"单独加载报告，按报告期和份额归并范围对比机构持仓。"},
+          guide:{focus:"pool-mean", title:"中报与年报", lead:"当前池单独加载报告。顶部显示已加载成员最新占比的等权均值与范围，成员栏按可比报告期展示机构份额变化。"},
           steps:[["db","本地依据","etf_report_fact"],["filecheck","核对","核对机构和联接范围"],["pie","结果","比较相邻半年"]],
           question:"联接基金需要再加一次吗？", answer:"已包含时只计一次。仅在报告数据支持单列归并时追加，口径不明保留原披露。",
           ref:["机构持仓 · 验收场景","Acceptance-Checklist.md#flow"],
@@ -98,17 +98,17 @@ const featureList = [
         },
         {
           id:"member", name:"单只走势", icon:"lines",
-          guide:{focus:"member-shares", title:"单只与观察池共用日值", lead:"按成员及交易日核对份额、收盘、净值和成交额。"},
+          guide:{focus:"member-shares", title:"单只与观察池共用日值", lead:"按收盘日规模降序排列，未下载成员排末尾。选择成员对照份额与收盘价，锁定日期后展开 12 列核对表，或跳转单只详情。"},
           steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","定位成员和日期"],["lines","结果","查看日值与窗口"]],
-          question:"切换日期会下载数据吗？", answer:"只读取本地历史。窗口按选定日截止，缺日不向更早日期借值。",
+          question:"切换日期会下载数据吗？", answer:"只读取本地历史。读数条和核对表跟随锁定日，顶部与成员栏仍按基准收盘日统计。",
           ref:["单只走势 · 验收场景","Acceptance-Checklist.md#flow"],
           tests:["test_services_etf.py","test_web.py","web.test.mjs"],
           alsoCheck:["fund-flows/flow","fund-flows/events","stock-query/etf-quotes","stock-query/etf-shares"]
         },
         {
           id:"events", name:"事件与折算", icon:"calendar",
-          guide:{focus:"pool-factor", title:"折算与事件", lead:"点击加载报告后，从交易所公告核对折算生效日和比例。"},
-          steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","核对生效区间"],["calendar","结果","调整比较基准"]],
+          guide:{focus:"event-trading-date", title:"政策大事与份额折算", lead:"各池共用手工大事记。可按年月、类型、标星及图区间定位。休市日发布的记录保留原日期并在下个交易日标点，删除后 5 秒内可撤销。"},
+          steps:[["db","本地依据","market_events 与 etf_daily_fact"],["filecheck","核对","发布日期与折算生效日分开"],["calendar","结果","图上标点与可比份额差"]],
           question:"份额翻倍就是净申购吗？", answer:"折算可能同时改变份额和净值。疑点未解决时保留原始差，净申赎金额留空。",
           ref:["事件与折算 · 验收场景","Acceptance-Checklist.md#flow"],
           tests:["test_services_etf.py","test_sources_supplements.py","test_web.py","web.test.mjs"],
@@ -234,7 +234,7 @@ const featureList = [
           id:"search", name:"搜索与自选", icon:"search",
           guide:{focus:"stock-code", title:"沪深股票与 ETF 目录", lead:"主动更新两份目录。代码、名称或拼音搜索和收藏使用本地记录。"},
           steps:[["db","本地依据","user_prefs"],["filecheck","核对","按市场和代码定位"],["search","结果","保存自选与最近浏览"]],
-          question:"取消自选会清理历史吗？", answer:"只更改自选记录，已存资料和四只核心 ETF 仍可复用。",
+          question:"取消自选会清理历史吗？", answer:"只更改自选记录，已存资料和观察池均保留。",
           ref:["搜索与自选 · 验收场景","Acceptance-Checklist.md#lookup"],
           tests:["test_services_review.py","test_services.py","test_sources.py","test_web.py","web.test.mjs"],
           alsoCheck:["stock-query/download","stock-query/etf-quotes","data-console/preview"]
@@ -265,7 +265,7 @@ const featureList = [
           id:"inventory", name:"缓存清单", icon:"db",
           guide:{focus:"stock-cached", title:"缓存与缺口", lead:"按库存事实统计股票、ETF、仅有目录及待处理标的。"},
           steps:[["db","本地依据","stock_catalog / etf_catalog"],["filecheck","核对","核对实际覆盖"],["db","结果","按分项查看缺日"]],
-          question:"只有目录算已缓存吗？", answer:"不计入行情缓存。已缓存的核心 ETF 没有目录名称时仍可按代码更新。",
+          question:"只有目录算已缓存吗？", answer:"不计入行情缓存。已缓存的池成员没有目录名称时仍可按代码更新。",
           ref:["缓存清单 · 验收场景","Acceptance-Checklist.md#console"],
           tests:["test_services_review.py","test_services.py","test_store.py","test_web.py","web.test.mjs"],
           alsoCheck:["data-console/preview","data-console/history","stock-query/download"]

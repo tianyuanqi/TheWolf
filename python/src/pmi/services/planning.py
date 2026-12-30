@@ -10,7 +10,7 @@ from pmi.sources import Request, disclosures, exchange, f10, mairui
 from pmi.sources.fields import symbol
 from pmi.sources.manager_tables import SOURCES
 
-from . import catalog, etf
+from . import catalog, etf, pools
 from .common import BJ_OPEN, DAY, days, due_quarters, gaps, latest, quarters
 
 
@@ -283,10 +283,8 @@ def requests_for(db: Connection, work: Work, *, retry_nav: set[date] | None = No
         return [mairui.catalog(work.target)]
     if work.kind == "overview":
         return _history(db, work)
-    if work.kind == "reports" and work.target in etf.POOL:
-        return notice_requests(db, work)
-    # 观察池有固定身份，空库无需先下载全市场目录。
-    pool = work.kind == "etf" and work.target in etf.POOL
+    # 观察池成员即使尚无目录，也可以按代码下载日值和单独加载报告。
+    pool = work.kind in ("etf", "reports") and pools.in_any_pool(db, work.target)
     item = catalog.find(db, work.target) if pool else catalog.lookup(db, work.target)
     if item and item.kind != ("etf" if work.kind == "reports" else work.kind):
         raise ValueError("标的类别与目录不符")

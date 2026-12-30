@@ -15,6 +15,7 @@ from pmi.sources.calendar import sessions
 from pmi.store import jobs, quota, read, write
 from pmi.store.database import BEIJING
 
+CORE_POOL = ("510050.SH", "510300.SH", "510500.SH", "512100.SH")
 STOCK = "000012.SZ"
 ETF = "510123.SH"
 A, B, C = date(2024, 1, 2), date(2024, 1, 3), date(2024, 1, 4)

@@ -35,6 +35,7 @@ export function Workspace({ page, navigate, children }: { page: Page; navigate: 
   const [menu, setMenu] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const overview = page === "overview", stock = page === "stock-query", consolePage = page === "data-console";
+  const flows = page === "fund-flows";
   const heading = names[page], target = stock ? "sk-main" : consolePage ? "dc-main" : "main";
   const Shell = stock || consolePage ? "div" : "main";
   const theme = dark ? "dark" : "light";
@@ -96,9 +97,9 @@ export function Workspace({ page, navigate, children }: { page: Page; navigate: 
     </aside>
     <button className="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabIndex={-1}
       onClick={() => { setMenu(false); trigger.current?.focus(); }}/>
-    <Shell className={stock ? "sk-shell" : consolePage ? "main dc-shell" : overview ? "main ov-main" : "main"}
+    <Shell className={stock ? "sk-shell" : consolePage ? "main dc-shell" : flows ? "main ov-main ff-main" : "main ov-main"}
       id={Shell === "main" ? "main" : undefined} tabIndex={Shell === "main" ? -1 : undefined}>
-      {!overview && <header className={"topbar" + (stock ? " sk-topbar" : consolePage ? " dc-topbar" : "")}>
+      {!overview && !flows && <header className={"topbar" + (stock ? " sk-topbar" : consolePage ? " dc-topbar" : "")}>
         <div className="breadcrumbs">{navToggle}
           <span>{consolePage ? "工作台" : "市场研究"}</span><span aria-hidden="true">/</span><strong>{heading}</strong>
         </div>

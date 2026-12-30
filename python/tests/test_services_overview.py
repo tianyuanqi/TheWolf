@@ -15,7 +15,7 @@ from pmi.store import facts, read, write
 from pmi.store.database import BEIJING
 from pmi.store.originals import save_original
 
-from test_services import A, C, ETF, STOCK, Isolated, bar, interval
+from test_services import CORE_POOL, A, C, ETF, STOCK, Isolated, bar, interval
 
 
 class Market(Isolated):
@@ -197,7 +197,7 @@ class Market(Isolated):
         today = self.at.date()
         with write(self.root) as db:
             price = save_original(db, source="sse.yunhq", fetched_at=self.at, body=b"price")
-            for sid in etf.POOL:
+            for sid in CORE_POOL:
                 facts.append(db, facts.FactKey("SH", today, sid[:6], "price"), facts.EtfDaily(close=Decimal(2)),
                              original=price, published_at=today)
             for market in ("SH", "SZ"):
@@ -251,8 +251,8 @@ class Market(Isolated):
         with read(self.root) as db:
             team = overview.national_team(db, A, today, "day")
             self.assertEqual(team.daily[-1], overview.OverviewFlowPoint(today, None))
-            focus = etf.pool(db, A, today, focus=prior)
-            self.assertEqual((team.valid_count, team.day_yuan), (focus["valid_members"], focus["amount_yuan"]))
+            focus = self.app.flows()["daily"][-2]
+            self.assertEqual((team.valid_count, team.day_yuan), (focus.valid_flow, focus.flow_yuan))
         for period in ("day", "week", "month"):
             with self.subTest(period=period):
                 data = self.app.market(period)
@@ -299,7 +299,7 @@ class Market(Isolated):
 
         self.responses["bj.turnover"] = daily
         plan = self.app.preview_overview()
-        self.assertEqual(plan.targets, ("overview", *etf.POOL))
+        self.assertEqual(plan.targets, ("overview", *CORE_POOL))
         self.assertEqual(plan.estimated_requests, 12)
         self.assertFalse(self.calls)
         result = self.app.update_overview()
@@ -308,7 +308,7 @@ class Market(Isolated):
         self.assertEqual(set(self.sources), {"mairui.hsindex.history", "sh.turnover", "sz.turnover",
                          "bj.turnover", "mairui.jj.lsjz", "mairui.jj.jjgk", "sse.yunhq", "sse.JJGM_SEARCH_L"})
         self.assertEqual({sid for _, sid, _, _ in self.calls if sid not in (*mairui.INDICES, "SH", "SZ", "BJ")},
-                         set(etf.POOL))
+                         set(CORE_POOL))
         data = self.app.market()
         self.assertEqual(set(data["indices"]), set(mairui.INDICES))
         for chart in data["indices"].values():
@@ -345,7 +345,7 @@ class Market(Isolated):
         self.assertFalse(self.calls)
         self.at = self.at.replace(hour=15)
         self.assertEqual(self.app.update_overview().status, "succeeded")
-        self.assertEqual(len(self.calls), 7 + 4 * len(etf.POOL))
+        self.assertEqual(len(self.calls), 7 + 4 * len(CORE_POOL))
         for source, _, scope, _ in self.calls:
             if source == "mairui.jj.jjgk":
                 self.assertEqual(scope, dict(end="2027-02-15"))
@@ -362,7 +362,7 @@ class Market(Isolated):
             self.assertEqual(self.app.update(sid).status, "succeeded")
         self.at += timedelta(days=1)
         self.calls.clear()
-        members = (*etf.POOL, "510111.SH", "510222.SH")
+        members = (*CORE_POOL, "510111.SH", "510222.SH")
         changes = dict(zip(members, (1, -3, 4, -2, 5, -6)))
 
         def shares(req):
@@ -371,12 +371,14 @@ class Market(Isolated):
             return result
 
         self.responses["sse.JJGM_SEARCH_L"] = shares
-        with patch.object(self.app, "window", return_value=(A, C)), patch.object(etf, "POOL", members):
-            self.assertEqual(self.app.preview_overview().targets, ("overview", *members))
+        pool = self.app.create_pool("新首页", list(members))
+        self.app.set_home_pool(pool.pool_id)
+        with patch.object(self.app, "window", return_value=(A, C)):
+            self.assertEqual(self.app.preview_overview().targets, ("overview", *sorted(members)))
             self.assertEqual(self.app.update_overview().status, "succeeded")
             self.assertFalse(any(sid in (STOCK, ETF) for _, sid, _, _ in self.calls))
             team = self.app.market()["national_team"]
-        self.assertEqual((team.enabled_count, team.valid_count), (6, 6))
+        self.assertEqual((team.member_count, team.valid_count), (6, 6))
         self.assertEqual([m.flow_yuan for m in team.members[:4]], [-120000, 100000, 80000, -60000])
         self.assertEqual(team.other_yuan, -20000)
 
@@ -397,7 +399,7 @@ class Market(Isolated):
         self.assertIsNone(next(r for r in day.bars if r.date.day == 18).averages[5])
         self.assertEqual([r.date.day for r in week.bars], [5, 12, 26, 31])
         self.assertEqual(month.bars, [])
-        self.assertEqual(self.app.preview_overview().estimated_requests, 5 + 2 * len(etf.POOL))
+        self.assertEqual(self.app.preview_overview().estimated_requests, 5 + 2 * len(CORE_POOL))
 
     def test_ten_year_start_clamps_to_index_base_and_bj_open(self):
         from pmi.services.planning import Work, requests_for
@@ -541,7 +543,7 @@ class Cockpit(Isolated):
         with patch.object(self.app, "window", return_value=(start, self.at.date())):
             source = "sse.JJGM_SEARCH_L"
             def shares(req):
-                if req.target == etf.POOL[0] and req.params["date"] == "2024-01-30":
+                if req.target == CORE_POOL[0] and req.params["date"] == "2024-01-30":
                     raise TimeoutError()
                 return self.reply(req)
             self.responses[source] = shares
@@ -549,7 +551,7 @@ class Cockpit(Isolated):
             self.assertEqual(result.status, "partial")
             daily = self.app.market()["national_team"]
             self.assertEqual(daily.valid_count, 3)
-            self.assertEqual(daily.day_yuan, self.app.flows()["amount_yuan"])
+            self.assertEqual(daily.day_yuan, self.app.flows()["daily"][-1].flow_yuan)
             self.assertEqual(daily.daily[-1].amount_yuan, 0)
             self.assertIsNone(daily.members[0].flow_yuan)
             self.assertEqual(daily.totals, {5: etf.Total(None, 3, 5), 20: etf.Total(None, 18, 20)})

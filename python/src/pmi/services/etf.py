@@ -8,10 +8,11 @@ from sqlite3 import Connection, Row
 
 from pmi.sources.fields import symbol
 from pmi.sources.mairui import NAV_SOURCE
+from pmi.store.database import DEFAULT_CORE_ETFS
 
 from .common import DAY, FIRST, Evidence, days, decimal, latest
 
-POOL = ("510050.SH", "510300.SH", "510500.SH", "512100.SH")
+TRACKING = {"510050.SH": "上证50", "510300.SH": "沪深300", "510500.SH": "中证500", "512100.SH": "中证1000"}
 WINDOWS = (5, 20, 60)
 
 
@@ -237,25 +238,22 @@ def institution(holders: dict) -> dict | None:
                 if r["item"] == scope and r["value"] is not None}
 
     values, prior = extract(current), extract(previous)
-    change = None
+    change = ratio = delta = None
     if "institution_shares" in values and "institution_shares" in prior:
         change = values["institution_shares"] - prior["institution_shares"]
+        if prior["institution_shares"] > 0:
+            ratio = change * 100 / prior["institution_shares"]
+    if "institution" in values and "institution" in prior:
+        delta = values["institution"] - prior["institution"]
     return {"period": current, "scope": scope, "values": values, "change_shares": change,
+            "pct_delta": delta, "change_ratio_pct": ratio, "period_label": str(d.year) + ("中报" if d.month == 6 else "年报"),
             "basis": batch[0]["disclosure_url"]}
 
 
-def pool(db: Connection, first: date, last: date, *, focus: date | None = None,
-         sids: tuple[str, ...] | None = None) -> dict:
-    """观察池不查目录或自选。成员和详情走相同查询，只累计当日有效成员。"""
-    members = {}
-    amounts = []
-    for sid in POOL if sids is None else sids:
-        rows = series(db, sid, first, last)
-        holders = materials(db, sid)["holders"]
-        window = [row for row in rows if row.date <= focus] if focus else rows
-        if focus and (not window or window[-1].date != focus):
-            window = []
-        members[sid] = {"rows": rows, "totals": totals(window), "institution": institution(holders)}
-        if window and window[-1].flow_yuan is not None:
-            amounts.append(window[-1].flow_yuan)
-    return {"members": members, "amount_yuan": sum(amounts) if amounts else None, "valid_members": len(amounts)}
+def pool_totals(complete: list[Decimal | None], windows: tuple[int, ...] = WINDOWS) -> dict[int, Total]:
+    """首页和观察池共用。只有固定窗口内全员全日有效才发布池累计金额。"""
+    result = {}
+    for n in windows:
+        values = [value for value in complete[-n:] if value is not None]
+        result[n] = Total(sum(values) if len(values) == n else None, len(values), n)
+    return result

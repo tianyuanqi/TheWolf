@@ -132,7 +132,7 @@ function options(chart: Chart, props: Props) {
   const midTitle = market ? "全市场三市成交额（亿元）" + (showLines ? ` · 虚线为${pctLabel(pct)} 80% / 20%` : "")
     : name + (volume ? ` 成交量（${rows[view.last].unit}）` : " 成交额（亿元）");
   const title = [subtitle(midTitle, 1)];
-  if (showTeam) title.push(subtitle(`国家队动向 · ${teamSize} 只宽基 ETF 净申赎估算（亿元 · 红申购 / 绿赎回）`, 2));
+  if (showTeam) title.push(subtitle(`国家队动向 · ${teamSize} 只 ETF 净申赎估算（亿元 · 红申购 / 绿赎回）`, 2));
   const pointerLabel = {color: surface, backgroundColor: muted};
   const zoom = {xAxisIndex: axes, filterMode: "filter", startValue: view.first, endValue: view.last, minValueSpan: 0};
   return {

@@ -10,10 +10,10 @@ from pathlib import Path
 import uvicorn
 from fastapi.staticfiles import StaticFiles
 
-from pmi.services import Services, etf
+from pmi.services import Services
 from pmi.store.database import BEIJING
 from pmi.web import create_app
-from test_services import CERTS, Isolated, bar, interval
+from test_services import CORE_POOL, CERTS, Isolated, bar, interval
 from test_services_etf import index
 from test_services_overview import Market
 
@@ -24,6 +24,9 @@ def offline(event, args):
 
 
 class Fixture(Isolated):
+    def listed(self, sid):
+        return self.core_start if sid in CORE_POOL else "2025-01-02"
+
     def reply(self, req):
         # 跨日增量时分批发布。未到的来源返回对应格式的空结果。
         if (Path(root) / "pending-close").exists():
@@ -55,16 +58,26 @@ class Fixture(Isolated):
             deadline = time.monotonic() + 30
             while (Path(root) / "hold-catalog").exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
+            if req.source == "mairui.fd.list.etf" and (Path(root) / "timeout-etf-catalog").exists():
+                raise TimeoutError()
             rows = super().reply(req)
             for row in rows:
-                row["ssrq"] = "2024-11-01" if req.source == "mairui.hslt.list" else "2025-01-02"
+                row["ssrq"] = "2024-11-01" if req.source == "mairui.hslt.list" else self.listed(row["dm"])
             return rows
         if req.source == "mairui.jj.lsjz":
             # 观察池先于目录下载，净值历史从合成基金成立日起算。
-            return [r for r in super().reply(req) if r["jzrq"] >= "2025-01-02"]
-        if req.source == "sse.JJGM_SEARCH_L" and req.target in etf.POOL:
+            return [r for r in super().reply(req) if r["jzrq"] >= self.listed(req.target)]
+        if req.source == "sse.yunhq" and req.target in CORE_POOL:
+            prices = super().reply(req)
+            for entry in prices["kline"]:
+                n = date.fromisoformat(entry[0]).toordinal()
+                close = round(2.1 + .19 * sin(n / 31) + .07 * sin(n / 5), 3)
+                entry[1:5] = [close, close, close, close]
+                entry[-1] = round((5 + sin(n / 17)) * 1e8) * (3 if entry[0] == "2025-01-06" else 1)
+            return prices
+        if req.source == "sse.JJGM_SEARCH_L" and req.target in CORE_POOL:
             daily = super().reply(req)
-            n = etf.POOL.index(req.target)
+            n = CORE_POOL.index(req.target)
             on = date.fromisoformat(req.params["date"]).day
             daily["result"][0]["TOT_VOL"] = 300000 + (n - 1) * 10000 * (on % 5)
             return daily
@@ -80,6 +93,7 @@ class Fixture(Isolated):
 if __name__ == "__main__":
     root, day = sys.argv[1:3]
     fixture = Fixture()
+    fixture.core_start = sys.argv[3] if len(sys.argv) > 3 else "2025-01-02"
     fixture.calls, fixture.unexpected, fixture.responses = [], [], {}
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))

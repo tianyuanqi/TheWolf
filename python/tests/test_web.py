@@ -9,12 +9,11 @@ from threading import Event
 from unittest.mock import patch
 from urllib.parse import quote
 
-from pmi.services import etf
 from pmi.store.schema import SCHEMA_VERSION
 from pmi.web import create_app
 from pmi.web.local import local_services
 
-from test_services import A, B, C, ETF, STOCK, Isolated, bar
+from test_services import CORE_POOL, A, B, C, ETF, STOCK, Isolated, bar
 from test_services_etf import index, notice
 import test_services_overview
 import test_services_stock
@@ -155,7 +154,7 @@ class Web(Isolated):
         self.assertEqual(data["as_of"], "2025-01-02")
         self.assertTrue(all(chart["latest_date"] == data["as_of"] for chart in data["indices"].values()))
         self.assertEqual(data["national_team"]["valid_count"], 4)
-        self.assertEqual(data["national_team"]["day_yuan"], self.get("flows")["amount_yuan"])
+        self.assertEqual(data["national_team"]["day_yuan"], self.get("flows")["daily"][-1]["flow_yuan"])
         self.assertEqual(data["turnover"][-1]["amounts"]["BJ"], "0")
         self.assertEqual(data["turnover"][-1]["total_yuan"], "646000000.00")
         self.assertEqual(len(data["indices"]["000001.SH"]["bars"][-1]["averages"]), 8)
@@ -171,8 +170,8 @@ class Web(Isolated):
         self.assertEqual(self.run_job("overview/update")["status"], "no_change")
         self.assertFalse(self.calls)
         self.at += timedelta(days=1)
-        self.assertEqual(self.run_job("overview/update")["sent_requests"], 4 + 2 * len(etf.POOL))
-        self.assertEqual(len(self.calls), 7 + 4 * len(etf.POOL))
+        self.assertEqual(self.run_job("overview/update")["sent_requests"], 4 + 2 * len(CORE_POOL))
+        self.assertEqual(len(self.calls), 7 + 4 * len(CORE_POOL))
 
     def test_overview_inputs_and_empty_dates(self):
         path = "overview/anchors"
@@ -200,18 +199,20 @@ class Web(Isolated):
         self.assertFalse(self.calls)
 
     def test_pool_and_reports_independent_of_daily_download(self):
-        self.assertEqual(set(self.get("flows")["members"]), set(etf.POOL))
+        self.assertEqual({m["sid"] for m in self.get("flows")["members"]}, set(CORE_POOL))
         self.assertFalse(self.calls)
         self.run_job("catalog/update")
         self.calls.clear()
         self.assertEqual(self.run_job("flows/update")["status"], "succeeded")
         self.assertFalse(any("notices" in name for name in self.sources))
         data = self.get("flows")
-        self.assertEqual(data["valid_members"], 4)
-        self.assertEqual(data["amount_yuan"], "160000")
-        self.assertEqual(self.get("flows?focus=" + str(A))["valid_members"], 0)
-        sid = etf.POOL[0]
-        self.assertEqual(data["members"][sid]["rows"], self.get("etfs/" + sid)["rows"])
+        self.assertEqual(data["daily"][-1]["valid_flow"], 4)
+        self.assertEqual(data["daily"][-1]["flow_yuan"], "160000")
+        self.assertEqual(next(r for r in data["daily"] if r["date"] == str(A))["valid_flow"], 0)
+        sid = CORE_POOL[0]
+        rows = next(m for m in data["members"] if m["sid"] == sid)["rows"]
+        self.assertEqual([{k: v for k, v in r.items() if k not in ("amt_ratio_20", "ma20_amount_yuan")}
+                          for r in rows], self.get("etfs/" + sid)["rows"])
         self.calls.clear()
         self.responses["sh.notices"] = index([])
         self.run_job("flows/reports")
@@ -220,7 +221,117 @@ class Web(Isolated):
         self.responses["sh.etf.report"] = TimeoutError()
         self.assertIn("超时", self.run_job(f"etfs/{ETF}/reports")["reason"])
         self.assertTrue(self.get("etfs/" + ETF)["notices"])
-        self.assertEqual(self.get("flows")["valid_members"], 4)
+        self.assertEqual(self.get("flows")["daily"][-1]["valid_flow"], 4)
+
+    def test_flows_keep_previous_summary_when_only_last_price_has_arrived(self):
+        prior, today = test_services_overview.Market._staggered_close(self)
+        self.calls.clear()
+        home = self.get("overview")["national_team"]
+        page = self.get(f"flows?pool_id={home['pool_id']}")
+        self.assertEqual(page["as_of"], str(prior))
+        self.assertEqual(page["updated_at"], self.at.isoformat())
+        self.assertEqual(page["daily"][-2]["flow_yuan"], home["day_yuan"])
+        self.assertIsNone(page["daily"][-1]["flow_yuan"])
+        self.assertEqual(page["summary"]["streak"], 20)
+        for n in ("5", "20"):
+            self.assertEqual(page["summary"]["pool_totals"][n], home["totals"][n])
+        self.assertTrue(all(m["latest_assets_yuan"] is not None for m in page["members"]))
+        # 仅有场内价、全窗口从未出现有效净申赎时，收盘日才退回行情日。
+        with patch.object(self.app, "window", return_value=(today, today)):
+            tail = self.get("flows")
+        self.assertEqual(tail["as_of"], str(today))
+        self.assertEqual(tail["summary"]["streak"], 0)
+        self.assertIsNone(tail["summary"]["total_assets_yuan"])
+        self.assertFalse(self.calls)
+
+    def test_pool_edit_binding_scopes_and_delete_fallback(self):
+        data = self.get("flows")
+        home = data["active_pool_id"]
+        self.assertIsNone(data["as_of"])
+        self.assertTrue(all(not m["cached"] and not m["rows"] for m in data["members"]))
+        self.assertEqual(self.call("DELETE", f"flow-pools/{home}", status=400)["detail"], "至少保留一个观察池")
+        for name in ("   ", " 国家队核心宽基 "):
+            self.call("POST", "flow-pools", {"name": name}, status=400)
+        for bad in ("510050", "01234a.SH", "510050.BJ"):
+            self.call("POST", "flow-pools", {"name": "无效", "members": [bad]}, status=400)
+        pool = self.call("POST", "flow-pools", {"name": " 新池 "})
+        self.assertEqual((pool["name"], pool["is_home"], pool["members"]), ("新池", False, []))
+        pool_id = pool["pool_id"]
+        path, body = f"flow-pools/{pool_id}", {"pool_id": pool_id}
+        self.call("PUT", path + "/home")
+        self.assertEqual(self.get("overview")["national_team"]["member_count"], 0)
+        for route in ("flows/update", "flows/reports"):
+            self.assertEqual(self.call("POST", route, body, status=400)["detail"], "当前观察池暂无成员")
+        self.call("PATCH", path, {"name": "改名", "members": [ETF, ETF]})
+        self.call("PATCH", path, {"members": [CORE_POOL[0], "1.SH"]}, status=400)
+        self.call("PUT", "flow-pools/999/home", status=400)
+        self.assertEqual(self.get("flows")["active_pool_id"], pool_id)
+        team = self.get("overview")["national_team"]
+        self.assertEqual((team["pool_id"], team["pool_name"], team["member_count"]), (str(pool_id), "改名", 1))
+        self.assertFalse(self.calls)
+        with patch.object(self.app, "window", return_value=(A, B)):
+            self.assertEqual(self.run_job("overview/update")["status"], "succeeded")
+            team = self.get("overview")["national_team"]
+            self.assertEqual((team["day_yuan"], team["daily"][-1]["amount_yuan"]), ("40000", "40000"))
+        self.assertEqual({sid for _, sid, _, _ in self.calls if sid.endswith((".SH", ".SZ"))},
+                         {ETF, "000001.SH", "399001.SZ", "399006.SZ", "000688.SH"})
+        self.assertEqual(self.get("etfs/" + ETF)["rows"][-1]["flow_yuan"], "40000")
+        self.assertTrue(self.get("inventory")["items"][0]["can_update"])
+        self.calls.clear()
+        self.call("PUT", f"flow-pools/{home}/home")
+        self.assertEqual(self.get("flows")["active_pool_id"], home)
+        self.assertEqual(len(self.get(f"flows?pool_id={pool_id}")["members"]), 1)
+        self.responses["sh.notices"] = index([])
+        self.run_job("flows/reports", body)
+        self.assertEqual([(source, target) for source, target, *_ in self.calls], [("sh.notices", ETF)])
+        self.calls.clear()
+        self.at += timedelta(days=1)
+        with patch.object(self.app, "window", return_value=(A, C)):
+            self.assertEqual(self.run_job("flows/update", body)["status"], "succeeded")
+        self.assertEqual({sid for _, sid, _, _ in self.calls}, {ETF})
+        self.assertNotIn("sh.notices", self.sources)
+        self.calls.clear()
+        self.run_job("catalog/update", {"kind": "etf"})
+        self.assertEqual(self.sources, ["mairui.fd.list.etf"])
+        self.assertTrue(all(x["kind"] == "etf" for x in self.get("securities?kind=etf&q=hcjj")))
+        self.assertTrue(self.get("securities?kind=etf&q=510123")[0]["cached"])
+        self.call("PUT", path + "/home")
+        self.connect(self.start())
+        self.assertEqual(self.get("flows")["active_pool_id"], pool_id)
+        remaining = self.call("DELETE", path)
+        self.assertEqual([(p["pool_id"], p["is_home"]) for p in remaining], [(home, True)])
+        self.call("GET", f"flows?pool_id={pool_id}", status=400)
+        self.assertEqual(self.get("etfs/" + ETF)["rows"][-1]["flow_yuan"], "0")
+
+    def test_market_event_dates_filters_edit_delete_and_restart(self):
+        path = "market-events"
+        item = {"event_date": "2024-01-06", "title": " 周末会议 ", "url": "https://example.invalid/a"}
+        for bad, status in [({"event_date": "2024-02-31"}, 422), ({"event_date": "20240106"}, 422),
+                            ({"tag": "未分类"}, 422), ({"url": "javascript:alert(1)"}, 400),
+                            ({"url": "https://"}, 400), ({"title": "  "}, 400)]:
+            self.call("POST", path, item | bad, status=status)
+        weekend = self.call("POST", path, item)
+        self.assertEqual((weekend["event_date"], weekend["trading_date"], weekend["shifted"]),
+                         ("2024-01-06", "2024-01-08", True))
+        single = f"{path}/{weekend['event_id']}"
+        edit = self.call("PATCH", single, {"starred": True})
+        self.assertEqual((edit["title"], edit["url"], edit["starred"]), ("周末会议", item["url"], True))
+        self.call("PATCH", single, {"url": "file:///tmp"}, status=400)
+        holiday = self.call("POST", path, {"event_date": "2024-10-01", "tag": "市场观察", "title": "节日"})
+        self.assertEqual((holiday["trading_date"], holiday["shifted"]), ("2024-10-08", True))
+        trading = self.call("POST", path, item | {"event_date": "2023-12-29"})
+        self.assertFalse(trading["shifted"])
+        self.connect(self.start())
+        self.assertEqual(self.get(path + "?year=2024"), {"events": [holiday, edit], "years": [2024, 2023]})
+        self.assertEqual(self.get(path + "?tag=政策/会议&starred_only=true")["events"], [edit])
+        self.call("PATCH", single, {"event_date": "2024-02-31"}, status=422)
+        edited = self.call("PATCH", single, {"title": "复盘", "event_date": "2024-01-09", "url": None, "note": "已核对"})
+        self.assertEqual((edited["event_date"], edited["trading_date"], edited["shifted"]),
+                         ("2024-01-09", "2024-01-09", False))
+        self.assertEqual((edited["url"], edited["starred"], edited["note"]), (None, True, "已核对"))
+        self.assertEqual(self.call("DELETE", single), {"deleted": edited})
+        self.assertFalse(self.get(path + "?starred_only=true")["events"])
+        self.assertFalse(self.calls)
 
     def test_settings_optional_calibration_and_preview_scope(self):
         for years in [5, 10, 3]:
@@ -406,22 +517,22 @@ class Web(Isolated):
         self.assertEqual(self.run_job("flows/update")["status"], "succeeded")
         self.assertEqual(self.get("securities"), [])
         items = self.get("inventory")["items"]
-        self.assertEqual({r["sid"] for r in items}, set(etf.POOL))
+        self.assertEqual({r["sid"] for r in items}, set(CORE_POOL))
         self.assertTrue(all(r["name"] is None and r["can_update"] for r in items))
         self.call("POST", f"securities/{ETF}/update", status=400)
         self.at += timedelta(days=1)
         self.responses.clear()
         self.calls.clear()
-        sid = etf.POOL[0]
+        sid = CORE_POOL[0]
         self.assertEqual(self.run_job(f"securities/{sid}/update", {"daily": True})["status"], "succeeded")
         self.assertEqual({c[1] for c in self.calls}, {sid})
         self.assertEqual(self.call("POST", "updates/preview", {"sid": sid, "history": True})["targets"], [sid])
         preview = self.call("POST", "updates/preview", {})
-        self.assertEqual(set(preview["targets"]), set(etf.POOL))
+        self.assertEqual(set(preview["targets"]), set(CORE_POOL))
         self.calls.clear()
         self.assertEqual(self.run_job("updates", {k: preview[k] for k in ("first", "last", "targets")})["status"], "succeeded")
-        self.assertEqual({c[1] for c in self.calls}, set(etf.POOL[1:]))
-        self.assertEqual(self.get("flows")["valid_members"], 4)
+        self.assertEqual({c[1] for c in self.calls}, set(CORE_POOL[1:]))
+        self.assertEqual(self.get("flows")["daily"][-1]["valid_flow"], 4)
 
     def test_financial_precision_and_cutoff_in_http_response(self):
         test_services_stock.Stocks.prepare_finance(self)

@@ -11,7 +11,7 @@ export type ChartWheelConfig = {
 
 type SafariGestureEvent = Event & { scale?: number; clientX?: number };
 
-function resolveBound(value: unknown, percent: unknown, dates: readonly string[], fallback: number): number {
+export function resolveBound(value: unknown, percent: unknown, dates: readonly string[], fallback: number): number {
   const last = dates.length - 1;
   if (typeof value === "string") {
     const idx = dates.indexOf(value);

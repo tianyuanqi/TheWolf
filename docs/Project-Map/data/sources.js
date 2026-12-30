@@ -203,22 +203,43 @@ source("etf-return","stock-query/etf-return","区间表现","本机服务","R21c
   "裁去首尾无净值的日期，按相邻交易日连续同币种净值计算。示例区间为两个交易日。",
   "折算与分红按生效区间使用。当前详情未传入基准行情，基准和收益差留空。",
   [["dividend","本例无分红","dividend 或 0",0,"元/份"],["reason","基准缺项","performance.reason","缺同区间同币种基准",""]]);
-source("pool-flow","fund-flows/flow","观察池汇总","本机服务","R9a–b / R11","GET /api/flows",
-  "etf_daily_fact",["r3Pool","r3Daily","webFlows"],
-  "四只核心成员为 510050、510300、510500、512100。以下合成例中三只有有效估算，一只缺净值。",
+source("pool-flow","fund-flows/flow","观察池汇总","本机服务","R9a–b / R11","GET /api/flows?pool_id=1",
+  "etf_daily_fact",["r3Pool","r3Daily","flowTurnover","webFlows"],
+  "按所选池的当前成员回算。缺省读取首页绑定池。以下合成例中三只有有效估算，一只缺净值。",
   "只加总选定日可比金额，缺值不算零。成员日值与单只查询共用。",
   [["a","有效成员一","510050.SH · flow_yuan",200000,"元"],["b","有效成员二","510300.SH · flow_yuan",156250,"元"],
-   ["c","有效成员三","510500.SH · flow_yuan",-75000,"元"],["count","有效成员数","valid_members",3,"只"]],
+   ["c","有效成员三","510500.SH · flow_yuan",-75000,"元"],["count","有效成员数","daily[].valid_flow",3,"只"]],
   ["overview/national-team"]);
+source("pool-settings","fund-flows/flow","观察池与首页","本机服务","","POST /api/flow-pools · PATCH / DELETE /api/flow-pools/{pool_id} · PUT /api/flow-pools/{pool_id}/home",
+  "flow_pools / flow_pool_members",["flowPools","webPoolManager","webApi"],
+  "管理池子复用 GET /api/securities?kind=etf。价格、份额或净值任一已下载即标记为已缓存。规模取份额和单位净值同日齐备的最近一天。更新目录只向 POST /api/catalog/update 提交 ETF 类别，任务期间禁用按钮，失败原因在弹窗内显示。",
+  "默认建立国家队核心宽基。保留至少一池和唯一首页。移出成员、删除池均保留事实和手记。",
+  [["name","首页池名","name","国家队核心宽基",""],["member","成员标识","code + market","510300.SH",""]],["overview/national-team"]);
+source("pool-volume","fund-flows/flow","池成交活跃度","本机服务","","GET /api/flows?pool_id=1 · POST /api/flows/update",
+  "etf_daily_fact / market_turnover / index_daily_price",["r3Pool","flowTurnover","webFlowChart"],
+  "更新只按当前池补日值。读取时预读 25 个交易日，三市成交额和四大指数仅使用本地记录。",
+  "三市完整日才能算比重。两个倍数分别要求此前 20 个交易日连续有效且均值为正。",
+  [["amount","池成交额","daily[].amount_yuan",12000000000,"元"],["market","全市场成交额","daily[].market_yuan",1500000000000,"元"],
+   ["average","此前 20 日均额","此前池成交额均值",8000000000,"元"],["prior","此前 20 日均比重","此前池比重均值",0.5,"%"]]);
+source("pool-reports","fund-flows/institution","机构统计","本机服务","","POST /api/flows/reports · GET /api/flows?pool_id=1",
+  "etf_report_fact",["etfInstitution","r3Pool","webFlows"],
+  "按当前池手动加载报告，汇总已载成员的最新占比。本例为两份合成报告。",
+  "占比按成员等权平均，份额变化要求相邻可比报告。未加载成员不参与均值。",
+  [["first","成员甲","institution.values.institution",65,"%"],["second","成员乙","institution.values.institution",75,"%"]]);
+source("market-events","fund-flows/events","政策与新闻大事记","本机服务","","GET / POST /api/market-events · PATCH / DELETE /api/market-events/{event_id}",
+  "market_events",["flowEvents","webEvents","webApi"],
+  "全市场共用，按发布日期、记录号倒序。默认和「最新」定位到最近有记录的年份（years[0]），无记录时用基准收盘年或当年。可按年、类型与复盘标星筛选。",
+  "保存原发布日期，服务按交易日历计算标点日期。删除后 5 秒内可重新写入原内容。",
+  [["published","发布日期","event_date","2025-01-05",""],["on","对应交易日","trading_date","2025-01-06",""]]);
 source("home-window","overview/national-team","首页观察池累计","本机服务","","GET /api/overview",
   "etf_daily_fact",["r3Daily","r3Pool","r6Team"],
-  "首页绑定 national_team_core。下例为五个交易日全员有效的一周，零金额算有效。",
+  "首页读取 is_home = 1 的观察池。下例为五个交易日全员有效的一周，零金额算有效。",
   "至少一个成员有可比份额差与同日人民币净值时才推进日期。5/20 日累计截至该日。底部柱跟随指数，尾部未发布留空。周、月和 5/20 日须逐日全员有效。",
   [...[200000,-31250,0,75000,281250].map((v,i)=>["d"+i,"第 "+(i+1)+" 日净申赎","全员有效日小计",v,"元"]),
    ["on","最近有效净申赎日","national_team.as_of","2026-12-11",""]]);
 source("pool-member","fund-flows/member","成员与单只窗口","本机服务","R9a–d","GET /api/flows · GET /api/etfs/{sid}",
   "etf_daily_fact",["r3Pool","r3Daily","etfTotals","webFlows"],
-  "选日只改变成员汇总窗口的截止日。单只详情按所读区间末日汇总。",
+  "成员按池基准收盘日汇总，锁定日期可核对单日数值。单只详情按所读区间末日汇总。",
   "5、20、60 日按固定交易日窗口累计。零金额算有效，缺日不前移。本例 5 日里缺 1 日。",
   [["amount","五日有效小计","totals.5.amount_yuan",306250,"元"],["valid","有效日数","totals.5.valid_days",4,"日"],
    ["days","窗口日数","totals.5.target_days",5,"日"]],["stock-query/etf-shares"]);
@@ -238,7 +259,7 @@ consoleGuide("inventory","缓存清单与本机占用",{
   see:["preview","history","runs","quota","catalog","fund-list"],
   calls:[example("assets","缓存清单",consoleGet,
     '{"stocks":{{stocks}},"etfs":{{funds}},"pending":{{pending}},"catalog_only":1,"size_bytes":{{bytes}},"items":[{"sid":"000001.SZ","can_update":true,"coverage":{"price":["2026-12-01","{{last}}"]},"gaps":[{"part":"price","dates":["2026-12-03","2026-12-11","2026-12-14"]}]}]}',
-    "节选一只。can_update 决定操作按钮是否可用。核心观察池 ETF 无目录名称也可更新。",["webConsole","r3Inventory"])],
+    "节选一只。can_update 决定操作按钮是否可用。观察池成员 无目录名称也可更新。",["webConsole","r3Inventory"])],
   fields:[
     column("last","已存末日","coverage.price[1]","2026-12-10","","assets","stock","最近入库时间另看 last_saved。"),
     column("stocks","已缓存股票","stocks",1,"只","assets","stock","股票按身份计数。"),
@@ -258,7 +279,7 @@ consoleGuide("preview","更新预览与预计请求",{
     '{"count":{{assets}},"targets":["000001.SZ","510300.SH"],"estimated_requests":{{estimate}},"balances":[{"remaining":5}]}',
     "股票日线、ETF 净值和档案各一次。交易所不扣麦蕊额度。",["webConsole","r3Batch"])],
   fields:[
-    column("assets","涉及标的","count",2,"只","plan","stock","仅纳入有缓存且可更新的标的，包括目录未更新时的四只核心 ETF。"),
+    column("assets","涉及标的","count",2,"只","plan","stock","仅纳入有缓存且可更新的标的，包括目录未更新时的观察池成员。"),
     column("items","资料类别示例","按选择和标的类型展开",5,"项","plan","stock","股票行情与 ETF 净值、档案、价格、份额。"),
     column("estimate","预计麦蕊","estimated_requests",3,"次","plan","stock","按实际缺段估算。")
   ],stores:[consoleCache],

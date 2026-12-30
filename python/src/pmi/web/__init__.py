@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from pmi.services import Preview, Receipt, Services, overview as market
+from pmi.services import Preview, Receipt, Services, events, overview as market, pools
 from pmi.services.catalog import Security
 from pmi.services.console import Balance, Inventory
 from pmi.store.database import FILENAME, SCHEMA_VERSION
@@ -90,24 +90,57 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
         return start(services.preview_overview())
 
     @app.get("/api/flows", response_model=m.Flows)
-    def flows(focus: date | None = None):
-        return services.flows(focus)
+    def flows(pool_id: int | None = None):
+        return services.flows(pool_id)
 
     @app.post("/api/flows/update", status_code=202)
-    def update_flows() -> Receipt:
-        return start(services.preview_flows())
+    def update_flows(body: m.PoolSelection = m.PoolSelection()) -> Receipt:
+        return start(services.preview_flows(body.pool_id))
 
     @app.post("/api/flows/reports", status_code=202)
-    def load_pool_reports() -> Receipt:
-        return start(services.preview_reports())
+    def load_pool_reports(body: m.PoolSelection = m.PoolSelection()) -> Receipt:
+        return start(services.preview_reports(pool_id=body.pool_id))
+
+    @app.post("/api/flow-pools")
+    def create_pool(body: m.NewPool) -> pools.FlowPool:
+        return services.create_pool(body.name, body.members)
+
+    @app.patch("/api/flow-pools/{pool_id}")
+    def update_pool(pool_id: int, body: m.PoolEdit) -> pools.FlowPool:
+        return services.update_pool(pool_id, **body.model_dump(exclude_unset=True))
+
+    @app.put("/api/flow-pools/{pool_id}/home")
+    def set_home_pool(pool_id: int) -> list[pools.FlowPool]:
+        return services.set_home_pool(pool_id)
+
+    @app.delete("/api/flow-pools/{pool_id}")
+    def delete_pool(pool_id: int) -> list[pools.FlowPool]:
+        return services.delete_pool(pool_id)
+
+    @app.get("/api/market-events")
+    def market_events(year: int | None = None, tag: events.Tag | None = None,
+                      starred_only: bool = False) -> events.EventList:
+        return services.market_events(year, tag, starred_only)
+
+    @app.post("/api/market-events")
+    def new_event(body: m.NewEvent) -> events.MarketEvent:
+        return services.save_event(**body.model_dump())
+
+    @app.patch("/api/market-events/{event_id}")
+    def update_event(event_id: int, body: m.EventEdit) -> events.MarketEvent:
+        return services.save_event(event_id, **body.model_dump(exclude_unset=True))
+
+    @app.delete("/api/market-events/{event_id}")
+    def delete_event(event_id: int) -> m.DeletedEvent:
+        return m.DeletedEvent(deleted=services.delete_event(event_id))
 
     @app.post("/api/catalog/update", status_code=202)
-    def update_catalog() -> Receipt:
-        return start(services.preview_catalog())
+    def update_catalog(body: m.CatalogSelection = m.CatalogSelection()) -> Receipt:
+        return start(services.preview_catalog(body.kind))
 
     @app.get("/api/securities")
-    def search(q: str = "") -> list[Security]:
-        return services.search(q)
+    def search(q: str = "", kind: m.Kind | None = None) -> list[Security]:
+        return services.search(q, kind)
 
     @app.get("/api/favorites")
     def favorites() -> list[Security]:

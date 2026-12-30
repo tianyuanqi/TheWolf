@@ -7,14 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { checkFlowPools, checkFlows } from "./flowChecks.mjs";
 
 const {chromium} = await import(process.env.WOLF_PLAYWRIGHT_MODULE
   ? pathToFileURL(join(process.env.WOLF_PLAYWRIGHT_MODULE, "index.mjs")).href : "playwright");
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const temp = await mkdtemp(join(tmpdir(), "wolf-web-"));
 let server, browser, origin;
-async function launch(day, database = temp) {
-  server = spawn("python/.venv/bin/python", ["-B", "python/tests/web_browser.py", database, day],
+async function launch(day, database = temp, coreStart = "2025-01-02") {
+  server = spawn("python/.venv/bin/python", ["-B", "python/tests/web_browser.py", database, day, coreStart],
     {cwd: root, env: {...process.env, PYTHONPATH: "python/src"}, stdio: ["ignore", "pipe", "inherit"]});
   const out = createInterface({input: server.stdout});
   const line = await out[Symbol.asyncIterator]().next();
@@ -31,7 +32,10 @@ try {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, serviceWorkers: "block"});
   page.setDefaultTimeout(15000);
   const errors = [], calls = [];
-  page.on("pageerror", err => errors.push(err.message));
+  page.on("pageerror", err => errors.push(err.stack || err.message));
+  page.on("console", entry => {
+    if (entry.type() === "error" && page.url().includes("?page=fund-flows")) errors.push(entry.text());
+  });
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) { errors.push("页面外连"); return route.abort(); }
@@ -337,12 +341,12 @@ try {
   await page.keyboard.press("Escape");
   const beforeLink = calls.filter(c => c === "GET /api/health").length;
   await nav("大资金明细 ↗");
-  await page.getByText(/有效 4\/4/).waitFor();
+  await page.locator("#summary-strip").filter({hasText:/有效 4\/4/}).waitFor();
   assert.equal(new URL(page.url()).search, "?page=fund-flows");
   assert.equal(calls.filter(c => c === "GET /api/health").length, beforeLink);
   await assertNavigation();
   await page.reload();
-  await page.getByText(/有效 4\/4/).waitFor();
+  await page.locator("#summary-strip").filter({hasText:/有效 4\/4/}).waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
   await page.locator("#theme-toggle").click();
   await nav("行情总览");
@@ -405,24 +409,14 @@ try {
   assert.equal(await cards.locator(".idx-date").count(), 0);
   await savedReturn.filter({hasText:"+0.22%"}).waitFor();
   await checkUpdate();
+  await nav("大资金动向");
+  await checkFlowPools({page, calls, click, nav, finish, database:join(temp, "overview")});
   await page.goto("about:blank");
   await stop();
-  await launch("6");
+  calls.length = 0;
+  await launch("6", temp, "2023-10-09");
   await page.goto(origin + "/?page=fund-flows");
-  const flowY = (await page.locator(".etf-heading").boundingBox()).y;
-  await click("下载数据");
-  await page.locator(".topbar .top-actions > .job-pill.is-active:first-child").waitFor();
-  assert.equal((await page.locator(".etf-heading").boundingBox()).y, flowY);
-  await finish("已补入");
-  assert.equal((await page.locator(".etf-heading").boundingBox()).y, flowY);
-  await page.getByText(/有效 4\/4/).waitFor();
-  const flowChart = plot("净申赎估算（元）");
-  const flowCanvas = await flowChart.locator("canvas").first().elementHandle();
-  await pick(flowChart, 0.2);
-  await page.getByRole("heading", {name:/有效 0\/4/}).waitFor();
-  assert.ok(await flowCanvas.evaluate(el => el.isConnected));
-  await click("回到最新");
-  await page.getByText(/有效 4\/4/).waitFor();
+  await checkFlows({page, calls, click, pick, finish});
   await nav("数据控制台");
   await button("更新数据").first().waitFor();
   await assertNavigation();
@@ -571,7 +565,7 @@ try {
   await finish("无新增");
   assert.ok(calls.includes("POST /api/etfs/510123.SH/reports"));
   await nav("大资金动向");
-  await page.getByText(/有效 4\/4/).waitFor();
+  await page.locator("#summary-strip").filter({hasText:/有效 4\/4/}).waitFor();
   await click("加载报告");
   await finish("无新增");
   assert.ok(calls.includes("POST /api/flows/reports"));
@@ -588,7 +582,7 @@ try {
   assert.doesNotMatch(await page.locator("body").innerText(), /盘后自动|试运行|股东持股明细|验收/);
   await page.goto("about:blank");
   await stop();
-  await launch("7");
+  await launch("7", temp, "2023-10-09");
   await page.goto(origin + "/?page=stock-query");
   await click("自选");
   await page.getByRole("button", {name:/示例科技.*2025-01-06/}).waitFor();
@@ -605,7 +599,8 @@ try {
   await click("自选");
   await page.getByRole("button", {name:/示例科技.*2025-01-07/}).waitFor();
   assert.deepEqual(errors, []);
-  console.log("已通过四页导航与主题、总览双主题 1440×900 单屏、下载与更新逐帧零位移、盘后错峰日期、胶囊与自动轻提示、轮询重读、七列明细、排队和运行中取消、失败与重试、更新记录、缩放与四卡、万手均线、锁定与锚点、分位日期回填、四页空库、目录前观察池更新、缩放选日、停牌标记、股权登记日、切换标的、独立报告、额度与年限、重启复用和跨日批量增量检查。");
+  console.log("已通过四页导航与主题、总览双主题 1440×900 单屏、下载与更新逐帧零位移、盘后错峰日期、胶囊与自动轻提示、轮询重读、七列明细、排队和运行中取消、失败与重试、更新记录、缩放与四卡、万手均线、锁定与锚点、分位日期回填、四页空库、停牌标记、股权登记日、切换标的、独立报告、额度与年限、重启复用和跨日批量增量检查。");
+  console.log("大资金动向通过 1440×800 和 1340×800 双主题、无目录下载、择池与首页绑定、图表手势和锁定、休市大事与标星撤销、月份联动、12 列核对表与单只详情跳转检查。");
 } finally {
   await browser?.close();
   await stop();

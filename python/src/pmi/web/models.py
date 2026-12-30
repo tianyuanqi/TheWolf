@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from pmi.services import etf, finance, overview, stock
+from pmi.services import etf, events, finance, flows, overview, pools, stock
 from pmi.services.console import Balance
 
 Kind = Literal["stock", "etf"]
@@ -84,22 +84,23 @@ class JobDetail(BaseModel):
     updated_at: str
 
 
+def parse_date(value):
+    """严格输入只接受日历日期，不允许时间戳被隐式换算成日期。"""
+    if isinstance(value, str):
+        parsed = Date.fromisoformat(value)
+        if parsed.isoformat() != value:
+            raise ValueError("请使用 YYYY-MM-DD 日期")
+        return parsed
+    return value
+
+
 class AnchorInput(Input):
     sid: str | None = None
     slot: overview.Slot | None = None
     date: Date | None = None
     sync: bool
 
-    @field_validator("date", mode="before")
-    @classmethod
-    def parse_date(cls, value):
-        # 严格输入只接受日历日期，不允许时间戳被隐式换算成日期。
-        if isinstance(value, str):
-            parsed = Date.fromisoformat(value)
-            if parsed.isoformat() != value:
-                raise ValueError("请使用 YYYY-MM-DD 日期")
-            return parsed
-        return value
+    _date = field_validator("date", mode="before")(parse_date)
 
 
 class Market(BaseModel):
@@ -163,6 +164,9 @@ class Institution(BaseModel):
     scope: str
     values: dict[str, Decimal]
     change_shares: Decimal | None
+    change_ratio_pct: Decimal | None
+    pct_delta: Decimal | None
+    period_label: str
     basis: str | None
 
 
@@ -180,7 +184,71 @@ class EtfDetail(Member):
     holders: dict[str, list[Report]]
 
 
+class PoolSelection(Input):
+    pool_id: int | None = None
+
+
+class CatalogSelection(Input):
+    kind: Kind | None = None
+
+
+class NewPool(Input):
+    name: str
+    members: list[str] = Field(default_factory=list)
+
+
+class PoolEdit(Input):
+    name: str | None = None
+    members: list[str] | None = None
+
+
+class FlowMember(Member):
+    sid: str
+    code: str
+    market: str
+    name: str
+    short_name: str
+    tracking_index: str | None
+    cached: bool
+    latest_assets_yuan: Decimal | None
+    rows: list[flows.FlowMemberDaily]
+
+
+class FlowSummary(BaseModel):
+    streak: int
+    total_assets_yuan: Decimal | None
+    pool_totals: dict[int, etf.Total]
+    inst_summary: flows.InstitutionSummary
+
+
 class Flows(BaseModel):
-    members: dict[str, Member]
-    amount_yuan: Decimal | None
-    valid_members: int
+    pools: list[pools.FlowPool]
+    active_pool_id: int
+    as_of: Date | None
+    updated_at: str | None
+    summary: FlowSummary
+    daily: list[flows.PoolDaily]
+    members: list[FlowMember]
+    ref_indices: dict[str, list[overview.DailyClose]]
+
+
+class EventEdit(Input):
+    event_date: Date | None = None
+    tag: events.Tag | None = None
+    title: str | None = None
+    url: str | None = None
+    note: str | None = None
+    starred: bool | None = None
+
+    _date = field_validator("event_date", mode="before")(parse_date)
+
+
+class NewEvent(EventEdit):
+    event_date: Date
+    title: str
+    tag: events.Tag = "政策/会议"
+    starred: bool = False
+
+
+class DeletedEvent(BaseModel):
+    deleted: events.MarketEvent

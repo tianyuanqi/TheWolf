@@ -10,7 +10,7 @@ from threading import Event, Lock
 from pmi.store import initialize, jobs, quota, read, write
 from pmi.store.database import BEIJING, beijing
 
-from . import catalog, console, etf, finance, overview, stock
+from . import catalog, console, etf, events, finance, flows, overview, pools, stock
 from .common import closed_day, history_start, years
 from .planning import Work, requests_for
 from .runner import Receipt, Runner, Send, Shutdown, Wait, receipt
@@ -67,9 +67,9 @@ class Services:
         with write(self.root) as db:
             db.execute("UPDATE user_prefs SET value_json=? WHERE name='history_years'", (str(value),))
 
-    def search(self, query: str = "") -> list[catalog.Security]:
+    def search(self, query: str = "", kind: str | None = None) -> list[catalog.Security]:
         with read(self.root) as db:
-            return catalog.search(db, query)
+            return catalog.search(db, query, kind)
 
     def favorite(self, sid: str, enabled: bool = True) -> None:
         with write(self.root) as db:
@@ -108,7 +108,7 @@ class Services:
                 peers: bool = False, daily: bool = False) -> Preview:
         """单标的手动预览。只有股票可选财务、经营和行业资料。"""
         with read(self.root) as db:
-            item = catalog.find(db, sid) if sid in etf.POOL else catalog.lookup(db, sid)
+            item = catalog.find(db, sid) if pools.in_any_pool(db, sid) else catalog.lookup(db, sid)
             kind = item.kind if item else "etf"
             first, last = self.window(db)
             start = catalog.available_from(db, item) if item else catalog.coverage_start(db, sid)
@@ -132,14 +132,14 @@ class Services:
         """先补指数和三市，再逐只补首页观察池的日值，不进入公告和报告流程。"""
         with read(self.root) as db:
             first, last = self.window(db)
-            funds = tuple(Work("etf", sid, first, last) for sid in overview.home_members())
+            funds = tuple(Work("etf", sid, first, last) for sid in overview.home_members(db))
             return self._preview(db, (Work("overview", "overview", first, last), *funds))
 
-    def preview_flows(self) -> Preview:
-        """四只观察池成员共用单只 ETF 的日值查缺，机构报告另取。"""
+    def preview_flows(self, pool_id: int | None = None) -> Preview:
+        """只规划当前观察池成员的日值，机构报告另取。"""
         with read(self.root) as db:
             first, last = self.window(db)
-            return self._preview(db, tuple(Work("etf", sid, first, last) for sid in etf.POOL))
+            return self._preview(db, tuple(Work("etf", sid, first, last) for sid in pools.targets(db, pool_id)))
 
     def enqueue(self, preview: Preview) -> Receipt:
         return self._runner.enqueue(preview.work, preview.estimated_requests, preview.total)
@@ -175,13 +175,13 @@ class Services:
     def update_overview(self) -> Receipt:
         return self.execute(self.preview_overview())
 
-    def load_reports(self, sid: str | None = None) -> Receipt:
-        """单独请求 ETF 公告和报告。不指定标的时只加载四只核心 ETF 的报告。"""
-        return self.execute(self.preview_reports(sid))
+    def load_reports(self, sid: str | None = None, pool_id: int | None = None) -> Receipt:
+        """单独请求指定 ETF 或当前池的公告和报告。"""
+        return self.execute(self.preview_reports(sid, pool_id))
 
-    def preview_reports(self, sid: str | None = None) -> Preview:
+    def preview_reports(self, sid: str | None = None, pool_id: int | None = None) -> Preview:
         with read(self.root) as db:
-            targets = (sid,) if sid is not None else etf.POOL
+            targets = (sid,) if sid is not None else pools.targets(db, pool_id)
             last = beijing(self.clock()).date()
             first = history_start(last, years(db))
             return self._preview(db, tuple(Work("reports", t, first, last) for t in targets))
@@ -243,14 +243,44 @@ class Services:
     def etf_detail(self, sid: str) -> dict:
         with read(self.root) as db:
             a, b = self.window(db)
-            item = catalog.lookup(db, sid)
-            if item.kind != "etf":
+            item = catalog.find(db, sid) if pools.in_any_pool(db, sid) else catalog.lookup(db, sid)
+            if item and item.kind != "etf":
                 raise ValueError("请选择 ETF")
             rows = etf.series(db, sid, a, b)
             materials = etf.materials(db, sid)
             return {"rows": rows, "totals": etf.totals(rows), "performance": etf.performance(rows),
                     "institution": etf.institution(materials["holders"]), **materials}
 
-    def flows(self, focus: date | None = None) -> dict:
+    def flows(self, pool_id: int | None = None) -> dict:
         with read(self.root) as db:
-            return etf.pool(db, *self.window(db), focus=focus)
+            return flows.workbench(db, *self.window(db), pool_id)
+
+    def create_pool(self, name: str, members: list[str] | None = None) -> pools.FlowPool:
+        with write(self.root) as db:
+            return pools.create(db, beijing(self.clock()).isoformat(), name, members or [])
+
+    def update_pool(self, pool_id: int, *, name: str | None = None,
+                    members: list[str] | None = None) -> pools.FlowPool:
+        with write(self.root) as db:
+            return pools.update(db, beijing(self.clock()).isoformat(), pool_id, name=name, members=members)
+
+    def set_home_pool(self, pool_id: int) -> list[pools.FlowPool]:
+        with write(self.root) as db:
+            return pools.set_home(db, beijing(self.clock()).isoformat(), pool_id)
+
+    def delete_pool(self, pool_id: int) -> list[pools.FlowPool]:
+        with write(self.root) as db:
+            return pools.delete(db, beijing(self.clock()).isoformat(), pool_id)
+
+    def market_events(self, year: int | None = None, tag: events.Tag | None = None,
+                      starred_only: bool = False) -> events.EventList:
+        with read(self.root) as db:
+            return events.query(db, year, tag, starred_only)
+
+    def save_event(self, event_id: int | None = None, **changes) -> events.MarketEvent:
+        with write(self.root) as db:
+            return events.save(db, beijing(self.clock()).isoformat(), event_id, **changes)
+
+    def delete_event(self, event_id: int) -> events.MarketEvent:
+        with write(self.root) as db:
+            return events.delete(db, event_id)

@@ -1,6 +1,6 @@
 # 当前架构（方案 1 · 关系型干净底座）
 
-2026-12-26 修订（R5）。[清理前正文](archive/r5-20261226/Architecture-V0.1.md.txt) · [请求节流前正文](archive/r4-throttle-20261225/Architecture-V0.1.md.txt) · [首次试运行前正文](archive/r4-trial-20261225/Architecture-V0.1.md.txt) · [接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
+2026-12-30 修订（R6）。[观察池改造前正文](archive/r6-fund-flows-20261230/Architecture-V0.1.md.txt) · [清理前正文](archive/r5-20261226/Architecture-V0.1.md.txt) · [请求节流前正文](archive/r4-throttle-20261225/Architecture-V0.1.md.txt) · [首次试运行前正文](archive/r4-trial-20261225/Architecture-V0.1.md.txt) · [接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
 
 ## 总体架构
 
@@ -12,13 +12,13 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 - [FastAPI 路由](../python/src/pmi/web/__init__.py)以[输入与输出模型](../python/src/pmi/web/models.py)和服务已有的数据类定义契约，十进制数以字符串输出。[自动导出](../tools/contracts/web.mjs)生成 [OpenAPI](../contracts/web.openapi.json) 和 [TS 类型](../apps/desktop/src/web.d.ts)。导出只构造路由，不启动服务器、不初始化数据库、不读取本机清单。[统一检查](../README.md#验证入口)比对生成结果。
 - 读取覆盖总览、观察池、统一搜索、自选与最近浏览、股票与 ETF 详情、缓存缺口、余额、设置和更新记录。写入偏好、可选校准和设置不取数。手动下载、更新、加载报告或重试先持久化任务范围，返回 HTTP 202 和记录号。批量与历史补缺在确认时复查标的范围及起止日期，执行时再查实际缺口。
 - 单个工作线程按顺序执行已提交的任务，无后台调度器。[页头任务胶囊及明细弹窗](../apps/desktop/src/web/Jobs.tsx)与[控制台](../apps/desktop/src/web/Console.tsx)通过 `POST /api/updates/{job_id}/cancel` 取消指定父单。排队时立即取消，旧队列按记录号和入队时间跳过失效项。运行中单独设置该任务的 `Event`，在途请求落库后停止后续分页、报告和其他分项。接口先返回 `cancelling`，结束后返回 `cancelled`，此时可重试。
-- 沿用结构版本 2。主动取消保留 `incomplete` 与固定原因“用户手动取消”，重试只续原范围内未完成项。服务退出使用全局停止信号，排队和中断任务标为未完成。意外退出由下次启动回收，不自动发送。
+- 主动取消保留 `incomplete` 与固定原因“用户手动取消”，重试只续原范围内未完成项。服务退出使用全局停止信号，排队和中断任务标为未完成。意外退出由下次启动回收，不自动发送。
 
 <a id="data-relationships"></a>
 
-## 全新关系型 SQLite 存储设计（15 张核心表）
+## 关系型 SQLite 存储（版本 3，共 18 张表）
 
-新库使用 SQLite **WAL 模式**。[存储入口](../python/src/pmi/store/database.py)只接受显式传入的目录，`initialize(root)` 创建或复用其中的 `thewolf-v1.sqlite3`。只读快照用 `read(root)`，按分项写入用 `write(root)`，在线备份用 SQLite 备份接口。[15 张表定义](../python/src/pmi/store/schema.py)独立于旧库。所有金融数值保留**十进制文本精度**，所有业务事实行保留 `source`、`version`、`as_of_date`、`published_at`、`fetched_at` 与 `original_id`。
+新库使用 SQLite **WAL 模式**。[存储入口](../python/src/pmi/store/database.py)只接受显式传入的目录，`initialize(root)` 创建或复用其中的 `thewolf-v1.sqlite3`。只读快照用 `read(root)`，按分项写入用 `write(root)`，在线备份用 SQLite 备份接口。[18 张表定义](../python/src/pmi/store/schema.py)独立于旧库。所有金融数值保留**十进制文本精度**，所有业务事实行保留 `source`、`version`、`as_of_date`、`published_at`、`fetched_at` 与 `original_id`。
 
 | 分层 | 表名 | 职责与核心字段 |
 |---|---|---|
@@ -27,6 +27,9 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 | | `jobs` | 主任务与分项共用，记录类型、标的、范围、状态、进度、失败原因、预计与实发次数、最近实发证书别名及重试标记。按 `parent_id` 和 `created_at` 分别建立索引 |
 | | `quota_usage` | 多证书自动账本：`(cert_alias, beijing_date)` 主键、默认从 `0` 自动累加、预扣数、可选人工校准偏移量、有效期元数据（不存密钥） |
 | | `user_prefs` | 自选、最近浏览、统一年限（3/5/10 年）、总览各指数锚点日期与同步开关 |
+| **观察池和大事记（3 张）** | `flow_pools` | 池名唯一，部分唯一索引限制只有一个 `is_home = 1`。变更首页和删除绑定池后回退都在单事务中完成 |
+| | `flow_pool_members` | 主键为池、市场和代码。删除池只级联删除所属成员关系，行情与报告继续保留 |
+| | `market_events` | 全市场共用的手工记录，按发布日期、记录号倒序，保存分类、标题、网址、备注与复盘标星 |
 | **目录（2 张）** | `stock_catalog` | `(market, code)` 主键、简称、拼音缩写、上市状态、来源批次、更新时间 |
 | | `etf_catalog` | `(market, code)` 主键、麦蕊原名、交易所简称/扩位简称（仅搜索）、管理人、跟踪指数、更新时间 |
 | **业务事实（8 张）** | `stock_daily_price` | 个股不复权日 K：开/高/低/收/前收/成交量(手)/成交额(元)/`sf` 停牌标记 + 版本与来源 |
@@ -38,7 +41,9 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 | | `index_daily_price` | 四大指数日 K（四价、成交量、成交额）+ 来源与版本 |
 | | `market_turnover` | 沪深北三市 A 股成交额日报 + 日期与来源 |
 
-业务表以 `(实体键, 日期/报告期, 来源, 版本)` 为唯一键。[事实写入与查询](../python/src/pmi/store/facts.py)区分同日不同指标，更正追加版本。优先取披露时间最晚的记录，披露时间相同取版本号最大的一条。全部披露时间未知时，仅无截止时间的查询取最大版本。**历史回看**先排除未知和晚于观察时点的披露，再按同样顺序选版。日期按北京日终解释，精确时刻须带时区。只有披露日时收盘后可见。股本的所属日对应 `bdrq`，披露日对应 `plrq`。
+新库直接创建版本 3，并初始化首页绑定池「国家队核心宽基」。已有版本 2 库在同一事务内增加三张表及索引、初始化默认池和四只成员、写入版本号。原有 15 张表定义与业务数据不变。失败时回滚，重启不重复建池，详见[升级规则](Data-Model-V0.1.md#flow-pools-schema)。
+
+业务事实表以 `(实体键, 日期/报告期, 来源, 版本)` 为唯一键。[事实写入与查询](../python/src/pmi/store/facts.py)区分同日不同指标，更正追加版本。优先取披露时间最晚的记录，披露时间相同取版本号最大的一条。全部披露时间未知时，仅无截止时间的查询取最大版本。**历史回看**先排除未知和晚于观察时点的披露，再按同样顺序选版。日期按北京日终解释，精确时刻须带时区。只有披露日时收盘后可见。股本的所属日对应 `bdrq`，披露日对应 `plrq`。
 
 <a id="data-save-read-flow"></a>
 <a id="原子发布与恢复"></a>
@@ -47,7 +52,7 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 
 [业务入口](../python/src/pmi/services/__init__.py)显式接收新库目录、发送端和证书元数据。启动回收中断任务，用户手动发起操作时才[查缺](../python/src/pmi/services/planning.py)并[执行](../python/src/pmi/services/runner.py)。无定时调度。每个[来源请求](../python/src/pmi/sources/core.py)独立提交，辅源失败不回滚主源。凭据仅在 HTTPS 发送时按别名注入。[精简前正文](archive/r3-20261225/Architecture-V0.1.md.txt)。
 
-[个股估值](../python/src/pmi/services/stock.py)只用麦蕊不复权收盘与实际生效股本。日常页面读取最新入库数据，仍保留原始披露时间和修订版本。ETF 默认更新只取净值、档案、场内日线、份额和管理人净值补缺。`load_reports` 独立查公告和解析报告，单只和四只核心 ETF 共用[日值与机构持仓计算](../python/src/pmi/services/etf.py)。
+[个股估值](../python/src/pmi/services/stock.py)只用麦蕊不复权收盘与实际生效股本。日常页面读取最新入库数据，仍保留原始披露时间和修订版本。ETF 默认更新只取净值、档案、场内日线、份额和管理人净值补缺。`load_reports` 独立查公告和解析报告，单只和各观察池共用[日值与机构持仓计算](../python/src/pmi/services/etf.py)。
 
 单次响应上限为 16 MiB。声明正文长度时核对实收字节数，截断或超限的正文不入池。HTTP 429 和 503 若附有效的 `Retry-After`，分项原因保留建议等待时间，不自动重发。日 K 仅缺当天时，已核实的历史与当天未发布状态一起提交。若故障期间任务状态也无法落库，返回首次失败原因和未写入提示，留给重启恢复处理。
 
@@ -69,7 +74,9 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 ## 数据控制台与模块边界
 
 - **控制台**通过[单条 SQL](../python/src/pmi/services/console.py)盘点目录、事实、年限与分项结果，再按统一交易日历列出缺日和报告期。额度直接读 `quota_usage`，校准可选。单只和批量手动更新共用队列。
-- **单只 ETF 与观察池分离**。任意目录 ETF 均可下载已支持的资料。大资金动向观察池独立限定在四只核心 ETF（`510050`/`510300`/`510500`/`512100`），两页共享 `etf_daily_fact`。清单返回 `can_update`，控制台单行操作和批量预览共用这个判断。已缓存的观察池 ETF 即使还没有目录名称，也能按代码更新。
+- **观察池与首页**。[池管理](../python/src/pmi/services/pools.py)通过 `/api/flow-pools` 维护成员和唯一首页。至少保留一池，允许空池。勾选成员不取数，手动更新 ETF 目录沿用 `/api/catalog/update` 并传 `kind="etf"`。总览卡片、同轴柱和更新名单读取首页绑定池。大资金动向的日值与定期报告按所选池分别提交。控制台按 `can_update` 允许已缓存的池成员无目录更新。
+- **资金与持仓**。[观察池读服务](../python/src/pmi/services/flows.py)按当前名单回算日序，预读 25 个交易日。净申赎取最近至少一只有效的收盘日，池累计仅在全员全日有效时给值。三市比重和四大指数只查本地。机构占比对已加载成员等权平均。
+- **政策与新闻**。[大事记服务](../python/src/pmi/services/events.py)在 `/api/market-events` 单独读写，不绑定观察池。原发布日期保留，图上按本地交易日历顺延。删除后前端可在 5 秒内用原内容重新创建。
 - **数据边界**。旧服务、手写契约、旧验收脚本和美债代码已退役。旧工作库、验收库与美债历史数据保留在本机。ETF 定期报告仍用 `pdfplumber` 按需解析。[系统架构图](System-Architecture/index.html) · [数据模型](Data-Model-V0.1.md)
 
 ## 历史架构文档归档定位

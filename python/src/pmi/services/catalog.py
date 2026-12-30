@@ -8,6 +8,8 @@ from sqlite3 import Connection, Row
 
 from pmi.sources.fields import symbol
 
+from . import etf
+
 # 这是覆盖起点而非官方上市日。完整日线优先，净值、档案或股本作补充。
 AVAILABILITY = """
     SELECT target, coalesce(
@@ -20,12 +22,12 @@ AVAILABILITY = """
 
 CATALOG = """
     SELECT 'stock' AS kind, code||'.'||market AS sid, name, pinyin, listed_on,
-           NULL AS short_name, NULL AS extended_name, batch_id, market, code
+           NULL AS short_name, NULL AS extended_name, batch_id, market, code, NULL AS tracking_index
     FROM stock_catalog WHERE batch_id=(SELECT batch_id FROM stock_catalog
                                       ORDER BY CAST(batch_id AS INTEGER) DESC LIMIT 1)
     UNION ALL
     SELECT 'etf', code||'.'||market, name, pinyin, listed_on,
-           short_name, extended_name, batch_id, market, code
+           short_name, extended_name, batch_id, market, code, tracking_index
     FROM etf_catalog WHERE batch_id=(SELECT batch_id FROM etf_catalog
                                     ORDER BY CAST(batch_id AS INTEGER) DESC LIMIT 1)
 """
@@ -40,6 +42,10 @@ class Security:
     listed: date | None
     close: Decimal | None = None
     traded_on: date | None = None
+    short_name: str | None = None
+    tracking_index: str | None = None
+    cached: bool | None = None
+    latest_assets_yuan: Decimal | None = None
 
 
 def _security(row: Row) -> Security:
@@ -47,13 +53,44 @@ def _security(row: Row) -> Security:
                     date.fromisoformat(row["listed_on"]) if row["listed_on"] else None)
 
 
-def search(db: Connection, query: str = "") -> list[Security]:
+def search(db: Connection, query: str = "", kind: str | None = None) -> list[Security]:
     """按代码、麦蕊名称、拼音缩写和交易所别名查本地目录。"""
-    sql = f"""SELECT * FROM ({CATALOG}) WHERE
+    sql = f"""SELECT * FROM ({CATALOG}) WHERE (? IS NULL OR kind=?) AND
         (instr(upper(sid), ?) OR instr(upper(name), ?) OR instr(upper(pinyin), ?)
-         OR instr(upper(short_name), ?) OR instr(upper(extended_name), ?))
+         OR instr(upper(short_name), ?) OR instr(upper(extended_name), ?)
+         OR (?='etf' AND instr(upper(tracking_index), ?)))
         ORDER BY code, market"""
-    return [_security(r) for r in db.execute(sql, (query.strip().upper(),) * 5)]
+    q = query.strip().upper()
+    rows = db.execute(sql, (kind, kind, q, q, q, q, q, kind, q))
+    if kind != "etf":
+        return [_security(r) for r in rows]
+    # 任一日值即算已缓存。规模只取份额、单位净值同日齐备的最近一天，场内价先到不换日。
+    asset_dates = dict(db.execute("""
+        WITH daily AS (
+            SELECT market, code, as_of_date,
+                   max(kind='shares' AND total_shares IS NOT NULL) AS has_shares,
+                   max(kind='nav' AND unit_nav IS NOT NULL) AS has_nav
+            FROM etf_daily_fact WHERE kind IN ('price','shares','nav')
+            GROUP BY market, code, as_of_date
+        )
+        SELECT code||'.'||market, max(as_of_date) FILTER (WHERE has_shares AND has_nav)
+        FROM daily GROUP BY market, code
+    """))
+    result = []
+    for row in rows:
+        sid = row["sid"]
+        last = asset_dates.get(sid)
+        assets = None
+        if last:
+            # 规模复用单只同日份额与净值的选版规则。
+            day = date.fromisoformat(last)
+            values = etf.series(db, sid, day, day)
+            if values:
+                assets = values[0].estimated_assets
+        result.append(Security("etf", sid, row["name"], row["pinyin"], _security(row).listed,
+                               short_name=row["short_name"], tracking_index=row["tracking_index"] or etf.TRACKING.get(sid),
+                               cached=sid in asset_dates, latest_assets_yuan=assets))
+    return result
 
 
 def find(db: Connection, sid: str) -> Security | None:

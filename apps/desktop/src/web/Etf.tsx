@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, useRead, type Model } from "./client";
 import { Plot } from "./Charts";
-import { FlowReadout, Institution, Totals } from "./Flows";
+import { FlowReadout, Institution, Totals } from "./EtfReadout";
 import { useJobs } from "./Jobs";
 import { Cards, Link, Notes, ReadState, ReportPeriod, Table, num, unit } from "./shared";
 import "../EtfQuery.css";

@@ -124,7 +124,7 @@ function Net({id, label, value, total}: {id: string; label: string; value: strin
 }
 
 export const NationalCard = memo(function NationalCard({team, openFlows}: {team: Model["NationalTeam"]; openFlows: () => void}) {
-  const count = team.enabled_count;
+  const count = team.member_count;
   const rows = team.members.slice(0, 4).map(m => ({
     code: m.sid.slice(0, 6), label: m.tracking_index, title: m.name + " · " + m.status, value: m.flow_yuan,
   }));
@@ -146,7 +146,7 @@ export const NationalCard = memo(function NationalCard({team, openFlows}: {team:
     </div>
     <div className="nt-members">
       <div className="nt-member-head">
-        <span>{count > 4 ? `当日绝对变动前 4 只（共 ${count} 只）` : `${count} 只宽基 ETF 当日拆解`}</span>
+        <span title={team.pool_name}>{count > 4 ? `当日绝对变动前 4 只（共 ${count} 只）` : `${count} 只 ETF 当日拆解`}</span>
         <span>净赎回 ← 0 → 净申购</span>
       </div>
       <div id="nt-member-rows">{rows.map(r =>

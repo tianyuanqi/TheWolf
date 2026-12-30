@@ -10,9 +10,9 @@ from pmi.sources import disclosures
 from pmi.store import facts, jobs, read, write
 from pmi.store.originals import save_original
 
-from test_services import A, B, C, ETF, Isolated, interval
+from test_services import CORE_POOL, A, B, C, ETF, Isolated, interval
 
-CORE = etf.POOL[0]
+CORE = CORE_POOL[0]
 LINK = "https://www.sse.com.cn/disclosure/fund/announcement/a.pdf"
 
 
@@ -134,7 +134,7 @@ class Funds(Isolated):
         self.calls.clear()
 
     def test_one_click_non_pool_no_disclosure_no_pdf_no_auto(self):
-        self.assertNotIn(ETF, etf.POOL)
+        self.assertNotIn(ETF, CORE_POOL)
         with patch("pmi.sources.disclosures.pdfplumber.open") as pdf:
             result = self.app.update(ETF)
             self.assertEqual(result.status, "succeeded")
@@ -151,7 +151,7 @@ class Funds(Isolated):
             self.assertEqual((b.raw_difference, b.comparable_difference, b.flow_yuan), (20000, 20000, 40000))
             self.assertEqual((b.premium_pct, b.estimated_assets, b.nav_currency, b.price_currency),
                              (5, 240000, "CNY", "CNY"))
-            self.assertNotIn(ETF, self.app.flows()["members"])
+            self.assertNotIn(ETF, {m["sid"] for m in self.app.flows()["members"]})
             self.assertFalse(self.calls)
             self.at += timedelta(days=1)
             self.start().etf_detail(ETF)
@@ -253,7 +253,7 @@ class Funds(Isolated):
         self.calls.clear()
         self.assertEqual(self.app.load_reports(CORE).status, "no_change")
         page, pool = self.app.etf_detail(CORE), self.app.flows()
-        self.assertEqual(pool["members"][CORE]["institution"], page["institution"])
+        self.assertEqual(next(m for m in pool["members"] if m["sid"] == CORE)["institution"], page["institution"])
         self.assertEqual(page["institution"]["values"]["institution_shares"], 600)
         self.assertIsNone(page["institution"]["change_shares"])
         self.assertEqual(page["notices"][0]["disclosure_url"], LINK)
@@ -262,7 +262,7 @@ class Funds(Isolated):
     def test_core_pool_reports_only_when_requested_and_no_default_notices(self):
         self.responses["sh.notices"] = index([])
         self.assertEqual(self.app.load_reports().status, "no_change")
-        self.assertCountEqual([c[1] for c in self.calls], etf.POOL)
+        self.assertCountEqual([c[1] for c in self.calls], CORE_POOL)
         self.assertEqual(self.sources, ["sh.notices"] * 4)
         self.assertTrue(all(call[3] is None for call in self.calls))
         self.calls.clear()
@@ -283,9 +283,10 @@ class Funds(Isolated):
         self.app.favorite(CORE)
         self.app.favorite(CORE, False)
         pool = self.app.flows()
-        self.assertEqual(set(pool["members"]), set(etf.POOL))
-        self.assertEqual(pool["members"][CORE]["rows"][-3:], detail["rows"])
-        self.assertEqual((pool["amount_yuan"], pool["valid_members"]), (0, 1))
+        self.assertEqual({m["sid"] for m in pool["members"]}, set(CORE_POOL))
+        rows = next(m for m in pool["members"] if m["sid"] == CORE)["rows"]
+        self.assertEqual([{k: vars(r)[k] for k in etf.Daily.__annotations__} for r in rows], [vars(r) for r in detail["rows"]])
+        self.assertEqual((pool["daily"][-1].flow_yuan, pool["daily"][-1].valid_flow), (0, 1))
         _, b, c = detail["rows"]
         self.assertEqual((b.raw_difference, b.ratio, b.comparable_difference, b.flow_yuan),
                          (20000, Decimal("1.20"), 0, 0))

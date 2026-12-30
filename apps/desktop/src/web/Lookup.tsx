@@ -6,9 +6,9 @@ import Stock from "./Stock";
 import Etf from "./Etf";
 import "../stockLookup.css";
 
-export default function Lookup() {
+export default function Lookup({initial}: {initial?: Model["Security"]}) {
   const {revision, run, sending} = useJobs();
-  const [selected, setSelected] = useState<Model["Security"]>();
+  const [selected, setSelected] = useState(initial);
   const [tab, setTab] = useState("目录");
   const [q, search] = useState("");
   const [limit, setLimit] = useState(50);

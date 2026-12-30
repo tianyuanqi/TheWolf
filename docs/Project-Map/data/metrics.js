@@ -13,7 +13,7 @@ function readings(source, feature, api, links, rows) {
 const overviewApi = "GET /api/overview";
 const stockApi = "GET /api/stocks/{sid}";
 const fundApi = "GET /api/etfs/{sid}";
-const flowApi = "GET /api/flows";
+const flowApi = "GET /api/flows?pool_id=1";
 const gap = "缺项留空，不能用零或其他日期替代。";
 const priceLinks = ["r6IndexDates","r3Chart","webIndexCards","webOverviewChart","sourceIndex"];
 for (const [src,name,sid] of indices) {
@@ -90,7 +90,7 @@ readings("market-window","overview/percentile",overviewApi,["r6Market","r6Percen
   ["market-ratio","较前 20 日均","turnover_percentile.ratio_20d","d4 prior20","倍",
     "最新完整日成交额除以前 20 个连续交易日的均额，不含当日。","不足 20 日、有缺报或均额非正时留空。",(a,b)=>a/b]
 ]);
-readings("pool-flow","overview/national-team",overviewApi,["r3Pool","r3Daily","r6Team","webNational"],[
+readings("pool-flow","overview/national-team",overviewApi,["flowPools","r3Daily","r6Team","webNational"],[
   ["home-day","当日净申赎估算","national_team.day_yuan","a b c","元","截至最近有净申赎估算的交易日，合计当日有效成员的可比份额差乘同日人民币单位净值。",
     "无有效成员时留空。",sumDays,2,{via:["member-day"]}],
   ["home-valid","当日有效成员数","national_team.valid_count","count","只","逐只检查有效金额，零金额计入。","无有效成员时为零。",null,0]
@@ -182,9 +182,13 @@ readings("etf-shares","stock-query/etf-shares",fundApi,["sourceShares","etfRatio
   ["fund-raw","原始份额差","rows[].raw_difference","shares prev","份","两个相邻交易日的份额之差，不做折算调整。",gap,(n,p)=>(n-p)*10000,0],
   ["fund-change","可比份额差","rows[].comparable_difference","shares prev etf-review:ratio","份","当日份额减前日份额乘已核倍率。","折算存疑时保留原始份额差。",(n,p,r)=>(n-p*r)*10000,0]
 ]);
+readings("market-events","fund-flows/events","GET /api/market-events",["flowEvents","webEvents"],[
+  ["event-trading-date","图上对应交易日","events[].trading_date","on","","交易日按当日标记，休市顺延到下一交易日。","日历未覆盖时保留原记录，图上不标点。",null,null],
+  ["event-published","原始发布日期","events[].event_date","published","","年度索引与倒序卡片使用原始日期。","必填日期。",null,null]
+]);
 readings("etf-review","fund-flows/events",flowApi,["etfRatio","sourceConversion","r3Pool"],[
-  ["pool-factor","折算倍率","members[代码].rows[].ratio","ratio","倍","核对相邻交易日之间的全部生效折算。同日比例冲突时不取值。",unavailable],
-  ["pool-adjusted","可比前份额","members[代码].rows[].inputs.previous_shares","ratio etf-shares:prev","份","按前份额依据复算，前日份额乘生效倍率，作为比较基准。","缺前日或倍率时无法比较。",(r,n)=>n*10000*r,0]
+  ["pool-factor","折算倍率","members[].rows[].ratio","ratio","倍","核对相邻交易日之间的全部生效折算。同日比例冲突时不取值。",unavailable],
+  ["pool-adjusted","可比前份额","members[].rows[].inputs.previous_shares","ratio etf-shares:prev","份","按前份额依据复算，前日份额乘生效倍率，作为比较基准。","缺前日或倍率时无法比较。",(r,n)=>n*10000*r,0]
 ]);
 readings("etf-portfolio","stock-query/etf-portfolio",fundApi,["sourceReports","sourceEtfReports","etfMaterials","webFund"],
   [["holding","重仓权重","%"],["rank","重仓序位","名"],["stock","股票占净资产","%"],["sector","行业占比","%"]]
@@ -210,25 +214,40 @@ readings("etf-profile","stock-query/etf-profile",fundApi,["sourceProfile","etfMa
    ["custody","托管费率","tgfl","custody"]].map(([id,name,key,input])=>["fund-"+id,name,"profile."+key+".text_value",input,"",
      "按取得时的档案读取原文。",gap,null,null]));
 readings("pool-flow","fund-flows/flow",flowApi,["r3Pool","webFlows"],[
-  ["pool-day","当日有效小计","amount_yuan","a b c","元","加总选中日的有效成员金额。示例第四只缺净值。","全部缺失时合计为空。",(a,b,c)=>a+b+c,2,{via:["member-day"]}],
-  ["pool-valid","有效成员","valid_members","count","只","当日有有效估算的成员数。","缺资料的成员不计入。",null,0]
+  ["pool-day","当日有效小计","daily[].flow_yuan","a b c","元","加总选中日的有效成员金额。示例第四只缺净值。","全部缺失时合计为空。",(a,b,c)=>a+b+c,2,{via:["member-day"]}],
+  ["pool-valid","有效成员","daily[].valid_flow","count","只","当日有有效估算的成员数。","缺资料的成员不计入。",null,0]
+]);
+readings("pool-settings","fund-flows/flow",flowApi,["flowPools","webPoolManager"],[
+  ["pool-name","首页绑定池","pools[is_home].name","name","","首页与缺省打开的大资金动向读取唯一绑定池。","删除首页池时按排序与编号回退。",null,null],
+  ["pool-member-id","成员标识","pools[].members[]","member","","市场与六位代码组合。同一池内去重。","允许空池。",null,null]
+]);
+readings("pool-volume","fund-flows/flow",flowApi,["flowTurnover","webFlowChart"],[
+  ["pool-share","占三市比重","daily[].share_of_market_pct","amount market","%","当日池成交额除以同日沪深北三市 A 股成交额。","缺市或分母非正时留空。",(a,b)=>a/b*100],
+  ["pool-ratio","较前 20 日均额","daily[].amt_ratio_20","amount average","倍","池成交额除以此前 20 个交易日均额，不含当日。","样本不足或均额非正时留空。",(a,b)=>a/b],
+  ["pool-share-ratio","较前 20 日均比重","daily[].share_ratio_20","amount market prior","倍","当日比重除以前 20 个交易日平均比重。","样本不足或分母非正时倍数留空，摘要只显示当日比重。",(a,b,c)=>a/b*100/c,2,{via:["pool-share"]}]
+]);
+readings("home-window","fund-flows/flow",flowApi,["r3Pool","flowTotals","webFlows"],[
+  ["pool-five","近 5 日池净申赎","summary.pool_totals.5.amount_yuan",fiveDays,"元","与首页共用全员全日有效规则，20、60 日同理。","不完整时留空，保留有效天数。",sumDays,2,{via:["pool-day"]}]
+]);
+readings("pool-reports","fund-flows/institution",flowApi,["r3Pool","webFlows"],[
+  ["pool-mean","平均机构占比","summary.inst_summary.avg_pct","first second","%","对所有已载成员的机构占比等权平均。","没有已载成员时留空。",(a,b)=>(a+b)/2]
 ]);
 readings("etf-holders","fund-flows/institution",flowApi,["etfInstitution","r3Pool","webFlows"],[
-  ["pool-institution","观察池机构占比","members[代码].institution.values.institution","institution","%","同一成员与单只共享报告。",gap],
-  ["pool-institution-delta","机构份额变化","members[代码].institution.change_shares","shares prior","份","本期减可比上期。","缺上期或范围不一致留空。",(a,b)=>a-b,0]
+  ["pool-institution","成员机构占比","members[].institution.values.institution","institution","%","同一成员与单只共享报告。",gap],
+  ["pool-institution-delta","机构份额变化","members[].institution.change_shares","shares prior","份","本期减可比上期。","缺上期或范围不一致留空。",(a,b)=>a-b,0]
 ]);
 readings("etf-shares","fund-flows/member",flowApi,["r3Daily","r3Pool","webFlows"],[
-  ["member-shares","成员份额","members[代码].rows[].shares","shares","份","同日份额共用单只日值。",gap,v=>v*10000,0],
-  ["member-day","成员单日估算","members[代码].rows[].flow_yuan",flowInputs,"元","与单只页共用相邻日可比差及同日净值。",unavailable,estimateFlow,2,{via:["fund-flow"]}]
+  ["member-shares","成员份额","members[].rows[].shares","shares","份","同日份额共用单只日值。",gap,v=>v*10000,0],
+  ["member-day","成员单日估算","members[].rows[].flow_yuan",flowInputs,"元","与单只页共用相邻日可比差及同日净值。",unavailable,estimateFlow,2,{via:["fund-flow"]}]
 ]);
 for (const [source,key,name,field,unit] of [["etf-quotes","close","收盘","close","元/份"],
   ["etf-nav","unit","净值","unit_nav","元/份"],["etf-quotes","amount","成交额","amount_yuan","元"]]) {
   readings(source,"fund-flows/member",flowApi,["r3Daily","r3Pool","webFlows"],[
-    ["member-"+key,"成员"+name,"members[代码].rows[]."+field,key,unit,"按成员和所选交易日直接查日值。",gap,null,4]
+    ["member-"+key,"成员"+name,"members[].rows[]."+field,key,unit,"按成员和所选交易日直接查日值。",gap,null,4]
   ]);
 }
 for (const pool of [false,true]) {
-  const path = (pool ? "members[代码]." : "") + "totals.5.";
+  const path = (pool ? "members[]." : "") + "totals.5.";
   readings("pool-member",pool ? "fund-flows/member" : "stock-query/etf-shares",pool ? flowApi : fundApi,
     ["etfTotals","r3Pool",pool ? "webFlows" : "webFund"],[
       [pool?"member-days-5":"fund-total-5","五日有效小计",path+"amount_yuan","amount","元","按固定 5 日窗口累加有效金额，20、60 日同理。","全缺时留空。"],
@@ -248,7 +267,7 @@ readings("inventory","data-console/inventory",consoleGet,["webConsole","r3Invent
   ["disk-total","本地数据占用","size_bytes","bytes","GB","新库目录字节数除以十亿，150 GB 为软上限。","未完成盘点时留空。",b=>b/1e9,4]
 ]);
 readings("preview","data-console/preview",consoleScope,["webConsole","r3Batch","r3Plan"],[
-  ["preview-assets","涉及标的","count","assets","只","已缓存且 can_update 为真的标的。核心 ETF 无名称时仍按代码纳入。","未缓存标的不进入批量。",null,0],
+  ["preview-assets","涉及标的","count","assets","只","已缓存且 can_update 为真的标的。观察池成员无目录名称时仍按代码纳入。","未缓存标的不进入批量。",null,0],
   ["preview-cost","预计麦蕊请求","estimated_requests","estimate","次","缺段和分表对应的麦蕊请求数相加。","预览不扣额。",null,0],
   ["preview-items","资料种类示例","按标的类型说明","items","项","示例按来源分别列出。","实际根据缺口发出请求。",null,0],
   ["preview-balance","本次证书可用","balances[].remaining","estimate quota:limit quota:used","次","本例无校准和预扣。","无可用证书时相应来源暂停。",(_,limit,used)=>Math.max(0,limit-used),0]

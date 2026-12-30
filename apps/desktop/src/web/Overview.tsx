@@ -193,7 +193,7 @@ function Cockpit({data, sid, choose, anchors, save, saving, period, setPeriod, w
           setAnchor={slot => save({sid, slot, date: pinned, sync: anchors.sync})}
           unlock={() => {setPin(undefined); setHover(null);}}/>
         <OverviewChart name={indices[sid]} rows={rows} period={period} view={view} layer={layer} ma={ma}
-          teamSize={data.national_team.enabled_count} showTeam={showTeam} pct={data.turnover_percentile}
+          teamSize={data.national_team.member_count} showTeam={showTeam} pct={data.turnover_percentile}
           anchors={anchors.items[sid]} pinned={pinned} hover={setHover}
           pin={date => {setPin(pinned === date ? undefined : date); setHover(null);}}
           zoom={next => setRange(datesFor(bars, next))}/>

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Workspace, type Page } from "./Workspace";
-import { useRead } from "./web/client";
+import { useRead, type Model } from "./web/client";
 import { JobProvider } from "./web/Jobs";
 import { ReadState } from "./web/shared";
 import "./web/web.css";
@@ -23,8 +23,8 @@ export function App() {
     window.addEventListener("popstate", changed);
     return () => window.removeEventListener("popstate", changed);
   }, []);
-  function navigate(next: Page) {
-    history.pushState(null, "", next === "overview" ? "/" : "/?page=" + next);
+  function navigate(next: Page, security?: Model["Security"]) {
+    history.pushState(security ? {security} : null, "", next === "overview" ? "/" : "/?page=" + next);
     setPage(next);
   }
   return <JobProvider><Workspace page={page} navigate={navigate}>
@@ -34,8 +34,8 @@ export function App() {
         {!health.data.writable && <p role="alert">本地库不可写，请检查目录权限。</p>}
         <Suspense fallback={<p>正在打开…</p>}>
           {page === "overview" && <Overview openFlows={() => navigate("fund-flows")}/>}
-          {page === "fund-flows" && <Flows/>}
-          {page === "stock-query" && <Lookup/>}
+          {page === "fund-flows" && <Flows openEtf={security => navigate("stock-query", security)}/>}
+          {page === "stock-query" && <Lookup initial={history.state?.security}/>}
           {page === "data-console" && <Console/>}
         </Suspense>
       </>}

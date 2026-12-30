@@ -7,10 +7,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from .schema import SCHEMA, SCHEMA_VERSION
+from .schema import FLOW_SCHEMA, SCHEMA, SCHEMA_VERSION
 
 BEIJING = timezone(timedelta(hours=8))
 FILENAME = "thewolf-v1.sqlite3"
+DEFAULT_CORE_ETFS = ("510300.SH", "510050.SH", "510500.SH", "512100.SH")
 
 
 def beijing(value: datetime) -> datetime:
@@ -29,6 +30,16 @@ def _connect(root: Path, mode: str) -> sqlite3.Connection:
     return db
 
 
+def _seed_default_flow_pool(db: sqlite3.Connection, now: str) -> None:
+    """只在空池表写入默认组合，成员无需提前下载目录。"""
+    if db.execute("SELECT 1 FROM flow_pools LIMIT 1").fetchone():
+        return
+    pool_id = db.execute("""INSERT INTO flow_pools(name, is_home, created_at, updated_at)
+                            VALUES ('国家队核心宽基', 1, ?, ?)""", (now, now)).lastrowid
+    db.executemany("INSERT INTO flow_pool_members VALUES (?, ?, ?, ?)",
+                   [(pool_id, sid[-2:], sid[:6], now) for sid in DEFAULT_CORE_ETFS])
+
+
 def initialize(root: Path, *, config_digest: str | None = None) -> str:
     """显式初始化空库，重复调用保留库 ID、偏好和全部历史。"""
     root.mkdir(parents=True, exist_ok=True)
@@ -43,10 +54,17 @@ def initialize(root: Path, *, config_digest: str | None = None) -> str:
         if db.execute("PRAGMA journal_mode = WAL").fetchone()[0] != "wal":
             raise RuntimeError("无法启用 SQLite WAL")
         db.execute("BEGIN IMMEDIATE")
+        now = datetime.now(BEIJING).isoformat()
         if db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table'").fetchone():
-            meta = db.execute("SELECT db_id, schema_version FROM store_meta").fetchone()
-            if not meta or meta["schema_version"] != SCHEMA_VERSION:
+            meta = db.execute("SELECT db_id, schema_version FROM store_meta WHERE singleton = 1").fetchone()
+            if not meta or meta["schema_version"] not in (2, SCHEMA_VERSION):
                 raise ValueError("库结构版本不匹配")
+            if meta["schema_version"] == 2:
+                # 逐条执行，建表、播种和版本号一起提交或回滚。
+                for statement in FLOW_SCHEMA:
+                    db.execute(statement)
+                _seed_default_flow_pool(db, now)
+                db.execute("UPDATE store_meta SET schema_version = ? WHERE singleton = 1", (SCHEMA_VERSION,))
             return meta["db_id"]
 
         for statement in SCHEMA:
@@ -54,9 +72,10 @@ def initialize(root: Path, *, config_digest: str | None = None) -> str:
         db_id = uuid4().hex
         db.execute(
             "INSERT INTO store_meta VALUES (1, ?, ?, ?, ?)",
-            (db_id, SCHEMA_VERSION, datetime.now(BEIJING).isoformat(), config_digest),
+            (db_id, SCHEMA_VERSION, now, config_digest),
         )
         db.execute("INSERT INTO user_prefs VALUES ('history_years', '3')")
+        _seed_default_flow_pool(db, now)
         return db_id
 
 
