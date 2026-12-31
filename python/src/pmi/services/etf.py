@@ -1,18 +1,24 @@
 """单只详情与观察池共用的日值、份额变动和定期报告读取。"""
 
-from collections import defaultdict
+import json
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from sqlite3 import Connection, Row
 
+from pmi.sources import manager_tables
+from pmi.sources.disclosures import is_report
 from pmi.sources.fields import symbol
 from pmi.sources.mairui import NAV_SOURCE
+from pmi.store.database import DEFAULT_CORE_ETFS
 
 from .common import DAY, FIRST, Evidence, days, decimal, latest
+from .finance import _months_before
 
-POOL = ("510050.SH", "510300.SH", "510500.SH", "512100.SH")
+TRACKING = {"510050.SH": "上证50", "510300.SH": "沪深300", "510500.SH": "中证500", "512100.SH": "中证1000"}
 WINDOWS = (5, 20, 60)
+NAV_KINDS = (NAV_SOURCE, *(f"{key}.nav" for key in manager_tables.SOURCES))
 
 
 @dataclass(frozen=True)
@@ -52,6 +58,74 @@ class Performance:
     difference_pct: Decimal | None
     max_drawdown_pct: Decimal | None
     reason: str | None
+
+
+@dataclass(frozen=True)
+class PerfPoint:
+    date: date
+    return_pct: Decimal
+    drawdown_pct: Decimal
+
+
+@dataclass(frozen=True)
+class PerformanceRange:
+    key: str
+    start: date | None
+    end: date | None
+    performance: Performance
+    points: list[PerfPoint]
+
+
+@dataclass(frozen=True)
+class EtfConversion:
+    date: date
+    ratio: Decimal
+
+
+@dataclass(frozen=True)
+class EtfPoolRef:
+    pool_id: int
+    name: str
+    is_home: bool
+
+
+@dataclass(frozen=True)
+class EtfSummary:
+    cached: bool
+    name: str
+    short_name: str | None
+    tracking_index: str | None
+    listed: date | None
+    latest_price_date: date | None
+    latest_nav_date: date | None
+    latest_shares_date: date | None
+    latest_flow_date: date | None
+    staggered: bool
+    latest_close: Decimal | None
+    latest_change_pct: Decimal | None
+    latest_volume_shares: Decimal | None
+    latest_amount_yuan: Decimal | None
+    latest_amt_ratio_20: Decimal | None
+    latest_ma20_amount_yuan: Decimal | None
+    latest_unit_nav: Decimal | None
+    latest_cumulative_nav: Decimal | None
+    latest_premium_pct: Decimal | None
+    latest_assets_yuan: Decimal | None
+    latest_assets_shares: Decimal | None
+    latest_nav_currency: str | None
+    latest_shares: Decimal | None
+    latest_flow_shares: Decimal | None
+    latest_raw_diff: Decimal | None
+    latest_comp_diff: Decimal | None
+    latest_flow_yuan: Decimal | None
+    latest_reason: str | None
+    amount_ma20: list[Decimal | None]
+    pools: list[EtfPoolRef]
+    holding_sids: dict[str, str]
+    notice_categories: dict[str, str]
+    conversions: list[EtfConversion]
+    nav_errors: dict[str, str]
+    nav_unpublished: list[str]
 
 
 def _currency(row: Row | None) -> str | None:
@@ -237,24 +311,206 @@ def institution(holders: dict) -> dict | None:
                 if r["item"] == scope and r["value"] is not None}
 
     values, prior = extract(current), extract(previous)
-    change = None
+    change = ratio = delta = None
     if "institution_shares" in values and "institution_shares" in prior:
         change = values["institution_shares"] - prior["institution_shares"]
+        if prior["institution_shares"] > 0:
+            ratio = change * 100 / prior["institution_shares"]
+    if "institution" in values and "institution" in prior:
+        delta = values["institution"] - prior["institution"]
     return {"period": current, "scope": scope, "values": values, "change_shares": change,
+            "pct_delta": delta, "change_ratio_pct": ratio, "period_label": str(d.year) + ("中报" if d.month == 6 else "年报"),
             "basis": batch[0]["disclosure_url"]}
 
 
-def pool(db: Connection, first: date, last: date, *, focus: date | None = None) -> dict:
-    """观察池不查目录或自选。成员和详情走相同查询，只累计当日有效成员。"""
-    members = {}
-    amounts = []
-    for sid in POOL:
-        rows = series(db, sid, first, last)
-        holders = materials(db, sid)["holders"]
-        window = [row for row in rows if row.date <= focus] if focus else rows
-        if focus and (not window or window[-1].date != focus):
-            window = []
-        members[sid] = {"rows": rows, "totals": totals(window), "institution": institution(holders)}
-        if window and window[-1].flow_yuan is not None:
-            amounts.append(window[-1].flow_yuan)
-    return {"members": members, "amount_yuan": sum(amounts) if amounts else None, "valid_members": len(amounts)}
+def pool_totals(complete: list[Decimal | None], windows: tuple[int, ...] = WINDOWS) -> dict[int, Total]:
+    """首页和观察池共用。只有固定窗口内全员全日有效才发布池累计金额。"""
+    result = {}
+    for n in windows:
+        values = [value for value in complete[-n:] if value is not None]
+        result[n] = Total(sum(values) if len(values) == n else None, len(values), n)
+    return result
+
+
+def performance_curve(rows: list[Daily], *, range_key: str = "all") -> PerformanceRange:
+    """按与 performance() 相同的连续同币种净值与折算规则输出累计收益与动态回撤序列。"""
+    end_date = next((r.date for r in reversed(rows) if r.unit_nav is not None), None)
+    if end_date is None:
+        return PerformanceRange(range_key, None, None, Performance(None, None, None, None, "缺区间起点或净值"), [])
+    months = {"3m": 3, "6m": 6, "1y": 12}.get(range_key)
+    subset = [r for r in rows if r.date >= _months_before(end_date, months)] if months else list(rows)
+    start, stop = 0, len(subset)
+    while start < stop and subset[start].unit_nav is None:
+        start += 1
+    while stop > start and subset[stop - 1].unit_nav is None:
+        stop -= 1
+    subset = subset[start:stop]
+    perf = performance(subset)
+    if not subset:
+        return PerformanceRange(range_key, None, None, perf, [])
+    if perf.fund_pct is None:
+        return PerformanceRange(range_key, subset[0].date, subset[-1].date, perf, [])
+    wealth = peak = Decimal(1)
+    points = [PerfPoint(subset[0].date, Decimal(0), Decimal(0))]
+    for prev, row in zip(subset, subset[1:]):
+        assert row.unit_nav and prev.unit_nav and row.ratio is not None
+        wealth *= (row.unit_nav * row.ratio + (row.dividend or 0)) / prev.unit_nav
+        peak = max(peak, wealth)
+        dd = (wealth / peak - 1) * 100
+        points.append(PerfPoint(row.date, (wealth - 1) * 100, dd))
+    return PerformanceRange(range_key, subset[0].date, subset[-1].date, perf, points)
+
+
+def performance_ranges(rows: list[Daily]) -> dict[str, PerformanceRange]:
+    return {key: performance_curve(rows, range_key=key) for key in ("3m", "6m", "1y", "all")}
+
+
+def notice_category(title: str | None) -> str:
+    text = title or ""
+    if is_report(text):
+        return "report"
+    if is_conversion(text) or any(word in text for word in ("分红", "收益分配", "除息")):
+        return "event"
+    return "other"
+
+
+def day_change_pct(db: Connection, sid: str, prev_date: date, cur_date: date,
+                   prev_close: Decimal, cur_close: Decimal) -> Decimal | None:
+    """与单只详情共用同一可比性口径：仅在相邻交易日且无折算/待核折算/反向跳变时返回日涨跌幅。"""
+    if prev_close <= 0 or len(days(prev_date, cur_date)) != 2:
+        return None
+    pair = series(db, sid, prev_date, cur_date)
+    if len(pair) < 2 or pair[-1].date != cur_date or pair[-2].date != prev_date:
+        return None
+    cur = pair[-1]
+    if cur.ratio not in (None, Decimal(1)) or cur.reason:
+        return None
+    return (cur_close - prev_close) * 100 / prev_close
+
+
+def _nav_statuses(db: Connection, sid: str, missing_dates: list[date]) -> tuple[dict[str, str], list[str]]:
+    """缺日按来源分别取最后一次尝试。任何来源失败时优先展示原因，主源排在最前。"""
+    if not missing_dates:
+        return {}, []
+    placeholders = ",".join("?" for _ in NAV_KINDS)
+    nav_jobs = db.execute(f"""SELECT kind, status, reason, scope FROM jobs
+                              WHERE target=? AND kind IN ({placeholders})
+                              ORDER BY job_id DESC""", (sid, *NAV_KINDS))
+    by_source = {kind: [] for kind in NAV_KINDS}
+    for row in nav_jobs:
+        try:
+            sc = json.loads(row["scope"] or "{}")
+        except json.JSONDecodeError:
+            continue
+        start = sc.get("start") or sc.get("date")
+        end = sc.get("end") or sc.get("date")
+        if start and end:
+            by_source[row["kind"]].append((start[:10], end[:10], row["status"], row["reason"]))
+    errors: dict[str, str] = {}
+    unpublished: list[str] = []
+    for on in missing_dates:
+        stamp = on.isoformat()
+        reasons = []
+        not_published = False
+        for attempts in by_source.values():
+            for start, end, status, reason in attempts:
+                if not start <= stamp <= end:
+                    continue
+                if status in ("failed", "incomplete", "cancelled", "quota_paused"):
+                    reasons.append(reason or "净值获取失败")
+                elif status == "not_published":
+                    not_published = True
+                break
+        if reasons:
+            errors[stamp] = "；".join(dict.fromkeys(reasons))
+        elif not_published:
+            unpublished.append(stamp)
+    return errors, unpublished
+
+
+def summary(db: Connection, sid: str, rows: list[Daily], mat: dict,
+            pool_refs: list[EtfPoolRef], holding_sids: dict[str, str]) -> EtfSummary:
+    """汇总单只 ETF 顶栏错峰日期、20 日均额倍数、观察池反查与公告分类。"""
+    code, market = symbol(sid)
+    cat = db.execute("SELECT name, short_name, tracking_index, listed_on FROM etf_catalog WHERE market=? AND code=?",
+                     (market, code)).fetchone()
+    prof = mat["profile"]
+    name = (cat and cat["name"]) or prof.get("qc", {}).get("text_value") or sid
+    short = (cat and cat["short_name"]) or prof.get("jc", {}).get("text_value")
+    tracking = (cat and cat["tracking_index"]) or prof.get("gzbd", {}).get("text_value") or TRACKING.get(sid)
+    listed = date.fromisoformat(cat["listed_on"]) if cat and cat["listed_on"] else None
+    cached = bool(prof or any(r.unit_nav is not None or r.shares is not None or r.close is not None for r in rows))
+
+    # 计算与 rows 等长的 20 日均成交额（不含当日，与大资金动向一致）
+    win: deque[Decimal] = deque(maxlen=20)
+    ma20_list: list[Decimal | None] = []
+    ratios: list[Decimal | None] = []
+    for row in rows:
+        mean = sum(win) / 20 if len(win) == 20 else None
+        ratio = row.amount_yuan / mean if row.amount_yuan is not None and mean is not None and mean > 0 else None
+        ma20_list.append(mean)
+        ratios.append(ratio)
+        if row.amount_yuan is None:
+            win.clear()
+        else:
+            win.append(row.amount_yuan)
+
+    price_idx = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].close is not None), None)
+    nav_idx = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].unit_nav is not None), None)
+    shares_idx = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].shares is not None), None)
+    flow_idx = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].flow_yuan is not None), None)
+    price_row = rows[price_idx] if price_idx is not None else None
+    nav_row = rows[nav_idx] if nav_idx is not None else None
+    shares_row = rows[shares_idx] if shares_idx is not None else None
+    flow_row = rows[flow_idx] if flow_idx is not None else None
+
+    # 仅相对紧邻前一交易日计算日涨跌幅，绝不跨缺日或未对齐折算日桥接
+    change_pct = None
+    if price_idx is not None and price_idx > 0 and price_row and price_row.close is not None:
+        prev_row = rows[price_idx - 1]
+        if (len(days(prev_row.date, price_row.date)) == 2
+                and prev_row.close is not None and prev_row.close > 0
+                and price_row.ratio in (None, Decimal(1)) and not price_row.reason):
+            change_pct = (price_row.close - prev_row.close) * 100 / prev_row.close
+
+    staggered = bool(price_row and (
+        (nav_row and price_row.date != nav_row.date)
+        or (shares_row and price_row.date != shares_row.date)
+    ))
+    after_flow = rows[flow_idx + 1:] if flow_idx is not None else rows
+    latest_reason = next((r.reason for r in reversed(after_flow) if r.reason), None)
+    notice_cats = {n["disclosure_url"]: notice_category(n.get("text_value"))
+                   for n in mat["notices"] if n.get("disclosure_url")}
+    conversions = [EtfConversion(r.date, r.ratio) for r in rows if r.ratio is not None and r.ratio != 1]
+    missing_nav_dates = [r.date for r in rows if r.unit_nav is None and (r.close is not None or r.shares is not None)]
+    nav_errors, nav_unpublished = _nav_statuses(db, sid, missing_nav_dates)
+    raw_row = shares_row if (latest_reason and shares_row and shares_row.raw_difference is not None) else (flow_row or shares_row)
+
+    return EtfSummary(
+        cached=cached, name=name, short_name=short, tracking_index=tracking, listed=listed,
+        latest_price_date=price_row.date if price_row else None,
+        latest_nav_date=nav_row.date if nav_row else None,
+        latest_shares_date=shares_row.date if shares_row else None,
+        latest_flow_date=flow_row.date if flow_row else None,
+        staggered=staggered,
+        latest_close=price_row.close if price_row else None,
+        latest_change_pct=change_pct,
+        latest_volume_shares=price_row.volume_shares if price_row else None,
+        latest_amount_yuan=price_row.amount_yuan if price_row else None,
+        latest_amt_ratio_20=ratios[price_idx] if price_idx is not None else None,
+        latest_ma20_amount_yuan=ma20_list[price_idx] if price_idx is not None else None,
+        latest_unit_nav=nav_row.unit_nav if nav_row else None,
+        latest_cumulative_nav=nav_row.cumulative_nav if nav_row else None,
+        latest_premium_pct=nav_row.premium_pct if nav_row else None,
+        latest_assets_yuan=nav_row.estimated_assets if nav_row else None,
+        latest_assets_shares=nav_row.shares if nav_row else None,
+        latest_nav_currency=nav_row.nav_currency if nav_row else None,
+        latest_shares=shares_row.shares if shares_row else None,
+        latest_flow_shares=flow_row.shares if flow_row else None,
+        latest_raw_diff=raw_row.raw_difference if raw_row else None,
+        latest_comp_diff=flow_row.comparable_difference if flow_row else None,
+        latest_flow_yuan=flow_row.flow_yuan if flow_row else None,
+        latest_reason=latest_reason,
+        amount_ma20=ma20_list, pools=pool_refs, holding_sids=holding_sids,
+        notice_categories=notice_cats, conversions=conversions,
+        nav_errors=nav_errors, nav_unpublished=nav_unpublished)

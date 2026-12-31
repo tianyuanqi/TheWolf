@@ -159,33 +159,45 @@ class F10Tests(SourceCase):
         req = f10.peers(SID, "合成行业", "market_value")
         owner = dict(code=SID[:6], market_id=33, rank=2, value="100")
         other = dict(code="600123", market_id=17, rank=1, value="200")
+        delisted = dict(code="600696", market_id=19, rank=None, value=None)
+        hk_edge = dict(code="06979", market_id=177, rank=3, value="50")
+        unknown_mid = dict(code="888888", market_id=999, rank=4, value="40")
         rank = dict(index=dict(key="market_value", unit="元"), industry=dict(name="合成行业", total=12, median_value="135"),
-                    that=owner, detail=[owner, other], version=dict(that=dict(name="2024-01-02")))
+                    that=owner, detail=[owner, other, delisted, hk_edge, unknown_mid], version=dict(that=dict(name="2024-01-02")))
         doc = dict(status_code=0, data=dict(rank=rank))
         self.fetch(req, doc)
-        self.assertEqual(len(self.rows("stock_supplement")), 5)
+        items = {r["item"] for r in self.rows("stock_supplement") if r["metric"] == "market_value"}
+        # 保留本股、沪深正常股与沪市退市股(19)，跳过港股与未登记市场码，不阻断整批且保留原排名与中位数
+        self.assertEqual(items, {SID, "600123.SH", "600696.SH"})
+        self.assertEqual(len(self.rows("stock_supplement")), 7)
         for invalid in ([other], [owner, other, other], [owner, owner]):
             rank["detail"] = invalid
             self.fetch(req, doc, expected="failed")
         self.assertEqual(len(self.rows("original_object")), 1)
 
     def test_business_dimensions_and_eastmoney(self):
-        income = dict(index_id="income", index_value="1.25", index_unit="万元", index_currency="CNY", account="30")
-        item = dict(product_name="分项", level=1, index_analysis_list=[income])
-        frame = dict(time="2023-12-31", product_index_item_list=[item])
+        income = dict(index_id="income", index_value="1.25", index_unit="万元", index_currency="CNY", account="0.30")
+        elim = dict(index_id="income", index_value="-0.10", index_unit="万元", index_currency="CNY", account="-0.02")
+        items = [dict(product_name="分项", level=1, index_analysis_list=[income]),
+                 dict(product_name="内部抵销", level=1, index_analysis_list=[elim])]
+        frame = dict(time="2023-12-31", product_index_item_list=items)
         doc = dict(status_code=0, data=[dict(analysis_type=k, time_operate_index_item_list=[frame])
                                        for k in ("product", "industry", "area")])
         period = A.replace(year=2023, month=12, day=31)
         self.fetch(f10.business(SID, period), doc)
-        values = self.rows("stock_supplement", "metric='income'")
+        values = self.rows("stock_supplement", "metric='income' AND item='分项'")
         self.assertEqual({r["kind"] for r in values}, {"industry", "product", "region"})
         self.assertEqual({r["value"] for r in values}, {"12500.00"})
+        ratios = self.rows("stock_supplement", "metric='ratio'")
+        self.assertEqual({r["item"] for r in ratios}, {"分项"})
+        self.assertEqual({r["value"] for r in ratios}, {"30.00"})
         income["index_currency"] = "USD"
         self.fetch(f10.business(SID, period), doc, expected="failed")
         em = dict(REPORT_DATE="2023-12-31 00:00:00", SECUCODE=SID, SECURITY_CODE=SID[:6],
-                  MAINOP_TYPE=1, ITEM_NAME="行业", MAIN_BUSINESS_INCOME="10", MBI_RATIO=None)
-        self.fetch(f10.business(SID, period, eastmoney=True), [em])
-        self.assertEqual(len(self.rows("stock_supplement", "source='eastmoney.business'")), 1)
+                  MAINOP_TYPE=1, ITEM_NAME="行业", MAIN_BUSINESS_INCOME="10", MBI_RATIO="0.43")
+        self.fetch(f10.business(SID, period, eastmoney=True), dict(zygcfx=[em]))
+        em_rows = {r["metric"]: r["value"] for r in self.rows("stock_supplement", "source='eastmoney.business'")}
+        self.assertEqual(em_rows, {"income": "10", "ratio": "43.00"})
 
     def test_membership_and_all_six_metrics(self):
         html = """<title>合成(000012)</title><p class="threecate">三级行业分类：甲--乙--丙（共1家）</p>

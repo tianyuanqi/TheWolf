@@ -8,7 +8,7 @@
   const fix=(anchor,title)=>["../Troubleshooting.md#"+anchor,title];
   const policy=(anchor,title)=>["../Update-Mechanism/index.html#"+anchor,title];
   const guide=(anchor,title)=>["../Project-Map/index.html#"+anchor,title];
-  const schema=service("store/schema.py","15 张表定义");
+  const schema=service("store/schema.py","18 张表定义");
   const node=(id,name,sub,symbol,about,check,refs,shade="blue")=>({id,name,sub,symbol,about,check,refs,shade});
   const diagrams = [
     {
@@ -27,10 +27,10 @@
           [service("services/runner.py","执行器"),["#task","任务执行"]]),
         node("services","本地业务服务","查询、计算与预览","calc","同一套服务完成行情、估值、申赎和缓存盘点。查询与预览不自动取数。","四页共用日期窗口。单只 ETF 与观察池共用日值。",
           [service("services/__init__.py","服务入口"),guide("stock-query/market-cap","市值依据")]),
-        node("store","SQLite","WAL · 版本 2","db","原件、事实、任务和额度分别落表。按分项短事务提交。","页面只能通过本机接口读取。",
+        node("store","SQLite","WAL · 版本 3","db","18 张表。版本 2 升级时以单事务增加观察池、成员和大事记，保留原有业务数据。","页面只能通过本机接口读取。",
           [schema,["#database","数据库关系"]],"teal"),
-        node("receipt","结果与重试","更新记录","refresh","顶部任务条和更新记录读取同一份进度，按需展开分项。","取消保留已完成数据、进度和实发次数。",
-          [app("web/Jobs.tsx","任务条"),guide("data-console/runs","更新记录")],"teal"),
+        node("receipt","结果与重试","更新记录","refresh","页头任务胶囊和更新记录读取同一份进度，按需查看分项。","关闭弹窗后任务继续。取消保留已完成数据、进度和实发次数。",
+          [app("web/Jobs.tsx","任务胶囊与明细"),guide("data-console/runs","更新记录")],"teal"),
         node("views","本地视图","已存版本","chart","行情、经营资料与 ETF 报告可以独立查看。","缺值留空，核对所选日期和版本。",
           [app("web/Lookup.tsx","标的查询"),fix("display","排查显示问题")],"teal")
       ],
@@ -49,17 +49,22 @@
           [service("store/originals.py","保存原件"),schema]),
         node("facts","八张事实表","版本与所属日","db","个股四表、ETF 两表、指数日线和市场成交额保留日期、来源、版本和原件号。","报告期、披露时间和取得时间分别保存。金额按十进制文本存储。",
           [service("store/facts.py","版本选择"),["../Data-Model-V0.1.md#facts","事实表清单"]]),
-        node("prefs","个人偏好","user_prefs","book","自选、最近浏览和历史年限保存在本机。","修改年限只改变后续范围，不删历史。",
-          [service("services/catalog.py","偏好读写"),guide("data-console/history","历史范围")],"teal"),
+        node("prefs","个人偏好","user_prefs","book","自选、最近浏览、历史年限、总览锚点与个股单股锚点保存在本机。","修改年限只改变后续范围，不删历史。",
+          [service("services/catalog.py","偏好读写"),service("services/stock.py","单股锚点"),guide("overview/anchors","图上锚点"),guide("data-console/history","历史范围")],"teal"),
         node("quota","额度账本","quota_usage","calc","按证书别名与北京日期记录上限、实发、调整和预扣。","校准只修正偏移，账本不含凭据正文。",
           [service("store/quota.py","额度计量"),guide("data-console/quota","查看额度")],"teal"),
         node("jobs","任务与分项","jobs","time","父任务与子项同表。parent_id 标记归属，retry_of 关联上次尝试。","未发送的预扣在中断回收时释放。",
           [service("store/jobs.py","任务状态"),["#task","执行流程"]],"teal"),
-        node("meta","库身份","store_meta","check","数据库 ID、结构版本与创建时间用于识别当前库。","通过健康检查查看库标识和可写状态。",
-          [service("store/database.py","初始化与只读访问"),schema])
+        node("meta","库身份","store_meta","check","数据库 ID、结构版本 3 与创建时间用于识别当前库。","通过健康检查查看库标识和可写状态。",
+          [service("store/database.py","初始化与只读访问"),schema]),
+        node("pools","观察池与成员","首页单池绑定","list","flow_pools 保存池名和唯一首页，flow_pool_members 按市场和代码保存成员。","删池只级联删除成员关系。总览读取绑定池，大资金动向读取当前池。",
+          [service("services/pools.py","池与成员"),guide("fund-flows/flow","资金汇总")],"teal"),
+        node("events","政策与新闻","market_events","book","手记按原发布日期保存，全部观察池共用。","按交易日历在图上顺延，保留原始日期、备注、链接与复盘标星。",
+          [service("services/events.py","大事记"),guide("fund-flows/events","大事与折算")],"teal")
       ],
       edges:[["catalog","original","original_id"],["facts","original","original_id"],["prefs","catalog","标的身份",true],
-        ["jobs","quota","预扣别名和日期"],["jobs","facts","范围与结果",true],["meta","prefs","同一工作库",true]],
+        ["jobs","quota","预扣别名和日期"],["jobs","facts","范围与结果",true],["meta","prefs","同一工作库",true],
+        ["pools","facts","当前成员",true],["events","facts","交易日",true]],
       refs:[schema,["../Data-Model-V0.1.md","读取规则"],guide("data-console/inventory","盘点入口")]
     },
     {
@@ -81,7 +86,7 @@
         node("retry","重试","仅续缺口","refresh","明确失败可随时手动重试，按原范围复查。","重试新建关联记录，保留原始原因。",
           [fix("gap","核对缺日"),guide("data-console/runs","更新记录")],"amber"),
         node("stop","取消或退出","保留已完成项","minusCircle","排队取消立即生效，运行中等在途请求保存后停止，重启不补跑。","取消中结束后再重试。",
-          [app("web/Jobs.tsx","任务条"),service("store/jobs.py","回收中断项")],"amber")
+          [app("web/Jobs.tsx","任务胶囊与明细"),service("store/jobs.py","回收中断项")],"amber")
       ],
       edges:[["submit","accept","入队"],["accept","plan","领取"],["plan","send","有缺口"],["send","check","响应"],
         ["check","save","通过"],["save","retry","有未完成项",true],["check","stop","停止后续请求",true],["stop","retry","手动续办",true]],

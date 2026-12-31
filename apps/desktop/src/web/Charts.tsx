@@ -6,6 +6,7 @@ import { CanvasRenderer } from "echarts/renderers";
 import { useDisplay } from "../Workspace";
 import type { Model, Period } from "./client";
 import { Change, Sources, num } from "./shared";
+import { bindChartDateRangeWheel } from "./chartWheel";
 
 use([CandlestickChart, BarChart, LineChart, GridComponent, DataZoomComponent, TooltipComponent, MarkLineComponent, CanvasRenderer]);
 
@@ -37,9 +38,17 @@ export function Plot({dates, series, candles, label, select, selected}: PlotProp
       const {dates, select} = cursor.current;
       if (typeof index === "number" && dates[index]) select?.(dates[index]);
     });
+    const unbindWheel = bindChartDateRangeWheel(el.current, chart, {
+      getDates: () => cursor.current.dates,
+      sliderZonePx: 36,
+      leftPad: 40,
+      rightPad: 26,
+      minSpan: 1,
+    });
     const resize = new ResizeObserver(() => chart.resize());
     resize.observe(el.current);
     return () => {
+      unbindWheel();
       resize.disconnect();
       chart.dispose();
       instance.current = null;
@@ -77,9 +86,9 @@ export function Plot({dates, series, candles, label, select, selected}: PlotProp
       tooltip: {trigger: "axis", renderMode: "richText", confine: true, axisPointer: {type: "cross"}},
       xAxis: {type: "category", data: dates, axisLabel: {color: color("muted")}, axisLine: {lineStyle: {color: color("line")}}},
       yAxis: {type: "value", scale: true, axisLabel: {color: color("muted")}, splitLine: {lineStyle: {color: color("line")}}},
-      // 仅初始化时设置显示范围，之后沿用用户的缩放。
-      ...(!previous.current && {dataZoom: [{type: "inside"}, {type: "slider", bottom: 8, height: 20,
-        startValue: Math.max(0, dates.length - 120), end: 100}]}),
+      // 仅初始化时设置显示范围，之后沿用用户的缩放；禁用主图上下滚轮缩放，仅允许触控板左右滑或底部滑条调整。
+      ...(!previous.current && {dataZoom: [{id: "slider", type: "slider", bottom: 8, height: 20,
+        startValue: Math.max(0, dates.length - 120), end: 100, brushSelect: false}]}),
       series: candles ? [{
         id: "main", type: "candlestick", name: label, markLine,
         itemStyle: {color: color("up"), color0: color("down"), borderColor: color("up"), borderColor0: color("down")},

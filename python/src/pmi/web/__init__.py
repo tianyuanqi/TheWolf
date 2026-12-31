@@ -12,9 +12,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from pmi.services import Preview, Receipt, Services
+from pmi.services import Preview, Receipt, Services, events, overview as market, pools, stock as stock_svc
 from pmi.services.catalog import Security
-from pmi.services.console import Balance, Inventory
+from pmi.services.console import Balance, DeleteResult, Inventory, UpdateRecord
 from pmi.store.database import FILENAME, SCHEMA_VERSION
 
 from . import models as m
@@ -76,32 +76,71 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
                         writable=os.access(root, os.W_OK) and os.access(root / FILENAME, os.W_OK))
 
     @app.get("/api/overview", response_model=m.Market)
-    def overview(period: m.Period = "day"):
-        return services.market(period)
+    def overview(period: m.Period = "day", pct_mode: market.PercentileMode = "1y",
+                 pct_anchor_sid: str | None = None, pct_start: date | None = None, pct_end: date | None = None):
+        return services.market(period, pct_mode=pct_mode, pct_anchor_sid=pct_anchor_sid,
+                               pct_start=pct_start, pct_end=pct_end)
+
+    @app.put("/api/overview/anchors")
+    def save_anchors(body: m.AnchorInput) -> market.Anchors:
+        return services.save_overview_anchors(**body.model_dump())
 
     @app.post("/api/overview/update", status_code=202)
     def update_overview() -> Receipt:
         return start(services.preview_overview())
 
     @app.get("/api/flows", response_model=m.Flows)
-    def flows(focus: date | None = None):
-        return services.flows(focus)
+    def flows(pool_id: int | None = None):
+        return services.flows(pool_id)
 
     @app.post("/api/flows/update", status_code=202)
-    def update_flows() -> Receipt:
-        return start(services.preview_flows())
+    def update_flows(body: m.PoolSelection = m.PoolSelection()) -> Receipt:
+        return start(services.preview_flows(body.pool_id))
 
     @app.post("/api/flows/reports", status_code=202)
-    def load_pool_reports() -> Receipt:
-        return start(services.preview_reports())
+    def load_pool_reports(body: m.PoolSelection = m.PoolSelection()) -> Receipt:
+        return start(services.preview_reports(pool_id=body.pool_id))
+
+    @app.post("/api/flow-pools")
+    def create_pool(body: m.NewPool) -> pools.FlowPool:
+        return services.create_pool(body.name, body.members)
+
+    @app.patch("/api/flow-pools/{pool_id}")
+    def update_pool(pool_id: int, body: m.PoolEdit) -> pools.FlowPool:
+        return services.update_pool(pool_id, **body.model_dump(exclude_unset=True))
+
+    @app.put("/api/flow-pools/{pool_id}/home")
+    def set_home_pool(pool_id: int) -> list[pools.FlowPool]:
+        return services.set_home_pool(pool_id)
+
+    @app.delete("/api/flow-pools/{pool_id}")
+    def delete_pool(pool_id: int) -> list[pools.FlowPool]:
+        return services.delete_pool(pool_id)
+
+    @app.get("/api/market-events")
+    def market_events(year: int | None = None, tag: events.Tag | None = None,
+                      starred_only: bool = False) -> events.EventList:
+        return services.market_events(year, tag, starred_only)
+
+    @app.post("/api/market-events")
+    def new_event(body: m.NewEvent) -> events.MarketEvent:
+        return services.save_event(**body.model_dump())
+
+    @app.patch("/api/market-events/{event_id}")
+    def update_event(event_id: int, body: m.EventEdit) -> events.MarketEvent:
+        return services.save_event(event_id, **body.model_dump(exclude_unset=True))
+
+    @app.delete("/api/market-events/{event_id}")
+    def delete_event(event_id: int) -> m.DeletedEvent:
+        return m.DeletedEvent(deleted=services.delete_event(event_id))
 
     @app.post("/api/catalog/update", status_code=202)
-    def update_catalog() -> Receipt:
-        return start(services.preview_catalog())
+    def update_catalog(body: m.CatalogSelection = m.CatalogSelection()) -> Receipt:
+        return start(services.preview_catalog(body.kind))
 
     @app.get("/api/securities")
-    def search(q: str = "") -> list[Security]:
-        return services.search(q)
+    def search(q: str = "", kind: m.Kind | None = None) -> list[Security]:
+        return services.search(q, kind)
 
     @app.get("/api/favorites")
     def favorites() -> list[Security]:
@@ -125,6 +164,10 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
     def stock(sid: str, period: m.Period = "day", focus: date | None = None,
               quarter: bool = False, annual: bool = False):
         return services.stock_detail(sid, period=period, focus=focus, quarter=quarter, annual=annual)
+
+    @app.put("/api/stocks/{sid}/anchors")
+    def save_stock_anchors(sid: str, body: m.StockAnchorInput) -> stock_svc.StockAnchors:
+        return services.save_stock_anchors(sid, **body.model_dump())
 
     @app.get("/api/etfs/{sid}", response_model=m.EtfDetail)
     def fund(sid: str):
@@ -184,12 +227,20 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
         return start(plan)
 
     @app.get("/api/updates")
-    def records() -> list[Receipt]:
-        return services.records()
+    def records(q: str = "", status: m.RecordStatus | None = None) -> list[UpdateRecord]:
+        return services.records(query=q, status=status)
+
+    @app.post("/api/updates/delete")
+    def delete_records(body: m.DeleteJobsInput) -> DeleteResult:
+        return services.delete_records(body.job_ids)
 
     @app.get("/api/updates/{job_id}")
     def record(job_id: int) -> Receipt:
         return services.record(job_id)
+
+    @app.delete("/api/updates/{job_id}")
+    def delete_record(job_id: int) -> DeleteResult:
+        return services.delete_records([job_id])
 
     @app.get("/api/updates/{job_id}/details", response_model=list[m.JobDetail])
     def details(job_id: int):

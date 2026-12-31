@@ -1,109 +1,345 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>大资金动向 · THE WOLF</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>大资金动向 · TheWolf</title>
+  <script>if(new URLSearchParams(location.search).get('theme')==='dark')document.documentElement.dataset.theme='dark';</script>
   <link rel="stylesheet" href="../shared/shared.css">
-  <script defer src="../shared/fund-pool.config.js"></script><script defer src="../shared/mock-data.js"></script>
-  <script defer src="../shared/fund-math.js"></script><script defer src="../shared/nav.js"></script>
-  <script defer src="../shared/vendor/echarts.min.js"></script><script defer src="fund-flows.js"></script>
+  <link rel="stylesheet" href="fund-flows.css">
+  <script defer src="../shared/vendor/echarts.min.js"></script>
+  <script defer src="fund-flows.js"></script>
 </head>
-<body data-page="fund-flows">
+<body data-page="fund-flows" class="ff-nav-only-four">
   <a class="skip-link" href="#main">跳到页面内容</a>
   <aside class="sidebar" id="site-nav" aria-label="全站导航"></aside>
   <button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
-  <main class="main" id="main" tabindex="-1">
-    <div class="topbar">
-      <div class="breadcrumbs"><button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button><span>市场研究</span><span aria-hidden="true">/</span><strong>大资金动向</strong></div>
-      <div class="top-actions"><span class="sample-label">全部为示例数据</span><label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">数据说明</label></div>
-    </div>
-    <header class="page-heading flow-heading">
-      <div><p class="flow-eyebrow">ETF 份额监测</p><h1>大资金动向</h1><p class="subtitle" id="pool-subtitle"></p></div>
-      <div class="flow-demo"><label for="scenario">原型场景</label><select id="scenario" aria-describedby="scenario-description"></select></div>
+
+  <main class="main ov-main ff-main" id="main" tabindex="-1">
+    <!-- 紧凑单行顶栏 -->
+    <header class="ff-header">
+      <div class="ff-header-left">
+        <button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button>
+        <h1>大资金动向</h1>
+        <div class="ff-pool-bar">
+          <select id="pool-select" class="ff-pool-select" aria-label="切换观察池"></select>
+          <span id="home-bind-badge" class="ff-home-pill" title="行情总览右下角「国家队动向」与底部同轴柱图绑定此观察池">首页绑定</span>
+          <button type="button" id="manage-pools-btn" class="outline-button">管理池子</button>
+        </div>
+        <span class="ov-meta">截至 <time id="as-of">—</time> 收盘 · 更新 <time id="updated-at">—</time></span>
+      </div>
+
+      <div class="ff-header-right top-actions">
+        <span class="sample-label" title="示例数据，不代表真实行情">示例数据</span>
+        <label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">数据说明</label>
+        <button type="button" class="outline-button" id="load-reports-btn" title="按需加载当前观察池成员的定期报告（机构持仓占比与折算原文）">加载报告</button>
+        <button type="button" class="outline-button" id="update-pool-btn" title="按缺口更新当前观察池成员的日行情、份额、净值与档案（不含 PDF 报告）">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7A6 6 0 1 0 16 13M16 3v4h-4"/></svg><span id="update-btn-label">更新数据</span>
+        </button>
+        <button type="button" id="theme-toggle" class="outline-button" aria-pressed="false">深色模式</button>
+      </div>
     </header>
 
-    <section class="flow-scope" data-module="fund-flows.01" data-status="定稿" aria-label="观察范围">
-      <div class="flow-toolbar">
-        <label class="flow-field">观察分组<select id="group"></select></label>
-        <label class="flow-field">观察日期<input type="date" id="observation-date"></label>
-        <div class="flow-version"><span id="version-badge" class="flow-tag"></span><span id="mode-description"></span></div>
+    <!-- 模拟手动更新进度条 -->
+    <div id="job-bar" class="ff-job-bar" role="status" hidden>
+      <span id="job-bar-text"></span>
+      <button type="button" id="job-bar-close" class="pin-btn-ghost">关闭</button>
+    </div>
+
+    <!-- 主工作区：左资金区（指标带 + 成员竖栏与主图左右并排） | 右通顶全年大事时间轴 -->
+    <div class="ff-workspace">
+      <div class="ff-left-area">
+        <!-- 顶部精简 3 格指标带 -->
+        <section class="ff-summary-strip" id="summary-strip" aria-label="观察池核心摘要"></section>
+
+        <!-- 左成员竖栏 + 中高纵深主图（同屏零滚动切换） -->
+        <div class="ff-core-split">
+          <section class="ff-member-rail" aria-labelledby="members-title">
+            <div class="ff-mr-head">
+              <h2 id="members-title">观察池成员 <span class="rail-sub" id="members-count-sub"></span></h2>
+              <span class="ff-mr-sort" title="按基金规模（日终份额 × 单位净值）由大到小排列">规模 ↓</span>
+            </div>
+
+            <!-- 顶部固定「观察池合计」切换项 -->
+            <button type="button" class="ff-pool-total-btn selected" id="pool-total-btn" aria-pressed="true"></button>
+
+            <!-- 5 档口径切换 -->
+            <div class="ff-mr-seg" id="member-tab" role="group" aria-label="成员统计窗口">
+              <button type="button" data-mtab="day" aria-pressed="true">当日</button>
+              <button type="button" data-mtab="5" aria-pressed="false">5日</button>
+              <button type="button" data-mtab="20" aria-pressed="false">20日</button>
+              <button type="button" data-mtab="60" aria-pressed="false">60日</button>
+              <button type="button" data-mtab="inst" aria-pressed="false">机构</button>
+            </div>
+
+            <div class="ff-mr-list" id="member-rail-list"></div>
+            <div class="ff-mr-foot" id="member-rail-foot"></div>
+          </section>
+
+          <section class="ff-chart-card" aria-labelledby="chart-active-title">
+            <div class="ff-toolbar">
+              <div class="ff-toolbar-left">
+                <div class="ff-active-title">
+                  <h2 id="chart-active-title">观察池合计</h2>
+                  <small id="chart-active-sub" class="numeric"></small>
+                </div>
+
+                <div class="range-group" id="range-control" role="group" aria-label="图表显示范围">
+                  <button type="button" data-range="1" aria-pressed="false">1月</button>
+                  <button type="button" data-range="3" aria-pressed="false">3月</button>
+                  <button type="button" data-range="6" aria-pressed="false">6月</button>
+                  <button type="button" data-range="12" aria-pressed="true">1年</button>
+                  <details class="tool-popover" id="range-popover">
+                    <summary id="range-custom-label" title="手动选择图表起止日期">自选 ▾</summary>
+                    <form class="tool-popover-panel align-left" id="range-form" novalidate>
+                      <div class="popover-head">
+                        <span>手动选择图表区间</span>
+                        <button type="button" data-close-popover>收起</button>
+                      </div>
+                      <div class="popover-date-row">
+                        <input type="date" id="range-start" aria-label="开始日期">
+                        <span>—</span>
+                        <input type="date" id="range-end" aria-label="结束日期">
+                      </div>
+                      <div class="popover-actions">
+                        <button type="button" class="outline-button" id="range-all-btn">全部历史</button>
+                        <button type="submit" class="popover-primary-btn">应用区间</button>
+                      </div>
+                    </form>
+                  </details>
+                </div>
+              </div>
+
+              <div class="ff-toolbar-right">
+                <select id="pool-sub-layer" class="cockpit-select" aria-label="观察池副图指标">
+                  <option value="turnover-share" selected>池成交额与占三市比重</option>
+                  <option value="index-000001.SH">对照 · 上证指数</option>
+                  <option value="index-399001.SZ">对照 · 深证成指</option>
+                  <option value="index-399006.SZ">对照 · 创业板指</option>
+                  <option value="index-000688.SH">对照 · 科创 50</option>
+                </select>
+
+                <select id="single-sub-layer" class="cockpit-select" aria-label="单只副图指标" hidden>
+                  <option value="flow" selected>净申赎估算</option>
+                  <option value="diff">可比份额差</option>
+                  <option value="turnover">成交额与20日均线</option>
+                  <option value="premium">折溢价率</option>
+                </select>
+
+                <select id="events-marker-mode" class="cockpit-select" aria-label="图上大事记标点显示方式" title="控制主图上显示全部大事记、仅事后标星关键节点或隐藏">
+                  <option value="all" selected>标点：全部大事</option>
+                  <option value="starred">标点：仅标星</option>
+                  <option value="none">标点：隐藏</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 固定 28px 读数/锁定条 -->
+            <div class="ff-pin-bar" id="pin-bar" data-pinned="false" role="status">
+              <div class="ff-pin-info numeric" id="pin-info"></div>
+              <div class="ff-pin-actions">
+                <button type="button" class="ff-pin-event-chip" id="pin-event-chip" hidden></button>
+                <span class="pin-idle-hint">单击锁定</span>
+                <button type="button" class="pin-btn-ghost ff-pin-unlock" id="pin-unlock" title="取消锁定 (Esc)">解锁</button>
+              </div>
+            </div>
+
+            <div class="ff-legend-strip" id="chart-legend" aria-live="off"></div>
+            <div class="ff-chart-host" id="main-chart" role="img" aria-label="大资金动向主图"></div>
+
+            <div class="ov-chart-foot">
+              <span>单击锁定 · ← → 微调 · 触控板双指捏合/左右滑或底部滑条调区间</span>
+              <span class="numeric" id="chart-window-span">—</span>
+            </div>
+          </section>
+        </div>
       </div>
-      <p class="flow-boundary"><span aria-hidden="true">ⓘ</span> 份额变化估算 ETF 净申赎，不能直接识别国家队买卖。<span id="scenario-description"></span></p>
-      <p id="date-feedback" class="flow-feedback" role="status" hidden></p>
-      <aside class="data-notes" hidden><h3>fund-flows.01 · 观察范围 · 定稿</h3><dl><dt>数据</dt><dd>身份与自定义分组只来自 shared/fund-pool.config.js；每只配置包含代码、名称、管理人、交易所、跟踪指数、分组、启停日及加入依据。原始假序列统一在 mock-data.js 按配置生成。默认“四只 ETF”草稿追加本人指定的三个代码，成员各有独立假数据。首期单只场景仍可选择。</dd><dt>公式</dt><dd>启用日包含、停用日不包含。新增成员至少准备321个连续交易日的必需输入；不足时不参与合计。分组可跨指数，不据分组推定共同指数。固定当前已启用且已准备成员回算历史；不提供两种模式切换，页面标识“按当前观察池回算历史（事后结果）”。准入按当前日期判断，历史日仍须有可比份额、同日净值及规则窗口输入，不用未来数值或倒写实际启停日。</dd><dt>更新方式</dt><dd>成员加入须用户确认，增删只改配置并追加版本与生效日；停用保留身份及历史。离线原型仅切换虚构场景，刷新恢复默认；无自动加池与真实数据读写。</dd></dl></aside>
-    </section>
 
-    <section class="flow-metrics" data-module="fund-flows.06" data-status="定稿" aria-label="净申赎摘要">
-      <div class="flow-metric"><span id="day-label">当日净申赎估算</span><p id="metric-day" class="flow-metric-value numeric"></p><small id="metric-day-note"></small></div>
-      <div class="flow-metric"><span>近 5 日累计</span><p id="metric-five" class="flow-metric-value numeric"></p><small>逐日估算额相加</small></div>
-      <div class="flow-metric"><span>近 20 日累计</span><p id="metric-twenty" class="flow-metric-value numeric"></p><small id="metric-twenty-note">缺失不按零计</small></div>
-      <div class="flow-metric flow-coverage"><span>有效 / 启用 ETF</span><p id="metric-coverage" class="flow-metric-value numeric"></p><small id="coverage-note"></small></div>
-      <aside class="data-notes" hidden><h3>fund-flows.06 · 金额与覆盖 · 定稿</h3><dl><dt>数据</dt><dd>当日及前日总份额、折算倍率与确认尾差、同日单位净值、历史准入记录、版本和启停日期。金额元、份额份，展示时转换为亿元或亿份。</dd><dt>公式</dt><dd>可比前日份额＝前日份额×当日倍率＋确认尾差；ΔS＝当日份额－可比前日份额；F＝ΔS×同日NAV。有效ETF需已准入且当日和规则窗口输入齐全。仅汇总有效F，不汇总不同ETF份额。成熟成员缺数只显示部分小计，5/20日任一应参与输入缺失则完整累计缺失，不用收盘价代净值。</dd><dt>更新方式</dt><dd>固定当前观察池与输入/规则版本，随观察日和分组联动回算；成员是否达标按当前日期判断，所评历史日的必需输入缺失仍留空。原型日历仅跳过周末，正式版须核实交易日历及来源；已有数据和受保护引用保留。</dd></dl></aside>
-    </section>
+      <!-- 右侧通顶专栏：年度 12 个月紧凑索引 + 倒序全年大事时间轴 -->
+      <aside class="ff-events-column" aria-labelledby="events-title">
+        <div class="ff-ev-col-head">
+          <h2 id="events-title">政策与新闻大事记 <span class="rail-sub" id="events-count-sub"></span></h2>
+          <button type="button" class="popover-primary-btn" id="rail-add-event">+ 记大事</button>
+        </div>
 
-    <div class="flow-main-grid">
-      <section class="flow-panel" data-module="fund-flows.07" data-status="定稿" aria-labelledby="trend-title">
-        <header class="flow-panel-head"><div><h2 id="trend-title">净申赎趋势</h2><p id="trend-subtitle" class="flow-muted"></p></div><div class="segmented" id="range" role="group" aria-label="图表范围"><button data-days="20" aria-pressed="false">20日</button><button data-days="60" aria-pressed="true">60日</button><button data-days="120" aria-pressed="false">120日</button><button data-days="260" aria-pressed="false">260日</button></div></header>
-        <div class="flow-chart-legend"><span><i class="flow-swatch flow-positive"></i>净申购</span><span><i class="flow-swatch flow-negative"></i>净赎回</span><span><i class="flow-line-key"></i>区间累计（右轴）</span><span class="flow-unit">亿元</span></div>
-        <div id="aggregate-chart" class="flow-chart" tabindex="0" role="region" aria-label="每日净申赎及区间累计。左右键逐日查看，Home和End跳到首尾。" aria-describedby="aggregate-readout"></div>
-        <div id="aggregate-readout" class="flow-readout" aria-live="off"></div>
-        <p id="trend-footnote" class="flow-chart-note"></p>
-        <aside class="data-notes" hidden><h3>fund-flows.07 · 资金趋势 · 定稿</h3><dl><dt>数据</dt><dd>当前观察池版本、所选分组和日期窗口中逐日的有效成员金额和覆盖；以当前启用且达标名单回算，明确标记事后结果，不冒充当时已入池或已发出信号。</dd><dt>公式</dt><dd>柱为逐日F合计；区间累计从窗口第一日开始求和，不是持仓或净资产。遇缺失或部分小计，完整累计从缺口起断开，不补零。金额与纵轴刻度保留两位小数，底层精度不变。每日柱可悬停或键盘查看实际成员和版本。范围20/60/120/260个模拟交易日。</dd><dt>更新方式</dt><dd>切换范围只裁切当前观察池的重算序列，累计从窗口首日开始；回看旧配置生效前的日期也固定当前名单及版本，历史日缺输入仍断开。日期、分组和场景变化继续保持当前观察池回算，不切回旧名单。</dd></dl></aside>
-      </section>
-      <section class="flow-panel flow-condition-panel" data-module="fund-flows.08" data-status="定稿" aria-labelledby="conditions-title">
-        <header class="flow-panel-head"><h2 id="conditions-title">当日观察</h2><span class="flow-tag">规则演示</span></header>
-        <div id="signal-summary" aria-live="polite"></div><div id="condition-content"></div>
-        <p class="flow-rule-note">阈值仅为演示，未经回看校准或正式启用。收盘低溢价不能排除盘中套利。</p>
-        <aside class="data-notes" hidden><h3>fund-flows.08 · 条件解释 · 定稿</h3><dl><dt>数据</dt><dd>规则独立配置：窗口w、标准差倍数k、正值绝对下限、同步比例q、连续日数N、参数版本。示例参数不代表用户确认；比例显示两位小数，日数和只数保留整数。</dd><dt>公式</dt><dd>C1用相同成员此前w日（不含当日）金额的均值及样本标准差，分母w−1；上界max(μ+kσ,L入)，下界min(μ−kσ,−L出)，σ=0暂不判定。C2为同方向份额变化只数/有效只数，零变化仅进分母；有效不足2只必须“数据不足”。只有同方向C1及C2成立且无关键缺口才显示异常；待确认、历史不足、未触发须分开。连续同号说明在零、缺失及版本/名单变化时中断。</dd><dt>更新方式</dt><dd>正式异常需确认参数；本稿固定当前观察池及所选分组回算，解释绑定历史评估日、实际有效成员、当前池版本和输入版本。C1/C2与同日趋势及摘要一致，属于事后结果；市场背景只作解释，不判断主体身份。本稿计算仅演示。</dd></dl></aside>
-      </section>
+        <div class="ff-tag-filters" id="event-tag-filter" role="group" aria-label="按来源类型筛选大事记">
+          <button type="button" class="ff-tag-pill" data-tag="" aria-pressed="true">全部</button>
+          <button type="button" class="ff-tag-pill" data-tag="政策/会议" aria-pressed="false">政策/会议</button>
+          <button type="button" class="ff-tag-pill" data-tag="汇金/官方" aria-pressed="false">汇金/官方</button>
+          <button type="button" class="ff-tag-pill" data-tag="监管规则" aria-pressed="false">监管规则</button>
+          <button type="button" class="ff-tag-pill" data-tag="市场观察" aria-pressed="false">市场观察</button>
+          <button type="button" class="ff-tag-pill ff-star-pill" id="star-only-filter" aria-pressed="false" title="仅查看事后复盘标星的关键节点">★ 仅标星</button>
+        </div>
+
+        <!-- 两行年度 12 个月双向联动索引条 -->
+        <div class="ff-year-box" id="year-box">
+          <div class="ff-year-nav">
+            <div class="ff-year-title">
+              <span class="numeric" id="year-label">2026 年</span>
+              <span class="ff-year-legend">
+                <span><i class="ff-dot-star"></i>含标星</span>
+                <span><i class="ff-dot-plain"></i>有记录</span>
+              </span>
+            </div>
+            <div class="ff-cal-nav-btns">
+              <button type="button" class="ff-cal-btn" id="year-prev" aria-label="上一年">◀</button>
+              <button type="button" class="ff-cal-btn" id="year-latest-btn" title="回到当年最新记录顶部">最新</button>
+              <button type="button" class="ff-cal-btn" id="year-next" aria-label="下一年">▶</button>
+            </div>
+          </div>
+          <div class="ff-month-grid" id="month-grid" role="group" aria-label="年度月份索引"></div>
+        </div>
+
+        <div class="ff-event-feed-head">
+          <span>倒序时间轴 · 点月跳转 · 滑动联动</span>
+          <div class="rail-seg" id="events-scope" role="group" aria-label="时间范围">
+            <button type="button" data-escope="year" aria-pressed="true">全年</button>
+            <button type="button" data-escope="window" aria-pressed="false">图区间</button>
+          </div>
+        </div>
+
+        <div class="ff-event-feed" id="event-list"></div>
+
+        <div class="nt-foot-note">
+          <span>全市场共用 · 休市自动顺延</span>
+          <span id="month-filter-hint"></span>
+        </div>
+      </aside>
     </div>
 
-
-    <div class="flow-detail-grid flow-member-detail-grid">
-      <section class="flow-panel" data-module="fund-flows.10" data-status="定稿" aria-labelledby="single-title">
-        <header class="flow-panel-head"><div><p class="flow-eyebrow">单只明细</p><h2 id="single-title"></h2><p class="flow-muted" id="single-subtitle"></p></div><div class="segmented" id="single-view" role="group" aria-label="单只图表副图"><button data-view="shares" aria-pressed="true">份额增减</button><button data-view="turnover" aria-pressed="false">成交额</button></div></header>
-        <div id="single-metrics" class="flow-single-metrics"></div>
-        <div class="flow-single-plot">
-        <div id="single-chart" class="flow-single-chart" tabindex="0" role="region" aria-label="所选ETF总份额、收盘价和副图。左右键逐日查看。" aria-describedby="single-readout"></div>
-          <div class="flow-single-subhead"><span id="single-subchart-title">份额增减</span><div id="single-flow-totals" class="flow-single-flow-totals"></div></div>
+    <!-- 底部默认折叠：成员逐日原始核对表 -->
+    <details class="ff-audit-details" id="audit-details">
+      <summary class="ff-audit-summary">
+        <span class="ff-audit-summary-left">
+          <span class="ff-caret" aria-hidden="true">▶</span>
+          <span>展开当日成员明细核对表</span>
+          <span class="ov-meta" id="audit-date-meta"></span>
+        </span>
+        <span class="ov-meta" id="audit-summary-meta"></span>
+      </summary>
+      <div class="ff-audit-body">
+        <div class="ff-table-wrap">
+          <table class="ff-audit-table">
+            <thead>
+              <tr>
+                <th>ETF / 跟踪指数</th>
+                <th>基金规模</th>
+                <th>收盘</th>
+                <th>单位净值</th>
+                <th>折溢价</th>
+                <th>成交额 (较20日均)</th>
+                <th>日终份额</th>
+                <th>原始份额差</th>
+                <th>可比份额差</th>
+                <th>净申赎估算</th>
+                <th>折算 / 状态</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="audit-tbody"></tbody>
+          </table>
         </div>
-        <div class="flow-readout flow-single-readout">
-          <div id="single-readout" class="flow-readout-values" aria-live="off"></div>
-          <button id="holders-open" class="outline-button flow-holders-open" type="button" aria-haspopup="dialog" disabled>股东持股明细</button>
-        </div>
-        <div id="market-context" class="flow-context"></div>
-        <aside class="data-notes" hidden><h3>fund-flows.10 · 单只份额及背景 · 定稿</h3><dl><dt>数据</dt><dd>按当前所选成员提供总份额、成交额、收盘价、NAV、所属指数涨跌与同范围市场成交额。历史不足也显示已有单只数据。日期、单位、折算事件和来源版本须可查。</dd><dt>公式</dt><dd>主图蓝线在左轴显示总份额（亿份），金线在右轴显示同日收盘价（元）。收盘价为正值且日期与交易日相同时显示，否则断开并在读数处显示破折号。副图可切ΔS或成交额。顶部新增资金净流入＝当日ΔS×同日NAV的净申赎估算；两图间在副图标题同一行显示5/20/60日净流入，均按截至所选观察日（含当日）的最近N个交易日逐日估算求和，任何一日缺输入或不足N日则显示破折号，不补零。累计使用完整序列，不受20/60/120/260日绘图窗口裁切影响，也不随悬停日期改变；切换ETF、观察日联动。金额按原始绝对值达到1亿元显示亿元、不足显示万元，两位小数，红增绿减零中性；单位随数值显示，不另加单位声明。副图标题仅“份额增减”或“成交额”，累计与标题字号一致，适当增加上下图间距。份额增减按原始绝对值达到1亿份显示亿份、不足1亿份显示万份（含负值和零），用于卡片、读数、提示及副图刻度；刻度换单位不改变柱高比例。悬浮框按同一日期显示一次总份额、份额增减、申购净流入（估算）、收盘价和成交额，不重复日期/系列或插入裸数值；申购净流入沿用ΔS×同日NAV估算，负值为净赎回，缺失显示破折号。所有金融数值及刻度统一两位小数，原始数据和计算精度保持；代码、日期、计数不补小数。净资产估算＝S×NAV；成交额占基金净资产比例＝成交额/(S×NAV)，不是交易所换手率。指数当日/5日涨跌和市场成交额/此前20日均值仅背景（本稿背景原始值为统一假数据），无共同基准时不编造分组指数。</dd><dt>更新方式</dt><dd>点击右侧成员行或键盘激活名称按钮时，单只标题、总份额曲线、副图、收盘价、行情读数及事件切到该成员；日期和范围联动。读数栏右侧按钮打开当前ETF的股东持股明细，观察日暂无已公开报告时禁用。缺口留空，不跨日相减；拆并事件换算前日单位并标注。历史回看不展示未来的行情或披露。</dd></dl></aside>
-      </section>
-      <!-- fund-flows.11 已按本人要求移除，编号作废；披露明细继续由.15提供。 -->
-    <section class="flow-panel flow-member-panel" data-module="fund-flows.09" data-status="已开发" aria-labelledby="members-title">
-      <header class="flow-panel-head"><div><h2 id="members-title">观察池成员</h2><p class="flow-muted" id="members-subtitle"></p></div><button id="config-open" class="outline-button">查看配置与版本 ↗</button></header>
-      <div class="flow-table-scroll" role="region" tabindex="0" aria-label="观察池成员表，窄窗口可横向滚动"><table class="flow-table"><thead><tr><th scope="col">ETF / 跟踪指数</th><th scope="col" class="flow-holding-heading">机构持仓占比</th><th scope="col">机构份额变化（较上期）</th></tr></thead><tbody id="member-rows"></tbody></table></div>
-      <p id="members-holding-note" class="flow-table-note"></p>
-      <p id="exclusions" class="flow-table-note"></p>
-      <aside class="data-notes" hidden><h3>fund-flows.09 · 成员明细 · 已开发</h3><dl><dt>数据</dt><dd>配置生成ETF名称、代码和跟踪指数，点击行联动左图。mock-data.js提供各期全部机构持有份额、同期基金总份额、报告期/公开日和上一可比报告。机构汇总独立于具名前十，均为虚构示例。右列只显示本期和比较期的年份＋报告类型短名（如“2026年中期报告 / 对比 2025年年度报告”），不带基金全称；悬停保留两期日期。标题不以日度数据日期冒充机构报告更新时间。卡片外框位置、尺寸及边线保持，内部内容向四周展开形成微边框；窄窗保留局部滚动。本模块正式功能已由本人确认，原型仍只用假数据；股东明细.15继续暂缓。</dd><dt>公式</dt><dd>圆环＝全部机构持有份额/同期基金总份额；右侧小字＝（本期占比−上期占比）×100，单位为百分点。机构份额变化＝（本期机构持有份额/上期机构持有份额−1）×100%，红增绿减零中性。圆环中心百分比四舍五入为整数，不显示小数；弧长及计算保留原始比例。百分点变化及份额变化率仍固定两位小数，仅展示时舍入。无上期、份额分母为零或两期不可比显示无法比较；占比分母必须大于零，缺失不补零。占比与份额方向可以不同，不表示机构自身资产配置仓位或实时买卖。原日度份额变化移出本表，左侧行情及池级净申赎计算保持。</dd><dt>更新方式</dt><dd>默认观察日已公开的最近报告，弹窗切期同步该成员圆环、百分点变化、机构份额变化及比较期；观察日变化重新核对公开日，不取未来披露。份额折算、类别或分类口径变化须先确认可比性。机构汇总与前十完整性独立；配置、旧报告及受保护记录保留。</dd></dl></aside>
-    </section>
-    </div>
+      </div>
+    </details>
 
-    <!-- fund-flows.12 观察记录已按本人要求移除，编号作废；不删除已有数据或修改计算模型。 -->
-      <section class="flow-panel" data-module="fund-flows.13" data-status="定稿" aria-labelledby="events-title">
-        <header class="flow-panel-head"><h2 id="events-title">事件时间线</h2><span class="flow-muted">所选 ETF · 示例</span></header><div id="event-content"></div>
-        <aside class="data-notes" hidden><h3>fund-flows.13 · 事件 · 定稿</h3><dl><dt>数据</dt><dd>事件发生日或区间、发布时间、主体、基金范围、来源链接及定位。只有发布时间不晚于评估日才展示。</dd><dt>公式</dt><dd>发生日未知则使用公告日并写明“公告”，不将类别增持自动关联为单只交易，也不以公告日冒充成交日。</dd><dt>更新方式</dt><dd>第一期由用户录入或协助整理后确认；不自动抓取或加池。原型只展示统一假数据并提供本地证据详情。</dd></dl></aside>
-      </section>
-    <section class="flow-data-strip" data-module="fund-flows.14" data-status="定稿" aria-label="数据与版本状态"><div id="data-status"></div>
-      <aside class="data-notes" hidden><h3>fund-flows.14 · 数据时点与版本 · 定稿</h3><dl><dt>数据</dt><dd>输入所属日、原发布方与渠道、发布时间、获取时间、输入版本、当前观察池/规则版本、重算时间及覆盖截止日；标记事后结果，模拟时间来自数据，不使用浏览器时钟。</dd><dt>公式</dt><dd>按相同归属日对齐；净值未齐时金额缺失，完整覆盖截止日与当前观察日分开。缺失、停用、历史不足、零值分别表达。</dd><dt>更新方式</dt><dd>固定当前观察池回算，日期切换不回写配置版本或原始资料；晚到或更正输入按版本追溯，已有结果及受保护依据保留，普通重算不要求永久日度快照。正式来源和公布规律尚待核验，本原型不承诺固定更新时间。</dd></dl></aside>
-    </section>
-    <footer class="page-footer"><span>离线设计稿 · 全部行情、主体与披露均为示例 · 未接入真实数据</span><span>THE WOLF / MARKET RESEARCH</span></footer>
+    <!-- 折叠数据口径说明 -->
+    <aside class="data-notes" id="data-notes" hidden>
+      <h3>大资金动向 · 数据口径与交互说明</h3>
+      <dl>
+        <dt>净申赎估算</dt><dd>可比份额差 = 当日份额 − 前一交易日份额 × 适用折算比例；当日净申赎估算 = 可比份额差 × 同日人民币单位净值。折算未核实、缺净值或前日份额时留空，绝不以零补缺；无法直接区分机构与个人买卖。</dd>
+        <dt>规模与排序</dt><dd>观察池成员默认按基金规模估算（日终份额 × 同日单位净值）由大到小排列，尚未下载日值的成员排在末尾。</dd>
+        <dt>活跃度与占比</dt><dd>池成交额占三市比重 = 观察池有效成员成交额合计 ÷ 同日沪深北三市 A 股成交额。全市场缩量而宽基占比骤升并伴随净申购，常反映逆势托底；全市场高活跃而宽基净赎回，常反映借流动性温和派发。</dd>
+        <dt>机构持仓</dt><dd>来自定期报告（中报/年报），已按报告口径归并联接基金，包含各类机构而非纯汇金；顶栏展示已加载成员的机构占比等权均值与区间，不跨 ETF 直接加总份额。</dd>
+        <dt>政策大事记</dt><dd>用户手动记录的个人研究大事与原文链接，全市场共用；录入时不作事前级别打分，复盘确认重要后可随手点亮 ★ 标星，也可随时编辑或删除冗余条目；休市日新闻自动顺延标注至下个交易日。</dd>
+        <dt>图表手势</dt><dd>图表主体上下滚动鼠标/触控板不改变日期区间，交还浏览器正常滚屏；指针停在图上双指捏合/张开按指针锚点缩放区间、双指左右滑平移区间，或用鼠标拖拽/滚动底部滑条调整区间。</dd>
+      </dl>
+    </aside>
   </main>
-  <dialog id="detail-dialog" class="flow-dialog" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button id="dialog-close" class="outline-button" aria-label="关闭详情">关闭 ×</button></header><div id="dialog-content"></div></dialog>
-  <dialog id="holders-dialog" class="flow-dialog flow-holders-dialog" data-module="fund-flows.15" data-status="草稿" aria-labelledby="holders-dialog-title" aria-describedby="holders-demo-note">
-    <header><div><p class="flow-eyebrow">持有人披露</p><h2 id="holders-dialog-title">股东持股明细</h2><p id="holders-fund" class="flow-muted"></p></div><button id="holders-close" class="outline-button" aria-label="关闭股东持股明细">关闭 ×</button></header>
-    <div class="flow-holder-toolbar"><label class="flow-field">报告期<select id="holders-period"></select></label><span id="holders-publication" class="flow-muted"></span><span id="holders-demo-note" class="sample-label">虚构示例 · 非真实持仓</span></div>
-    <div id="holders-institution" class="flow-institution-summary"></div>
-    <div id="holders-summary" class="flow-holders-summary" aria-live="polite"></div>
-    <div class="flow-table-scroll"><table class="flow-holders-table"><thead><tr><th scope="col">股东名称</th><th scope="col">持仓份额（份）</th><th scope="col">占比</th><th scope="col">环比增减</th></tr></thead><tbody id="holders-rows"></tbody></table></div>
-    <div id="holders-footnote" class="flow-holders-footnote"></div>
-    <details class="flow-holders-source"><summary>来源与统计说明</summary><p id="holders-source"></p><p>国家队标记仅演示已确认名单，不是正式机构分类。未进入前十名不代表持仓为零；机构圆环来自全部机构汇总，灰色仅表示占比剩余部分，不作主体身份判断。全部主体、份额和公告均为虚构。</p></details>
-    <aside class="data-notes" hidden><h3>fund-flows.15 · 股东持股明细 · 草稿</h3><dl><dt>数据</dt><dd>本模块需求待定、暂不开发；以下保留既有设计内容供后续讨论，不作为本轮新增交付依据。shared/mock-data.js提供独立报告快照：报告期/期末、公开日、版本、总份额及分母说明、全部机构持有份额及独立汇总来源、完整前十名、主体ID/原名/原始份额/确认归类、上一可比报告ID、可比及完整状态、来源说明。四只草稿按各自假份额和持有人权重生成。全部为假数据，未核实真实名单/公告；不发真实原文请求。</dd><dt>公式</dt><dd>逐行占比=原始份额/同期同口径总份额；机构占比=全部机构持有份额/同期总份额；占比变化及机构份额变化见.09，独立于前十明细完整性；十大合计=当期十行原始份额之和。环比=(本期份额/上期份额−1)×100%，合计环比比较两期各自前十名，可能有成员变化。上期完整且无该主体才显示新进（仅新入前十）；相同原始值为不变，增红减绿；缺上期、零分母或不可比为无法比较，不补零。显示万/亿，份额、占比、环比及原单位提示均固定两位小数；原始值精度保持，统一最后舍入。</dd><dt>更新方式</dt><dd>正式应随半年报/年报及更正追加版本、核实折算可比性和来源原件定位；本原型只切换本地示例，报告公开日晚于观察日则不可选。切换同步对应ETF圆环、百分点变化、机构份额变化和比较期，不改日度观察范围；刷新恢复默认，无持久写入。弹窗由左图读数栏右侧按钮打开，关闭或按Esc后焦点回该按钮，明暗主题沿用变量。</dd></dl></aside>
+
+  <!-- 弹窗 1：管理观察池 -->
+  <dialog id="pool-dialog" class="ff-dialog" aria-labelledby="pool-dialog-title">
+    <div class="ff-dialog-head">
+      <h2 id="pool-dialog-title">管理观察池</h2>
+      <button type="button" class="outline-button" data-close-dialog="pool-dialog">完成</button>
+    </div>
+    <div class="ff-dialog-body">
+      <div class="ff-pool-mgr">
+        <div class="ff-mgr-left">
+          <div class="ff-mgr-pool-list" id="mgr-pool-list"></div>
+          <form class="ff-mgr-new" id="mgr-new-pool-form">
+            <input type="text" id="mgr-new-pool-name" placeholder="新建观察池名称…" maxlength="24" required>
+            <button type="submit" class="popover-primary-btn">新建</button>
+          </form>
+        </div>
+        <div class="ff-mgr-right">
+          <div class="ff-mgr-top-row">
+            <input type="text" id="mgr-edit-name" aria-label="观察池名称" maxlength="24">
+            <button type="button" id="mgr-bind-home" class="outline-button">设为首页绑定池</button>
+            <button type="button" id="mgr-delete-pool" class="ff-danger-btn">删除此池</button>
+          </div>
+          <div class="ff-mgr-catalog-head">
+            <span>从沪深 ETF 目录勾选成员（<strong id="mgr-selected-count">0</strong> 只 · 移出不删本地数据）</span>
+            <button type="button" class="rail-link" id="mgr-refresh-catalog" style="border:0;padding:0">模拟更新 ETF 目录</button>
+          </div>
+          <input type="search" id="mgr-search" class="ff-search-input" placeholder="搜索代码、ETF 简称、跟踪指数或拼音（如 300 / 科创 / 红利）…">
+          <div class="ff-catalog-list" id="mgr-catalog-list"></div>
+        </div>
+      </div>
+    </div>
+    <div class="ff-dialog-foot">
+      <span class="ov-meta">提示：新增未下载 ETF 不会自动联网，关闭后点击右上角「更新数据」即可按缺口补齐当前池。</span>
+      <button type="button" class="popover-primary-btn" data-close-dialog="pool-dialog">关闭并查看</button>
+    </div>
   </dialog>
+
+  <!-- 弹窗 2：新增 / 编辑政策大事记 -->
+  <dialog id="event-dialog" class="ff-dialog ff-dialog-sm" aria-labelledby="event-dialog-title">
+    <div class="ff-dialog-head">
+      <h2 id="event-dialog-title">记录政策 / 新闻大事</h2>
+      <button type="button" class="outline-button" data-close-dialog="event-dialog">取消</button>
+    </div>
+    <form id="event-form">
+      <div class="ff-dialog-body">
+        <div class="ff-form">
+          <input type="hidden" id="ev-id">
+          <div class="ff-form-row">
+            <label class="ff-field">日期（必填）<input type="date" id="ev-date" required></label>
+            <label class="ff-field">来源类型（客观分类，选填）
+              <select id="ev-tag">
+                <option value="政策/会议">政策/会议</option>
+                <option value="汇金/官方">汇金/官方</option>
+                <option value="监管规则">监管规则</option>
+                <option value="市场观察">市场观察</option>
+                <option value="其他">其他</option>
+              </select>
+            </label>
+          </div>
+          <label class="ff-field">标题（必填）<input type="text" id="ev-title" placeholder="例如：国常会明确优化中央汇金类“平准基金”功能" maxlength="60" required></label>
+          <label class="ff-field">原文链接（选填，http/https）<input type="url" id="ev-url" placeholder="https://…"></label>
+          <label class="ff-field">备注（选填）<textarea id="ev-note" placeholder="记录关键表态摘录或个人观察要点…"></textarea></label>
+          <label class="anchor-sync-label"><input type="checkbox" id="ev-starred"> 事后复盘标星（★ 标记为关键历史节点，便于在长周期图上筛选）</label>
+        </div>
+      </div>
+      <div class="ff-dialog-foot">
+        <button type="button" id="ev-delete-btn" class="ff-danger-btn" hidden>删除此条</button>
+        <div style="margin-left:auto;display:flex;gap:8px">
+          <button type="button" class="outline-button" data-close-dialog="event-dialog">取消</button>
+          <button type="submit" class="popover-primary-btn">保存大事记</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 弹窗 3：点击图上标点查看当日大事详情 -->
+  <dialog id="event-detail-dialog" class="ff-dialog ff-dialog-sm" aria-labelledby="ev-detail-heading">
+    <div class="ff-dialog-head">
+      <h2 id="ev-detail-heading">大事记详情</h2>
+      <button type="button" class="outline-button" data-close-dialog="event-detail-dialog">关闭</button>
+    </div>
+    <div class="ff-dialog-body" id="ev-detail-body"></div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

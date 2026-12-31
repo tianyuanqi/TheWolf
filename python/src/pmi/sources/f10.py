@@ -17,7 +17,9 @@ METRICS = {
     "operating_income_total": ("finance", "元"), "parent_holder_net_profit": ("finance", "元"),
     "index_weighted_avg_roe": ("finance", "%"),
 }
-MARKETS = {"17": "SH", "22": "SH", "33": "SZ", "35": "SZ", "151": "BJ"}
+# 17 沪A / 18 沪B / 19 沪市退市 / 22 沪市其他 / 33 深A / 34 深B / 35 深市风险警示/退市 / 36 深市退市/老三板 / 151 北交所
+MARKETS = {"17": "SH", "18": "SH", "19": "SH", "22": "SH",
+           "33": "SZ", "34": "SZ", "35": "SZ", "36": "SZ", "151": "BJ"}
 
 
 def _ths(doc, period):
@@ -41,7 +43,8 @@ def _ths(doc, period):
 
 
 def _em(doc, sid, period):
-    for item in records(doc):
+    rows = doc.get("zygcfx") if isinstance(doc, dict) else doc
+    for item in records(rows):
         check((item.get("SECUCODE"), item.get("SECURITY_CODE")) == (sid, sid[:6]), "东财经营分析证券不符")
         if day(item.get("REPORT_DATE"), "经营报告期") != period:
             continue
@@ -75,7 +78,9 @@ def business(sid: str, period: date, *, eastmoney=False) -> Request:
             name = text(label, "经营分项")
             check((kind, name) not in seen, "经营分项重复")
             seen.add((kind, name))
-            for metric, value, factor, unit in (("income", amount, scale, "元"), ("ratio", ratio, 1, "%")):
+            # 同花顺 account 与东财 MBI_RATIO 原始值均为 0~1 小数，需乘 100 转为百分数；抵销/抵消行不输出占比
+            raw_ratio = None if ("抵销" in name or "抵消" in name) else ratio
+            for metric, value, factor, unit in (("income", amount, scale, "元"), ("ratio", raw_ratio, 100, "%")):
                 parsed = number(value, metric, signed=True, optional=True, scale=factor)
                 if parsed is not None:
                     yield Point(FactKey(market, period, code, kind, name, metric),
@@ -172,7 +177,8 @@ def peers(sid: str, industry_name: str, metric: str) -> Request:
         check(str(doc.get("status_code")) == "0", "同花顺行业接口返回错误")
         rank = doc["data"]["rank"]
         owner, group, meta = rank["that"], rank["industry"], rank["index"]
-        check(owner["code"] == code and MARKETS.get(str(owner["market_id"])) == market, "行业指标证券不符")
+        check(owner["code"] == code and MARKETS.get(str(owner["market_id"])) == market,
+              f"行业指标证券不符（{owner.get('code')}/{owner.get('market_id')}）")
         check(group["name"].removesuffix("Ⅲ") == industry_name.removesuffix("Ⅲ"), "三级行业名称不符")
         implicit = metric == "pe_ttm" and (meta.get("unit") is None or
                     meta["unit"] == "" and meta.get("standard") == "VALUATION_NEGATIVE_NORMAL")
@@ -189,10 +195,14 @@ def peers(sid: str, industry_name: str, metric: str) -> Request:
 
         seen = set()
         for row in records(rank["detail"]):
-            exchange = MARKETS.get(str(row["market_id"]))
-            check(exchange and re.fullmatch(r"[0-9]{6}", row["code"]), "同业代码或市场不符")
-            member = f"{row['code']}.{exchange}"
-            check(member not in seen, "行业对比成员重复")
+            row_code = row.get("code")
+            exchange = MARKETS.get(str(row.get("market_id")))
+            # 同业列表可能夹带非沪深北代码（如港股/境外）或未登记边缘市场码；仅跳过边缘同行行，不阻断整批 6 项对比。
+            # 本股由上方 owner 校验与下方 sid in seen 严格兜底，保留成员维持同花顺原排名与原中位数。
+            if not exchange or not isinstance(row_code, str) or not re.fullmatch(r"[0-9]{6}", row_code):
+                continue
+            member = f"{row_code}.{exchange}"
+            check(member not in seen, f"行业对比成员重复（{member}）")
             seen.add(member)
             val = number(row.get("value"), metric, optional=True, signed=True)
             place = number(row.get("rank"), "排名", positive=True, optional=True, integer=True)
@@ -202,7 +212,7 @@ def peers(sid: str, industry_name: str, metric: str) -> Request:
             yield point(member, val, "", unit)
             yield point(member, place, ".rank", "名")
         # 行业总家数可能包含没有本项读数的成员，明细按实收行保留。
-        check(sid in seen, "行业指标明细缺少本股")
+        check(sid in seen, f"行业指标明细缺少本股（{sid}）")
         yield point(industry_name, number(group.get("median_value"), "中值", optional=True, signed=True),
                     ".median", unit)
 

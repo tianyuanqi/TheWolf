@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Workspace, type Page } from "./Workspace";
-import { useRead } from "./web/client";
+import { useRead, type Model } from "./web/client";
 import { JobProvider } from "./web/Jobs";
 import { ReadState } from "./web/shared";
 import "./web/web.css";
@@ -23,22 +23,22 @@ export function App() {
     window.addEventListener("popstate", changed);
     return () => window.removeEventListener("popstate", changed);
   }, []);
-  function navigate(next: Page) {
-    history.pushState(null, "", next === "overview" ? "/" : "/?page=" + next);
+  function navigate(next: Page, state?: {security?: Model["Security"]; poolId?: number}) {
+    history.pushState(state ?? null, "", next === "overview" ? "/" : "/?page=" + next);
     setPage(next);
   }
-  return <Workspace page={page} navigate={navigate}>
+  return <JobProvider><Workspace page={page} navigate={navigate}>
     <div className="web">
       <ReadState result={health}/>
-      {health.data && <JobProvider>
+      {health.data && <>
         {!health.data.writable && <p role="alert">本地库不可写，请检查目录权限。</p>}
         <Suspense fallback={<p>正在打开…</p>}>
-          {page === "overview" && <Overview/>}
-          {page === "fund-flows" && <Flows/>}
-          {page === "stock-query" && <Lookup/>}
-          {page === "data-console" && <Console/>}
+          {page === "overview" && <Overview openFlows={() => navigate("fund-flows")}/>}
+          {page === "fund-flows" && <Flows initialPoolId={history.state?.poolId} openEtf={security => navigate("stock-query", {security})}/>}
+          {page === "stock-query" && <Lookup initial={history.state?.security} openFlows={poolId => navigate("fund-flows", poolId != null ? {poolId} : undefined)}/>}
+          {page === "data-console" && <Console openSecurity={security => navigate("stock-query", {security})}/>}
         </Suspense>
-      </JobProvider>}
+      </>}
     </div>
-  </Workspace>;
+  </Workspace></JobProvider>;
 }

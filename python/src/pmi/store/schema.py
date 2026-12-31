@@ -1,6 +1,6 @@
 """新库的完整建表语句。价格和金额用十进制文本，空缺用 NULL。"""
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _EVIDENCE = """
     as_of_date TEXT NOT NULL,
@@ -15,7 +15,7 @@ _PRICES = """
     open TEXT, high TEXT, low TEXT, close TEXT
 """
 
-SCHEMA = (
+SCHEMA_V2 = (
     """
     CREATE TABLE store_meta (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -174,3 +174,45 @@ SCHEMA = (
     ) STRICT, WITHOUT ROWID
     """,
 )
+
+FLOW_SCHEMA = (
+    """
+    CREATE TABLE IF NOT EXISTS flow_pools (
+        pool_id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+        is_home INTEGER NOT NULL DEFAULT 0 CHECK (is_home IN (0, 1)),
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT
+    """,
+    "CREATE UNIQUE INDEX IF NOT EXISTS flow_pools_single_home ON flow_pools(is_home) WHERE is_home = 1",
+    """
+    CREATE TABLE IF NOT EXISTS flow_pool_members (
+        pool_id INTEGER NOT NULL REFERENCES flow_pools(pool_id) ON DELETE CASCADE,
+        market TEXT NOT NULL CHECK (market IN ('SH', 'SZ')),
+        code TEXT NOT NULL CHECK (length(code) = 6),
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (pool_id, market, code)
+    ) STRICT, WITHOUT ROWID
+    """,
+    "CREATE INDEX IF NOT EXISTS flow_pool_members_security ON flow_pool_members(market, code)",
+    """
+    CREATE TABLE IF NOT EXISTS market_events (
+        event_id INTEGER PRIMARY KEY,
+        event_date TEXT NOT NULL CHECK (length(event_date) = 10),
+        tag TEXT NOT NULL DEFAULT '政策/会议' CHECK (tag IN (
+            '政策/会议', '汇金/官方', '监管规则', '市场观察', '其他'
+        )),
+        title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+        url TEXT CHECK (url IS NULL OR url LIKE 'http://%' OR url LIKE 'https://%'),
+        note TEXT,
+        starred INTEGER NOT NULL DEFAULT 0 CHECK (starred IN (0, 1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS market_events_date ON market_events(event_date DESC, event_id DESC)",
+)
+
+SCHEMA = SCHEMA_V2 + FLOW_SCHEMA

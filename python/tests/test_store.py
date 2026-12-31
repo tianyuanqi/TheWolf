@@ -40,7 +40,7 @@ class StoreTests(unittest.TestCase):
                 "store_meta", "original_object", "jobs", "quota_usage", "user_prefs",
                 "stock_catalog", "etf_catalog", "stock_daily_price", "stock_capital",
                 "stock_finance_fact", "stock_supplement", "etf_daily_fact", "etf_report_fact",
-                "index_daily_price", "market_turnover",
+                "index_daily_price", "market_turnover", "flow_pools", "flow_pool_members", "market_events",
             })
             self.assertEqual(db.execute("SELECT count(*) FROM store_meta").fetchone()[0], 1)
             indexed = {

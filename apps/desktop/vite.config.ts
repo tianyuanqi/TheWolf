@@ -10,6 +10,19 @@ const local = {
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {name: "react-vendor", test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/},
+            {name: "zrender", test: /node_modules[\\/]zrender[\\/]/},
+            {name: "echarts", test: /node_modules[\\/]echarts[\\/]/},
+          ],
+        },
+      },
+    },
+  },
   server: {
     ...local,
     fs: { strict: true, allow: [fileURLToPath(new URL(".", import.meta.url))],
