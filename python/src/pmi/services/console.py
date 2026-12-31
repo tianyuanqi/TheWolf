@@ -37,7 +37,7 @@ WITH facts(kind,market,code,part,stamp,fetched) AS (
 ), requests AS (
     SELECT job_id,target,kind,status,reason,
            json_remove(scope,'$.pages','$.archive_date','$.available_from','$.notice_total','$.split_total') AS scope
-    FROM jobs WHERE parent_id IS NOT NULL AND json_valid(scope)
+    FROM jobs WHERE kind<>'update' AND (parent_id IS NOT NULL OR status IN ('succeeded','no_change')) AND json_valid(scope)
 ), attempts AS (
     SELECT job_id,target,kind,scope,status,reason,
            row_number() OVER (PARTITION BY target,kind,scope ORDER BY job_id DESC) AS rn,
@@ -202,12 +202,267 @@ def balances(db: Connection, certificates: Sequence[quota.Certificate], accounts
     return tuple(result)
 
 
-def records(db: Connection) -> list[Receipt]:
-    return [receipt(db, row[0]) for row in db.execute(
-        "SELECT job_id FROM jobs WHERE kind='update' AND parent_id IS NULL ORDER BY job_id DESC")]
+_CHECKPOINT_KINDS = (
+    "sh.notices", "sz.notices",
+    "mairui.hsstock.financial.capital", "mairui.hscp.jnfh", "mairui.jj.jjgk",
+    "ths.business", "eastmoney.business", "ths.industry", "ths.peers", "harvest.product",
+    "chinaamc.nav", "harvest.nav", "huatai.nav", "southern.nav",
+    "sh.etf.report", "sz.etf.report", "sh.etf.conversion", "sz.etf.conversion",
+    exchange.SZ_CURRENT, exchange.SZ_ARCHIVE, exchange.SZ_SHARES,
+)
+_INDEX_NAMES = {
+    "000001.SH": "上证指数",
+    "399001.SZ": "深证成指",
+    "399006.SZ": "创业板指",
+    "000688.SH": "科创50",
+}
+_ACTIVE_STATUSES = frozenset({"queued", "running", "cancelling"})
+_ATTENTION_STATUSES = frozenset({"partial", "failed", "quota_paused", "incomplete", "unconfirmed"})
+
+
+@dataclass(frozen=True)
+class UpdateRecord:
+    job_id: int
+    status: str
+    completed: int
+    total: int
+    estimated_requests: int
+    sent_requests: int
+    reason: str | None
+    retryable: bool
+    target: str
+    created_at: str
+    updated_at: str
+    title: str
+    targets: tuple[str, ...]
+    target_names: dict[str, str]
+    cert_aliases: tuple[str, ...]
+    matched_targets: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DeleteResult:
+    deleted_ids: tuple[int, ...]
+    skipped_active_ids: tuple[int, ...] = ()
+
+
+_STATUS_LABELS = {
+    "queued": "排队中", "running": "更新中", "cancelling": "取消中",
+    "succeeded": "已补入", "no_change": "无新增", "partial": "部分完成",
+    "failed": "失败", "quota_paused": "额度暂停", "not_published": "尚未发布",
+    "incomplete": "未完成", "cancelled": "已取消", "unconfirmed": "结果待确认",
+}
+
+
+def _is_security_sid(value: str) -> bool:
+    return len(value) == 9 and value[:6].isdigit() and value[6:] in (".SH", ".SZ", ".BJ")
+
+
+def _catalog_lookup(db: Connection) -> dict[str, tuple[str, str, str, str]]:
+    """一次读取最新沪深目录的简称、拼音与别名，仅用于展示和按代码/名称检索记录。"""
+    meta = {sid: (name, "", "", "") for sid, name in _INDEX_NAMES.items()}
+    for row in db.execute(f"SELECT sid, name, pinyin, short_name, extended_name FROM ({CATALOG})"):
+        meta[row["sid"]] = (
+            row["name"] or "",
+            row["pinyin"] or "",
+            row["short_name"] or "",
+            row["extended_name"] or "",
+        )
+    return meta
+
+
+def _record_title(ticket: Receipt, work_items: list[dict], sids: tuple[str, ...], names: dict[str, str]) -> str:
+    kinds = [w.get("kind") for w in work_items if isinstance(w, dict)]
+    if "overview" in kinds:
+        return "行情总览 · 指数/三市/绑定池"
+    if kinds and all(k == "catalog" for k in kinds):
+        targets = {w.get("target") for w in work_items}
+        if targets == {"stock"}:
+            return "沪深 A 股目录同步"
+        if targets == {"etf"}:
+            return "沪深 ETF 目录同步"
+        return "沪深全市场目录同步"
+    if kinds and all(k == "reports" for k in kinds):
+        if len(work_items) == 1:
+            t = str(work_items[0].get("target") or ticket.target)
+            return f"定期报告加载 · {names.get(t, t)}"
+        return f"观察池定期报告 · {len(work_items)} 只 ETF"
+    if len(work_items) == 1:
+        w = work_items[0]
+        t = str(w.get("target") or ticket.target)
+        label = names.get(t, t)
+        if w.get("daily"):
+            return f"单只更新 · {label}"
+        if w.get("finance") or w.get("business") or w.get("peers"):
+            return f"单只下载/补缺 · {label}"
+        return f"单只更新 · {label}"
+    if work_items and any(w.get("batch") for w in work_items):
+        prefix = "批量日常更新" if all(w.get("daily") for w in work_items) else "批量历史补缺"
+        return f"{prefix} · {len(sids) or len(work_items)} 只标的"
+    if kinds and all(k == "etf" for k in kinds) and len(work_items) > 1:
+        return f"观察池更新 · {len(sids) or len(work_items)} 只 ETF"
+    return f"更新任务 · {names.get(ticket.target, ticket.target)}"
+
+
+def records(db: Connection, *, query: str = "", status: str | None = None) -> list[UpdateRecord]:
+    meta = _catalog_lookup(db)
+    parents = db.execute(
+        "SELECT job_id, scope FROM jobs WHERE kind='update' AND parent_id IS NULL ORDER BY job_id DESC"
+    ).fetchall()
+    if not parents:
+        return []
+    children: dict[int, list] = defaultdict(list)
+    for row in db.execute(
+        "SELECT parent_id, target, kind, status, reason, cert_alias FROM jobs WHERE parent_id IS NOT NULL ORDER BY job_id"
+    ):
+        children[row["parent_id"]].append(row)
+
+    term = query.strip().casefold()
+    clean_id = term[1:] if term.startswith("#") else term
+    output: list[UpdateRecord] = []
+    for parent_row in parents:
+        pid = parent_row["job_id"]
+        ticket = receipt(db, pid)
+        if status == "active":
+            if ticket.status not in _ACTIVE_STATUSES:
+                continue
+        elif status == "attention":
+            if ticket.status not in _ATTENTION_STATUSES:
+                continue
+        elif status and ticket.status != status:
+            continue
+
+        work_items: list[dict] = []
+        try:
+            parsed = json.loads(parent_row["scope"])
+            if isinstance(parsed, list):
+                work_items = [w for w in parsed if isinstance(w, dict)]
+        except ValueError:
+            pass
+
+        kids = children.get(pid, ())
+        raw_targets: list[str] = []
+        for w in work_items:
+            t = w.get("target")
+            if isinstance(t, str) and t:
+                raw_targets.append(t)
+        for c in kids:
+            t = c["target"]
+            if isinstance(t, str) and t:
+                raw_targets.append(t)
+        if _is_security_sid(ticket.target):
+            raw_targets.insert(0, ticket.target)
+        sids = tuple(dict.fromkeys(t for t in raw_targets if _is_security_sid(t)))
+        names = {sid: meta[sid][0] for sid in sids if sid in meta and meta[sid][0]}
+        certs = tuple(dict.fromkeys(c["cert_alias"] for c in kids if c["cert_alias"]))
+        title = _record_title(ticket, work_items, sids, names)
+
+        matched: tuple[str, ...] = ()
+        if term:
+            matched_list: list[str] = []
+            for sid in sids:
+                info = meta.get(sid, ("", "", "", ""))
+                haystack = f"{sid} {sid[:6]} {' '.join(info)}".casefold()
+                if term in haystack:
+                    matched_list.append(sid)
+            for c in kids:
+                ct = c["target"] or ""
+                if _is_security_sid(ct) and ct not in matched_list:
+                    child_text = f"{ct} {c['kind'] or ''} {c['reason'] or ''} {c['cert_alias'] or ''}".casefold()
+                    if term in child_text:
+                        matched_list.append(ct)
+            matched = tuple(matched_list)
+            parent_text = " ".join((
+                f"#{ticket.job_id}", str(ticket.job_id), ticket.target, title,
+                _STATUS_LABELS.get(ticket.status, ticket.status),
+                ticket.reason or "", " ".join(certs),
+                " ".join(f"{c['target'] or ''} {c['kind'] or ''} {c['reason'] or ''}" for c in kids),
+            )).casefold()
+            if not matched and term not in parent_text and clean_id != str(ticket.job_id):
+                continue
+
+        output.append(UpdateRecord(
+            job_id=ticket.job_id,
+            status=ticket.status,
+            completed=ticket.completed,
+            total=ticket.total,
+            estimated_requests=ticket.estimated_requests,
+            sent_requests=ticket.sent_requests,
+            reason=ticket.reason,
+            retryable=ticket.retryable,
+            target=ticket.target,
+            created_at=ticket.created_at,
+            updated_at=ticket.updated_at,
+            title=title,
+            targets=sids,
+            target_names=names,
+            cert_aliases=certs,
+            matched_targets=matched,
+        ))
+    return output
+
+
+def delete_records(db: Connection, job_ids: Sequence[int]) -> DeleteResult:
+    """删除已结束的更新日志，保留增量查缺所需检查点，不删除业务事实与额度账本。"""
+    unique_ids: list[int] = []
+    for raw in job_ids:
+        if type(raw) is not int or raw <= 0 or raw > 2**63 - 1:
+            raise ValueError("任务编号必须为有效正整数")
+        if raw not in unique_ids:
+            unique_ids.append(raw)
+    if not unique_ids:
+        raise ValueError("请至少选择一条更新记录")
+
+    placeholders = ",".join("?" for _ in _CHECKPOINT_KINDS)
+    deleted: list[int] = []
+    skipped_active: list[int] = []
+    for pid in unique_ids:
+        row = db.execute(
+            "SELECT status FROM jobs WHERE job_id=? AND kind='update' AND parent_id IS NULL",
+            (pid,),
+        ).fetchone()
+        if row is None:
+            continue
+        has_active_child = db.execute(
+            """SELECT 1 FROM jobs WHERE parent_id=?
+               AND (status IN ('queued','running') OR reserved_cert IS NOT NULL) LIMIT 1""",
+            (pid,),
+        ).fetchone()
+        if row["status"] in ("queued", "running") or has_active_child:
+            skipped_active.append(pid)
+            continue
+
+        # 保留目录覆盖起点、深交所归档分界与已成功核对的公告/股本/分红/档案/报告检查点，
+        # 避免删除日志后触发重复拉取或产生上市前假缺口；剥离父单关系与可重试标记使其不再出现在日志与待补异常中。
+        db.execute(
+            f"""UPDATE jobs SET parent_id=NULL, retry_of=NULL, retryable=0
+                WHERE parent_id=? AND json_valid(scope) AND (
+                    scope LIKE '%"available_from"%'
+                    OR scope LIKE '%"archive_date"%'
+                    OR (status IN ('succeeded','no_change') AND kind IN ({placeholders}))
+                )""",
+            (pid, *_CHECKPOINT_KINDS),
+        )
+        db.execute("UPDATE jobs SET retry_of=NULL WHERE parent_id=?", (pid,))
+        db.execute("DELETE FROM jobs WHERE parent_id=?", (pid,))
+        db.execute("DELETE FROM jobs WHERE job_id=? AND kind='update' AND parent_id IS NULL", (pid,))
+        deleted.append(pid)
+
+    if not deleted:
+        if skipped_active:
+            raise ValueError("排队中或运行中的任务不可删除，请先取消")
+        raise ValueError("未找到可删除的更新记录")
+    return DeleteResult(tuple(deleted), tuple(skipped_active))
 
 
 def details(db: Connection, parent: int) -> list[dict]:
-    return [dict(row) for row in db.execute("""SELECT job_id,kind,target,scope,status,reason,completed,total,
+    meta = _catalog_lookup(db)
+    rows = []
+    for row in db.execute("""SELECT job_id,kind,target,scope,status,reason,completed,total,
         estimated_requests,sent_requests,cert_alias,retry_of,retryable,bypass_failure_cache,created_at,updated_at
-        FROM jobs WHERE parent_id=? ORDER BY job_id""", (parent,))]
+        FROM jobs WHERE parent_id=? ORDER BY job_id""", (parent,)):
+        item = dict(row)
+        info = meta.get(item["target"])
+        item["target_name"] = info[0] if info and info[0] else None
+        rows.append(item)
+    return rows

@@ -14,10 +14,13 @@ import "./flows.css";
 
 type OpenEtf = (item: Model["Security"]) => void;
 
-export default function Flows({openEtf}: {openEtf: OpenEtf}) {
+export default function Flows({openEtf, initialPoolId}: {openEtf: OpenEtf; initialPoolId?: number}) {
   const {navToggle, notesToggle, themeToggle, jobPill} = useDisplay();
   const {revision, sending, run} = useJobs();
-  const [poolId, setPoolId] = useState<number>();
+  const [poolId, setPoolId] = useState<number | undefined>(initialPoolId);
+  useEffect(() => {
+    if (initialPoolId != null) setPoolId(initialPoolId);
+  }, [initialPoolId]);
   const [manage, setManage] = useState(false);
   const [sid, setSid] = useState<string>();
   const result = useRead("/api/flows", revision, undefined, {pool_id: poolId}, {keepPrevious: true});

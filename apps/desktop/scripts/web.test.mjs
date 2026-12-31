@@ -56,6 +56,7 @@ try {
     await action();
     await (await response).finished();
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return response;
   }
   const pill = page.locator(".top-actions .job-pill");
   const summary = pill.locator(".job-summary");
@@ -418,22 +419,31 @@ try {
   await page.goto(origin + "/?page=fund-flows");
   await checkFlows({page, calls, click, pick, finish});
   await nav("数据控制台");
-  await button("更新数据").first().waitFor();
+  await button("更新").first().waitFor();
   await assertNavigation();
-  assert.equal(await button("更新数据").count(), 4);
+  assert.equal(await button("更新").count(), 4);
   const consoleY = (await page.locator("#dc-main").boundingBox()).y;
-  await button("更新数据").first().click();
+  await button("更新").first().click();
   await finish("无新增");
   assert.equal((await page.locator("#dc-main").boundingBox()).y, consoleY);
-  const history = page.locator(".web-record").filter({hasText:"无新增"}).first();
-  await history.getByRole("button", {name:"查看明细"}).click();
-  assert.deepEqual(await history.locator(".web-scroll th").allTextContents(), headers);
-  await history.getByRole("button", {name:"收起明细"}).click();
-  await click("缓存与额度");
+  await page.getByRole("tab", {name:/更新记录/}).click();
+  const history = page.locator("tr.dc-main-row").filter({hasText:"无新增"}).first();
+  await history.getByRole("button", {name:"明细", exact:true}).click();
+  await page.getByText(/本地已齐备零请求/).waitFor();
+  await history.getByRole("button", {name:"收起", exact:true}).click();
+  const succeededRec = page.locator("tr.dc-main-row").filter({hasText:"已补入"}).first();
+  await succeededRec.getByRole("button", {name:"明细", exact:true}).click();
+  await page.locator(".dc-sub-table").waitFor();
+  assert.deepEqual(await page.locator(".dc-sub-table th").allTextContents(),
+    ["标的", "资料项 / 来源", "请求范围", "状态", "说明 / 原因", "麦蕊 / 证书"]);
+  await succeededRec.getByRole("button", {name:"收起", exact:true}).click();
+  await page.getByRole("tab", {name:/缓存清单/}).click();
   await click("批量更新");
-  await click("预览");
-  await page.getByText(/4 只标的/).waitFor();
-  await click("取消");
+  const planDialog = page.getByRole("dialog", {name:"更新预览"});
+  await planDialog.waitFor();
+  await planDialog.getByText(/4 只/).waitFor();
+  await planDialog.getByRole("button", {name:"取消", exact:true}).click();
+  await planDialog.waitFor({state:"detached"});
   await nav("标的查询");
   await assertNavigation();
   const hold = join(temp, "hold-catalog");
@@ -482,8 +492,12 @@ try {
   await click("关闭任务提醒");
   assert.equal(await pill.count(), 0);
   await nav("数据控制台");
-  await click("更新记录");
-  await page.locator(".web-record").filter({hasText:"更新中"}).getByRole("button", {name:"取消", exact:true}).click();
+  await page.getByRole("tab", {name:/更新记录/}).click();
+  const runningRow = page.locator("tr.dc-main-row").filter({hasText:"更新中"}).first();
+  await runningRow.waitFor();
+  assert.ok(await runningRow.getByRole("button", {name:"删除", exact:true}).isDisabled());
+  assert.ok(await runningRow.locator('input[type="checkbox"]').isDisabled());
+  await runningRow.getByRole("button", {name:"取消", exact:true}).click();
   await summary.filter({hasText:/#\d+ 取消中/}).waitFor();
   assert.equal((await page.locator("#dc-main").boundingBox()).y, consoleY);
   await rm(hold);
@@ -509,7 +523,11 @@ try {
   await dialog.locator("tbody tr").filter({hasText:"来源连接或读取超时"}).first().waitFor();
   await dialog.getByRole("button", {name:"重试"}).click();
   await finish("已补入");
-  await text("10,000.00");
+  // R6 单页纵览：6 格指标带、5 个吸顶锚点与全板块同页直达，无需切 Tab
+  assert.equal(await page.locator(".sq-kpi-strip .sq-kpi-cell").count(), 6);
+  assert.deepEqual(await page.locator(".sq-anchor-links a").allTextContents(),
+    ["走势概览", "经营分析", "行业对比", "财务趋势", "估值与股息"]);
+  await page.locator(".sq-kpi-val[title='10,000.00 元']").waitFor();
   const date = page.getByLabel("图表选日");
   const chart = plot("K 线");
   const canvas = await chart.locator("canvas").first().elementHandle();
@@ -524,43 +542,130 @@ try {
   assert.equal(await date.inputValue(), unzoomed, "K 线主体上下滚轮不得改变日期区间");
   await afterStockRead(() => click("回到最新"));
   // 底部滑条区域滚动应改变可见日期区间。
-  await page.mouse.move(kBox.x + kBox.width * 0.5, kBox.y + kBox.height - 16);
+  await page.mouse.move(kBox.x + kBox.width * 0.5, kBox.y + kBox.height - 14);
   for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -300);
+  // 滑条中央缩放会移出最新日。回到最新要平移窗口，保留相同根数的 K 线。
+  const zoomRead = await afterStockRead(() => pick(chart, 0.25));
+  const tradingDays = (await zoomRead.json()).chart.bars.map(b => b.date);
+  const stockWindow = page.locator("#sec-overview .sq-chart-foot .numeric");
+  const [zoomStart, zoomEnd] = (await stockWindow.innerText()).match(/\d{4}-\d\d-\d\d/g);
+  const zoomSpan = tradingDays.indexOf(zoomEnd) - tradingDays.indexOf(zoomStart);
+  assert.ok(zoomSpan > 0 && zoomEnd < tradingDays.at(-1));
+  await afterStockRead(() => click("回到最新"));
+  assert.equal(await stockWindow.innerText(), "窗口：" + tradingDays.at(-1 - zoomSpan) + " 至 " + tradingDays.at(-1));
+  assert.equal(await page.locator("#sec-overview .sq-pin-info strong").innerText(), "2025-01-06");
+  assert.match(await page.locator("#sec-valuation .sq-card-head-left").innerText(), /最新 2025-01-06/);
+  // 窗口已在末端，再次回到最新不改变同一横坐标对应的日期。
   await afterStockRead(() => pick(chart, 0.25));
   const zoomed = await date.inputValue();
   assert.notEqual(zoomed, unzoomed, "底部滑条区域滚动应实际改变可见日期区间");
+  await click("设为起点");
+  await text("锚点 (1) ▾");
   await afterStockRead(() => click("回到最新"));
   await afterStockRead(() => pick(chart, 0.25));
   assert.equal(await date.inputValue(), zoomed, "选日后同一横坐标应仍对应缩放后的日期");
+  await click("1月");
+  assert.equal(await date.inputValue(), zoomed, "预设范围内的锁日应保留");
+  await afterStockRead(() => date.fill("2024-11-05"));
+  await afterStockRead(() => click("1月"));
+  assert.equal(await date.inputValue(), "", "切换预设应解除图外锁日");
+  assert.equal(await stockWindow.innerText(), "窗口：2024-12-06 至 2025-01-06");
+  assert.match(await page.locator("#sec-valuation .sq-card-head-left").innerText(), /最新 2025-01-06/);
   await afterStockRead(() => date.fill("2025-01-03"));
   await text("2025-01-03 停牌");
+  // P4 回归：锁定停牌日时，估值卡必须同步显示停牌并留空，绝不回退到最新交易日
+  const valLocked = await page.locator("#sec-valuation").innerText();
+  assert.match(valLocked, /已锁定 2025-01-03/);
+  assert.match(valLocked, /停牌/);
+  assert.doesNotMatch(valLocked, /最新 2025-01-06/);
   await afterStockRead(() => date.fill("2025-01-06"));
   await page.getByText(/停牌/).waitFor({state:"detached"});
+  // U2 回归：自选日期区间仅包含周末非交易日时，必须拒绝并提示，不得扩窗
+  const footBefore = await page.locator("#sec-overview .sq-chart-foot").innerText();
+  await page.locator("#sec-overview .range-group summary").click();
+  await page.locator("#sec-overview").getByLabel("开始日期").fill("2025-01-04");
+  await page.locator("#sec-overview").getByLabel("结束日期").fill("2025-01-05");
+  await click("应用区间");
+  await page.locator("#sec-overview").getByText("所选日期区间内无有效交易日").waitFor();
+  assert.equal(await page.locator("#sec-overview .sq-chart-foot").innerText(), footBefore);
+  await page.locator("#sec-overview .range-group button", {hasText:"收起"}).click();
+  // B5：检查搜索框与日期框未被全局 .web input 样式撑破，搜索容器固定 30px 不被长列表挤压，且无匹配搜索时顶栏仍保留目录总数
+  const inputHeights = await page.evaluate(() => [
+    document.querySelector(".sq-search").getBoundingClientRect().height,
+    document.querySelector(".sq-search input").getBoundingClientRect().height,
+    document.querySelector(".sq-pin-date").getBoundingClientRect().height,
+  ]);
+  assert.equal(inputHeights[0], 30, "左栏搜索框容器高度应固定 30px 不被列表挤压");
+  assert.ok(inputHeights[1] <= 28, "左栏搜索框输入框高度应贴合 30px 容器");
+  assert.equal(inputHeights[2], 24, "锁日日期框高度应保持 24px");
+  await page.getByRole("searchbox").fill("ZZZNOTFOUND");
+  await page.getByText("未找到匹配标的").waitFor();
+  assert.doesNotMatch(await page.locator(".sq-header .sq-meta").innerText(), /尚未同步/);
+  await page.getByRole("button", {name:"清空搜索"}).click();
   await afterStockRead(() => click("周 K"));
   assert.ok(await canvas.evaluate(el => el.isConnected), "选日、切周期时应复用画布");
+  // B1：切周 K 时窗口不得因 keepPrevious 竞态坍缩为单根 K 线
+  const weekSpan = await page.locator("#sec-overview .sq-chart-foot").innerText();
+  const weekMatch = weekSpan.match(/(\d{4}-\d{2}-\d{2}) 至 (\d{4}-\d{2}-\d{2})/);
+  assert.ok(weekMatch && weekMatch[1] < weekMatch[2], "切换周 K 后可见窗口应跨越多个周线区间：" + weekSpan);
+  // 估值历史轨迹与逐日股息率/分红送转切换（单页直接展示，无 Tab 切换）
+  await click("历史轨迹");
+  await plot("估值历史轨迹").waitFor();
+  await click("明细");
+  await text("暂无逐日股息率数据");
   await page.route(origin + "/api/stocks/000012.SZ?**", async route => {
     const response = await route.fetch();
     const data = await response.json();
     data.dividends = [{item:"edate", kind:"dividends", as_of_date:"2024-12-31", text_value:"2025-01-02"}];
+    data.dividend_summary = {
+      plans: [],
+      yield_series: [
+        {date:"2025-01-02", close:"10.00", rolling_send_per_10:"2.00", yield_pct:"2.00", ex_events:["2024年报"]},
+        {date:"2025-01-06", close:"10.20", rolling_send_per_10:"2.00", yield_pct:"1.96", ex_events:[]},
+      ],
+      latest_yield_pct: "1.96",
+      latest_rolling_send_per_10: "2.00",
+      latest_date: "2025-01-06",
+    };
     await route.fulfill({response, json:data});
   }, {times:1});
-  await click("财务趋势");
-  await afterStockRead(() => click("单季"));
+  await afterStockRead(() => click("日 K"));
+  await plot("逐日股息率折线图").waitFor();
+  await page.getByRole("button", {name:/^分红送转/}).click();
   await text("股权登记日");
   await button("更新数据").waitFor();
   await page.getByRole("searchbox").fill("600123");
   await page.getByRole("button", {name:/仅目录/}).click();
   await button("下载数据").waitFor();
   assert.equal(await chart.count(), 0, "切换标的不能带出上一只股票的图");
+  await text("尚未下载「仅目录」本地研究资料");
   await page.getByRole("searchbox").fill("510123");
   await page.getByRole("button", {name:/合成基金510123/}).click();
+  await text("尚未下载「合成基金510123」本地 ETF 资料");
   await click("下载数据");
   await finish("已补入");
   await text("2.100");
-  assert.equal(await page.locator("#sk-main select").count(), 0);
+  // ETF 单页 5 锚点直达，基金档案同页可见且不含个股下载范围勾选项
+  assert.deepEqual(await page.locator(".sq-anchor-links a").allTextContents(),
+    ["行情与申赎", "投资组合", "跟踪表现", "持有人与公告", "基金档案"]);
+  assert.equal(await page.locator(".sq-header input[type='checkbox']").count(), 1); // 仅数据说明开关
   assert.equal(calls.filter(url => url.endsWith("/reports")).length, 0);
-  await page.getByRole("tab", {name:"基金档案"}).click();
   await text("合成管理人");
+  const etfOverview = page.locator("#etf-overview");
+  const navLegend = await etfOverview.locator(".sq-ma-strip").innerText();
+  assert.match(navLegend, /仅绘 CNY/);
+  assert.doesNotMatch(navLegend, /右轴|左轴/);
+  await etfOverview.locator("details.sq-fold summary").click();
+  await etfOverview.locator("tbody tr").filter({hasText:"0.2800 USD"}).click();
+  assert.match(await etfOverview.locator(".sq-pin-info").innerText(), /0\.2800 USD/);
+  await etfOverview.getByRole("button", {name:"1月", exact:true}).click();
+  assert.equal(await etfOverview.locator("tbody tr.selected").count(), 1);
+  await etfOverview.locator(".range-group summary").click();
+  await etfOverview.getByLabel("开始日期").fill("2025-01-06");
+  await etfOverview.getByRole("button", {name:"应用区间"}).click();
+  assert.equal(await etfOverview.locator("tbody tr.selected").count(), 0);
+  assert.equal(await etfOverview.locator(".sq-pin-info strong").innerText(), "2025-01-06");
+  await etfOverview.locator("details.sq-fold summary").click();
   await click("加载报告");
   await finish("无新增");
   assert.ok(calls.includes("POST /api/etfs/510123.SH/reports"));
@@ -570,15 +675,58 @@ try {
   await finish("无新增");
   assert.ok(calls.includes("POST /api/flows/reports"));
   await nav("数据控制台");
-  await text("今日已用（本机记录值）");
-  await page.getByText("校准用量", {exact:true}).first().click();
+  await text("麦蕊证书额度");
+  await page.locator(".dc-cal-popover summary").first().click();
+  // B2 回归：确认证书表容器未纵向裁切浮层校准面板。
+  const calOverflow = await page.evaluate(() => getComputedStyle(document.querySelector(".dc-cert-wrap")).overflowY);
+  assert.equal(calOverflow, "visible", "证书容器不得在桌面端触发 overflow-y 裁剪校准浮层");
+  const calPanelBox = await page.locator(".dc-cal-popover[open] .dc-popover-panel").boundingBox();
+  const calSaveBox = await page.getByRole("button", {name:"保存校准", exact:true}).boundingBox();
+  assert.ok(calPanelBox && calSaveBox && calSaveBox.y + calSaveBox.height <= calPanelBox.y + calPanelBox.height + 2);
   await page.getByLabel("甲实际已用").fill("1");
-  await click("保存");
+  await click("保存校准");
   await page.getByLabel("甲实际已用").waitFor({state:"hidden"});
+  await toast.click();
+  await toast.waitFor({state:"detached"});
   await click("5 年");
-  await page.locator('button[aria-pressed=true]').filter({hasText:"5 年"}).waitFor();
+  await page.locator('button[aria-pressed="true"]').filter({hasText:"5 年"}).waitFor();
+  await toast.click();
+  await toast.waitFor({state:"detached"});
   await click("3 年");
-  await page.locator('button[aria-pressed=true]').filter({hasText:"3 年"}).waitFor();
+  await page.locator('button[aria-pressed="true"]').filter({hasText:"3 年"}).waitFor();
+  await toast.click();
+  await toast.waitFor({state:"detached"});
+  // 展开缓存覆盖矩阵并从行内「记录」直达更新记录按代码检索 + 单条与批量删除
+  const slkjRow = page.locator("tr.dc-main-row").filter({hasText:"000012.SZ"});
+  await slkjRow.getByRole("button", {name:/示例科技/}).click();
+  await page.locator(".dc-coverage-grid").waitFor();
+  await page.getByRole("button", {name:"查看该标的更新记录 →"}).click();
+  await page.getByLabel("搜索更新记录").waitFor();
+  assert.equal(await page.getByLabel("搜索更新记录").inputValue(), "000012.SZ");
+  await page.locator(".dc-search-banner").filter({hasText:"000012.SZ"}).waitFor();
+  await page.getByRole("button", {name:"清空记录搜索"}).click();
+  const totalBeforeDel = await page.locator("tr.dc-main-row").count();
+  assert.ok(totalBeforeDel >= 3, "删除前应有至少 3 条更新记录");
+  // 单条两步安全删除
+  const firstRec = page.locator("tr.dc-main-row").first();
+  await firstRec.getByRole("button", {name:"删除", exact:true}).click();
+  await firstRec.getByRole("button", {name:"确认删除", exact:true}).click();
+  await toast.filter({hasText:"已删除 1 条更新日志"}).waitFor();
+  await toast.click();
+  await toast.waitFor({state:"detached"});
+  assert.equal(await page.locator("tr.dc-main-row").count(), totalBeforeDel - 1);
+  // 多选批量删除
+  await page.locator('tr.dc-main-row input[type="checkbox"]').nth(0).check();
+  await page.locator('tr.dc-main-row input[type="checkbox"]').nth(1).check();
+  await page.locator(".dc-batch-bar").getByRole("button", {name:"批量删除所选"}).click();
+  const delDialog = page.getByRole("dialog", {name:"确认删除更新记录"});
+  await delDialog.waitFor();
+  await delDialog.getByRole("button", {name:"确认删除", exact:true}).click();
+  await delDialog.waitFor({state:"detached"});
+  await toast.filter({hasText:"已删除 2 条更新日志"}).waitFor();
+  await toast.click();
+  await toast.waitFor({state:"detached"});
+  assert.equal(await page.locator("tr.dc-main-row").count(), totalBeforeDel - 3);
   assert.doesNotMatch(await page.locator("body").innerText(), /盘后自动|试运行|股东持股明细|验收/);
   await page.goto("about:blank");
   await stop();
@@ -590,11 +738,16 @@ try {
   await page.getByRole("button", {name:/合成基金510123/}).waitFor();
   await nav("数据控制台");
   await click("批量更新");
-  await click("预览");
-  await page.getByText(/6 只标的/).waitFor();
-  await click("确认更新");
+  const batchDialog = page.getByRole("dialog", {name:"更新预览"});
+  await batchDialog.waitFor();
+  await batchDialog.getByText(/6 只/).waitFor();
+  await batchDialog.getByRole("button", {name:"确认更新", exact:true}).click();
   await finish("已补入");
-  await text("更新记录");
+  // 验证按 6 位股票代码穿透搜索刚完成的批量更新任务并命中子分项
+  await page.getByRole("tab", {name:/更新记录/}).waitFor();
+  await page.getByLabel("搜索更新记录").fill("000012");
+  await page.locator(".dc-code-chip.is-hit").filter({hasText:"000012.SZ"}).first().waitFor();
+  await page.locator(".dc-sub-table tbody tr.is-hit-row").filter({hasText:"000012.SZ"}).first().waitFor();
   await nav("标的查询");
   await click("自选");
   await page.getByRole("button", {name:/示例科技.*2025-01-07/}).waitFor();

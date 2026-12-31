@@ -528,7 +528,7 @@
     const pages = [
       ['overview', '行情总览', 'M3 14l5-5 4 3 6-8M15 4h3v3', 'overview.html'],
       ['fund-flows', '大资金动向', 'M4 5v14h16M8 15V9m5 6V5m5 10v-4', 'fund-flows.html'],
-      ['stock-query', '标的查询', 'M16 16l5 5M18 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0', 'stock-query-sketch.html']
+      ['stock-query', '标的查询', 'M16 16l5 5M18 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0', 'stock-query.html']
     ];
     const icon = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
     $('site-nav').innerHTML = `
@@ -961,7 +961,7 @@
       const selected = state.viewMode === 'single' && state.selectedSid === sid;
       const statusHtml = !cached ? '<span style="color:var(--muted)">未下载</span>'
         : row?.convLabel ? `<span class="ff-conv-pill">${esc(row.convLabel)}</span>` : '—';
-      const detailUrl = 'stock-query-sketch.html?etf=' + encodeURIComponent(meta.code);
+      const detailUrl = 'stock-query.html?etf=' + encodeURIComponent(meta.code);
 
       return `<tr class="${selected ? 'selected' : ''}" data-select-sid="${esc(sid)}">
         <td><div class="ff-audit-name"><strong>${esc(meta.name)}</strong><small class="numeric">${esc(meta.sid)} · ${esc(meta.tracking)}</small></div></td>

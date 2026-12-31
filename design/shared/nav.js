@@ -18,7 +18,7 @@
   function pageUrl(page, params = {}) {
     const folder = page === 'data-console' ? 'workspace' : decisions.some(item => item[0] === page) ? 'decision' : 'market';
     const search = new URLSearchParams(params);
-    const filename = page === 'stock-query' ? 'stock-query-sketch' : page;
+    const filename = page;
     if (document.documentElement.dataset.theme === 'dark') search.set('theme', 'dark');
     return '../' + folder + '/' + filename + '.html' + (search.size ? '?' + search.toString() : '');
   }

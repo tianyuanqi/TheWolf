@@ -9,6 +9,7 @@ from threading import Event
 from unittest.mock import patch
 from urllib.parse import quote
 
+from pmi.sources import f10
 from pmi.store.schema import SCHEMA_VERSION
 from pmi.web import create_app
 from pmi.web.local import local_services
@@ -601,3 +602,168 @@ class Web(Isolated):
         self.assertEqual(ticket["status"], "incomplete")
         self.assertFalse(self.calls)
         self.assertEqual(self.run_job(f"updates/{job.job_id}/retry")["status"], "succeeded")
+
+    def test_stock_anchors_and_dividend_yield_and_etf_summary_endpoints(self):
+        self.run_job("catalog/update")
+        self.responses["sz.notices"] = dict(announceCount=0, data=[])
+        self.responses["mairui.hscp.jnfh"] = [
+            dict(sdate="2024-01-01", rdate="2023-12-31", cdate=str(A), edate="2023-12-29", send="2.00", line="已实施"),
+        ]
+        self.run_job(f"securities/{STOCK}/update", {"finance": True})
+        stock_data = self.get("stocks/" + STOCK)
+        self.assertIn("metrics", stock_data)
+        self.assertIn("dividend_summary", stock_data)
+        self.assertEqual(stock_data["dividend_summary"]["latest_rolling_send_per_10"], "2.00")
+        self.assertEqual(stock_data["dividend_summary"]["latest_yield_pct"], "2.00")
+        saved = self.call("PUT", f"stocks/{STOCK}/anchors", {"slot": "low", "date": str(A)})
+        self.assertEqual(saved["low_date"], str(A))
+        self.assertEqual(saved["low_close"], "10")
+        self.call("PUT", f"stocks/{STOCK}/anchors", {"slot": "bad", "date": str(A)}, status=422)
+        self.call("PUT", f"stocks/{STOCK}/anchors", {"slot": "low", "date": "2024-02-31"}, status=422)
+        self.call("PUT", f"stocks/{ETF}/anchors", {"slot": "low", "date": str(A)}, status=400)
+        cleared = self.call("PUT", f"stocks/{STOCK}/anchors", {"slot": "low", "date": None})
+        self.assertIsNone(cleared["low_date"])
+
+        self.run_job(f"securities/{CORE_POOL[0]}/update")
+        etf_data = self.get("etfs/" + CORE_POOL[0])
+        self.assertTrue(etf_data["summary"]["cached"])
+        self.assertTrue(etf_data["summary"]["pools"])
+        self.assertEqual(set(etf_data["perf_ranges"]), {"3m", "6m", "1y", "all"})
+
+    def test_update_records_search_by_code_and_safe_delete(self):
+        self.run_job("catalog/update")
+        self.responses["sz.notices"] = dict(announceCount=0, data=[])
+        self.responses["mairui.hscp.jnfh"] = [
+            dict(sdate="2024-01-01", rdate="2023-12-31", cdate=str(A), edate="2023-12-29", send="2.00", line="已实施"),
+        ]
+        # 先制造一条失败记录，再用后续成功记录覆盖，验证删除较新成功记录后不会令旧失败复活为假缺口。
+        self.responses["mairui.hsstock.financial.capital"] = TimeoutError()
+        failed_stock = self.run_job(f"securities/{STOCK}/update")
+        self.assertEqual(failed_stock["status"], "partial")
+        del self.responses["mairui.hsstock.financial.capital"]
+
+        stock_ok = self.run_job(f"securities/{STOCK}/update", {"finance": True})
+        self.assertEqual(stock_ok["status"], "succeeded")
+        etf_ok = self.run_job(f"securities/{ETF}/update")
+        self.assertEqual(etf_ok["status"], "succeeded")
+
+        # 跨日执行一次批量更新，同时覆盖 STOCK 与 ETF，用于验证按股票代码穿透命中批量任务。
+        self.at += timedelta(days=1)
+        preview = self.call("POST", "updates/preview", {})
+        self.assertEqual(set(preview["targets"]), {STOCK, ETF})
+        batch_ok = self.run_job("updates", {k: preview[k] for k in ("first", "last", "targets")})
+        self.assertEqual(batch_ok["status"], "succeeded")
+        no_change = self.run_job(f"securities/{ETF}/update")
+        self.assertEqual(no_change["status"], "no_change")
+
+        # 按 6 位代码、全称、拼音、任务号与状态筛选检索。
+        by_code = self.get("updates?q=000012")
+        by_code_ids = [r["job_id"] for r in by_code]
+        self.assertIn(batch_ok["job_id"], by_code_ids)
+        self.assertIn(stock_ok["job_id"], by_code_ids)
+        self.assertIn(failed_stock["job_id"], by_code_ids)
+        self.assertNotIn(etf_ok["job_id"], by_code_ids)
+        batch_rec = next(r for r in by_code if r["job_id"] == batch_ok["job_id"])
+        self.assertEqual(batch_rec["matched_targets"], [STOCK])
+        self.assertEqual(batch_rec["target_names"][STOCK], "示例科技")
+        self.assertEqual([r["job_id"] for r in self.get("updates?q=SLKJ")], by_code_ids)
+        self.assertEqual([r["job_id"] for r in self.get("updates?q=示例科技")], by_code_ids)
+        self.assertEqual([r["job_id"] for r in self.get(f"updates?q=#{etf_ok['job_id']}")], [etf_ok["job_id"]])
+        self.assertEqual([r["job_id"] for r in self.get("updates?status=attention")], [failed_stock["job_id"]])
+        self.assertEqual([r["job_id"] for r in self.get("updates?status=no_change")], [no_change["job_id"]])
+        self.call("GET", "updates?status=invalid", status=422)
+        details = self.get(f"updates/{batch_ok['job_id']}/details")
+        self.assertTrue(any(d["target"] == STOCK and d["target_name"] == "示例科技" for d in details))
+
+        # 删除已成功的个股财务任务：保留缓存事实、今日额度及增量检查点，且旧失败不复活。
+        balances_before = self.get("balances")
+        stock_before = self.get("stocks/" + STOCK)
+        etf_before = self.get("etfs/" + ETF)
+        inv_before = self.get("inventory")
+        deleted_one = self.call("DELETE", f"updates/{stock_ok['job_id']}")
+        self.assertEqual(deleted_one, {"deleted_ids": [stock_ok["job_id"]], "skipped_active_ids": []})
+        self.call("GET", f"updates/{stock_ok['job_id']}", status=400)
+        self.assertNotIn(stock_ok["job_id"], [r["job_id"] for r in self.get("updates")])
+        self.assertEqual(self.get("balances"), balances_before)
+        self.assertEqual(self.get("stocks/" + STOCK), stock_before)
+        self.assertEqual(self.get("etfs/" + ETF), etf_before)
+        self.assertEqual(self.get("inventory")["pending"], inv_before["pending"])
+
+        # 再核对一次带财务的更新（跨到 C 日）：原 B 日及以前的公告与事实检查点均保留，
+        # 公告仅查新增的 C 日（绝不重扫全历史），随后同日再跑一次零请求。
+        self.calls.clear()
+        day_c = self.run_job(f"securities/{STOCK}/update", {"finance": True})
+        self.assertIn(day_c["status"], ("succeeded", "no_change"))
+        notice_calls = [c for c in self.calls if c[0] == "sz.notices"]
+        self.assertTrue(all(c[2]["start"] == str(C) and c[2]["end"] == str(C) for c in notice_calls))
+        self.calls.clear()
+        recheck = self.run_job(f"securities/{STOCK}/update", {"finance": True})
+        self.assertEqual(recheck["status"], "no_change")
+        self.assertFalse(self.calls)
+
+        # 参数校验与排队/运行中任务保护。
+        for bad in ({"job_ids": []}, {"job_ids": [0]}, {"job_ids": [True]}, {"extra": 1}):
+            self.call("POST", "updates/delete", bad, status=422)
+        self.call("DELETE", "updates/999999", status=400)
+        self.call("DELETE", f"updates/{2**63}", status=400)
+
+        # B1 回归：F10 行业对比先失败再新单成功，删除较新成功单后不得令旧失败复活为假缺口。
+        self.responses["ths.industry"] = TimeoutError()
+        peers_fail = self.run_job(f"securities/{STOCK}/update", {"peers": True})
+        self.assertEqual(peers_fail["status"], "failed")
+        self.assertGreater(self.get("inventory")["pending"], 0)
+        html = (
+            '<title>示例科技(000012)</title><p class="threecate">三级行业分类：甲--乙--丙（共1家）</p>'
+            f'<a targ="hy3_1">{C}</a><table id="hy3_table_1"><tr><td>000012</td><td>示例科技</td></tr></table>'
+        ).encode()
+        self.responses["ths.industry"] = html
+        owner = dict(code=STOCK[:6], market_id=33, name="示例科技", rank=1, value="12.345")
+        group = dict(name="丙Ⅲ", total=1, median_value="12.345")
+        self.responses["ths.peers"] = lambda req: dict(status_code=0, data=dict(rank=dict(
+            index=dict(key=req.params["kind"], unit=f10.METRICS[req.params["kind"]][1]),
+            industry=group, that=owner, detail=[owner],
+            version=dict(that=dict(id="2023-12-31", name=str(C))),
+        )))
+        peers_ok = self.run_job(f"securities/{STOCK}/update", {"peers": True})
+        self.assertEqual(peers_ok["status"], "succeeded")
+        self.assertEqual(self.get("inventory")["pending"], 0)
+        self.call("DELETE", f"updates/{peers_ok['job_id']}")
+        self.assertEqual(self.get("inventory")["pending"], 0)
+
+        queued = self.app.enqueue(self.app.preview_catalog())
+        self.call("DELETE", f"updates/{queued.job_id}", status=400)
+        mixed = self.call("POST", "updates/delete", {
+            "job_ids": [queued.job_id, no_change["job_id"], failed_stock["job_id"], no_change["job_id"]],
+        })
+        self.assertEqual(mixed["deleted_ids"], [no_change["job_id"], failed_stock["job_id"]])
+        self.assertEqual(mixed["skipped_active_ids"], [queued.job_id])
+        self.assertEqual(self.get(f"updates/{queued.job_id}")["status"], "queued")
+        # S2 回归：排队取消后立即删除，工作线程处理残余任务时静默跳过不抛异常。
+        self.call("POST", f"updates/{queued.job_id}/cancel")
+        self.call("DELETE", f"updates/{queued.job_id}")
+        self.assertIsNone(self.app.run_queued(queued.job_id, queued.updated_at))
+
+        # 运行中任务保护：阻塞发送端使任务保持 running，确认单删被拒。
+        entered, release = Event(), Event()
+        original_reply = self.reply
+
+        def hold_reply(req):
+            entered.set()
+            release.wait(10)
+            return original_reply(req)
+
+        with patch.object(self, "reply", side_effect=hold_reply):
+            running_ticket = self.call("POST", "catalog/update", status=202)
+            self.assertTrue(entered.wait(5))
+            self.call("DELETE", f"updates/{running_ticket['job_id']}", status=400)
+            release.set()
+            deadline = time.monotonic() + 30
+            while self.get(f"updates/{running_ticket['job_id']}")["status"] in ("queued", "running"):
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+
+        # 重启后已删除记录保持不存在，业务数据与额度保持不变。
+        self.connect(self.start())
+        remaining_ids = {r["job_id"] for r in self.get("updates")}
+        self.assertTrue({stock_ok["job_id"], no_change["job_id"], failed_stock["job_id"]}.isdisjoint(remaining_ids))
+        self.assertEqual(self.get("stocks/" + STOCK)["valuations"], stock_before["valuations"])

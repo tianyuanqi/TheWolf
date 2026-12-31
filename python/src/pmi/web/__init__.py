@@ -12,9 +12,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from pmi.services import Preview, Receipt, Services, events, overview as market, pools
+from pmi.services import Preview, Receipt, Services, events, overview as market, pools, stock as stock_svc
 from pmi.services.catalog import Security
-from pmi.services.console import Balance, Inventory
+from pmi.services.console import Balance, DeleteResult, Inventory, UpdateRecord
 from pmi.store.database import FILENAME, SCHEMA_VERSION
 
 from . import models as m
@@ -165,6 +165,10 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
               quarter: bool = False, annual: bool = False):
         return services.stock_detail(sid, period=period, focus=focus, quarter=quarter, annual=annual)
 
+    @app.put("/api/stocks/{sid}/anchors")
+    def save_stock_anchors(sid: str, body: m.StockAnchorInput) -> stock_svc.StockAnchors:
+        return services.save_stock_anchors(sid, **body.model_dump())
+
     @app.get("/api/etfs/{sid}", response_model=m.EtfDetail)
     def fund(sid: str):
         return services.etf_detail(sid)
@@ -223,12 +227,20 @@ def create_app(services: Services | None = None, *, origin: str = "http://127.0.
         return start(plan)
 
     @app.get("/api/updates")
-    def records() -> list[Receipt]:
-        return services.records()
+    def records(q: str = "", status: m.RecordStatus | None = None) -> list[UpdateRecord]:
+        return services.records(query=q, status=status)
+
+    @app.post("/api/updates/delete")
+    def delete_records(body: m.DeleteJobsInput) -> DeleteResult:
+        return services.delete_records(body.job_ids)
 
     @app.get("/api/updates/{job_id}")
     def record(job_id: int) -> Receipt:
         return services.record(job_id)
+
+    @app.delete("/api/updates/{job_id}")
+    def delete_record(job_id: int) -> DeleteResult:
+        return services.delete_records([job_id])
 
     @app.get("/api/updates/{job_id}/details", response_model=list[m.JobDetail])
     def details(job_id: int):

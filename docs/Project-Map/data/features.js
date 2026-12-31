@@ -4,8 +4,8 @@
 const localPages = {
   overview: ["webOverview","GET /api/overview · PUT /api/overview/anchors · POST /api/overview/update"],
   "fund-flows": ["webFlows","GET /api/flows · POST /api/flows/update · POST /api/flows/reports"],
-  "stock-query": ["webLookup","POST /api/catalog/update · GET /api/securities · /api/favorites · /api/recent · GET /api/stocks/{sid} · GET /api/etfs/{sid} · POST /api/securities/{sid}/update · POST /api/etfs/{sid}/reports"],
-  "data-console": ["webConsole","/api/inventory · /api/balances · /api/balances/calibrate · /api/settings · /api/updates/preview · /api/updates · /api/updates/{job_id}/details · /api/updates/{job_id}/cancel · /api/updates/{job_id}/retry"]
+  "stock-query": ["webLookup","POST /api/catalog/update · GET /api/securities · /api/favorites · /api/recent · GET /api/stocks/{sid} · PUT /api/stocks/{sid}/anchors · GET /api/etfs/{sid} · POST /api/securities/{sid}/update · POST /api/etfs/{sid}/reports"],
+  "data-console": ["webConsole","/api/inventory · /api/balances · /api/balances/calibrate · /api/settings · /api/updates/preview · GET/POST /api/updates · DELETE /api/updates/{job_id} · POST /api/updates/delete · /api/updates/{job_id}/details · /api/updates/{job_id}/cancel · /api/updates/{job_id}/retry"]
 };
 
 const featureList = [
@@ -120,25 +120,25 @@ const featureList = [
       "个股":[
         {
           id:"market-cap", name:"个股市值", icon:"bars",
-          guide:{focus:"stock-cap", title:"麦蕊日线与股本变动", lead:"按实际生效日匹配总股本，同日或晚公告显示事后确认。"},
-          steps:[["db","本地依据","stock_capital"],["filecheck","核对","选取生效股本"],["bars","结果","乘同日不复权收盘"]],
-          question:"有收盘价为什么仍缺市值？", answer:"缺有效股本、股数冲突或送转尚未反映时不计算。",
+          guide:{focus:"stock-cap", title:"麦蕊日线、流通市值与换手率", lead:"按实际生效日匹配总股本与流通 A 股，计算总市值、流通市值与流通换手率。同日或晚公告显示事后确认。"},
+          steps:[["db","本地依据","stock_capital"],["filecheck","核对","选取生效总股本与流通 A 股"],["bars","结果","计算市值、流通占比与换手率"]],
+          question:"有收盘价为什么仍缺市值或换手率？", answer:"缺有效总股本、股数冲突或送转尚未反映时总市值留空；缺流通 A 股时流通市值与流通换手静默留空，不补零。",
           ref:["个股市值 · 验收场景","Acceptance-Checklist.md#lookup"],
           tests:["test_services_review.py","test_services_stock.py","test_sources.py","test_web.py","web.test.mjs"],
           alsoCheck:["stock-query/valuation","stock-query/stock-chart","stock-query/search","data-console/preview"]
         },
         {
           id:"stock-chart", name:"走势概览", icon:"lines",
-          guide:{focus:"stock-close", title:"沪深个股不复权走势", lead:"按市场、代码和交易日取日线，涨跌以来源前收为基准。"},
-          steps:[["db","本地依据","stock_daily_price"],["filecheck","核对","核对停牌和前收"],["lines","结果","显示走势"]],
-          question:"停牌日会补一条 K 线吗？", answer:"仅定位到停牌日时显示标记，不把停牌造为成交，也不取零价。",
+          guide:{focus:"stock-close", title:"沪深个股不复权走势与单股锚点", lead:"按市场、代码和交易日取日线，涨跌按来源前收计算。可查看 6 格高频指标、设置单股锚点、切换均线。锁日同步估值卡。「回到最新」保留缩放跨度并移至最新收盘日。切换预设或自选区间只解除图外锁日。"},
+          steps:[["db","本地依据","stock_daily_price · user_prefs"],["filecheck","核对","核对停牌、缺口和单股锚点"],["lines","结果","显示 K 线、副图与阶段涨跌"]],
+          question:"停牌日会补一条 K 线或中断 20 日统计吗？", answer:"仅定位到停牌日时显示标记，不造 K 线也不取零价；已核实停牌日跳过不算缺失，真实缺日会令对应 5/20/60 日与 20 日均指标留空。",
           ref:["走势概览 · 验收场景","Acceptance-Checklist.md#lookup"],
           tests:["test_services_stock.py","test_sources.py","test_web.py","web.test.mjs"],
           alsoCheck:["stock-query/market-cap","stock-query/valuation","stock-query/search","data-console/inventory","data-console/history"]
         },
         {
           id:"business", name:"经营分析", icon:"pie",
-          guide:{focus:"business-income", title:"按报告期核对经营分项", lead:"同花顺 F10 提供产品、行业、地区三种拆分，东财按需补缺。"},
+          guide:{focus:"business-income", title:"按报告期核对经营分项", lead:"同花顺 F10 提供产品、行业、地区三种拆分，东财按需补缺。旧版占比逐项对照原件，确认未转成百分数时仅在读取时换算。"},
           steps:[["db","本地依据","stock_supplement"],["filecheck","核对","核对维度和单位"],["pie","结果","按报告期展示"]],
           question:"能把三个维度加在一起吗？", answer:"各维度从不同角度描述同一业务。缺一项不影响已有分项或主行情。",
           ref:["经营分析 · 验收场景","Acceptance-Checklist.md#lookup"],
@@ -165,9 +165,9 @@ const featureList = [
         },
         {
           id:"valuation", name:"估值参考", icon:"calc",
-          guide:{focus:"stock-pe", title:"按收盘时刻复盘", lead:"市值按实际生效股本计算，分母限收盘时已公开资料。"},
-          steps:[["db","本地依据","stock_finance_fact"],["filecheck","核对","筛选当时可见的报表"],["calc","结果","计算 PE、PB、PS"]],
-          question:"亏损或缺报表怎样显示？", answer:"分母非正或资料不足时保留原因。仅有披露日期的财报按当天收盘后可见。",
+          guide:{focus:"stock-pe", title:"估值复盘与逐日股息率", lead:"估值按收盘时刻已公开报表复盘，同卡支持历史轨迹切换；股息率仅计已实施税前派现，按报告期槽位 15 个月滚动并折算送转摊薄。"},
+          steps:[["db","本地依据","stock_finance_fact"],["filecheck","核对","筛选已公开报表与已实施分红"],["calc","结果","计算 PE/PB/PS 与逐日股息率"]],
+          question:"分红预案或送转除权会影响股息率吗？", answer:"未实施预案仅在分红送转列表展示，绝不计入股息率；已实施送转除权后，历史派现按 1/(1+(送+转)/10) 折算以对齐除权后不复权收盘价。",
           ref:["估值参考 · 验收场景","Acceptance-Checklist.md#lookup"],
           tests:["test_services_stock.py","test_web.py","web.test.mjs"],
           alsoCheck:["stock-query/market-cap","stock-query/finance","stock-query/peers"]
@@ -176,9 +176,9 @@ const featureList = [
       "ETF":[
         {
           id:"etf-quotes", name:"行情概览", icon:"candle",
-          guide:{focus:"fund-close", title:"场内行情与净值", lead:"交易所价格、份额与麦蕊净值独立保存。管理人只补可支持的缺日。"},
+          guide:{focus:"fund-close", title:"场内行情与净值", lead:"交易所价格、份额与麦蕊净值独立保存。管理人按需补缺。多币种净值只绘最新有效币种，其他币种处断线，读数和核对表保留每日原值。"},
           steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","对齐日期与币种"],["candle","结果","计算折溢价与规模"]],
-          question:"净值迟到会影响行情吗？", answer:"已取得的收盘和份额可单独查看。折溢价要求同日同币种净值。",
+          question:"净值迟到会影响行情吗？", answer:"已取得的收盘和份额可单独查看。折溢价要求同日同币种净值。缺日有来源失败时，核对表优先显示失败原因。切换区间时，落在图外的锁日自动解除。",
           ref:["行情概览 · 验收场景","Acceptance-Checklist.md#lookup"],
           tests:["test_services_review.py","test_services_etf.py","test_sources.py","test_sources_supplements.py","test_store.py","test_web.py","web.test.mjs"],
           alsoCheck:["stock-query/search","stock-query/etf-shares","stock-query/etf-return","fund-flows/member","data-console/history"]
@@ -203,8 +203,8 @@ const featureList = [
         },
         {
           id:"etf-return", name:"跟踪表现", icon:"lines",
-          guide:{focus:"fund-return", title:"收益与回撤", lead:"区间内相邻净值连续且币种一致时，按分红和折算调整后连乘。"},
-          steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","核对净值与事件"],["lines","结果","计算区间收益"]],
+          guide:{focus:"fund-return", title:"多区间收益、累计曲线与回撤", lead:"单页展示近 3 月、近 6 月、近 1 年与全部区间累计收益曲线、动态水下回撤图及最大回撤。区间内相邻净值连续且币种一致时连乘。"},
+          steps:[["db","本地依据","etf_daily_fact"],["filecheck","核对","核对净值、分红与折算事件"],["lines","结果","计算多区间累计收益与回撤"]],
           question:"有基金收益为何没有收益差？", answer:"缺同区间、同币种的基准输入时，基准和差值留空。首尾空值可裁去，中间缺日不能跨过。",
           ref:["跟踪表现 · 验收场景","Acceptance-Checklist.md#lookup"],
           tests:["test_services_review.py","test_services_etf.py","test_web.py","web.test.mjs"],
@@ -243,7 +243,7 @@ const featureList = [
           id:"download", name:"下载与更新", icon:"download",
           guide:{focus:"job-part", title:"一键下载与更新", lead:"个股默认取日线和股本，可选财务、经营、行业。ETF 报告另行加载。"},
           steps:[["db","本地依据","jobs"],["filecheck","核对","按标的规划缺口"],["download","结果","记录各项结果"]],
-          question:"为什么会部分完成？", answer:"每项独立核验和保存。失败可看原因并重试，已保存资料继续可读。",
+          question:"为什么会部分完成？", answer:"每项独立核验和保存。失败可看原因并重试。只有补充资料时，引导卡列明缺少的行情或日值，已保存的资料可直接在下方查看。",
           ref:["下载与更新 · 验收场景","Acceptance-Checklist.md#lookup"],
           tests:["test_services_review.py","test_services.py","test_sources.py","test_sources_supplements.py","test_web.py","web.test.mjs"],
           alsoCheck:["stock-query/search","data-console/preview","data-console/history","data-console/runs","data-console/quota"]
@@ -281,9 +281,9 @@ const featureList = [
         },
         {
           id:"runs", name:"更新记录、取消与重试", icon:"refresh",
-          guide:{focus:"run-retry", title:"任务进度与恢复", lead:"四页的任务进度都在页头右侧，正文位置不变。点胶囊看原因、七列分项与实发次数，关窗后任务继续。更新记录保留每笔任务，可展开查看。"},
-          steps:[["db","本地依据","jobs"],["filecheck","核对","核对原单状态"],["refresh","结果","只续未完成项"]],
-          question:"取消或重启后怎么办？", answer:"排队取消立即生效。运行中的请求先保存，重启后未完成项可手动重试。",
+          guide:{focus:"run-retry", title:"任务检索、重试与安全删除", lead:"四页任务状态统一显示在页头原位胶囊。更新记录支持按股票/ETF 代码穿透搜索（含批量任务子项命中高亮）与状态筛选，支持单条两步删除、多选批量删除与按状态清理；删除仅移除日志，保留本地缓存、今日额度与增量查缺检查点，进行中任务不可删除。"},
+          steps:[["db","本地依据","jobs"],["filecheck","核对","检索命中与状态保护"],["refresh","结果","重试续办或安全删日志"]],
+          question:"删除更新记录会删本地缓存或重置额度吗？", answer:"不会。删除只移除已结束的更新日志，本地业务事实、今日已用额度及公告/股本/起点等增量检查点均完整保留，运行中任务受保护不可删除。",
           ref:["更新记录、取消与重试 · 验收场景","Acceptance-Checklist.md#console"],
           tests:["test_services_review.py","test_services.py","test_store_jobs.py","test_sources.py","test_web.py","web.test.mjs"],
           alsoCheck:["data-console/preview","data-console/quota","stock-query/download"]

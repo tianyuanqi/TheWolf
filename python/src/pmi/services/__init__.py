@@ -150,7 +150,7 @@ class Services:
     def cancel(self, job_id: int) -> Receipt:
         return self._runner.cancel(job_id)
 
-    def run_queued(self, job_id: int, queued_at: str | None = None) -> Receipt:
+    def run_queued(self, job_id: int, queued_at: str | None = None) -> Receipt | None:
         with self._queue:
             return self._runner.process(job_id, queued_at)
 
@@ -194,9 +194,13 @@ class Services:
             return console.inventory(db, self.root, closed_day(self.clock()), query=query,
                                      kind=kind, pending_only=pending_only)
 
-    def records(self) -> list[Receipt]:
+    def records(self, *, query: str = "", status: str | None = None) -> list[console.UpdateRecord]:
         with read(self.root) as db:
-            return console.records(db)
+            return console.records(db, query=query, status=status)
+
+    def delete_records(self, job_ids: Sequence[int]) -> console.DeleteResult:
+        with write(self.root) as db:
+            return console.delete_records(db, job_ids)
 
     def record(self, job_id: int) -> Receipt:
         with read(self.root) as db:
@@ -219,9 +223,19 @@ class Services:
             overview.save_anchors(db, sync=sync, sid=sid, slot=slot, date=date)
             return overview.anchors(db, overview.index_dates(db, *self.window(db)))
 
+    def save_stock_anchors(self, sid: str, *, slot: overview.Slot, date: date | None = None) -> stock.StockAnchors:
+        """单只个股独立写入锚点，并按最新有效成交日返回涨跌幅。"""
+        with write(self.root) as db:
+            a, b = self.window(db)
+            stock.save_anchors(db, sid, slot, date)
+            item = catalog.lookup(db, sid)
+            start = catalog.available_from(db, item)
+            a = max(a, start or a)
+            return stock.anchors(db, sid, stock.latest_traded_date(db, sid, a, b))
+
     def stock_detail(self, sid: str, *, period: str = "day", focus: date | None = None,
                      quarter: bool = False, annual: bool = False) -> dict:
-        """图上选日只影响停牌标记，财报按报告期翻看。"""
+        """图上选日只影响停牌标记，财报按报告期翻看。单次共享查询避免 10 年窗口重复扫表。"""
         with read(self.root) as db:
             a, b = self.window(db)
             item = catalog.lookup(db, sid)
@@ -229,16 +243,46 @@ class Services:
                 raise ValueError("请选择股票")
             start = catalog.available_from(db, item)
             a = max(a, start or a)
+            code, market = sid[:6], sid[-2:]
             # 只有停牌记录或只拿到股本时也已有缓存，按钮不能随图上选日改变。
             cached = db.execute("""SELECT EXISTS(SELECT 1 FROM stock_daily_price WHERE market=? AND code=?)
                 OR EXISTS(SELECT 1 FROM stock_capital WHERE market=? AND code=?)""",
-                                (sid[-2:], sid[:6]) * 2).fetchone()[0]
+                                (market, code) * 2).fetchone()[0]
+            prior = overview.days(overview.FIRST, a - overview.DAY)
+            begin = max(prior[-250] if len(prior) >= 250 else overview.FIRST, start or overview.FIRST)
+            if len(prior) > 250:
+                key = overview._period_key(period)
+                begin = max(next((d for d in prior[-250:] if key(d) != key(prior[-251])), a), start or overview.FIRST)
+            # 一次性按全范围读取日线、股本与财务事实，供所有子模块共享，消除 5 次重复全表扫描
+            price_start = max(overview._begin(begin, period), start or overview.FIRST, overview.FIRST)
+            prices = stock.latest(db.execute("""SELECT * FROM stock_daily_price WHERE market=? AND code=?
+                                  AND source='mairui.hsstock.history' AND as_of_date BETWEEN ? AND ?""",
+                                  (market, code, price_start.isoformat(), b.isoformat())), "as_of_date")
+            by_day = stock.defaultdict(list)
+            for row in db.execute("""SELECT * FROM stock_capital WHERE market=? AND code=?
+                                   AND source='mairui.hsstock.financial.capital'""", (market, code)):
+                by_day[date.fromisoformat(row["as_of_date"])].append(row)
+            finance_rows = db.execute("SELECT * FROM stock_finance_fact WHERE market=? AND code=?", (market, code)).fetchall()
+            bonuses = stock._bonus_days(finance_rows)
+
+            chart = overview.chart(db, sid, begin, b, period=period, stock=True, focus=focus, listed=start, show_from=a, prices=prices)
+            vals = stock.valuations(db, sid, a, b, prices=prices, by_day=by_day, finance_rows=finance_rows, bonuses=bonuses)
+            plans = finance.dividend_plans(db, sid, rows=finance_rows)
+            div_sum = finance.dividend_summary(db, sid, a, b, plans=plans, prices=prices)
+            supps = stock.supplements(db, sid)
             return {"cached": bool(cached),
-                    "chart": overview.chart(db, sid, a, b, period=period, stock=True, focus=focus, listed=start),
-                    "valuations": stock.valuations(db, sid, a, b),
-                    "dividends": finance.dividends(db, sid),
-                    "trends": finance.trends(db, sid, quarter=quarter, annual=annual),
-                    "supplements": stock.supplements(db, sid)}
+                    "security": item,
+                    "chart": chart,
+                    "valuations": vals,
+                    "metrics": stock.metrics(db, sid, a, b, vals, plans, listed=start,
+                                             prices=prices, price_floor=price_start, by_day=by_day, bonuses=bonuses),
+                    "anchors": stock.anchors(db, sid, vals[-1].date if vals else None),
+                    "turnover_bars": stock.turnover_series(db, sid, begin, b, period=period, listed=start, show_from=a,
+                                                           prices=prices, by_day=by_day, bonuses=bonuses),
+                    "dividends": finance.dividends(db, sid, rows=finance_rows),
+                    "dividend_summary": div_sum,
+                    "trends": finance.trends(db, sid, quarter=quarter, annual=annual, industry=supps["industry"] or "", rows=finance_rows),
+                    "supplements": supps}
 
     def etf_detail(self, sid: str) -> dict:
         with read(self.root) as db:
@@ -248,8 +292,17 @@ class Services:
                 raise ValueError("请选择 ETF")
             rows = etf.series(db, sid, a, b)
             materials = etf.materials(db, sid)
-            return {"rows": rows, "totals": etf.totals(rows), "performance": etf.performance(rows),
-                    "institution": etf.institution(materials["holders"]), **materials}
+            pool_refs = [etf.EtfPoolRef(p.pool_id, p.name, p.is_home) for p in pools.pools_for_security(db, sid)]
+            pos_codes = [r["item"].split("/")[-1] for batch in materials["portfolio"].values()
+                         for r in batch if r["kind"] == "positions"]
+            holding_sids = catalog.sids_by_code(db, pos_codes, kind="stock")
+            flow_end = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].flow_yuan is not None), None)
+            totals_rows = rows[:flow_end + 1] if flow_end is not None else rows
+            return {"rows": rows, "totals": etf.totals(totals_rows), "performance": etf.performance(rows),
+                    "perf_ranges": etf.performance_ranges(rows),
+                    "institution": etf.institution(materials["holders"]),
+                    "summary": etf.summary(db, sid, rows, materials, pool_refs, holding_sids),
+                    **materials}
 
     def flows(self, pool_id: int | None = None) -> dict:
         with read(self.root) as db:

@@ -1,93 +1,256 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, useRead, type Model } from "./client";
-import { Plot } from "./Charts";
-import { FlowReadout, Institution, Totals } from "./EtfReadout";
 import { useJobs } from "./Jobs";
-import { Cards, Link, Notes, ReadState, ReportPeriod, Table, num, unit } from "./shared";
-import "../EtfQuery.css";
+import { Notes, ReadState } from "./shared";
+import { EtfChart } from "./EtfChart";
+import {
+  EtfHoldersSection, EtfHoldingsSection, EtfProfileSection, EtfTrackingSection,
+} from "./EtfSections";
+import { fmtNum, fmtPct, fmtShares, fmtYi, shortDate, toNum, tone } from "./lookupView";
 
-const profile: Record<string, string> = {
-  qc: "全称", jc: "简称", lx: "类型", pub: "成立日", gm: "规模", glr: "管理人", tgr: "托管人",
-  glfv: "管理费率", tgfl: "托管费率", bjjz: "比较基准", gzbd: "跟踪标的", ljfh: "累计分红",
-};
-const metrics: Record<string, string> = {
-  institution: "归并后机构占比", personal: "个人占比", total_shares: "总份额", personal_shares: "个人份额",
-  institution_shares: "归并后机构份额", feeder_shares: "联接基金份额", reported_institution: "报告机构占比",
-  reported_institution_shares: "报告机构份额", reported_feeder: "联接基金占比",
-};
-function Reports({groups, holders = false}: {groups: Record<string, Model["Report"][]>; holders?: boolean}) {
-  const [on, setOn] = useState("");
-  const periods = Object.keys(groups).sort().reverse();
-  const period = groups[on] ? on : periods[0];
-  if (!period) return <p className="subtitle">暂无已入库报告</p>;
-  const rows = groups[period];
-  return <>
-    <ReportPeriod periods={periods} selected={period} change={setOn}/>　<Link url={rows[0].disclosure_url}>报告原文</Link>
-    {holders ? <Table columns={["项目", "报告数值", "份额口径"]}>{rows.map(r =>
-      <tr key={r.item + r.metric}><td>{metrics[r.metric] ?? r.metric}</td><td>{unit(r.value, r.unit ?? "")}</td><td>{r.item}</td></tr>)}</Table> :
-      Object.entries({positions: "前十大重仓", assets: "资产配置", industries: "行业分布"}).map(([key, name]) => {
-        const batch = rows.filter(r => r.kind === key);
-        return <section key={key}><h2>{name}</h2>
-          <Table columns={["名称", "排名", "金额（元）", "占净资产"]}>
-            {[...new Set(batch.map(r => r.item))].map(item => {
-              const get = (metric: string) => batch.find(r => r.item === item && r.metric === metric);
-              return <tr key={item}><td><Link url={get("weight")?.disclosure_url}>{get("name")?.text_value ?? item}</Link></td>
-                <td>{get("rank")?.value}</td><td>{num(get("amount")?.value)}</td><td>{unit(get("weight")?.value, "%")}</td></tr>;
-            })}</Table></section>;
-      })}
-  </>;
-}
+const ANCHORS = [
+  ["etf-overview", "行情与申赎"],
+  ["etf-holdings", "投资组合"],
+  ["etf-tracking", "跟踪表现"],
+  ["etf-holders", "持有人与公告"],
+  ["etf-profile", "基金档案"],
+] as const;
 
-export default function Etf({sid}: {sid: string}) {
-  const {revision, run, sending} = useJobs();
-  const [tab, setTab] = useState("行情概览");
-  const [on, setOn] = useState("");
+export default function Etf({
+  security, starred, favReady, onToggleFav, onCachedChange, onOpenFlows, onJumpHolding,
+}: {
+  security: Model["Security"];
+  starred: boolean;
+  favReady: boolean;
+  onToggleFav: () => void;
+  onCachedChange?: (cached: boolean, hasReports: boolean) => void;
+  onOpenFlows: (poolId?: number) => void;
+  onJumpHolding: (stockSid: string, stockName: string, context: string) => void;
+}) {
+  const { sid } = security;
+  const { revision, run, sending } = useJobs();
+  const [activeAnchor, setActiveAnchor] = useState<string>(ANCHORS[0][0]);
+  const anchorLockUntilRef = useRef(0);
   const result = useRead("/api/etfs/{sid}", revision, sid);
   const data = result.data;
-  const rows = data?.rows ?? [];
-  const row = on ? rows.find(r => r.date === on) : rows.at(-1);
-  const performance = data?.performance;
-  const cached = data && (Object.keys(data.profile).length || rows.some(r => r.unit_nav != null || r.shares != null || r.close != null));
-  const quotes = [
-    ["场内收盘", num(row?.close, 3)], ["单位净值", num(row?.unit_nav, 4)], ["折溢价率", unit(row?.premium_pct, "%")],
-    ["成交额（元）", num(row?.amount_yuan)], ["规模估算（" + (row?.nav_currency ?? "—") + "）", num(row?.estimated_assets)],
-  ];
-  return <>
-    <div className="web-line">
-      <button className="web-primary" disabled={!data || sending} onClick={() => run(() => api.update(sid))}>{cached ? "更新数据" : "下载数据"}</button>
-      <button className="outline-button" disabled={sending} onClick={() => run(() => api.reports(sid))}>加载报告</button>
-    </div>
-    <ReadState result={result}/>
-    {data && <div className="eq-detail">
-      <div className="eq-quotes">{quotes.map(([name, value]) => <div className="eq-quote" key={name}><span>{name}</span><div><strong>{value}</strong></div></div>)}</div>
-      <div className="eq-tabrow"><div className="eq-tabs" role="tablist">
-        {["行情概览", "投资组合", "跟踪表现", "持有人与公告", "基金档案"].map(k => <button role="tab" aria-selected={tab === k}
-          key={k} onClick={() => setTab(k)}>{k}</button>)}</div><span className="subtitle">{row?.date}</span></div>
-      <section className="eq-card">
-        {tab === "行情概览" && <>
-          <div className="web-line"><h2>场内价格与净值</h2>
-            {on && <button className="outline-button" onClick={() => setOn("")}>回到最新</button>}</div>
-          {cached && <Plot dates={rows.map(r => r.date)} label="ETF 走势" selected={on} select={setOn} series={[
-            {name: "收盘", values: rows.map(r => r.close)}, {name: "单位净值", values: rows.map(r => r.unit_nav), color: "#bc8b36"},
-          ]}/>}
-          <FlowReadout row={row}/>
-          <h2>截至 {rows.at(-1)?.date} 的累计净申赎估算</h2><Totals member={data}/>
-          <Notes>场内价与净值使用同日数据。沪深 ETF 未披露币种时按人民币展示。</Notes>
-        </>}
-        {tab === "投资组合" && <Reports groups={data.portfolio}/>}
-        {tab === "跟踪表现" && <>
-          <Cards items={[["基金收益", unit(performance?.fund_pct, "%")], ["基准收益", unit(performance?.benchmark_pct, "%")],
-            ["收益差", unit(performance?.difference_pct, " 个百分点")], ["最大回撤", unit(performance?.max_drawdown_pct, "%")]]}/>
-          <p>{performance?.reason}</p><Notes>按同币种相邻单位净值估算，分红按除息日近似再投资。</Notes>
-        </>}
-        {tab === "持有人与公告" && <>
-          <Institution data={data.institution}/><Reports groups={data.holders} holders/>
-          <h2>公告</h2>{data.notices.map(n => <p key={n.disclosure_url + n.item}>{n.published_at}　
-            <Link url={n.disclosure_url}>{n.text_value}</Link></p>)}
-        </>}
-        {tab === "基金档案" && <dl className="eq-facts">{Object.entries(data.profile).map(([key, r]) =>
-          <div key={key}><dt>{profile[key] ?? key}</dt><dd>{r.text_value}</dd></div>)}</dl>}
-      </section>
-    </div>}
-  </>;
+  const summary = data?.summary;
+  const hasReports = Boolean(data && (Object.keys(data.portfolio).length || Object.keys(data.holders).length || data.notices.length));
+  const hasAnyContent = Boolean(summary && (summary.cached || hasReports));
+
+  useEffect(() => {
+    if (summary) onCachedChange?.(summary.cached, hasReports);
+  }, [summary?.cached, hasReports, onCachedChange]);
+
+  useEffect(() => {
+    if (!hasAnyContent) return;
+    let raf = 0;
+    const sync = () => {
+      raf = 0;
+      if (Date.now() < anchorLockUntilRef.current) return;
+      const items = ANCHORS
+        .map(([id]) => ({ id: id as string, el: document.getElementById(id) }))
+        .filter((x): x is { id: string; el: HTMLElement } => Boolean(x.el));
+      if (!items.length) return;
+      const cutoff = 92;
+      let chosen = items[0].id;
+      for (const { id, el } of items) {
+        if (el.getBoundingClientRect().top <= cutoff) chosen = id;
+      }
+      setActiveAnchor(chosen);
+    };
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(sync); };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [hasAnyContent, sid]);
+
+  const latestReportPeriod = data ? Object.keys(data.portfolio).sort().reverse()[0] : undefined;
+  const navCurrency = summary?.latest_nav_currency && summary.latest_nav_currency !== "CNY" ? summary.latest_nav_currency : null;
+
+  return (
+    <>
+      {/* 顶部身份 + 5 格 ETF 行情与规模指标带 */}
+      <div className="sq-identity-card">
+        <div className="sq-id-head">
+          <div className="sq-id-left">
+            <h2>{summary?.name ?? security.name}</h2>
+            <span className="sq-id-code">{sid}</span>
+            <span className="sq-pill accent">沪深ETF</span>
+            {(summary?.tracking_index ?? security.tracking_index) && (
+              <span className="sq-pill">跟踪 {summary?.tracking_index ?? security.tracking_index}</span>
+            )}
+            {summary?.pools.map(p => (
+              <button key={p.pool_id} type="button" className="sq-pill accent sq-pill-link"
+                onClick={() => onOpenFlows(p.pool_id)}
+                title={`前往大资金动向查看「${p.name}」`}>
+                {p.name} ↗
+              </button>
+            ))}
+            <button type="button" className="sq-fav-btn" disabled={!favReady} aria-pressed={starred} onClick={onToggleFav}>
+              <span aria-hidden="true">{starred ? "★ " : "☆ "}</span>{starred ? "取消自选" : "加入自选"}
+            </button>
+          </div>
+          <div className="sq-id-right numeric">
+            <span>上市 {(summary?.listed ?? security.listed) ?? "—"}</span>
+            {summary?.cached && (summary.staggered ? (
+              <span className="sq-stagger-tag">
+                盘后错峰：行情 {shortDate(summary.latest_price_date)} · 净值 {shortDate(summary.latest_nav_date)}
+                {summary.latest_shares_date && summary.latest_shares_date !== summary.latest_nav_date
+                  ? ` · 份额 ${shortDate(summary.latest_shares_date)}` : ""}
+              </span>
+            ) : summary.latest_price_date ? (
+              <span>· 截至 <time>{summary.latest_price_date}</time> 收盘</span>
+            ) : null)}
+          </div>
+        </div>
+
+        <div className="sq-kpi-strip etf-5 numeric">
+          <div className="sq-kpi-cell">
+            <div className="sq-kpi-label">
+              <span>场内收盘（元）</span>
+              <span>{shortDate(summary?.latest_price_date)}</span>
+            </div>
+            <div className="sq-kpi-main">
+              <strong className={`sq-kpi-val hero ${summary?.latest_close != null ? tone(summary.latest_change_pct) : ""}`}>
+                {fmtNum(summary?.latest_close, 3)}
+              </strong>
+              {summary?.latest_change_pct != null && (
+                <span className={`sq-kpi-delta ${tone(summary.latest_change_pct)}`}>{fmtPct(summary.latest_change_pct)}</span>
+              )}
+            </div>
+            <div className="sq-kpi-sub">
+              {summary?.latest_volume_shares != null ? <>量 <b>{fmtShares(summary.latest_volume_shares)}</b></> : (summary?.cached ? "—" : "尚未下载本地数据")}
+            </div>
+          </div>
+
+          <div className="sq-kpi-cell">
+            <div className="sq-kpi-label">
+              <span>单位净值（{navCurrency ?? "元"}）</span>
+              {summary?.staggered && <span className="sq-kpi-date-chip">{shortDate(summary.latest_nav_date)}</span>}
+            </div>
+            <div className="sq-kpi-main"><strong className="sq-kpi-val">{fmtNum(summary?.latest_unit_nav, 4)}</strong></div>
+            <div className="sq-kpi-sub">累计净值 <b>{fmtNum(summary?.latest_cumulative_nav, 4)}</b>{navCurrency ? ` ${navCurrency}` : ""}</div>
+          </div>
+
+          <div className="sq-kpi-cell">
+            <div className="sq-kpi-label">
+              <span>收盘折溢价率</span>
+              {summary?.staggered && <span className="sq-kpi-date-chip">{shortDate(summary.latest_nav_date)}</span>}
+            </div>
+            <div className="sq-kpi-main">
+              <strong className={`sq-kpi-val ${tone(summary?.latest_premium_pct)}`}>{fmtPct(summary?.latest_premium_pct)}</strong>
+            </div>
+            <div className="sq-kpi-sub">同日价净口径 · {summary?.latest_nav_currency === "CNY" || !summary?.latest_nav_currency ? "人民币" : summary.latest_nav_currency}</div>
+          </div>
+
+          <div className="sq-kpi-cell">
+            <div className="sq-kpi-label">
+              <span>当日成交额</span>
+              <span>{summary?.latest_amt_ratio_20 != null ? `20日均 ${toNum(summary.latest_amt_ratio_20)?.toFixed(1)}x` : ""}</span>
+            </div>
+            <div className="sq-kpi-main"><strong className="sq-kpi-val">{fmtYi(summary?.latest_amount_yuan)}</strong></div>
+            <div className="sq-kpi-sub">
+              {summary?.latest_ma20_amount_yuan != null ? <>20日均 <b>{fmtYi(summary.latest_ma20_amount_yuan, 1)}</b></> : (summary?.latest_close != null ? `收 ${fmtNum(summary.latest_close, 3)} 元` : "—")}
+            </div>
+          </div>
+
+          <div className="sq-kpi-cell">
+            <div className="sq-kpi-label">
+              <span>规模估算（{summary?.latest_nav_currency === "CNY" || !summary?.latest_nav_currency ? "人民币" : summary.latest_nav_currency}）</span>
+              {summary?.staggered && <span className="sq-kpi-date-chip">{shortDate(summary.latest_nav_date)}</span>}
+            </div>
+            <div className="sq-kpi-main"><strong className="sq-kpi-val">{fmtYi(summary?.latest_assets_yuan, 1)}</strong></div>
+            <div className="sq-kpi-sub">
+              {summary?.latest_assets_shares != null
+                ? <>日终份额 <b>{fmtShares(summary.latest_assets_shares)}</b></>
+                : summary?.latest_shares != null
+                  ? <>份额（{shortDate(summary.latest_shares_date)}）<b>{fmtShares(summary.latest_shares)}</b></>
+                  : <>日终份额 <b>—</b></>}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <ReadState result={result}/>
+
+      {data && summary && !summary.cached && (
+        <section className="sq-uncached-card">
+          <div className="sq-uncached-head">
+            <div>
+              <h3>尚未下载「{summary.name}」{hasAnyContent ? "场内行情、份额与净值" : "本地 ETF 资料"}</h3>
+              <p>{hasAnyContent
+                ? "已保存的资料可在下方直接查看。点击「下载数据」补齐缺项。"
+                : "单只 ETF 下载与观察池完全解耦，与「大资金动向」共用同一份日值表，不重复存储。"}</p>
+            </div>
+            <button type="button" className="sq-primary-btn" disabled={sending}
+              onClick={() => run(() => api.update(sid))}>下载数据</button>
+          </div>
+          <div className="sq-uncached-grid">
+            <div className="sq-uncached-box">
+              <label><input type="checkbox" checked disabled/>场内行情、日终份额与净值</label>
+              <p>自动计算折溢价率、规模估算与可比净申赎。</p>
+            </div>
+            <div className="sq-uncached-box">
+              <label><input type="checkbox" checked disabled/>基金档案（麦蕊 jj/jjgk）</label>
+              <p>定期报告 PDF 在下载后按需点击「加载报告」。</p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {data && summary && hasAnyContent && (
+        <>
+          <nav className="sq-anchor-nav" aria-label="页内研报板块定位">
+            <div className="sq-anchor-links">
+              {ANCHORS.map(([id, label]) => (
+                <a key={id} href={`#${id}`} className={activeAnchor === id ? "active" : ""}
+                  onClick={e => {
+                    e.preventDefault();
+                    anchorLockUntilRef.current = Date.now() + 950;
+                    setActiveAnchor(id);
+                    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}>{label}</a>
+              ))}
+            </div>
+            <div className="sq-anchor-meta numeric">
+              {hasReports ? `单页纵览 · 定期报告已载${latestReportPeriod ? `（截至 ${latestReportPeriod}）` : ""}` : "单页纵览 · 定期报告未加载（仅日值可用）"}
+            </div>
+          </nav>
+
+          <div className="sq-report-flow">
+            <EtfChart sid={sid} rows={data.rows} totals={data.totals} summary={summary}/>
+            <EtfHoldingsSection
+              portfolio={data.portfolio}
+              holdingSids={summary.holding_sids}
+              onLoadReports={() => run(() => api.reports(sid))}
+              sending={sending}
+              onJumpHolding={onJumpHolding}
+            />
+            <EtfTrackingSection perfRanges={data.perf_ranges}/>
+            <EtfHoldersSection
+              institution={data.institution}
+              holders={data.holders}
+              notices={data.notices}
+              noticeCategories={summary.notice_categories}
+              onLoadReports={() => run(() => api.reports(sid))}
+              sending={sending}
+            />
+            <EtfProfileSection sid={sid} profile={data.profile} summary={summary}/>
+          </div>
+        </>
+      )}
+
+      <Notes>
+        <h3>标的查询 · 单只 ETF 口径说明</h3>
+        <dl>
+          <dt>共源日值</dt><dd>与「大资金动向」共用同一份日值表；沪深挂牌 ETF 币种缺失时默认人民币。</dd>
+          <dt>错峰发布</dt><dd>盘后场内行情早于日终份额与净值到账时，顶部按各自最新有效日期独立标注，不清空前一日有效份额与申赎。</dd>
+          <dt>定期报告</dt><dd>仅在点击「加载报告」后才请求交易所公告并解析 PDF，持有人结构已按报告口径归并联接基金。</dd>
+          <dt>跟踪表现</dt><dd>按相邻同币种单位净值估算，折算与每份分红在生效日计入；缺同区间同币种基准时对应项留空。</dd>
+        </dl>
+      </Notes>
+    </>
+  );
 }

@@ -4,7 +4,7 @@ import json
 from collections import deque
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from itertools import groupby
 from sqlite3 import Connection, Row
 from typing import Literal
@@ -38,6 +38,9 @@ class Bar:
     amount_yuan: Decimal | None
     averages: dict[int, Decimal | None]
     inputs: tuple[Evidence, ...]
+    from_date: date
+    amount_averages: dict[int, Decimal | None]
+    volume_averages: dict[int, Decimal | None]
 
 
 @dataclass(frozen=True)
@@ -49,9 +52,7 @@ class Chart:
 
 @dataclass(frozen=True)
 class IndexBar(Bar):
-    from_date: date
-    amount_averages: dict[int, Decimal | None]
-    volume_averages: dict[int, Decimal | None]
+    pass
 
 
 @dataclass(frozen=True)
@@ -68,14 +69,28 @@ class IndexChart(Chart):
     day_change_pct: Decimal | None
 
 
-def _averages(window: deque[Decimal], value: Decimal | None) -> dict[int, Decimal | None]:
-    """含当前周期，缺一项只重置该项的连续窗口。"""
-    if value is None:
-        window.clear()
-    else:
-        window.append(value)
-    values = list(window)
-    return {n: sum(values[-n:]) / n if len(values) >= n else None for n in AVERAGES}
+class _RunningAverages:
+    """精确十进制 O(1) 滑动均线窗口，缺值或重置时清零，与逐段求和结果逐位一致。"""
+
+    def __init__(self):
+        self._prefix: list[Decimal] = [Decimal(0)]
+
+    def clear(self) -> None:
+        self._prefix = [Decimal(0)]
+
+    def push(self, value: Decimal | None, *, emit: bool = True) -> dict[int, Decimal | None]:
+        if value is None:
+            self._prefix = [Decimal(0)]
+            return {n: None for n in AVERAGES} if emit else {}
+        with localcontext() as ctx:
+            ctx.prec = 38
+            total = self._prefix[-1] + value
+            self._prefix.append(total)
+            if not emit:
+                return {}
+            count = len(self._prefix) - 1
+            diffs = {n: total - self._prefix[count - n] for n in AVERAGES if count >= n}
+        return {n: (diffs[n] / n if n in diffs else None) for n in AVERAGES}
 
 
 def _period_key(period: str):
@@ -113,7 +128,7 @@ def _valid_price(row: Row | None) -> bool:
 
 def chart(db: Connection, sid: str, first: date, last: date, *, period: str = "day",
           stock: bool = False, focus: date | None = None, listed: date | None = None,
-          show_from: date | None = None) -> Chart:
+          show_from: date | None = None, prices: dict[tuple[str], Row] | None = None) -> Chart:
     """先按完整交易日历分组，再裁显示范围。停牌跳过，缺失则整段均线重新计数。"""
     code, market = symbol(sid)
     if not stock:
@@ -123,18 +138,19 @@ def chart(db: Connection, sid: str, first: date, last: date, *, period: str = "d
     key = _period_key(period)
     begin = max(_begin(first, period), listed or FIRST, FIRST)
     visible = show_from or first
-    table = "stock_daily_price" if stock else "index_daily_price"
-    source = "mairui.hsstock.history" if stock else "mairui.hsindex.history"
-    rows = db.execute(f"""SELECT * FROM {table} WHERE market=? AND code=? AND source=?
-                          AND as_of_date BETWEEN ? AND ?""",
-                      (market, code, source, begin.isoformat(), last.isoformat()))
-    prices = latest(rows, "as_of_date")
+    if prices is None:
+        table = "stock_daily_price" if stock else "index_daily_price"
+        source = "mairui.hsstock.history" if stock else "mairui.hsindex.history"
+        rows = db.execute(f"""SELECT * FROM {table} WHERE market=? AND code=? AND source=?
+                              AND as_of_date BETWEEN ? AND ?""",
+                          (market, code, source, begin.isoformat(), last.isoformat()))
+        prices = latest(rows, "as_of_date")
     bars, missing = [], []
     paused = None
     previous = None
-    closes = deque(maxlen=max(AVERAGES))
-    amounts = deque(maxlen=max(AVERAGES))
-    volumes = deque(maxlen=max(AVERAGES))
+    closes = _RunningAverages()
+    amounts = _RunningAverages()
+    volumes = _RunningAverages()
     last_unit = None
     sessions = days(begin, last)
     if not stock:
@@ -166,8 +182,9 @@ def chart(db: Connection, sid: str, first: date, last: date, *, period: str = "d
         if not traded:
             continue
         end = date.fromisoformat(traded[-1]["as_of_date"])
+        emit = end >= visible
         close = Decimal(traded[-1]["close"])
-        sma = _averages(closes, close)
+        sma = closes.push(close, emit=emit)
         prev = decimal(traded[0], "previous_close") if stock else previous
         previous = close
         unit = "手" if stock else traded[0]["volume_unit"]
@@ -175,23 +192,23 @@ def chart(db: Connection, sid: str, first: date, last: date, *, period: str = "d
             unit = None
         volume = _total(traded, "volume_lots" if stock else "volume") if unit else None
         amount = _total(traded, "amount_yuan")
-        if not stock:
-            if last_unit != unit:
-                volumes.clear()
-            last_unit = unit
-            volume_ma = _averages(volumes, volume)
-            amount_ma = _averages(amounts, amount)
-        if end < visible:
+        if last_unit != unit:
+            volumes.clear()
+        last_unit = unit
+        volume_ma = volumes.push(volume, emit=emit)
+        amount_ma = amounts.push(amount, emit=emit)
+        if not emit:
             continue
         diff = close - prev if prev is not None else None
+        start_on = date.fromisoformat(traded[0]["as_of_date"])
         fields = (
             end, Decimal(traded[0]["open"]), max(Decimal(r["high"]) for r in traded),
             min(Decimal(r["low"]) for r in traded), close, prev, diff,
             diff * 100 / prev if prev else None, volume, unit, amount, sma, tuple(Evidence.of(r) for r in traded))
         if stock:
-            bars.append(Bar(*fields))
+            bars.append(Bar(*fields, start_on, amount_ma, volume_ma))
         else:
-            bars.append(IndexBar(*fields, date.fromisoformat(traded[0]["as_of_date"]), amount_ma, volume_ma))
+            bars.append(IndexBar(*fields, start_on, amount_ma, volume_ma))
     if stock:
         return Chart(bars, missing, paused)
 
@@ -239,14 +256,15 @@ class TurnoverBar:
 def turnover_bars(rows: list[Turnover], period: str, show_from: date) -> list[TurnoverBar]:
     """日历中每个交易日都有一行。周期内缺一市即留空，不拼凑周、月合计。"""
     key = _period_key(period)
-    window = deque(maxlen=max(AVERAGES))
+    window = _RunningAverages()
     result = []
     for _, group in groupby(rows, lambda row: key(row.date)):
         block = list(group)
         values = [row.total_yuan for row in block]
         amount = sum(values) if None not in values else None
-        averages = _averages(window, amount)
-        if block[-1].date >= show_from:
+        emit = block[-1].date >= show_from
+        averages = window.push(amount, emit=emit)
+        if emit:
             result.append(TurnoverBar(block[0].date, block[-1].date, amount, averages))
     return result
 

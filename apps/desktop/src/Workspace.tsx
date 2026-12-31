@@ -34,21 +34,19 @@ export function Workspace({ page, navigate, children }: { page: Page; navigate: 
   const [notes, setNotes] = useState<Page>();
   const [menu, setMenu] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const overview = page === "overview", stock = page === "stock-query", consolePage = page === "data-console";
+  const stock = page === "stock-query", consolePage = page === "data-console";
   const flows = page === "fund-flows";
   const heading = names[page], target = stock ? "sk-main" : consolePage ? "dc-main" : "main";
-  const Shell = stock || consolePage ? "div" : "main";
   const theme = dark ? "dark" : "light";
 
   useLayoutEffect(() => {
     document.body.dataset.page = page;
-    if (stock) document.body.dataset.sketch = "stock-query-v1";
-    else delete document.body.dataset.sketch;
+    delete document.body.dataset.sketch;
     document.title = heading + " · TheWolf";
     setNotes(undefined);
     setMenu(false);
     window.scrollTo(0, 0);
-  }, [page, heading, stock]);
+  }, [page, heading]);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("thewolf.theme", theme);
@@ -97,18 +95,10 @@ export function Workspace({ page, navigate, children }: { page: Page; navigate: 
     </aside>
     <button className="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabIndex={-1}
       onClick={() => { setMenu(false); trigger.current?.focus(); }}/>
-    <Shell className={stock ? "sk-shell" : consolePage ? "main dc-shell" : flows ? "main ov-main ff-main" : "main ov-main"}
-      id={Shell === "main" ? "main" : undefined} tabIndex={Shell === "main" ? -1 : undefined}>
-      {!overview && !flows && <header className={"topbar" + (stock ? " sk-topbar" : consolePage ? " dc-topbar" : "")}>
-        <div className="breadcrumbs">{navToggle}
-          <span>{consolePage ? "工作台" : "市场研究"}</span><span aria-hidden="true">/</span><strong>{heading}</strong>
-        </div>
-        <div className="top-actions">{jobPill}{stock && <div id="sk-top-action" style={{ display: "contents" }}/>}
-          {notesToggle}{themeToggle}
-        </div>
-      </header>}
+    <main className={stock ? "main sq-main" : consolePage ? "main dc-main" : flows ? "main ov-main ff-main" : "main ov-main"}
+      id={consolePage ? "dc-main" : "main"} tabIndex={-1}>
       {children}
-    </Shell>
+    </main>
   </display.Provider>;
 }
 

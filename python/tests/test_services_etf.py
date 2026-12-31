@@ -1,12 +1,12 @@
 """ETF 默认路径与按需报告相互独立，四只成员复用同一张日值表。"""
 
 import json
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 from pmi.services import etf
-from pmi.sources import disclosures
+from pmi.sources import disclosures, exchange
 from pmi.store import facts, jobs, read, write
 from pmi.store.originals import save_original
 
@@ -182,6 +182,56 @@ class Funds(Isolated):
         self.assertEqual(row.inputs["unit_nav"].source, "mairui.jj.lsjz")
         self.assertEqual(row.inputs["cumulative_nav"].source, "huatai_pb.nav")
 
+    def test_manager_nav_timeout_and_retry_fills_missing_day(self):
+        for sid, name, source in ((CORE, "华夏基金", "huaxia.nav"), (ETF, "华泰柏瑞基金", "huatai_pb.nav")):
+            with self.subTest(source=source):
+                self.responses["mairui.jj.jjgk"] = dict(glr=name)
+                self.responses["mairui.jj.lsjz"] = [dict(t=str(A), dwjz=2, ljjz=3)]
+                self.responses[source] = TimeoutError()
+                failed = self.app.update(sid)
+                summary = self.app.etf_detail(sid)["summary"]
+                self.assertEqual(summary.nav_errors, {str(B): "来源连接或读取超时"})
+                self.assertEqual(summary.nav_unpublished, [])
+
+                del self.responses["mairui.jj.lsjz"]
+                self.app.retry(failed.job_id)
+                filled = self.app.etf_detail(sid)["summary"]
+                self.assertEqual(filled.latest_nav_date, B)
+                self.assertEqual((filled.nav_errors, filled.nav_unpublished), ({}, []))
+
+    def test_empty_manager_result_does_not_hide_primary_nav_timeout(self):
+        self.responses["mairui.jj.jjgk"] = dict(glr="南方基金")
+        self.responses["mairui.jj.lsjz"] = TimeoutError()
+        self.responses["southern.nav"] = dict(code="ETS-5BP00000", data=dict(jjjzList=dict(
+            list=[], pageNum=1, pageSize=31, size=0, total=0, isLastPage=True, hasNextPage=False)))
+        failed = self.app.update(ETF)
+        summary = self.app.etf_detail(ETF)["summary"]
+        self.assertEqual(summary.nav_errors, {str(d): "来源连接或读取超时" for d in (A, B)})
+        self.assertEqual(summary.nav_unpublished, [])
+
+        self.responses["mairui.jj.lsjz"] = []
+        self.app.retry(failed.job_id)
+        empty = self.app.etf_detail(ETF)["summary"]
+        self.assertEqual(empty.nav_errors, {})
+        self.assertEqual(empty.nav_unpublished, [str(A), str(B)])
+
+    def test_nav_status_uses_latest_attempt_per_day_and_source(self):
+        with write(self.root) as db:
+            def record(source, scope, status, reason):
+                job = jobs.enqueue(db, kind=source, target=ETF, scope=json.dumps(scope))
+                jobs.start(db, job)
+                jobs.finish(db, job, status, reason=reason)
+
+            record("mairui.jj.lsjz", dict(start=str(A), end=str(C)), "failed", "超时")
+            record("mairui.jj.lsjz", dict(start=str(B), end=str(B)), "quota_paused", "额度不足")
+            record("harvest.nav", dict(date=str(A)), "failed", "超时")
+            record("harvest.nav", dict(date=str(B)), "incomplete", "补查未完成")
+            record("harvest.nav", dict(date=str(C)), "failed", "旧错误")
+            record("harvest.nav", dict(date=str(C)), "not_published", "未发布")
+            errors, unpublished = etf._nav_statuses(db, ETF, [A, B, C])
+        self.assertEqual(errors, {str(A): "超时", str(B): "额度不足；补查未完成", str(C): "超时"})
+        self.assertEqual(unpublished, [])
+
     def test_retry_reuses_manager_values_after_restart_without_charging_again(self):
         self.responses["mairui.jj.jjgk"] = dict(glr="华泰柏瑞基金")
         self.responses["mairui.jj.lsjz"] = TimeoutError()
@@ -355,3 +405,113 @@ class Funds(Isolated):
         self.calls.clear()
         self.app.update(sid)
         self.assertFalse(self.calls)
+
+    def test_etf_summary_pools_staggered_perf_curves_and_notice_categories(self):
+        self.app.update_catalog("etf")
+        self.calls.clear()
+        self.responses["mairui.jj.lsjz"] = [
+            dict(t=str(A), dwjz="2.0000", ljjz="2.2000"),
+            dict(t=str(B), dwjz="2.1000", ljjz="2.3000"),
+        ]
+        self.assertEqual(self.app.update(CORE).status, "succeeded")
+        detail = self.app.etf_detail(CORE)
+        s = detail["summary"]
+        self.assertTrue(s.cached)
+        self.assertFalse(s.staggered)
+        self.assertTrue(any(p.is_home for p in s.pools))
+        self.assertEqual(s.latest_unit_nav, Decimal("2.1000"))
+        self.assertEqual(detail["perf_ranges"]["all"].performance.fund_pct, Decimal("5"))
+        self.assertEqual(len(detail["perf_ranges"]["all"].points), 2)
+        self.assertEqual(detail["perf_ranges"]["all"].points[-1].return_pct, Decimal("5"))
+
+        # 模拟盘后错峰：新增 C 日场内价而无 C 日净值/份额
+        with write(self.root) as db:
+            orig = save_original(db, source="sse.yunhq", fetched_at=self.at, body=b"staggered")
+            facts.append(db, facts.FactKey("SH", C, CORE[:6], "price"),
+                         facts.EtfDaily(open=Decimal("2.12"), high=Decimal("2.15"), low=Decimal("2.10"),
+                                        close=Decimal("2.14"), volume_shares=Decimal("100"), amount_yuan=Decimal("214")),
+                         original=orig, published_at=C)
+        self.at += timedelta(days=1)
+        stag = self.app.etf_detail(CORE)["summary"]
+        self.assertTrue(stag.staggered)
+        self.assertEqual(stag.latest_price_date, C)
+        self.assertEqual(stag.latest_nav_date, B)
+        self.assertEqual(stag.latest_flow_date, B)
+        self.assertIsNotNone(stag.latest_change_pct)
+
+        # B2 & B3：已有历史有效申赎（B日），C日出现反向跳变时 latest_reason 不得被吞没，且规模份额与申赎份额按各自日期分离
+        with write(self.root) as db:
+            orig = save_original(db, source="mairui.jj.lsjz", fetched_at=self.at, body=b"revjump")
+            facts.append(db, facts.FactKey("SH", C, CORE[:6], "nav"),
+                         facts.EtfDaily(unit_nav=Decimal("1.0500"), cumulative_nav=Decimal("2.3000"), currency="CNY"),
+                         original=orig, published_at=C)
+            facts.append(db, facts.FactKey("SH", C, CORE[:6], "shares"),
+                         facts.EtfDaily(total_shares=Decimal("240000")), original=orig, published_at=C)
+        rev = self.app.etf_detail(CORE)["summary"]
+        self.assertEqual(rev.latest_flow_date, B)
+        self.assertEqual(rev.latest_nav_date, C)
+        self.assertIsNotNone(rev.latest_reason)
+        self.assertIn("跳变", rev.latest_reason)
+        self.assertEqual(rev.latest_assets_shares, Decimal("240000"))
+        self.assertEqual(rev.latest_flow_shares, Decimal("120000"))
+        self.assertEqual(rev.latest_raw_diff, Decimal("120000"))
+        self.assertIsNone(rev.latest_change_pct)
+
+        # B4：存在真实缺日（缺 2024-01-05，仅有 2024-01-08）时详情与目录列表均不跨缺日计算日涨跌幅
+        gap_day = date(2024, 1, 8)
+        self.at = self.at.replace(year=2024, month=1, day=8)
+        with write(self.root) as db:
+            orig = save_original(db, source="sse.yunhq", fetched_at=self.at, body=b"gapday")
+            facts.append(db, facts.FactKey("SH", gap_day, CORE[:6], "price"),
+                         facts.EtfDaily(open=Decimal("1.10"), high=Decimal("1.12"), low=Decimal("1.08"),
+                                        close=Decimal("1.11"), volume_shares=Decimal("100"), amount_yuan=Decimal("111")),
+                         original=orig, published_at=gap_day)
+        gapped = self.app.etf_detail(CORE)["summary"]
+        self.assertEqual(gapped.latest_price_date, gap_day)
+        self.assertIsNone(gapped.latest_change_pct)
+
+    def test_confirmed_split_blanks_change_pct_everywhere_and_nav_error_vs_unpublished(self):
+        # 1. 已核实 1 拆 2 折算日，详情、搜索、自选、最近浏览均不得将份额拆分误报为暴跌 -50%
+        self.responses["sse.yunhq"] = lambda req: dict(
+            code=req.target[:6], begin=0, end=2, total=2,
+            kline=[[str(A), 2, 2, 2, 2, 100, 200], [str(B), 1, 1, 1, 1, 200, 200]],
+        )
+        self.responses["mairui.jj.lsjz"] = [
+            dict(jzrq=str(A), dwjz="2.0000", ljjz="2.0000"),
+            dict(jzrq=str(B), dwjz="1.0000", ljjz="2.0000"),
+        ]
+        self.responses["sse.JJGM_SEARCH_L"] = lambda req: dict(
+            sqlId=exchange.SCALE,
+            result=[dict(SEC_CODE=CORE[:6], TOT_VOL="10" if req.params["date"] == str(A) else "20",
+                         STAT_DATE=req.params["date"])])
+        self.assertEqual(self.app.update(CORE).status, "succeeded")
+        self.responses["sh.notices"] = index([notice(CORE, "基金份额折算结果公告")])
+        self.responses["sh.etf.conversion"] = b"%PDF-synthetic"
+        page = MagicMock()
+        page.extract_text.return_value = "交易代码：510050，折算基准日为2024年1月3日，折算比例为2.00。"
+        with patch("pmi.sources.disclosures.pdfplumber.open") as pdf:
+            pdf.return_value.__enter__.return_value.pages = [page]
+            self.assertEqual(self.app.load_reports(CORE).status, "succeeded")
+        self.app.favorite(CORE, True)
+        self.app.visit(CORE)
+        self.assertIsNone(self.app.etf_detail(CORE)["summary"].latest_change_pct)
+        self.assertIsNone(next(x for x in self.app.search(CORE[:6]) if x.sid == CORE).change_pct)
+        self.assertIsNone(next(x for x in self.app.watchlist("favorites") if x.sid == CORE).change_pct)
+        self.assertIsNone(next(x for x in self.app.watchlist("recent") if x.sid == CORE).change_pct)
+
+        # 2. 净值接口超时失败 vs 净值空响应（未发布）：严格区分，绝不把超时误标为「净值未发布」
+        self.responses["mairui.jj.lsjz"] = TimeoutError()
+        failed_nav = self.app.update(ETF)
+        self.assertEqual(failed_nav.status, "partial")
+        err_sum = self.app.etf_detail(ETF)["summary"]
+        self.assertIn(str(B), err_sum.nav_errors)
+        self.assertIn("超时", err_sum.nav_errors[str(B)])
+        self.assertNotIn(str(B), err_sum.nav_unpublished)
+
+        self.responses["mairui.jj.lsjz"] = []
+        self.app.retry(failed_nav.job_id)
+        unpub_sum = self.app.etf_detail(ETF)["summary"]
+        self.assertNotIn(str(B), unpub_sum.nav_errors)
+        self.assertIn(str(B), unpub_sum.nav_unpublished)
+        listed_item = next(x for x in self.app.search(CORE[:6]) if x.sid == CORE)
+        self.assertIsNone(listed_item.change_pct)

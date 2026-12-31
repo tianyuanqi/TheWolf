@@ -110,21 +110,27 @@ source("stock-job","stock-query/download","单只下载与更新","本机服务"
   "202 表示已受理。按记录号查看最终状态及各分项，失败可重试。",
   [["id","记录号","job_id",12,""],["total","计划分项","total",4,"项"],["state","状态","status","queued",""]]);
 source("mairui-stock","stock-query/stock-chart","沪深不复权行情","麦蕊","R4a–b","hsstock/history",
-  "stock_daily_price",["sourcePrice","r3Chart","webStock"],"日线以完整交易日为准，保留窗口内缺日。",
-  "停牌 sf=1 不造 K 线。涨跌额使用来源前收 pc，缺时取 preclose。周月取首开、最高、最低、末收。",
+  "stock_daily_price",["sourcePrice","r3Chart","stockMetrics","webStock","webStockChart"],"日线以完整交易日为准，保留窗口内缺日，并预读 250 日支持均线与近 1 年水位。",
+  "停牌 sf=1 不造 K 线，近 5/20/60 日与 20 日均额/换手跳过已核实停牌日、遇到真实缺日留空。涨跌额使用来源前收 pc，缺时取 preclose。",
   [["close","收盘","c","12.00","元/股"],["pc","前收","pc","11.80","元/股"],["open","开盘","o","11.90","元/股"],
    ["high","最高","h","12.50","元/股"],["low","最低","l","11.70","元/股"],["volume","成交量","v","30000","手"],
    ["amount","成交额","a","36000000","元"],["sf","停牌标记","sf",0,""]],["stock-query/market-cap","stock-query/valuation"]);
+source("stock-anchors","stock-query/stock-chart","个股单股锚点","本机服务","","PUT /api/stocks/{sid}/anchors",
+  "user_prefs · stock_daily_price",["stockAnchors","webStock","webStockChart"],
+  "按证券身份独立保存起点与高点日期于 user_prefs['stock_anchors']，不跨股票同步。",
+  "读取与保存均按该股自身最新有效日收盘计算距起点/高点涨跌幅；若锚点落在停牌日、缺日或晚于最新日则保留日期、涨跌幅留空。",
+  [["low","起点日期","anchors.low_date","2026-10-09",""],["high","高点日期","anchors.high_date","2026-12-01",""],
+   ["lowClose","起点收盘","anchors.low_close","10.00","元/股"],["highClose","高点收盘","anchors.high_close","13.50","元/股"]]);
 source("capital","stock-query/market-cap","股本变动","麦蕊","R5b","hsstock/financial/capital",
-  "stock_capital",["sourceCapital","r3Capital","r3Valuation"],
+  "stock_capital",["sourceCapital","r3Capital","r3Valuation","stockMetrics","stockTurnover"],
   "保留窗口前基准。只取生效日不晚于交易日的最近变动，按公告版本查证。",
-  "股本单位为股。披露日和生效日分开保存。同日或晚公告标注事后确认，不能直接用于严格回测。",
-  [["shares","总股本","zgb","100000000","股"],["effective","生效日","bdrq","2026-12-01",""],
-   ["published","披露日","plrq","2026-12-02",""]],["stock-query/valuation"]);
+  "总股本与流通 A 股单位均为股。披露日和生效日分开保存；缺流通 A 股时流通市值与流通换手留空。",
+  [["shares","总股本","zgb","100000000","股"],["tradable","流通 A 股","ysltag","80000000","股"],
+   ["effective","生效日","bdrq","2026-12-01",""],["published","披露日","plrq","2026-12-02",""]],["stock-query/valuation"]);
 source("business","stock-query/business","经营分析","同花顺 / 东财 F10","R18a","同花顺经营分析 · 东财主营构成按需补缺",
-  "stock_supplement",["sourceBusiness","stockSupplement"],"按报告期和产品、行业、地区分别读取。",
-  "按字段标明的单位换算，分项占比优先保留来源值。不同维度不能相加。",
-  [["sales","产品收入","MAIN_BUSINESS_INCOME","8600000","元"],["share","收入占比","MBI_RATIO","43.00","%"]]);
+  "stock_supplement",["sourceBusiness","stockSupplement"],"按报告期和产品、行业、地区分别读取。核对原件时沿用入库日期规则，20240630 与 2024-06-30 视为同一期。",
+  "按字段标明的单位换算，同花顺 account 与东财 MBI_RATIO 原始占比均为小数，乘 100 转为百分数；抵销/抵消行不输出占比，不同维度不能相加。",
+  [["sales","产品收入","MAIN_BUSINESS_INCOME","8600000","元"],["share","收入占比","MBI_RATIO","0.43",""]]);
 const peerFields = [
   ["market_value","同行市值",1250000000,"元"],["change_rate_5_days","五日涨跌幅",2.1,"%"],
   ["pe_ttm","同行市盈率",17.5,"倍"],["operating_income_total","同行营业总收入",310000000,"元"],
@@ -142,12 +148,14 @@ const financialFields = [
 ];
 source("finance","stock-query/finance","财务四表与分红","麦蕊","P4",
   "hsstock/financial/{income,pershareindex,cashflow,balance} · hscp/jnfh","stock_finance_fact",
-  ["sourceFinance","sourceDividends","r3Finance","r3Valuation"],
-  "财务选项按报告期取数据。示例采用同一已公开年报，单季另取同年三季报。",
-  "按指标保留单位和披露时点。仅有日期的财报在披露日收盘后可见，估值不得借用未来版本。",
+  ["sourceFinance","sourceDividends","r3Finance","dividendSummary","r3Valuation"],
+  "财务选项按报告期取数据，同时拉取近年分红。示例采用同一已公开年报，单季另取同年三季报。",
+  "按指标保留单位和披露时点。仅有日期的财报在披露日收盘后可见；逐日股息率仅计已实施税前现金分红，按报告期槽位 15 个月滚动并对已实施送转做摊薄折算。",
   [...financialFields,["sales","营业收入","yysr",790000000,"元"],["cost","营业成本","yycb",480000000,"元"],
    ["profit","净利润","jlr",83000000,"元"],["equity","合并归母权益","gsmgdqsyhj",960000000,"元"],
-   ["q3","三季度累计收入","前三季 yyzsr",580000000,"元"],["prior","上年收入","上年 yyzsr",700000000,"元"]],
+   ["q3","三季度累计收入","前三季 yyzsr",580000000,"元"],["prior","上年收入","上年 yyzsr",700000000,"元"],
+   ["send","每10股税前派现","send","3.60","元/10股","仅统计已实施派现，不含预案。"],
+   ["bonus","每10股送转","give + change","2.0","股/10股","已实施送转在除权日及之后按 1/(1+(送+转)/10) 折算历史派现。"]],
   ["stock-query/valuation"]);
 source("filings","stock-query/finance","财报披露索引","沪深交易所","R6c / R7c","交易所公告索引",
   "stock_finance_fact",["sourceNotices","r4Notices","r3Finance"],"财务资料补充正式披露链接，不扫描股票 PDF。",
@@ -162,7 +170,7 @@ source("etf-quotes","stock-query/etf-quotes","场内交易","沪深交易所","R
    ["amount","成交额","kline[][6]","630000","元"]],["fund-flows/member","overview/refresh"]);
 source("etf-nav","stock-query/etf-quotes","单位与累计净值","麦蕊 / 管理人","R21c / R9b",
   "jj/lsjz · 华夏、华泰柏瑞、南方、嘉实按需补缺","etf_daily_fact",["sourceNav","sourceManagers","sourceManagerTables","r3Daily"],
-  "按净值归属日优先取麦蕊。可支持的管理人只补缺失的净值，复用已核实结果。",
+  "按净值归属日优先取麦蕊，管理人只补缺项。单位净值仍缺时，各来源分别取覆盖该日的最新任务。失败原因按麦蕊优先去重展示，无失败且有来源返回未发布时才标为未发布。",
   "单位、累计两列独立选择，检查币种。未披露币种时计算默认人民币，原记录保留缺失。",
   [["unit","单位净值","dwjz","1.2500","元/份"],["cumulative","累计净值","ljjz","1.4800","元/份"],
    ["prior","前期净值","上个交易日 dwjz","1.2400","元/份"],["date","归属日","jzrq","2026-12-14",""]],
@@ -199,8 +207,8 @@ source("etf-holders","stock-query/etf-holders","持有人与公告","沪深交�
    ["period","报告期末","as_of_date","2026-06-30",""],["published","公告日","published_at","2026-08-28",""]],
   ["fund-flows/institution"]);
 source("etf-return","stock-query/etf-return","区间表现","本机服务","R21c / R21h","GET /api/etfs/{sid}",
-  "etf_daily_fact",["r3Performance","r3Daily","webFund"],
-  "裁去首尾无净值的日期，按相邻交易日连续同币种净值计算。示例区间为两个交易日。",
+  "etf_daily_fact",["r3Performance","etfPerfRanges","etfSummary","r3Daily","webFund","webEtfSections"],
+  "裁去首尾无净值的日期，按相邻交易日连续同币种净值输出近 3 月、6 月、1 年与全部区间累计曲线与水下回撤。示例区间为两个交易日。",
   "折算与分红按生效区间使用。当前详情未传入基准行情，基准和收益差留空。",
   [["dividend","本例无分红","dividend 或 0",0,"元/份"],["reason","基准缺项","performance.reason","缺同区间同币种基准",""]]);
 source("pool-flow","fund-flows/flow","观察池汇总","本机服务","R9a–b / R11","GET /api/flows?pool_id=1",
@@ -303,11 +311,12 @@ consoleGuide("history","日常更新和历史补缺",{
 });
 consoleGuide("runs","更新记录、取消与重试",{
   see:["preview","history","quota"],
-  calls:[example("record","更新记录","GET /api/updates\nGET /api/updates/{job_id}\nGET /api/updates/{job_id}/details",
-      '[{"job_id":12,"status":"partial","completed":{{done}},"total":{{count}},"sent_requests":{{used}},"reason":"来源连接或读取超时","retryable":{{retry}}}]',
-      "四页页头与控制台共用任务记录。弹窗和记录列表按需加载分项详情。",["webTasks","webPill","webJobDialog","webConsole","r3Retry"]),
-    example("cancel","取消单笔任务","POST /api/updates/12/cancel",'{"job_id":12,"status":"cancelled","reason":"用户手动取消","retryable":true}',"排队时立即取消。运行中先返回 cancelling，当前请求保存后才能重试。",["webTasks","webConsole","r4Cancel"]),
-    example("retry","重试原范围","POST /api/updates/12/retry",'{"job_id":12,"status":"queued"}',"只续未完成项。",["webClient","r3Retry"])],
+  calls:[example("record","检索更新记录","GET /api/updates?q=000012&status=attention\nGET /api/updates/{job_id}\nGET /api/updates/{job_id}/details",
+      '[{"job_id":12,"title":"批量日常更新 · 2 只标的","status":"partial","completed":{{done}},"total":{{count}},"sent_requests":{{used}},"matched_targets":["000012.SZ"],"reason":"来源连接或读取超时","retryable":{{retry}}}]',
+      "支持按股票/ETF 代码、简称、拼音、任务号与状态检索，批量任务自动返回命中的标的列表并在展开时高亮定位。",["webTasks","webPill","webJobDialog","webConsole","webConsoleRecords","r6ConsoleRecords"]),
+    example("cancel","取消单笔任务","POST /api/updates/12/cancel",'{"job_id":12,"status":"cancelled","reason":"用户手动取消","retryable":true}',"排队时立即取消。运行中先返回 cancelling，当前请求保存后才能重试。",["webTasks","webConsoleRecords","r4Cancel"]),
+    example("retry","重试原范围","POST /api/updates/12/retry",'{"job_id":12,"status":"queued"}',"只续未完成项并绕过失败缓存。",["webClient","r3Retry"]),
+    example("remove","安全删除日志","DELETE /api/updates/12\nPOST /api/updates/delete",'{"deleted_ids":[12],"skipped_active_ids":[]}',"仅删除已结束日志，保护进行中任务，保留缓存事实、额度账本与增量检查点。",["webConsoleRecords","webConsoleDialogs","r6ConsoleDelete"])],
   fields:[
     column("done","已完成","completed",2,"项","record","run","已补入或无新增。"),
     column("used","整单实发","sent_requests",3,"次","record","run","包括失败重试。"),
@@ -315,6 +324,8 @@ consoleGuide("runs","更新记录、取消与重试",{
     column("retry","允许重试","retryable","true","","record","run","原单保留失败原因。")
   ],stores:[consoleRunRecord],
   policy:[["轮询","受理后只读任务状态。读取失败时点“重读进度”，不会重发更新。"],
+    ["检索","支持按股票/ETF 代码、简称、拼音、任务号与原因穿透检索批量任务子项。"],
+    ["删除","仅删除已结束任务日志，进行中任务不可删除；不删本地业务事实与今日额度，并保留公告/股本/起点等增量检查点。"],
     ["完成","已补入或无新增时自动收起胶囊，底部轻提示约 3.5 秒后消失。"],
     ["提醒","尚未发布、仅因未发布而部分完成、已取消显示中性提醒。明确异常显示琥珀色。点开可查原因，关闭提醒保留记录。"],
     ["取消","只有点击取消才停止指定任务，保留进度、数据与实发次数。"],["回执不明","在更新记录查原单，不自动重发。"],

@@ -1057,6 +1057,55 @@
         }
       }
     },
+    "/api/stocks/{sid}/anchors": {
+      "put": {
+        "summary": "Save Stock Anchors",
+        "operationId": "save_stock_anchors_api_stocks__sid__anchors_put",
+        "parameters": [
+          {
+            "name": "sid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StockAnchorInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockAnchors"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
     "/api/etfs/{sid}": {
       "get": {
         "summary": "Fund",
@@ -1436,48 +1485,18 @@
       }
     },
     "/api/updates": {
-      "get": {
-        "summary": "Records",
-        "operationId": "records_api_updates_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Receipt"
-                  },
-                  "type": "array",
-                  "title": "Response Records Api Updates Get"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "description": "Client Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RequestError"
-                }
-              }
-            }
-          }
-        }
-      },
       "post": {
         "summary": "Execute",
         "operationId": "execute_api_updates_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Confirm"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "202": {
@@ -1486,6 +1505,118 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "get": {
+        "summary": "Records",
+        "operationId": "records_api_updates_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "attention",
+                    "queued",
+                    "running",
+                    "cancelling",
+                    "succeeded",
+                    "no_change",
+                    "partial",
+                    "failed",
+                    "quota_paused",
+                    "not_published",
+                    "incomplete",
+                    "cancelled",
+                    "unconfirmed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UpdateRecord"
+                  },
+                  "title": "Response Records Api Updates Get"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      }
+    },
+    "/api/updates/delete": {
+      "post": {
+        "summary": "Delete Records",
+        "operationId": "delete_records_api_updates_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteJobsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResult"
                 }
               }
             }
@@ -1525,6 +1656,43 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestError"
+                }
+              }
+            },
+            "description": "Client Error"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Record",
+        "operationId": "delete_record_api_updates__job_id__delete",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResult"
                 }
               }
             }
@@ -1913,6 +2081,41 @@
             },
             "type": "array",
             "title": "Inputs"
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "amount_averages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Amount Averages"
+          },
+          "volume_averages": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Volume Averages"
           }
         },
         "type": "object",
@@ -1929,7 +2132,10 @@
           "volume_unit",
           "amount_yuan",
           "averages",
-          "inputs"
+          "inputs",
+          "from_date",
+          "amount_averages",
+          "volume_averages"
         ],
         "title": "Bar"
       },
@@ -2074,6 +2280,18 @@
                 "type": "null"
               }
             ]
+          },
+          "tradable_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tradable Shares"
           }
         },
         "type": "object",
@@ -2467,6 +2685,50 @@
         ],
         "title": "DailyClose"
       },
+      "DeleteJobsInput": {
+        "properties": {
+          "job_ids": {
+            "items": {
+              "type": "integer",
+              "maximum": 9223372036854776000,
+              "minimum": 1
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Job Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job_ids"
+        ],
+        "title": "DeleteJobsInput"
+      },
+      "DeleteResult": {
+        "properties": {
+          "deleted_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Deleted Ids"
+          },
+          "skipped_active_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Skipped Active Ids",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted_ids"
+        ],
+        "title": "DeleteResult"
+      },
       "DeletedEvent": {
         "properties": {
           "deleted": {
@@ -2583,6 +2845,257 @@
         ],
         "title": "Dividend"
       },
+      "DividendPlan": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "as_of_date": {
+            "type": "string",
+            "format": "date",
+            "title": "As Of Date"
+          },
+          "period_label": {
+            "type": "string",
+            "title": "Period Label"
+          },
+          "send_per_10": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Send Per 10"
+          },
+          "give_per_10": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Give Per 10"
+          },
+          "change_per_10": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Per 10"
+          },
+          "reg_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reg Date"
+          },
+          "ex_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ex Date"
+          },
+          "list_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Date"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "implemented": {
+            "type": "boolean",
+            "title": "Implemented"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "disclosure_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disclosure Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "as_of_date",
+          "period_label",
+          "send_per_10",
+          "give_per_10",
+          "change_per_10",
+          "reg_date",
+          "ex_date",
+          "list_date",
+          "status",
+          "implemented",
+          "published_at",
+          "disclosure_url"
+        ],
+        "title": "DividendPlan"
+      },
+      "DividendSummary": {
+        "properties": {
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/DividendPlan"
+            },
+            "type": "array",
+            "title": "Plans"
+          },
+          "yield_series": {
+            "items": {
+              "$ref": "#/components/schemas/DividendYieldPoint"
+            },
+            "type": "array",
+            "title": "Yield Series"
+          },
+          "latest_yield_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Yield Pct"
+          },
+          "latest_rolling_send_per_10": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Rolling Send Per 10"
+          },
+          "latest_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plans",
+          "yield_series",
+          "latest_yield_pct",
+          "latest_rolling_send_per_10",
+          "latest_date"
+        ],
+        "title": "DividendSummary"
+      },
+      "DividendYieldPoint": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "close": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Close"
+          },
+          "rolling_send_per_10": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Rolling Send Per 10"
+          },
+          "yield_pct": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Yield Pct"
+          },
+          "ex_events": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ex Events",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "close",
+          "rolling_send_per_10",
+          "yield_pct"
+        ],
+        "title": "DividendYieldPoint"
+      },
       "Estimate": {
         "properties": {
           "count": {
@@ -2643,6 +3156,26 @@
         ],
         "title": "Estimate"
       },
+      "EtfConversion": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "ratio": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Ratio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "ratio"
+        ],
+        "title": "EtfConversion"
+      },
       "EtfDetail": {
         "properties": {
           "rows": {
@@ -2671,6 +3204,16 @@
           },
           "performance": {
             "$ref": "#/components/schemas/Performance"
+          },
+          "perf_ranges": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PerformanceRange"
+            },
+            "type": "object",
+            "title": "Perf Ranges"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/EtfSummary"
           },
           "profile": {
             "additionalProperties": {
@@ -2713,12 +3256,445 @@
           "totals",
           "institution",
           "performance",
+          "perf_ranges",
+          "summary",
           "profile",
           "notices",
           "portfolio",
           "holders"
         ],
         "title": "EtfDetail"
+      },
+      "EtfPoolRef": {
+        "properties": {
+          "pool_id": {
+            "type": "integer",
+            "title": "Pool Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "is_home": {
+            "type": "boolean",
+            "title": "Is Home"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pool_id",
+          "name",
+          "is_home"
+        ],
+        "title": "EtfPoolRef"
+      },
+      "EtfSummary": {
+        "properties": {
+          "cached": {
+            "type": "boolean",
+            "title": "Cached"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "short_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Name"
+          },
+          "tracking_index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracking Index"
+          },
+          "listed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed"
+          },
+          "latest_price_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Price Date"
+          },
+          "latest_nav_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Nav Date"
+          },
+          "latest_shares_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Shares Date"
+          },
+          "latest_flow_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Flow Date"
+          },
+          "staggered": {
+            "type": "boolean",
+            "title": "Staggered"
+          },
+          "latest_close": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Close"
+          },
+          "latest_change_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Change Pct"
+          },
+          "latest_volume_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Volume Shares"
+          },
+          "latest_amount_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Amount Yuan"
+          },
+          "latest_amt_ratio_20": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Amt Ratio 20"
+          },
+          "latest_ma20_amount_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Ma20 Amount Yuan"
+          },
+          "latest_unit_nav": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Unit Nav"
+          },
+          "latest_cumulative_nav": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Cumulative Nav"
+          },
+          "latest_premium_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Premium Pct"
+          },
+          "latest_assets_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Assets Yuan"
+          },
+          "latest_assets_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Assets Shares"
+          },
+          "latest_nav_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Nav Currency"
+          },
+          "latest_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Shares"
+          },
+          "latest_flow_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Flow Shares"
+          },
+          "latest_raw_diff": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Raw Diff"
+          },
+          "latest_comp_diff": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Comp Diff"
+          },
+          "latest_flow_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Flow Yuan"
+          },
+          "latest_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Reason"
+          },
+          "amount_ma20": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Amount Ma20"
+          },
+          "pools": {
+            "items": {
+              "$ref": "#/components/schemas/EtfPoolRef"
+            },
+            "type": "array",
+            "title": "Pools"
+          },
+          "holding_sids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Holding Sids"
+          },
+          "notice_categories": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Notice Categories"
+          },
+          "conversions": {
+            "items": {
+              "$ref": "#/components/schemas/EtfConversion"
+            },
+            "type": "array",
+            "title": "Conversions"
+          },
+          "nav_errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Nav Errors"
+          },
+          "nav_unpublished": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Nav Unpublished"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cached",
+          "name",
+          "short_name",
+          "tracking_index",
+          "listed",
+          "latest_price_date",
+          "latest_nav_date",
+          "latest_shares_date",
+          "latest_flow_date",
+          "staggered",
+          "latest_close",
+          "latest_change_pct",
+          "latest_volume_shares",
+          "latest_amount_yuan",
+          "latest_amt_ratio_20",
+          "latest_ma20_amount_yuan",
+          "latest_unit_nav",
+          "latest_cumulative_nav",
+          "latest_premium_pct",
+          "latest_assets_yuan",
+          "latest_assets_shares",
+          "latest_nav_currency",
+          "latest_shares",
+          "latest_flow_shares",
+          "latest_raw_diff",
+          "latest_comp_diff",
+          "latest_flow_yuan",
+          "latest_reason",
+          "amount_ma20",
+          "pools",
+          "holding_sids",
+          "notice_categories",
+          "conversions",
+          "nav_errors",
+          "nav_unpublished"
+        ],
+        "title": "EtfSummary"
       },
       "EventEdit": {
         "properties": {
@@ -4080,6 +5056,17 @@
             "type": "string",
             "title": "Target"
           },
+          "target_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Name"
+          },
           "scope": {
             "type": "string",
             "title": "Scope"
@@ -4641,6 +5628,32 @@
         ],
         "title": "OverviewPoolMember"
       },
+      "PerfPoint": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "return_pct": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Return Pct"
+          },
+          "drawdown_pct": {
+            "type": "string",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Drawdown Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "return_pct",
+          "drawdown_pct"
+        ],
+        "title": "PerfPoint"
+      },
       "Performance": {
         "properties": {
           "fund_pct": {
@@ -4712,6 +5725,57 @@
           "reason"
         ],
         "title": "Performance"
+      },
+      "PerformanceRange": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "performance": {
+            "$ref": "#/components/schemas/Performance"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/PerfPoint"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "start",
+          "end",
+          "performance",
+          "points"
+        ],
+        "title": "PerformanceRange"
       },
       "PoolDaily": {
         "properties": {
@@ -5133,6 +6197,18 @@
             ],
             "title": "Traded On"
           },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
           "short_name": {
             "anyOf": [
               {
@@ -5236,11 +6312,122 @@
         ],
         "title": "Settings"
       },
+      "StockAnchorInput": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "enum": [
+              "low",
+              "high"
+            ],
+            "title": "Slot"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slot"
+        ],
+        "title": "StockAnchorInput"
+      },
+      "StockAnchors": {
+        "properties": {
+          "low_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Date"
+          },
+          "low_close": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Close"
+          },
+          "low_return_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low Return Pct"
+          },
+          "high_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Date"
+          },
+          "high_close": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Close"
+          },
+          "high_return_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High Return Pct"
+          }
+        },
+        "type": "object",
+        "title": "StockAnchors"
+      },
       "StockDetail": {
         "properties": {
           "cached": {
             "type": "boolean",
             "title": "Cached"
+          },
+          "security": {
+            "$ref": "#/components/schemas/Security"
           },
           "chart": {
             "$ref": "#/components/schemas/Chart"
@@ -5252,12 +6439,28 @@
             "type": "array",
             "title": "Valuations"
           },
+          "metrics": {
+            "$ref": "#/components/schemas/StockMetrics"
+          },
+          "anchors": {
+            "$ref": "#/components/schemas/StockAnchors"
+          },
+          "turnover_bars": {
+            "items": {
+              "$ref": "#/components/schemas/TurnoverPoint"
+            },
+            "type": "array",
+            "title": "Turnover Bars"
+          },
           "dividends": {
             "items": {
               "$ref": "#/components/schemas/Dividend"
             },
             "type": "array",
             "title": "Dividends"
+          },
+          "dividend_summary": {
+            "$ref": "#/components/schemas/DividendSummary"
           },
           "trends": {
             "items": {
@@ -5273,13 +6476,375 @@
         "type": "object",
         "required": [
           "cached",
+          "security",
           "chart",
           "valuations",
+          "metrics",
+          "anchors",
+          "turnover_bars",
           "dividends",
+          "dividend_summary",
           "trends",
           "supplements"
         ],
         "title": "StockDetail"
+      },
+      "StockMetrics": {
+        "properties": {
+          "latest_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "high": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "High"
+          },
+          "low": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Low"
+          },
+          "amp_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amp Pct"
+          },
+          "market_cap": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Cap"
+          },
+          "float_market_cap": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Market Cap"
+          },
+          "float_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Ratio Pct"
+          },
+          "total_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Shares"
+          },
+          "tradable_shares": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tradable Shares"
+          },
+          "capital_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital Date"
+          },
+          "capital_confirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital Confirmation"
+          },
+          "capital_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capital Reason"
+          },
+          "amount_yuan": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Yuan"
+          },
+          "volume_lots": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume Lots"
+          },
+          "amount_ma20": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Ma20"
+          },
+          "amount_ratio_20d": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Ratio 20D"
+          },
+          "turnover_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Pct"
+          },
+          "turnover_ma20": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Ma20"
+          },
+          "turnover_ratio_20d": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Ratio 20D"
+          },
+          "turnover_sum_5d": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Sum 5D"
+          },
+          "return_5d_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 5D Pct"
+          },
+          "return_20d_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 20D Pct"
+          },
+          "return_60d_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 60D Pct"
+          },
+          "has_recent_ex_dividend": {
+            "type": "boolean",
+            "title": "Has Recent Ex Dividend",
+            "default": false
+          },
+          "year_high": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year High"
+          },
+          "year_low": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year Low"
+          },
+          "year_position_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year Position Pct"
+          }
+        },
+        "type": "object",
+        "title": "StockMetrics"
       },
       "Supplement": {
         "properties": {
@@ -5445,6 +7010,13 @@
             },
             "type": "object",
             "title": "Peers"
+          },
+          "peer_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Peer Names"
           }
         },
         "type": "object",
@@ -5525,6 +7097,17 @@
           "is_latest": {
             "type": "boolean",
             "title": "Is Latest"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           }
         },
         "type": "object",
@@ -5819,6 +7402,153 @@
         ],
         "title": "TurnoverPercentile"
       },
+      "TurnoverPoint": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "turnover_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Pct"
+          },
+          "ma20": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ma20"
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "turnover_pct",
+          "ma20"
+        ],
+        "title": "TurnoverPoint"
+      },
+      "UpdateRecord": {
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "completed": {
+            "type": "integer",
+            "title": "Completed"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "estimated_requests": {
+            "type": "integer",
+            "title": "Estimated Requests"
+          },
+          "sent_requests": {
+            "type": "integer",
+            "title": "Sent Requests"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "retryable": {
+            "type": "boolean",
+            "title": "Retryable"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Targets"
+          },
+          "target_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Target Names"
+          },
+          "cert_aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cert Aliases"
+          },
+          "matched_targets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Matched Targets",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "completed",
+          "total",
+          "estimated_requests",
+          "sent_requests",
+          "reason",
+          "retryable",
+          "target",
+          "created_at",
+          "updated_at",
+          "title",
+          "targets",
+          "target_names",
+          "cert_aliases"
+        ],
+        "title": "UpdateRecord"
+      },
       "Valuation": {
         "properties": {
           "date": {
@@ -5907,6 +7637,42 @@
             },
             "type": "object",
             "title": "Inputs"
+          },
+          "float_market_cap": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Market Cap"
+          },
+          "float_ratio_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Ratio Pct"
+          },
+          "turnover_pct": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Pct"
           }
         },
         "type": "object",

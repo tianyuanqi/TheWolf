@@ -1,11 +1,126 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>标的查询 · TheWolf</title>
-  <script defer src="../shared/nav.js"></script>
+  <script>if(new URLSearchParams(location.search).get('theme')==='dark')document.documentElement.dataset.theme='dark';</script>
+  <link rel="stylesheet" href="../shared/shared.css">
+  <link rel="stylesheet" href="stock-query.css">
+  <script defer src="../shared/vendor/echarts.min.js"></script>
+  <script defer src="stock-query.js"></script>
 </head>
-<body data-page="stock-query" data-redirect-page="stock-query">
-  <p>正在打开统一的股票设计稿。<a id="stock-query-entry" href="stock-query-sketch.html">打开股票页</a></p>
+<body data-page="stock-query" class="ff-nav-only-four">
+  <a class="skip-link" href="#sq-detail">跳到标的详情</a>
+  <aside class="sidebar" id="site-nav" aria-label="全站导航"></aside>
+  <button class="nav-backdrop" id="nav-backdrop" aria-label="关闭导航" tabindex="-1"></button>
+
+  <main class="main sq-main" id="main" tabindex="-1">
+    <!-- 紧凑单行顶栏（38px，与行情总览、大资金动向统一） -->
+    <header class="sq-header">
+      <div class="sq-header-left">
+        <button id="nav-toggle" class="mobile-toggle" aria-controls="site-nav" aria-expanded="false" aria-label="展开或收起导航">☰</button>
+        <button type="button" id="rail-toggle" class="sq-icon-square" aria-expanded="true" aria-controls="sq-rail" title="收起或展开左侧标的栏">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="13" rx="1.5"/><path d="M7.5 3.5v13"/></svg>
+        </button>
+        <h1>标的查询</h1>
+        <span class="sq-meta numeric" id="header-catalog-meta">沪深目录 · 示例 11 只</span>
+      </div>
+
+      <div class="sq-header-right top-actions">
+        <span class="sample-label" title="全部为本地虚构示例数据，不联网、不读取真实库">示例数据</span>
+
+        <!-- 原位任务胶囊（0px 位移） -->
+        <div class="sq-job-pill" id="job-pill" hidden>
+          <button type="button" class="sq-job-summary" id="job-pill-open"></button>
+          <button type="button" class="sq-job-action" id="job-pill-action"></button>
+        </div>
+
+        <label class="switch-label"><input id="notes-toggle" type="checkbox" role="switch">数据说明</label>
+
+        <!-- 动态上下文主操作区 -->
+        <div class="sq-primary-ops" id="header-security-ops"></div>
+
+        <button type="button" id="theme-toggle" class="outline-button" aria-pressed="false">深色模式</button>
+      </div>
+    </header>
+
+    <!-- 双栏主体：左侧 198px 窄标的栏（可收起） + 右侧单页纵览研报流 -->
+    <div class="sq-workspace" id="sq-workspace">
+      <aside class="sq-rail" id="sq-rail" aria-label="标的搜索、自选与目录">
+        <label class="sq-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+          <input id="sq-search" type="search" placeholder="代码 / 简称 / 拼音 ( / )" autocomplete="off" aria-label="搜索股票或 ETF">
+          <button type="button" class="sq-search-clear" id="sq-search-clear" aria-label="清空搜索" hidden>×</button>
+        </label>
+
+        <div class="sq-rail-seg" id="rail-list-tabs" role="group" aria-label="标的列表范围">
+          <button type="button" data-ltab="favorites" aria-pressed="true">自选 <span id="fav-count">0</span></button>
+          <button type="button" data-ltab="recent" aria-pressed="false">最近</button>
+          <button type="button" data-ltab="catalog" aria-pressed="false">目录</button>
+        </div>
+
+        <div class="sq-rail-subrow">
+          <div class="sq-kind-pills" id="rail-kind-filter" role="group" aria-label="标的类型筛选">
+            <button type="button" data-kind="all" aria-pressed="true">全部</button>
+            <button type="button" data-kind="stock" aria-pressed="false">股票</button>
+            <button type="button" data-kind="etf" aria-pressed="false">ETF</button>
+          </div>
+          <button type="button" class="sq-mini-link" id="refresh-catalog-btn" title="手动同步麦蕊沪深股票与 ETF 目录">↻ 目录</button>
+        </div>
+
+        <div class="sq-list-head numeric">
+          <span id="rail-list-caption">自选标的</span>
+          <span>收盘 / 涨跌</span>
+        </div>
+
+        <div class="sq-rail-list" id="rail-list" role="listbox" aria-label="标的列表"></div>
+
+        <div class="sq-rail-foot numeric" id="rail-foot"></div>
+      </aside>
+
+      <section class="sq-detail" id="sq-detail" tabindex="-1" aria-label="标的详情">
+        <!-- 跨标的跳转返回条 -->
+        <div class="sq-return-bar" id="return-bar" hidden>
+          <button type="button" id="return-btn" class="sq-return-btn"></button>
+          <span id="return-context" class="sq-meta"></span>
+        </div>
+
+        <!-- 紧凑标的身份 + 指标带（~80px） -->
+        <div class="sq-identity-card" id="identity-card"></div>
+
+        <!-- 未下载引导区（仅对尚未缓存标的显示） -->
+        <section class="sq-uncached-card" id="uncached-card" hidden></section>
+
+        <!-- 单页纵览内容主体：吸顶页内锚点导航 + 连续研报流（零 Tab 切走） -->
+        <div id="detail-body">
+          <nav class="sq-anchor-nav" id="anchor-nav" aria-label="页内研报板块定位">
+            <div class="sq-anchor-links" id="anchor-links"></div>
+            <div class="sq-anchor-meta numeric" id="anchor-meta"></div>
+          </nav>
+          <div class="sq-report-flow" id="report-flow"></div>
+        </div>
+
+        <!-- 底部受顶部「数据说明」开关控制的口径说明区 -->
+        <aside class="data-notes" id="data-notes" hidden></aside>
+      </section>
+    </div>
+  </main>
+
+  <!-- 任务明细弹窗 -->
+  <dialog class="action-dialog sq-dialog" id="job-dialog" aria-labelledby="job-dialog-title">
+    <div class="sq-dialog-head">
+      <h2 id="job-dialog-title">更新任务明细</h2>
+      <button type="button" class="outline-button" data-close-dialog="job-dialog">关闭</button>
+    </div>
+    <div class="sq-dialog-body" id="job-dialog-body"></div>
+    <div class="sq-dialog-foot">
+      <span class="sq-meta">关闭弹窗不影响后台在途任务</span>
+      <div class="sq-dialog-actions" id="job-dialog-actions"></div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
 </body>
 </html>

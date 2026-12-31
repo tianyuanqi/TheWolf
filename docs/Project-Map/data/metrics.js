@@ -122,7 +122,7 @@ readings("stock-job","stock-query/download","POST /api/securities/{sid}/update",
   ["job-part","计划分项","total","total","项","日线、股本和可选资料按缺口规划。","请求量随实际缺口变化。",null,0],
   ["job-saved","受理状态","status","state","","排队后通过记录号查看进度。","未完成不等于明确失败。",null,null]
 ]);
-readings("mairui-stock","stock-query/stock-chart",stockApi,["r3Chart","sourcePrice","webStock"],[
+readings("mairui-stock","stock-query/stock-chart",stockApi,["r3Chart","sourcePrice","stockMetrics","webStock","webStockChart"],[
   ...["close","open","high","low","volume","amount","pc"].map((key,i)=>[
     "stock-"+key,["不复权收盘","开盘","最高","最低","成交量","成交额","来源前收"][i],
     "chart.bars[]."+({amount:"amount_yuan",pc:"previous_close"}[key]||key),key,
@@ -130,14 +130,22 @@ readings("mairui-stock","stock-query/stock-chart",stockApi,["r3Chart","sourcePri
   ["stock-change","个股涨跌额","chart.bars[].change","close pc","元/股","收盘减来源前收。",gap,(c,p)=>c-p],
   ["stock-pct","个股涨跌幅","chart.bars[].change_pct","close pc","%","涨跌额除以有效前收再乘 100。",gap,(c,p)=>(c/p-1)*100]
 ]);
-readings("capital","stock-query/market-cap",stockApi,["r3Capital","r3Valuation","webStock"],[
+readings("stock-anchors","stock-query/stock-chart",stockApi,["stockAnchors","webStock","webStockChart"],[
+  ["stock-anchor-low","个股距起点涨跌幅","anchors.low_return_pct","lowClose mairui-stock:close","%",
+    "个股最新有效日收盘减去该股自设起点日收盘，再除以起点日收盘并乘 100。高点同理，按单股独立保存。",
+    "未设锚点、锚点落在停牌/缺日或晚于最新日时留空。",(base,c)=>(c-base)*100/base,2,{via:["stock-close"]}]
+]);
+readings("capital","stock-query/market-cap",stockApi,["r3Capital","r3Valuation","stockMetrics","stockTurnover","webStock"],[
   ["stock-cap","总市值","valuations[].market_cap","shares mairui-stock:close","元","生效总股本乘当日不复权收盘价。","股本缺失、冲突或送转疑点未解时留空。",(n,p)=>n*p,0],
+  ["stock-float-cap","流通市值","metrics.float_market_cap","tradable mairui-stock:close","元","生效流通 A 股乘当日不复权收盘价。","缺流通 A 股依据时留空不补零。",(n,p)=>n*p,0],
+  ["stock-turnover","流通换手率","metrics.turnover_pct","tradable mairui-stock:volume","%","当日成交量（手乘 100 股）除以生效流通 A 股再乘 100。",
+    "缺流通 A 股或流通股本非正时留空不补零。",(t,v)=>(v*100)/t*100],
   ["stock-shares","总股本","valuations[].capital.shares","shares","股","按生效日取最近变动，核对公告版。",gap,null,0],
   ["stock-effective","股本生效日","valuations[].capital.basis.date","effective","","披露日晚于或等于行情日时另标事后确认。",gap,null,null]
 ]);
-readings("business","stock-query/business",stockApi,["sourceBusiness","stockSupplement","webStock"],[
+readings("business","stock-query/business",stockApi,["sourceBusiness","stockSupplement","webStock","webStockSections"],[
   ["business-income","分项收入","supplements.business[期末].product[].value","sales","元","同一期同一维度按同一来源选取。本例展示东财补缺字段。",gap,null,0],
-  ["business-share","收入占比","supplements.business[期末].product[].value","share","%","取 ratio 记录，不将三个维度相加。",gap]
+  ["business-share","收入占比","supplements.business[期末].product[].value","share","%","同花顺 account 与东财 MBI_RATIO 的小数乘 100 转为百分数。旧记录只在分项存值与对应原件的小数一致时换算，已转换的小占比不重复放大。抵销/抵消行不输出占比，三个维度不相加。",gap,v=>v*100]
 ]);
 readings("peers","stock-query/peers",stockApi,["sourcePeers","stockSupplement","webStock"],
   peerFields.map(([key,name,,unit])=>["peer-"+key,name,"supplements.peers."+key+"[].value",key,unit,
@@ -154,22 +162,25 @@ readings("finance","stock-query/finance",stockApi,financialLinks,[
 readings("filings","stock-query/finance",stockApi,["sourceNotices","r3Finance"],[
   ["filing-day","披露日","trends[].inputs[报告期][指标].published_at","date","","以对应披露版本核对时间，正式链接另见 trends[].links。","缺披露时间的值不能用于历史估值。",null,null]
 ]);
-readings("finance","stock-query/valuation",stockApi,["r3Valuation","r3Capital","webStock"],[
+readings("finance","stock-query/valuation",stockApi,["r3Valuation","r3Capital","dividendSummary","webStock","webStockSections"],[
   ...[["pe","PE-TTM","pe_ttm","parent","四季归母净利润"],["pb","PB","pb","equity","期末普通股权益"],
     ["ps","PS","ps","sales","四季营业收入"]].map(([id,name,key,input,base])=>[
     "stock-"+id,name,"valuations[]."+key+".value",input+" capital:shares mairui-stock:close","倍",
     "按已公开年报举例，总市值除以"+base+"。"+(id==="pb"?"本例以合并归母权益近似，须查看估算说明。":"非年末按上年全年加本期累计减上年同期。"),
-    "分母缺失、非正或股本不可用时留原因。",(b,n,p)=>n*p/b,2,{via:["stock-cap"]}])
+    "分母缺失、非正或股本不可用时留原因。",(b,n,p)=>n*p/b,2,{via:["stock-cap"]}]),
+  ["stock-dividend-yield","逐日股息率","dividend_summary.yield_series[].yield_pct","send bonus mairui-stock:close","%",
+    "仅统计已实施税前现金分红，按报告期槽位 15 个月滚动汇总；在已实施送转除权后按 1/(1+(送+转)/10) 折算前期派现，转每股除以当日不复权收盘价并乘 100。",
+    "未下载分红或无已实施派现时留空不补零；曾派现后连续停派超 15 个月归零。",(s,b,c)=>(s/(1+b/10))/10/c*100,2,{via:["stock-close"]}]
 ]);
 
-readings("etf-quotes","stock-query/etf-quotes",fundApi,["sourceEtfPrice","r3Daily","webFund"],[
+readings("etf-quotes","stock-query/etf-quotes",fundApi,["sourceEtfPrice","r3Daily","etfSummary","poolsForSecurity","webFund","webEtfChart"],[
   ["fund-close","场内收盘","rows[].close","close","元/份","读取交易所场内收盘。",gap,null,3],
   ["fund-premium","折溢价率","rows[].premium_pct","close etf-nav:unit","%","场内收盘除以当日单位净值，减一转百分比。","净值缺失或币种不同留空。",(c,n)=>(c/n-1)*100],
   ["fund-volume","成交量","rows[].volume_shares","volume","份","按原始单位换算至份。",gap,null,0],
   ["fund-turnover","成交额","rows[].amount_yuan","amount","元","按交易所成交额转元。",gap,null,0]
 ]);
-readings("etf-nav","stock-query/etf-quotes",fundApi,["sourceNav","sourceManagers","r3Daily","webFund"],[
-  ["fund-nav","单位净值","rows[].unit_nav","unit","元/份","按归属日选取，麦蕊优先。",gap,null,4],
+readings("etf-nav","stock-query/etf-quotes",fundApi,["sourceNav","sourceManagers","r3Daily","etfSummary","webFund","webEtfChart"],[
+  ["fund-nav","单位净值","rows[].unit_nav","unit","元/份","按归属日选取，麦蕊优先。示例为人民币。主图只画最新有效净值的币种，人民币与收盘价共用左轴，外币使用独立右轴。","缺值或币种不同处断线，不换汇。",null,4],
   ["fund-cumulative","累计净值","rows[].cumulative_nav","cumulative","元/份","独立选同币种的累计列。",gap,null,4],
   ["fund-size","估算规模","rows[].estimated_assets","unit etf-shares:shares","元","同日单位净值乘总份额。示例为人民币，沪市万份转份。",gap,(n,s)=>n*s*10000]
 ]);
@@ -194,7 +205,7 @@ readings("etf-portfolio","stock-query/etf-portfolio",fundApi,["sourceReports","s
   [["holding","重仓权重","%"],["rank","重仓序位","名"],["stock","股票占净资产","%"],["sector","行业占比","%"]]
     .map(([field,name,unit])=>["fund-"+field,name,"portfolio[报告期][].value",field,unit,
       "按报告期、明细类型和 metric 选择原件内的对应行。","缺报告不阻断行情。"]));
-readings("etf-return","stock-query/etf-return",fundApi,["r3Performance","webFund"],[
+readings("etf-return","stock-query/etf-return",fundApi,["r3Performance","etfPerfRanges","webFund","webEtfSections"],[
   ["fund-return","基金区间收益","performance.fund_pct","dividend etf-nav:unit etf-nav:prior etf-review:ratio","%",
     "示例为相邻两日。期末净值乘折算倍率，加每份分红，再除以前期净值。多日按增长因子连乘。","中途缺日、币种冲突或倍率缺失时留空。",(d,n,p,r)=>((n*r+d)/p-1)*100],
   ["fund-drawdown","最大回撤","performance.max_drawdown_pct","dividend etf-nav:unit etf-nav:prior etf-review:ratio","%",

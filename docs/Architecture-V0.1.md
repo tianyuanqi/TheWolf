@@ -1,6 +1,6 @@
 # 当前架构（方案 1 · 关系型干净底座）
 
-2026-12-30 修订（R6）。[观察池改造前正文](archive/r6-fund-flows-20261230/Architecture-V0.1.md.txt) · [清理前正文](archive/r5-20261226/Architecture-V0.1.md.txt) · [请求节流前正文](archive/r4-throttle-20261225/Architecture-V0.1.md.txt) · [首次试运行前正文](archive/r4-trial-20261225/Architecture-V0.1.md.txt) · [接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
+2026-12-31 修订（R6 · 数据控制台记录检索与安全删除）。[数据控制台重做前正文](archive/r6-data-console-20261231/Architecture-V0.1.md.txt) · [观察池改造前正文](archive/r6-fund-flows-20261230/Architecture-V0.1.md.txt) · [清理前正文](archive/r5-20261226/Architecture-V0.1.md.txt) · [请求节流前正文](archive/r4-throttle-20261225/Architecture-V0.1.md.txt) · [首次试运行前正文](archive/r4-trial-20261225/Architecture-V0.1.md.txt) · [接入 Web 前的正文](archive/r4-20261225/Architecture-V0.1.md.txt) · [旧架构归档](archive/rules-20261225/Architecture-V0.1.md.txt)。
 
 ## 总体架构
 
@@ -73,7 +73,7 @@ TheWolf 在本机运行。React、TypeScript 和 ECharts 负责展示。FastAPI 
 
 ## 数据控制台与模块边界
 
-- **控制台**通过[单条 SQL](../python/src/pmi/services/console.py)盘点目录、事实、年限与分项结果，再按统一交易日历列出缺日和报告期。额度直接读 `quota_usage`，校准可选。单只和批量手动更新共用队列。
+- **控制台**通过[单条 SQL](../python/src/pmi/services/console.py)盘点目录、事实、年限与分项结果，再按统一交易日历列出缺日和报告期。额度直接读 `quota_usage`，校准可选。单只和批量手动更新共用队列。`GET /api/updates` 支持 `q`（按股票/ETF 代码、简称、拼音、任务号、状态与原因穿透检索父单及子分项，返回 `matched_targets` 与名称映射）与 `status` 筛选；`DELETE /api/updates/{job_id}` 与 `POST /api/updates/delete` 在单事务内安全删除已结束日志：拒绝/跳过排队中、运行中、取消中或持有预扣的任务，剥离保留 `available_from`、`archive_date` 与已成功核对的公告/股本/分红/档案/报告检查点，绝不修改业务事实表与 `quota_usage`，保持 `v3` 表结构不变。
 - **观察池与首页**。[池管理](../python/src/pmi/services/pools.py)通过 `/api/flow-pools` 维护成员和唯一首页。至少保留一池，允许空池。勾选成员不取数，手动更新 ETF 目录沿用 `/api/catalog/update` 并传 `kind="etf"`。总览卡片、同轴柱和更新名单读取首页绑定池。大资金动向的日值与定期报告按所选池分别提交。控制台按 `can_update` 允许已缓存的池成员无目录更新。
 - **资金与持仓**。[观察池读服务](../python/src/pmi/services/flows.py)按当前名单回算日序，预读 25 个交易日。净申赎取最近至少一只有效的收盘日，池累计仅在全员全日有效时给值。三市比重和四大指数只查本地。机构占比对已加载成员等权平均。
 - **政策与新闻**。[大事记服务](../python/src/pmi/services/events.py)在 `/api/market-events` 单独读写，不绑定观察池。原发布日期保留，图上按本地交易日历顺延。删除后前端可在 5 秒内用原内容重新创建。

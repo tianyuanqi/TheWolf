@@ -195,12 +195,14 @@ class Runner:
                 self.stopping.running[parent].set()
             return receipt(db, parent)
 
-    def process(self, parent: int, queued_at: str | None = None) -> Receipt:
+    def process(self, parent: int, queued_at: str | None = None) -> Receipt | None:
         """仅执行用户刚提交的任务，重试和首次执行读取同一份范围。"""
         with write(self.root) as db:
             row = db.execute("SELECT scope,status,updated_at FROM jobs WHERE job_id=? AND kind='update'",
                              (parent,)).fetchone()
             if not row:
+                if queued_at is not None:
+                    return None  # 排队取消后已被用户删除，工作线程静默跳过。
                 raise ValueError("不是业务更新记录")
             if row["status"] != "queued" or (queued_at is not None and row["updated_at"] != queued_at):
                 return receipt(db, parent)  # 已取消，或该单已重新排到队尾。

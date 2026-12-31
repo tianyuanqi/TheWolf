@@ -66,7 +66,13 @@ class Fixture(Isolated):
             return rows
         if req.source == "mairui.jj.lsjz":
             # 观察池先于目录下载，净值历史从合成基金成立日起算。
-            return [r for r in super().reply(req) if r["jzrq"] >= self.listed(req.target)]
+            rows = [r for r in super().reply(req) if r["jzrq"] >= self.listed(req.target)]
+            # 单只查询的三日样例为人民币、美元、人民币，核对图例与原币读数。
+            if req.target not in CORE_POOL:
+                for row in rows:
+                    if row["jzrq"] == "2025-01-03":
+                        row.update(dwjz="0.28", ljjz="0.42", currency="USD")
+            return rows
         if req.source == "sse.yunhq" and req.target in CORE_POOL:
             prices = super().reply(req)
             for entry in prices["kline"]:

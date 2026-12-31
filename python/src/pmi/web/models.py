@@ -2,15 +2,19 @@
 
 from datetime import date as Date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from pmi.services import etf, events, finance, flows, overview, pools, stock
+from pmi.services import catalog, etf, events, finance, flows, overview, pools, stock
 from pmi.services.console import Balance
 
 Kind = Literal["stock", "etf"]
 Period = Literal["day", "week", "month"]
+RecordStatus = Literal[
+    "active", "attention", "queued", "running", "cancelling", "succeeded", "no_change",
+    "partial", "failed", "quota_paused", "not_published", "incomplete", "cancelled", "unconfirmed",
+]
 
 
 class Health(BaseModel):
@@ -69,10 +73,15 @@ class Confirm(Selection):
     last: str | None
 
 
+class DeleteJobsInput(Input):
+    job_ids: list[Annotated[int, Field(ge=1, le=2**63 - 1)]] = Field(min_length=1)
+
+
 class JobDetail(BaseModel):
     job_id: int
     kind: str
     target: str
+    target_name: str | None = None
     scope: str
     status: str
     reason: str | None
@@ -99,6 +108,13 @@ class AnchorInput(Input):
     slot: overview.Slot | None = None
     date: Date | None = None
     sync: bool
+
+    _date = field_validator("date", mode="before")(parse_date)
+
+
+class StockAnchorInput(Input):
+    slot: overview.Slot
+    date: Date | None = None
 
     _date = field_validator("date", mode="before")(parse_date)
 
@@ -144,13 +160,19 @@ class Supplements(BaseModel):
     members: list[str]
     as_of: Date | None
     peers: dict[str, list[Supplement]]
+    peer_names: dict[str, str] = Field(default_factory=dict)
 
 
 class StockDetail(BaseModel):
     cached: bool
+    security: catalog.Security
     chart: overview.Chart
     valuations: list[stock.Valuation]
+    metrics: stock.StockMetrics
+    anchors: stock.StockAnchors
+    turnover_bars: list[stock.TurnoverPoint]
     dividends: list[Dividend]
+    dividend_summary: finance.DividendSummary
     trends: list[finance.Trend]
     supplements: Supplements
 
@@ -178,6 +200,8 @@ class Member(BaseModel):
 
 class EtfDetail(Member):
     performance: etf.Performance
+    perf_ranges: dict[str, etf.PerformanceRange]
+    summary: etf.EtfSummary
     profile: dict[str, Report]
     notices: list[Report]
     portfolio: dict[str, list[Report]]

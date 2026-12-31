@@ -47,6 +47,16 @@ def in_any_pool(db: Connection, sid: str) -> bool:
         "SELECT 1 FROM flow_pool_members WHERE market=? AND code=? LIMIT 1", (market, code)).fetchone() is not None
 
 
+def pools_for_security(db: Connection, sid: str) -> list[FlowPool]:
+    """按证券反查所属观察池（复用 flow_pool_members_security 索引）。"""
+    code, market = symbol(sid)
+    ids = {r[0] for r in db.execute(
+        "SELECT pool_id FROM flow_pool_members WHERE market=? AND code=?", (market, code))}
+    if not ids:
+        return []
+    return [pool for pool in pools(db) if pool.pool_id in ids]
+
+
 def _name(items: list[FlowPool], name: str, pool_id: int | None = None) -> str:
     name = name.strip()
     if not name:

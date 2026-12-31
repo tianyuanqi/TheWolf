@@ -284,7 +284,7 @@ export async function checkFlows({page, calls, click, pick, finish}) {
   assert.equal(await row.getAttribute("data-select-sid"), "512100.SH");
   assert.equal(await row.locator("td").nth(9).textContent(), await rail.first().locator(".ff-mr-num").textContent());
   await row.locator(".ff-row-link").click();
-  await el("#sk-main .eq-quotes").waitFor();
+  await el("#sk-main .sq-kpi-strip.etf-5").waitFor();
   assert.equal(new URL(page.url()).search, "?page=stock-query");
   assert.match(await el("#sk-main").innerText(), /512100\.SH/);
   assert.ok(calls.includes("GET /api/etfs/512100.SH"));
